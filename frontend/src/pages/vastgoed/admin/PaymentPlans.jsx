@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, useCallback, useMemo } from 'react';
-import { FxStats, FxTabs, FxSearch, FxRow, FxEmpty } from '../../../components/KioskFx';
+import { FxRow, FxEmpty } from '../../../components/KioskFx';
 import { ModalHostContext } from '../../../components/KeyboardSafeModal';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
 import { useDeepLink } from '../../../lib/deep-link';
@@ -100,26 +100,85 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
     const rows = plans.filter((p) => !n || `${p.tenant_name || ''} ${p.apartment_number || ''}`.toLowerCase().includes(n));
     const cur = plans[0]?.currency;
     const ST = { active: ['Actief', 'orange'], completed: ['Voltooid', 'green'], cancelled: ['Geannuleerd', 'slate'] };
+    const remaining = plans.reduce((sum, p) => sum + Number(p.remaining_amount || 0), 0);
+    const overdue = plans.reduce((sum, p) => sum + Number(p.overdue_count || 0), 0);
+    const stats = [
+      { label: 'Regelingen', code: 'TOTAAL', value: String(plans.length), Icon: CalendarClock, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
+      { label: 'Totaal resterend', code: cur || 'SRD', value: fmtMoney(remaining, cur), Icon: FileText, cardTone: 'border-blue-100 bg-gradient-to-br from-blue-50 to-white', glowTone: 'bg-blue-200/35', codeTone: 'text-blue-700', iconTone: 'text-blue-600' },
+      { label: 'Achterstallig', code: 'TERMIJNEN', value: String(overdue), Icon: AlertCircle, cardTone: 'border-amber-100 bg-gradient-to-br from-amber-50 to-white', glowTone: 'bg-amber-200/35', codeTone: 'text-amber-700', iconTone: 'text-amber-600' },
+    ];
+    const statusTabs = [
+      { v: 'active', label: 'Actief' },
+      { v: 'completed', label: 'Voltooid' },
+      { v: 'cancelled', label: 'Geannuleerd' },
+      { v: 'all', label: 'Alles' },
+    ];
     return (
       <div className="space-y-4" data-testid="payment-plans-page">
-        <FxStats testId="plan-fx-stats" items={[
-          ['Regelingen', plans.length, 'orange'],
-          ['Resterend', fmtMoney(plans.reduce((s, p) => s + Number(p.remaining_amount || 0), 0), cur), 'red'],
-          ['Achterstallig', plans.reduce((s, p) => s + (p.overdue_count || 0), 0), 'amber']]} />
-        <FxTabs testPrefix="plan" value={statusFilter} onChange={setStatusFilter} tabs={[
-          { v: 'active', label: 'Actief' }, { v: 'completed', label: 'Voltooid' }, { v: 'cancelled', label: 'Geannuleerd' }, { v: 'all', label: 'Alles' }]
-          .map((t) => ({ ...t, count: t.v === statusFilter && !loading ? plans.length : undefined }))} />
-        <FxSearch value={fxQ} onChange={setFxQ} placeholder="Zoek huurder of appartement…" testId="plan-search" />
-        {err && <div className="rounded-xl text-sm font-semibold px-4 py-3 bg-red-50 border border-red-200 text-red-700" data-testid="plan-error">{err}</div>}
-        {loading ? <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 text-[#FF5C00] animate-spin" /></div> : rows.length === 0 ? <FxEmpty text="Geen betalingsregelingen gevonden." testId="plans-empty" /> : rows.map((p) => {
-          const [l, tone] = ST[p.status] || [p.status, 'slate'];
-          return <FxRow key={p.id} testId={`plan-row-${p.id}`} tenantId={p.tenant_id} onClick={() => setDetail(p)}
-            title={p.apartment_number || 'Geen appartement'}
-            sub={`${p.tenant_name || 'Onbekende huurder'} · ${p.installments.length} termijnen`}
-            meta={`${fmtMoney(p.paid_amount, p.currency)} van ${fmtMoney(p.total_amount, p.currency)} betaald${p.overdue_count > 0 ? ` · ${p.overdue_count} achterstallig` : ''}`}
-            amount={fmtMoney(p.remaining_amount, p.currency)} status={p.overdue_count > 0 && p.status === 'active' ? `${p.overdue_count} achter` : l}
-            tone={p.overdue_count > 0 && p.status === 'active' ? 'red' : tone} />;
-        })}
+        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="plan-fx-stats">
+          {stats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
+            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
+              data-testid={`plan-fx-stats-${i}`}>
+              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
+              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
+                <Icon className={`h-4 w-4 ${iconTone}`} />
+              </span>
+              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
+              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
+                title={value}>{value}</p>
+              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
+            </div>
+          ))}
+        </div>
+        <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+          data-testid="plan-list-panel">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="font-black tracking-tight text-slate-900">Betalingsregelingen</h2>
+              <p className="text-sm text-slate-500">Zoek en filter regelingen</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+              data-testid="plan-list-count">{rows.length} {rows.length === 1 ? 'regeling' : 'regelingen'}</span>
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5" data-testid="plan-filter-bar">
+            {statusTabs.map(({ v, label }) => (
+              <button key={v} type="button" onClick={() => setStatusFilter(v)}
+                data-testid={`plan-filter-${v}`}
+                className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold transition ${
+                  statusFilter === v ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}>
+                {label}
+                {statusFilter === v && !loading && <span className="ml-1.5 opacity-80">{plans.length}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+            <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+            <input value={fxQ} onChange={(e) => setFxQ(e.target.value)} placeholder="Zoek huurder of appartement…"
+              data-testid="plan-search" aria-label="Zoek huurder of appartement"
+              className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+            {fxQ && <button type="button" onClick={() => setFxQ('')} aria-label="Zoekopdracht wissen"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <X className="h-4 w-4" />
+            </button>}
+          </div>
+          {err && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700" data-testid="plan-error">{err}</div>}
+          {loading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-[#FF5C00]" /></div>
+            : rows.length === 0 ? <FxEmpty text="Geen betalingsregelingen gevonden." testId="plans-empty" />
+            : (
+              <div className="space-y-2">
+                {rows.map((p) => {
+                  const [l, tone] = ST[p.status] || [p.status, 'slate'];
+                  return <FxRow key={p.id} testId={`plan-row-${p.id}`} tenantId={p.tenant_id} onClick={() => setDetail(p)}
+                    title={p.apartment_number || 'Geen appartement'}
+                    sub={`${p.tenant_name || 'Onbekende huurder'} · ${p.installments.length} termijnen`}
+                    meta={`${fmtMoney(p.paid_amount, p.currency)} van ${fmtMoney(p.total_amount, p.currency)} betaald${p.overdue_count > 0 ? ` · ${p.overdue_count} achterstallig` : ''}`}
+                    amount={fmtMoney(p.remaining_amount, p.currency)} status={p.overdue_count > 0 && p.status === 'active' ? `${p.overdue_count} achter` : l}
+                    tone={p.overdue_count > 0 && p.status === 'active' ? 'red' : tone} />;
+                })}
+              </div>
+            )}
+        </section>
         {creating && <CreatePlanSheet onClose={() => setCreating(false)} onCreated={(p) => { setCreating(false); setDetail(p); load(); }} />}
       </div>
     );

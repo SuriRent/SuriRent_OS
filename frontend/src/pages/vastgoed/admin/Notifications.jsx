@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { FxStats } from '../../../components/KioskFx';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
 import { Bell, BellOff, Loader2, Check, AlertTriangle, Send, Shield, RotateCw, Smartphone, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
@@ -20,7 +19,7 @@ function urlBase64ToUint8Array(base64String) {
   return output;
 }
 
-function PushPreferences() {
+function PushPreferences({ embedded = false }) {
   const [cats, setCats] = useState([]);
   const [saving, setSaving] = useState('');
   useEffect(() => {
@@ -38,7 +37,7 @@ function PushPreferences() {
   };
   if (!cats.length) return null;
   return (
-    <div className="mt-4 bg-white border border-orange-100 rounded-2xl p-6" data-testid="push-preferences">
+    <div className={`${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="push-preferences">
       <h3 className="font-black text-slate-900 mb-1">Welke meldingen wil ik ontvangen?</h3>
       <p className="text-xs text-slate-500 mb-3">Geldt alleen voor jouw account en jouw toestellen.</p>
       <ul className="divide-y divide-slate-100">
@@ -60,7 +59,7 @@ function PushPreferences() {
   );
 }
 
-function BillReminders() {
+function BillReminders({ embedded = false }) {
   const [bills, setBills] = useState([]);
   const [state, setState] = useState('');
   useEffect(() => {
@@ -77,7 +76,7 @@ function BillReminders() {
   if (!bills.length) return null;
   const inp = 'w-16 rounded-lg border border-slate-200 px-2 py-1 text-sm font-bold text-center';
   return (
-    <div className="mt-4 bg-white border border-orange-100 rounded-2xl p-6" data-testid="bill-reminders">
+    <div className={`${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="bill-reminders">
       <h3 className="font-black text-slate-900 mb-1">Vaste betalingen (stroom, water, internet)</h3>
       <p className="text-xs text-slate-500 mb-3">Elke maand een melding voor de vervaldag. Beheerders en kiosk-medewerkers ontvangen deze.</p>
       <ul className="divide-y divide-slate-100">
@@ -320,14 +319,39 @@ export default function Notifications({ embedded = false }) {
     return { os, browser, isStandalone };
   })();
   const [showUnblockGuide, setShowUnblockGuide] = useState(false);
+  const panelClass = embedded
+    ? 'bg-white border border-slate-100 rounded-3xl p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]'
+    : 'bg-white border border-orange-100 rounded-2xl p-6';
+  const sectionMargin = embedded ? 'mt-0' : 'mt-4';
 
   return (
-    <div data-testid="notifications-page" className={embedded ? 'space-y-4' : ''}>
+    <div data-testid="notifications-page" className={embedded ? 'space-y-3' : ''}>
       {confirmNode}
-      {embedded && <FxStats testId="notify-fx-stats" items={[
-        ['Dit apparaat', subscribed ? 'Aan' : 'Uit', subscribed ? 'green' : 'slate'],
-        ['Apparaten', <span data-testid="device-count">{deviceCount}</span>, 'orange'],
-        ['Tik-geluiden', tapOn ? 'Aan' : 'Uit', tapOn ? 'green' : 'slate']]} />}
+      {embedded && (
+        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="notify-fx-stats">
+          {[
+            { label: 'Dit apparaat', value: subscribed ? 'Aan' : 'Uit', Icon: subscribed ? Bell : BellOff, tone: subscribed ? 'emerald' : 'slate' },
+            { label: 'Apparaten', value: String(deviceCount), Icon: Smartphone, tone: 'orange', testId: 'device-count' },
+            { label: 'Tik-geluiden', value: tapOn ? 'Aan' : 'Uit', Icon: tapOn ? Volume2 : VolumeX, tone: tapOn ? 'blue' : 'slate' },
+          ].map(({ label, value, Icon, tone, testId }, i) => (
+            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${
+              tone === 'emerald' ? 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white' :
+                tone === 'orange' ? 'border-orange-100 bg-gradient-to-br from-orange-50 to-white' :
+                  tone === 'blue' ? 'border-blue-100 bg-gradient-to-br from-blue-50 to-white' : 'border-slate-200 bg-gradient-to-br from-slate-50 to-white'
+            }`} data-testid={`notify-fx-stats-${i}`}>
+              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${
+                tone === 'emerald' ? 'bg-emerald-200/35' : tone === 'orange' ? 'bg-orange-200/35' : tone === 'blue' ? 'bg-blue-200/35' : 'bg-slate-200/45'
+              }`} />
+              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
+                <Icon className={`h-4 w-4 ${tone === 'emerald' ? 'text-emerald-600' : tone === 'orange' ? 'text-orange-600' : tone === 'blue' ? 'text-blue-600' : 'text-slate-500'}`} />
+              </span>
+              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
+              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
+                data-testid={testId}>{value}</p>
+            </div>
+          ))}
+        </div>
+      )}
       <div className={embedded ? 'hidden' : 'mb-6'}>
         <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Notificaties & Beveiliging</h1>
         <p className="text-sm text-slate-500 mt-1">Push notificaties, geluiden en gekoppelde apparaten</p>
@@ -375,7 +399,7 @@ export default function Notifications({ embedded = false }) {
           {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm" data-testid="notify-error">{error}</div>}
           {msg && <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-sm flex items-center gap-2" data-testid="notify-success"><Check className="w-4 h-4 shrink-0" />{msg}</div>}
 
-          <div className="bg-white border border-orange-100 rounded-2xl p-6">
+          <div className={panelClass}>
             <h3 className="font-black text-slate-900 mb-1">Push notificaties</h3>
             <p className="text-sm text-slate-500 mb-4">
               Schakel meldingen in om herinneringen te ontvangen voor openstaande huur en belangrijke updates.
@@ -450,13 +474,13 @@ export default function Notifications({ embedded = false }) {
           </div>
 
 
-          <AndroidAppMeldingen />
-          <ApprovalSignatureCard />
+          <AndroidAppMeldingen embedded={embedded} />
+          <ApprovalSignatureCard embedded={embedded} />
 
-          <PushPreferences />
-          <BillReminders />
+          <PushPreferences embedded={embedded} />
+          <BillReminders embedded={embedded} />
 
-          <div className="mt-4 bg-white border border-orange-100 rounded-2xl p-6" data-testid="tap-sounds-section">
+          <div className={`${sectionMargin} ${panelClass}`} data-testid="tap-sounds-section">
             <div className="flex items-center gap-3 mb-2">
               <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${tapOn ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-400'}`}>
                 {tapOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
@@ -513,7 +537,7 @@ export default function Notifications({ embedded = false }) {
             )}
           </div>
 
-          <div className="mt-4 bg-white border border-orange-100 rounded-2xl p-6" data-testid="devices-section">
+          <div className={`${sectionMargin} ${panelClass}`} data-testid="devices-section">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <Smartphone className="w-5 h-5 text-[#FF5C00]" />

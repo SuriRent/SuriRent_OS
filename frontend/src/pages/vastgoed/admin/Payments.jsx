@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { FxStats, FxSearch, FxRow, FxEmpty, TenantPhoto } from '../../../components/KioskFx';
+import { FxRow, FxEmpty, TenantPhoto } from '../../../components/KioskFx';
 import { hostConfirm } from '../../../components/EmbedConfirm';
 import { useDeepLink } from '../../../lib/deep-link';
 import { closeApprovalNotification } from '../../../lib/approval-notify-sync';
@@ -744,21 +744,21 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false }
         <div className="px-4 py-3 border-b border-slate-100">
           <h2 className="text-base font-black text-slate-900">Kwitantie en acties</h2>
         </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-1.5 p-3 sm:gap-2 sm:p-4">
           <KioskReceiptImageButton paymentId={p.id} filename={`bon-${p.receipt_number || p.id}.jpg`}
             testId={`payment-image-${p.id}`}
-            className="inline-flex items-center justify-center gap-2 px-2 py-2.5 bg-white border-2 border-slate-200 hover:border-slate-400 text-slate-700 font-bold rounded-xl text-xs sm:text-sm">
-            <ImageIcon className="w-4 h-4" /> Bon JPG
+            className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-slate-200 bg-white px-1 py-2.5 text-[10px] font-bold text-slate-700 hover:border-slate-400 sm:gap-2 sm:px-2 sm:text-sm">
+            <ImageIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Bon JPG
           </KioskReceiptImageButton>
           <button onClick={() => onEmail(p)}
             data-testid={`payment-email-${p.id}`}
-            className="inline-flex items-center justify-center gap-2 px-2 py-2.5 bg-white border-2 border-blue-300 hover:bg-blue-50 text-blue-700 font-bold rounded-xl text-xs sm:text-sm">
-            <Mail className="w-4 h-4" /> Verstuur
+            className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-blue-300 bg-white px-1 py-2.5 text-[10px] font-bold text-blue-700 hover:bg-blue-50 sm:gap-2 sm:px-2 sm:text-sm">
+            <Mail className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Verstuur
           </button>
           <button onClick={() => { onDelete(p); onBack(); }}
             data-testid={`payment-delete-${p.id}`}
-            className="inline-flex items-center justify-center gap-2 px-2 py-2.5 bg-white border-2 border-red-300 hover:bg-red-500 hover:text-white text-red-600 font-bold rounded-xl text-xs sm:text-sm transition">
-            <Trash2 className="w-4 h-4" /> Verwijder
+            className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-red-300 bg-white px-1 py-2.5 text-[10px] font-bold text-red-600 transition hover:bg-red-500 hover:text-white sm:gap-2 sm:px-2 sm:text-sm">
+            <Trash2 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Verwijder
           </button>
         </div>
       </div>}
@@ -1138,6 +1138,11 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
   const currency = summary.currency || 'SRD';
   const todaySum = summary.todaySum || 0;
   const totalCount = summary.totalCount || 0;
+  const paymentStats = [
+    { label: 'Totaal maand', code: currency, value: fmtMoney(summary.monthSum || 0, currency), Icon: Banknote, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
+    { label: 'Betalingen', code: 'TOTAAL', value: String(summary.monthCount || 0), Icon: Receipt, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
+    { label: 'Te keuren', code: 'WACHTEND', value: String(pending.length), Icon: Clock, cardTone: 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', glowTone: 'bg-sky-200/35', codeTone: 'text-sky-700', iconTone: 'text-sky-600' },
+  ];
 
   const toggleExpand = toggleExpandMobile;
 
@@ -1311,35 +1316,84 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
         </div>
       ) : embedded ? (
         <>
-          <FxStats testId="payment-fx-stats" items={[
-            ['Totaal maand', fmtMoney(summary.monthSum || 0, currency), 'green'],
-            ['Betalingen', summary.monthCount || 0, 'orange'],
-            ['Te keuren', pending.length, 'amber']]} />
-          <div className="flex gap-1.5" data-testid="payment-month-bar">
-            <button type="button" onClick={() => stepMonth(-1)} data-testid="payment-month-prev" aria-label="Vorige maand"
-              className="w-12 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><ChevronLeft className="w-4 h-4" /></button>
-            <div className="flex-1 h-10 rounded-xl bg-[#FF5C00] text-white text-xs font-black flex items-center justify-center capitalize" data-testid="payment-month-label">
-              {MONTHS_NL[selectedMonth]} {selectedYear}
-            </div>
-            <button type="button" onClick={() => stepMonth(1)} disabled={isCurrentMonth} data-testid="payment-month-next" aria-label="Volgende maand"
-              className="w-12 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center disabled:opacity-40"><ChevronRight className="w-4 h-4" /></button>
-          </div>
-          <FxSearch value={search} onChange={setSearch} placeholder="Zoek huurder, kwitantie of appartement…" testId="payment-search" />
-          {pending.map((p) => (
-            <FxRow key={p.id} testId={`pending-card-${p.id}`} tenantId={p.tenant_id} onClick={() => setApproveFor(p)} title={p.apartment_number || 'Geen appartement'}
-              sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
-              meta={p.paid_at ? new Date(p.paid_at).toLocaleString('nl-NL') : undefined}
-              amount={fmtMoney(p.amount, p.currency)} status="Te keuren" tone="amber" />
-          ))}
-          {loading ? <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 text-[#FF5C00] animate-spin" /></div>
-            : filteredItems.length === 0 ? <FxEmpty text={totalCount === 0 ? 'Nog geen betalingen.' : 'Geen betalingen gevonden.'} testId="payments-empty" />
-            : filteredItems.map((p) => (
-              <FxRow key={p.id} testId={`payment-row-${p.id}`} tenantId={p.tenant_id} onClick={() => setDetailPayment(p)} title={p.apartment_number || 'Geen appartement'}
-                sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
-                meta={`${p.paid_at ? new Date(p.paid_at).toLocaleDateString('nl-NL') : ''}${p.method ? ` · ${METHOD_LABELS[p.method] || p.method}` : ''}`}
-                amount={fmtMoney(p.amount, p.currency)} status={CATEGORY_LABELS[p.category] || 'Betaald'} tone="green" />
+          <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="payment-fx-stats">
+            {paymentStats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
+              <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
+                data-testid={`payment-fx-stats-${i}`}>
+                <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
+                <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
+                  <Icon className={`h-4 w-4 ${iconTone}`} />
+                </span>
+                <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
+                <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
+                  title={value}>{value}</p>
+                <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
+              </div>
             ))}
-          <LoadMoreSentinel active={paged.hasMore || paged.loadingMore} onVisible={paged.loadMore} testid="payments-load-more" />
+          </div>
+          <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+            data-testid="payment-list-panel">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="font-black tracking-tight text-slate-900">Betalingen</h2>
+                <p className="text-sm text-slate-500">Zoek en bekijk betalingen</p>
+              </div>
+              <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+                data-testid="payment-list-count">{totalCount} {totalCount === 1 ? 'betaling' : 'betalingen'}</span>
+            </div>
+            <div className="flex gap-1.5" data-testid="payment-month-bar">
+              <button type="button" onClick={() => stepMonth(-1)} data-testid="payment-month-prev" aria-label="Vorige maand"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-100 bg-white text-slate-600 shadow-[0_4px_12px_-9px_rgba(15,23,42,0.35)]">
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-slate-50 text-sm font-bold capitalize text-[#1B2A5C]"
+                data-testid="payment-month-label">
+                {MONTHS_NL[selectedMonth]} {selectedYear}
+              </div>
+              <button type="button" onClick={() => stepMonth(1)} disabled={isCurrentMonth} data-testid="payment-month-next" aria-label="Volgende maand"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-100 bg-white text-slate-600 shadow-[0_4px_12px_-9px_rgba(15,23,42,0.35)] disabled:opacity-40">
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+              <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Zoek huurder, kwitantie of appartement…"
+                data-testid="payment-search"
+                aria-label="Zoek huurder, kwitantie of appartement"
+                className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+              {search && <button type="button" onClick={() => setSearch('')} aria-label="Zoekopdracht wissen"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>}
+            </div>
+            {pending.length > 0 && (
+              <div className="space-y-2 rounded-2xl border border-amber-100 bg-amber-50 p-3" data-testid="pending-section">
+                <p className="px-1 text-xs font-black uppercase tracking-wide text-amber-700">
+                  Wacht op goedkeuring · {pending.length}
+                </p>
+                {pending.map((p) => (
+                  <FxRow key={p.id} testId={`pending-card-${p.id}`} tenantId={p.tenant_id} onClick={() => setApproveFor(p)} title={p.apartment_number || 'Geen appartement'}
+                    sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
+                    meta={p.paid_at ? new Date(p.paid_at).toLocaleString('nl-NL') : undefined}
+                    amount={fmtMoney(p.amount, p.currency)} status="Te keuren" tone="amber" />
+                ))}
+              </div>
+            )}
+            {loading ? <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 animate-spin text-[#FF5C00]" /></div>
+              : filteredItems.length === 0 ? <FxEmpty text={totalCount === 0 ? 'Nog geen betalingen.' : 'Geen betalingen gevonden.'} testId="payments-empty" />
+              : (
+                <div className="space-y-2">
+                  {filteredItems.map((p) => (
+                    <FxRow key={p.id} testId={`payment-row-${p.id}`} tenantId={p.tenant_id} onClick={() => setDetailPayment(p)} title={p.apartment_number || 'Geen appartement'}
+                      sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
+                      meta={`${p.paid_at ? new Date(p.paid_at).toLocaleDateString('nl-NL') : ''}${p.method ? ` · ${METHOD_LABELS[p.method] || p.method}` : ''}`}
+                      amount={fmtMoney(p.amount, p.currency)} status={CATEGORY_LABELS[p.category] || 'Betaald'} tone="green" />
+                  ))}
+                  <LoadMoreSentinel active={paged.hasMore || paged.loadingMore}
+                    onVisible={paged.loadMore} testid="payments-load-more" />
+                </div>
+              )}
+          </section>
         </>
       ) : (<>
       {/* =================================================================

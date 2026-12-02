@@ -490,7 +490,7 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
         <button type="button" onClick={() => setMsg(null)} aria-label="Melding sluiten"><X className="h-4 w-4" /></button>
       </div>}
 
-      <main className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3 overflow-hidden"
+      <main className={ui ? 'w-full' : 'flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3 overflow-hidden'}
         data-testid="kiosk-inv-list">
         {creating ? (
           <section className="min-h-0 flex-1 overflow-y-auto rounded-2xl bg-white p-4 sm:p-6" data-testid="kiosk-inv-create">
@@ -522,7 +522,7 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
             </div>
           </section>
         ) : (
-          ui ? (<UiInvoicesList groups={groups} s={s} month={month} q={q} setQ={setQ} tab={tab} setTab={setTab} tabs={TABS} severity={severity} setSeverity={setSeverity} data={data} error={error} credits={credits} creditOf={creditOf} onOpen={(value) => setSelId(value.tenant_id)} onRemind={setReminding} generate={generate} busy={busy} onNew={() => { setCreateTenantId(""); setCreating(true); }} onBack={onBack} />) : (<>
+          ui ? (<UiInvoicesList groups={groups} s={s} month={month} q={q} setQ={setQ} tab={tab} setTab={setTab} tabs={TABS} severity={severity} setSeverity={setSeverity} data={data} error={error} credits={credits} creditOf={creditOf} onOpen={(value) => setSelId(value.tenant_id)} onRemind={setReminding} generate={generate} busy={busy} />) : (<>
             <section className="kiosk-admin-summary order-1 flex shrink-0 flex-col rounded-2xl bg-white p-2.5 sm:p-6 md:order-2 md:flex-[2] md:overflow-y-auto"
               data-testid="kiosk-inv-summary">
               <div className="kiosk-admin-summary-heading mb-1 flex items-center justify-between gap-3 sm:mb-4">

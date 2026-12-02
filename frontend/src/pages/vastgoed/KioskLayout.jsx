@@ -6130,7 +6130,7 @@ function TenantInfoModal({ apartment, mode, onClose }) {
   );
 }
 
-const UI_NEW_PAGES = ['onderhoud', 'werknemers', 'notificaties', 'borg'];
+const UI_NEW_PAGES = ['onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'];
 const UI_ADMIN_STEPS = ['facturen', 'locaties', 'huurders', 'appartementen', 'contracten', 'betalingen', 'regelingen', ...UI_NEW_PAGES].map((x) => `admin:${x}`);
 
 function KioskUiPageShell({ children, testId }) {
@@ -6145,11 +6145,20 @@ function KioskUiPageShell({ children, testId }) {
 function KioskUiAdminStep({ id, onBack, children }) {
   const meta = KIOSK_ADMIN_PAGES[id] || {};
   const Page = meta.Page;
+  const pageLabel = id === 'regelingen' ? 'Regelingen' : meta.label || id;
+  const pageSubtitle = id === 'regelingen' ? 'Beheer betalingsregelingen'
+    : id === 'facturen' ? 'Facturen per huurder'
+      : id === 'onderhoud' ? 'Onderhoudstickets beheren'
+      : id === 'werknemers' ? 'Werknemers en loonstroken beheren'
+        : id === 'notificaties' ? 'Pushmeldingen en gekoppelde apparaten'
+          : id === 'sms' ? 'Bezorgstatus van verzonden berichten'
+            : id === 'borg' ? 'Ontvangen en afgehandelde borgen beheren'
+              : id === 'stroom' ? 'Beheer de stroom per appartement' : undefined;
   return (
     <KioskUiPageShell testId={`kiosk-popup-${id}`}>
-      <KioskUiAdminPage title={meta.label || id} label={meta.label || id} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={id === 'appartementen'} onBack={onBack}
-        onClose={id === 'appartementen' ? onBack : undefined} testId={`kiosk-ui-${id}`}>
-        {children || (Page ? <Page embedded /> : null)}
+      <KioskUiAdminPage title={meta.label || id} label={pageLabel} subtitle={pageSubtitle} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'borg'].includes(id)} onBack={onBack}
+      onClose={['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'].includes(id) ? onBack : undefined} testId={`kiosk-ui-${id}`}>
+        {children || (Page ? (id === 'facturen' ? <Page embedded ui onBack={onBack} /> : <Page embedded />) : null)}
       </KioskUiAdminPage>
     </KioskUiPageShell>
   );
@@ -7606,7 +7615,7 @@ export default function KioskLayout() {
           )}
           {step === 'admin:locaties' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiPageShell testId="kiosk-popup-locaties"><Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}><KioskFxCtx.Provider value><KIOSK_ADMIN_PAGES.locaties.Page embedded ui onBack={goBack} /></KioskFxCtx.Provider></Suspense></KioskUiPageShell> : <KioskAdminPopup id="locaties" Shell={KioskModalShell} onClose={goBack} />)
+              ? (isUi ? <KioskUiAdminStep id="locaties" onBack={goBack} /> : <KioskAdminPopup id="locaties" Shell={KioskModalShell} onClose={goBack} />)
               : <KioskAdminPopup id="locaties" Shell={KioskModalShell} onClose={goBack} />
           )}
           {step === 'admin:contracten' && hasAdminAccess && (
@@ -7626,7 +7635,7 @@ export default function KioskLayout() {
           )}
           {step === 'admin:facturen' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiPageShell testId="kiosk-popup-facturen"><Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}><KioskFxCtx.Provider value><KIOSK_ADMIN_PAGES.facturen.Page embedded ui onBack={goBack} /></KioskFxCtx.Provider></Suspense></KioskUiPageShell> : <KioskAdminPopup id="facturen" Shell={KioskModalShell} onClose={goBack} />)
+              ? (isUi ? <KioskUiAdminStep id="facturen" onBack={goBack} /> : <KioskAdminPopup id="facturen" Shell={KioskModalShell} onClose={goBack} />)
               : <KioskAdminPopup id="facturen" Shell={KioskModalShell} onClose={goBack} />
           )}
           {step === 'admin:bon' && hasAdminAccess && (
@@ -7672,7 +7681,7 @@ export default function KioskLayout() {
           )}
           {step === 'stroom' && hasAdminAccess && hasPowerAccess && (
             isMobileViewport && isUi ? (
-              <KioskUiAdminStep id="stroom" onBack={goBack}><PowerControl /></KioskUiAdminStep>
+              <KioskUiAdminStep id="stroom" onBack={goBack}><PowerControl embedded /></KioskUiAdminStep>
             ) : (
             <div className="h-full overflow-y-auto bg-orange-500 kiosk-admin-skin" data-testid="kiosk-stroom">
               <PowerControl kiosk />

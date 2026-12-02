@@ -60,7 +60,7 @@ function ThisDevice() {
 }
 
 // "Android App Meldingen": per soort aan/uit (hele bedrijf), alleen voor FCM-push.
-export function AndroidAppMeldingen() {
+export function AndroidAppMeldingen({ embedded = false }) {
   const [prefs, setPrefs] = useState(null);
   const [devices, setDevices] = useState([]);
   const [configured, setConfigured] = useState(true);
@@ -96,7 +96,7 @@ export function AndroidAppMeldingen() {
   };
 
   return (
-    <div className="mt-4 bg-white border border-orange-100 rounded-2xl p-6 space-y-4" data-testid="fcm-section">
+    <div className={`${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border space-y-4`} data-testid="fcm-section">
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center"><Smartphone className="w-5 h-5" /></div>
         <div className="flex-1 min-w-0">

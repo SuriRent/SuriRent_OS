@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { FxStats, FxTabs, FxSearch, FxRow, FxEmpty, FxIconBtn } from '../../../components/KioskFx';
+import { FxRow, FxEmpty, FxIconBtn } from '../../../components/KioskFx';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
-import { Plus, Trash2, X, Check, Loader2, FileText, ExternalLink, Copy, Pencil, Mail, ArrowLeft, UserRound, Home, BadgeCheck } from 'lucide-react';
+import { Plus, Trash2, X, Check, Loader2, FileText, ExternalLink, Copy, Pencil, Mail, ArrowLeft, UserRound, Home, BadgeCheck, Search } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { EmailDialog, SendDialog } from '../../../components/EmailDialog';
 import { ListSkeleton } from '../../../components/ListSkeleton';
@@ -399,34 +399,101 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
   if (embedded) {
     const n = fxQ.trim().toLowerCase();
     const rows = filtered.filter((c) => !n || `${c.tenant_name || ''} ${c.contract_number || ''} ${c.apartment_number || ''}`.toLowerCase().includes(n));
+    const stats = [
+      { label: 'Contracten', code: 'TOTAAL', value: String(counts.all), Icon: FileText, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
+      { label: 'Ondertekend', code: 'GETEKEND', value: String(counts.signed), Icon: BadgeCheck, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
+      { label: 'Concept', code: 'CONCEPT', value: String(counts.draft), Icon: Pencil, cardTone: 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', glowTone: 'bg-sky-200/35', codeTone: 'text-sky-700', iconTone: 'text-sky-600' },
+    ];
     return (
       <div className="space-y-4" data-testid="contracts-page">
         {confirmNode}
-        {loadErrors.length > 0 && (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            <span>Contractgegevens konden niet volledig worden geladen: {formatError(loadErrors[0])}</span>
-            <button type="button" onClick={load} className="rounded-lg bg-white px-3 py-2 font-bold text-red-700 ring-1 ring-red-200 hover:bg-red-100">
-              Opnieuw proberen
-            </button>
+        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="contract-fx-stats">
+          {stats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
+            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
+              data-testid={`contract-fx-stats-${i}`}>
+              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
+              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
+                <Icon className={`h-4 w-4 ${iconTone}`} />
+              </span>
+              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
+              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
+                title={value}>{value}</p>
+              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
+            </div>
+          ))}
+        </div>
+        <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+          data-testid="contract-list-panel">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="font-black tracking-tight text-slate-900">Contracten</h2>
+              <p className="text-sm text-slate-500">Zoek en filter contracten</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+              data-testid="contract-list-count">{rows.length} {rows.length === 1 ? 'contract' : 'contracten'}</span>
           </div>
-        )}
-        <FxStats testId="contract-fx-stats" items={[['Contracten', counts.all, 'orange'], ['Ondertekend', counts.signed, 'green'], ['Concept', counts.draft, 'amber']]} />
-        <FxTabs testPrefix="contract" value={filter} onChange={setFilter} tabs={[
-          { v: 'all', label: 'Alles', count: counts.all }, { v: 'signed', label: 'Ondertekend', count: counts.signed }, { v: 'draft', label: 'Concept', count: counts.draft }]} />
-        <FxSearch value={fxQ} onChange={setFxQ} placeholder="Zoek huurder, contract of appartement…" testId="contract-search" />
-        {!settled ? <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 text-[#FF5C00] animate-spin" /></div> : rows.length === 0 ? <FxEmpty text="Geen contracten gevonden." testId="contracts-empty" /> : rows.map((c) => {
-          const signed = !!c.signed_at;
-          return <FxRow key={c.id} testId={`contract-row-${c.id}`} tenantId={c.tenant_id} title={c.apartment_number || 'Geen appartement'}
-            sub={[c.tenant_name || 'Onbekende huurder', c.contract_number].filter(Boolean).join(' · ')}
-            meta={c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : undefined}
-            status={signed ? 'Ondertekend' : 'Concept'} tone={signed ? 'green' : 'amber'}
-            actions={<>
-              <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
-              <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>
-              {!signed && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
-              <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
-            </>} />;
-        })}
+          {loadErrors.length > 0 && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <span>Contractgegevens konden niet volledig worden geladen: {formatError(loadErrors[0])}</span>
+              <button type="button" onClick={load} className="rounded-lg bg-white px-3 py-2 font-bold text-red-700 ring-1 ring-red-200 hover:bg-red-100">
+                Opnieuw proberen
+              </button>
+            </div>
+          )}
+          <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+            <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+            <input value={fxQ} onChange={(e) => setFxQ(e.target.value)} placeholder="Zoek huurder, contract of appartement…"
+              data-testid="contract-search"
+              aria-label="Zoek huurder, contract of appartement"
+              className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+            {fxQ && <button type="button" onClick={() => setFxQ('')} aria-label="Zoekopdracht wissen"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <X className="h-4 w-4" />
+            </button>}
+          </div>
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Filter contracten"
+            data-testid="contract-filter-bar">
+            {[
+              ['all', 'Alles', counts.all],
+              ['signed', 'Ondertekend', counts.signed],
+              ['draft', 'Concept', counts.draft],
+            ].map(([value, label, count]) => (
+              <button key={value} type="button" onClick={() => setFilter(value)}
+                data-testid={`contract-filter-${value}`} aria-pressed={filter === value}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition active:scale-[0.98] ${
+                  filter === value
+                    ? 'bg-gradient-to-r from-[#FF8A2B] to-[#FF5C00] text-white shadow-[0_6px_14px_-8px_rgba(255,92,0,0.8)]'
+                    : 'border border-slate-100 bg-white text-slate-600 shadow-[0_4px_12px_-9px_rgba(15,23,42,0.35)] hover:bg-slate-50'
+                }`}>
+                {label}
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${filter === value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                  {count}
+                </span>
+              </button>
+            ))}
+          </div>
+          {!settled ? (
+            <ListSkeleton rows={5} testid="contracts-skeleton" />
+          ) : rows.length === 0 ? (
+            <FxEmpty text="Geen contracten gevonden." testId="contracts-empty" />
+          ) : (
+            <div className="space-y-2">
+              {rows.map((c) => {
+                const signed = !!c.signed_at;
+                return <FxRow key={c.id} testId={`contract-row-${c.id}`} tenantId={c.tenant_id} title={c.apartment_number || 'Geen appartement'}
+                  sub={[c.tenant_name || 'Onbekende huurder', c.contract_number].filter(Boolean).join(' · ')}
+                  meta={c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : undefined}
+                  status={signed ? 'Ondertekend' : 'Concept'} tone={signed ? 'green' : 'amber'}
+                  actions={<>
+                    <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
+                    <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>
+                    {!signed && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
+                    <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
+                  </>} />;
+              })}
+            </div>
+          )}
+        </section>
         {creating && <ContractForm tenants={tenants} apartments={apartments}
           onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
         {emailing && (

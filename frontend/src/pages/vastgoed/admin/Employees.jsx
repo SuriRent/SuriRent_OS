@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { FxStats, FxTabs, FxRow, FxEmpty, FxIconBtn, useKioskFx } from '../../../components/KioskFx';
+import { FxRow, FxEmpty, FxIconBtn, useKioskFx } from '../../../components/KioskFx';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
-import { Plus, X, Check, Loader2, FileText, Users as UsersIcon, Trash2, Pencil, Receipt, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
+import { Plus, X, Check, Loader2, FileText, Users as UsersIcon, Trash2, Pencil, Receipt, KeyRound, ShieldCheck, Sparkles, Search } from 'lucide-react';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
@@ -339,6 +339,7 @@ export default function Employees({ embedded = false }) {
   const [creatingEmp, setCreatingEmp] = useState(false);
   const [creatingSal, setCreatingSal] = useState(false);
   const [pinFor, setPinFor] = useState(null);
+  const [fxQ, setFxQ] = useState('');
   useEffect(() => {
     const onNew = () => (view === 'employees' ? setCreatingEmp(true) : setCreatingSal(true));
     window.addEventListener('kiosk-emp-new', onNew);
@@ -362,31 +363,101 @@ export default function Employees({ embedded = false }) {
   if (embedded) {
     const active = employees.filter((e) => e.active);
     const cur = employees[0]?.currency;
+    const n = fxQ.trim().toLowerCase();
+    const filteredEmployees = employees.filter((e) => !n || [e.name, e.role, e.phone, e.email, e.app_role]
+      .filter(Boolean).join(' ').toLowerCase().includes(n));
+    const filteredSalaries = salaries.filter((s) => !n
+      || `${s.employee_name || ''} ${MONTHS_NL[s.period_month - 1] || ''} ${s.period_year || ''}`.toLowerCase().includes(n));
+    const listCount = view === 'employees' ? filteredEmployees.length : filteredSalaries.length;
+    const stats = [
+      { label: 'Actief personeel', code: 'ACTIEF', value: `${active.length} / ${employees.length}`, Icon: UsersIcon, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
+      { label: 'Salaris p/m', code: cur || 'SRD', value: fmtMoney(active.reduce((sum, e) => sum + Number(e.monthly_salary || 0), 0), cur), Icon: Receipt, cardTone: 'border-blue-100 bg-gradient-to-br from-blue-50 to-white', glowTone: 'bg-blue-200/35', codeTone: 'text-blue-700', iconTone: 'text-blue-600' },
+      { label: 'Loonstroken', code: 'TOTAAL', value: String(salaries.length), Icon: FileText, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
+    ];
     return (
       <div className="space-y-4" data-testid="employees-page">
         {confirmNode}
-        <FxStats testId="emp-fx-stats" items={[
-          ['Actief', `${active.length} van ${employees.length}`, 'orange'],
-          ['Salaris p/m', fmtMoney(active.reduce((s, e) => s + Number(e.monthly_salary || 0), 0), cur), 'slate'],
-          ['Loonstroken', salaries.length, 'green']]} />
-        <FxTabs testPrefix="emp" value={view} onChange={setView} tabs={[
-          { v: 'employees', label: 'Personeel', count: employees.length }, { v: 'salaries', label: 'Loonstroken', count: salaries.length }]} />
-        {view === 'employees' ? (employees.length === 0 ? <FxEmpty text="Geen werknemers." testId="emp-empty" /> : employees.map((e) => (
-          <FxRow key={e.id} testId={`emp-card-${e.id}`} title={e.name}
-            sub={[e.role, ({ kiosk: 'Kiosk', admin: 'Beheerder', boekhouder: 'Boekhouder' })[e.app_role] || e.app_role].filter(Boolean).join(' · ') || '—'}
-            meta={[e.phone, e.email].filter(Boolean).join(' · ') || undefined}
-            amount={fmtMoney(e.monthly_salary, e.currency)} status={e.active ? 'Actief' : 'Inactief'} tone={e.active ? 'green' : 'slate'}
-            actions={<EmpActions e={e} load={load} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />} />
-        ))) : (salaries.length === 0 ? <FxEmpty text="Geen loonstroken." testId="sal-empty" /> : salaries.map((s) => (
-          <FxRow key={s.id} testId={`sal-row-${s.id}`} title={s.employee_name}
-            sub={<span className="capitalize">{MONTHS_NL[s.period_month - 1]} {s.period_year}</span>}
-            meta={`Bruto ${fmtMoney(s.gross, s.currency)} · Aftrek ${fmtMoney(s.advance + s.deductions, s.currency)}`}
-            amount={fmtMoney(s.net, s.currency)} status="Netto" tone="green"
-            actions={<>
-              <FxIconBtn href={`${apiBase}/salaries/${s.id}/pdf`} title="PDF" testId={`sal-pdf-${s.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
-              <FxIconBtn onClick={() => delSal(s.id)} danger title="Verwijderen" testId={`sal-delete-${s.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
-            </>} />
-        )))}
+        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="emp-fx-stats">
+          {stats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
+            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
+              data-testid={`emp-fx-stats-${i}`}>
+              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
+              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
+                <Icon className={`h-4 w-4 ${iconTone}`} />
+              </span>
+              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
+              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
+                title={value}>{value}</p>
+              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
+            </div>
+          ))}
+        </div>
+        <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+          data-testid="employee-list-panel">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="font-black tracking-tight text-slate-900">{view === 'employees' ? 'Werknemers' : 'Loonstroken'}</h2>
+              <p className="text-sm text-slate-500">Beheer personeel en salaris</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+              data-testid="employee-list-count">{listCount} {view === 'employees' ? (listCount === 1 ? 'werknemer' : 'werknemers') : (listCount === 1 ? 'loonstrook' : 'loonstroken')}</span>
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar" data-testid="emp-filter-bar">
+            {[
+              { v: 'employees', label: 'Personeel', count: employees.length },
+              { v: 'salaries', label: 'Loonstroken', count: salaries.length },
+            ].map(({ v, label, count }) => (
+              <button key={v} type="button" onClick={() => setView(v)}
+                data-testid={`view-${v}`}
+                className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold transition ${
+                  view === v ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}>
+                {label}<span className="ml-1.5 opacity-80">{count}</span>
+              </button>
+            ))}
+          </div>
+          <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+            <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+            <input value={fxQ} onChange={(e) => setFxQ(e.target.value)}
+              placeholder={view === 'employees' ? 'Zoek werknemer, rol of contact…' : 'Zoek werknemer of maand…'}
+              data-testid="employee-search" aria-label="Zoek werknemers of loonstroken"
+              className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+            {fxQ && <button type="button" onClick={() => setFxQ('')} aria-label="Zoekopdracht wissen"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <X className="h-4 w-4" />
+            </button>}
+          </div>
+          {view === 'employees' ? (
+            filteredEmployees.length === 0 ? <FxEmpty text={employees.length ? 'Geen werknemers gevonden.' : 'Geen werknemers.'} testId="emp-empty" />
+              : (
+                <div className="space-y-2">
+                  {filteredEmployees.map((e) => (
+                    <FxRow key={e.id} testId={`emp-card-${e.id}`} title={e.name}
+                      sub={[e.role, ({ kiosk: 'Kiosk', admin: 'Beheerder', boekhouder: 'Boekhouder' })[e.app_role] || e.app_role].filter(Boolean).join(' · ') || '—'}
+                      meta={[e.phone, e.email].filter(Boolean).join(' · ') || undefined}
+                      amount={fmtMoney(e.monthly_salary, e.currency)} status={e.active ? 'Actief' : 'Inactief'} tone={e.active ? 'green' : 'slate'}
+                      actions={<EmpActions e={e} load={load} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />} />
+                  ))}
+                </div>
+              )
+          ) : (
+            filteredSalaries.length === 0 ? <FxEmpty text={salaries.length ? 'Geen loonstroken gevonden.' : 'Geen loonstroken.'} testId="sal-empty" />
+              : (
+                <div className="space-y-2">
+                  {filteredSalaries.map((s) => (
+                    <FxRow key={s.id} testId={`sal-row-${s.id}`} title={s.employee_name}
+                      sub={<span className="capitalize">{MONTHS_NL[s.period_month - 1]} {s.period_year}</span>}
+                      meta={`Bruto ${fmtMoney(s.gross, s.currency)} · Aftrek ${fmtMoney(s.advance + s.deductions, s.currency)}`}
+                      amount={fmtMoney(s.net, s.currency)} status="Netto" tone="green"
+                      actions={<>
+                        <FxIconBtn href={`${apiBase}/salaries/${s.id}/pdf`} title="PDF" testId={`sal-pdf-${s.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
+                        <FxIconBtn onClick={() => delSal(s.id)} danger title="Verwijderen" testId={`sal-delete-${s.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
+                      </>} />
+                  ))}
+                </div>
+              )
+          )}
+        </section>
         {(editing || creatingEmp) && <EmployeeForm initial={editing}
           onCancel={() => { setEditing(null); setCreatingEmp(false); }}
           onSaved={() => { setEditing(null); setCreatingEmp(false); load(); }} />}
