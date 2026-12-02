@@ -317,7 +317,7 @@ export default function DesktopRegisterWizard({ onClose, initialPlan }) {
                   <div className="grid grid-cols-[260px,1fr] gap-8 [@media(max-height:820px)]:gap-4">
                     <Field icon={Globe} label={t.country} required>
                       <div className="space-y-2.5">
-                        [['SR', 'SRD']].map(([c, cur]) => (
+                        {[['SR', 'SRD']].map(([c, cur]) => (
                           <button key={c} type="button" onClick={() => w.setCountry(c)} data-testid={`register-country-${c.toLowerCase()}`}
                             className={`w-full h-14 px-4 rounded-xl border-2 flex items-center justify-between text-left transition-colors ${w.country === c ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 hover:border-orange-300'}`}>
                             <span className="font-bold" style={{ color: NAVY }}>{t.countries[c]}</span><span className="text-xs font-bold text-slate-400">{cur}</span>

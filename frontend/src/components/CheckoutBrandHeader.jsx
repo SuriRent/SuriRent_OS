@@ -1,5 +1,5 @@
 // Merkheader voor betaalpagina's: SuriRent huis-icoon + naam (of bedrijfslogo).
-export function CheckoutBrandHeader({ name, logoUrl, testid = 'checkout-brand' }) {
+export function CheckoutBrandHeader({ name, logoUrl, testid = 'checkout-brand', light = false }) {
   const label = name || 'SuriRent';
   const isSuri = !name || /^surirent$/i.test(label);
   return (
@@ -14,10 +14,10 @@ export function CheckoutBrandHeader({ name, logoUrl, testid = 'checkout-brand' }
         </div>
       )}
       <div className="min-w-0">
-        <p className="text-xl font-black tracking-tight leading-none truncate text-white">
-          {isSuri ? <>Suri<span className="text-slate-900">Rent</span></> : label}
+        <p className={`text-xl font-black tracking-tight leading-none truncate ${light ? 'text-slate-900' : 'text-white'}`}>
+          {isSuri ? <>Suri<span className={light ? 'text-[#FF5C00]' : 'text-slate-900'}>Rent</span></> : label}
         </p>
-        <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-white/75 mt-1">Veilig betalen</p>
+        <p className={`text-[10px] font-bold uppercase tracking-[0.22em] mt-1 ${light ? 'text-slate-500' : 'text-white/75'}`}>Veilig betalen</p>
       </div>
     </div>
   );
