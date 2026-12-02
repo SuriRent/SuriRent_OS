@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  Landmark, Mail, Globe, Check, Loader2, Save, AlertCircle, Send, RefreshCw, UserCog, CreditCard, Zap, Bell, Smartphone,
+  Landmark, Mail, Globe, Check, Loader2, Save, AlertCircle, Send, RefreshCw, UserCog, CreditCard, Zap, Bell, Smartphone, QrCode,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import ApkReleases from './ApkReleases';
@@ -127,6 +127,84 @@ function StripeSection() {
           {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Stripe opslaan
         </button>
       </div>
+    </Section>
+  );
+}
+
+function Uni5PaySection() {
+  const [cfg, setCfg] = useState(null);
+  const [mode, setMode] = useState('test');
+  const [enabled, setEnabled] = useState(false);
+  const [keys, setKeys] = useState({ test: '', live: '' });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState({ type: '', text: '' });
+
+  const load = useCallback(async () => {
+    const { data } = await api.get('/superadmin/uni5pay-config');
+    setCfg(data);
+    setMode(data.mode);
+    setEnabled(data.enabled);
+    setKeys({ test: '', live: '' });
+  }, []);
+  useEffect(() => { load().catch((e) => setMsg({ type: 'err', text: formatError(e) })); }, [load]);
+
+  const save = async () => {
+    setBusy(true); setMsg({ type: '', text: '' });
+    try {
+      await api.put('/superadmin/uni5pay-config', {
+        mode, enabled, test_api_key: keys.test, live_api_key: keys.live,
+      });
+      await load();
+      setMsg({ type: 'ok', text: `Uni5Pay-instellingen opgeslagen (${mode === 'live' ? 'LIVE' : 'test'}-modus).` });
+    } catch (e) {
+      setMsg({ type: 'err', text: formatError(e) });
+    } finally { setBusy(false); }
+  };
+
+  if (!cfg) return null;
+  const keyInfo = mode === 'live'
+    ? { set: cfg.live_api_key_set, masked: cfg.live_api_key_masked }
+    : { set: cfg.test_api_key_set, masked: cfg.test_api_key_masked };
+
+  return (
+    <Section title="Uni5Pay+ (QR & betaallink)" icon={QrCode} accent="bg-emerald-100 text-emerald-700">
+      <p className="text-xs text-slate-500">
+        Betalingen worden in SRD aangemaakt. De API-key blijft versleuteld op de server en wordt niet naar de browser teruggestuurd.
+      </p>
+      <div className="flex gap-2" data-testid="uni5pay-mode-toggle">
+        {['test', 'live'].map((value) => (
+          <button key={value} type="button" onClick={() => setMode(value)} data-testid={`uni5pay-mode-${value}`}
+            className={`flex-1 h-11 rounded-xl font-bold text-sm transition-colors ${mode === value
+              ? (value === 'live' ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white')
+              : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}>
+            {value === 'live' ? 'Live (echte betalingen)' : 'Testmodus'}
+          </button>
+        ))}
+      </div>
+      {mode === 'live' && (
+        <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+          Live-modus gebruikt echte betalingen. Test eerst met de door Uni5Pay verstrekte test-key.
+        </p>
+      )}
+      <Field label={keyInfo.set ? `API-key (${mode}) — ingesteld: ${keyInfo.masked}` : `API-key (${mode})`}
+        type="password" mono value={keys[mode]}
+        placeholder={keyInfo.set ? 'Laat leeg om te behouden' : 'Plak de Uni5Pay API-key'}
+        onChange={(value) => setKeys((current) => ({ ...current, [mode]: value }))}
+        testid={`uni5pay-${mode}-key`} />
+      <Toggle label="Uni5Pay-betalingen activeren" value={enabled} onChange={setEnabled}
+        hint="Toont QR- en betaallinkopties bij openstaande SaaS-facturen."
+        testid="uni5pay-enabled" />
+      {msg.text && (
+        <div className={`rounded-xl p-2.5 text-xs flex items-center gap-2 border ${msg.type === 'ok'
+          ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-red-50 border-red-200 text-red-700'}`}
+          data-testid="uni5pay-msg">
+          {msg.type === 'ok' ? <Check className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />} {msg.text}
+        </div>
+      )}
+      <button type="button" onClick={save} disabled={busy} data-testid="uni5pay-save-btn"
+        className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Uni5Pay opslaan
+      </button>
     </Section>
   );
 }
@@ -413,6 +491,7 @@ export default function SaasSettings() {
         </Section>
 
         <StripeSection />
+        <Uni5PaySection />
 
         <Section title="WhatsApp & SMS (Messente)" icon={Smartphone} accent="bg-emerald-100 text-emerald-600">
           <MessenteForm initial={data.messente} receiptMediaUrl={data.whatsapp_receipt_media_url} platform />

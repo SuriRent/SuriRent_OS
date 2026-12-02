@@ -50,6 +50,7 @@ SECTION_SECRETS = {
     "domain": [],
     "invoicing": [],
     "mope": ["api_token"],
+    "saas_uni5pay": ["test_api_key", "live_api_key"],
 }
 
 
@@ -122,6 +123,8 @@ def empty_section(section: str) -> dict:
             "fines_grace_days": 0,
         },
         "mope": {"api_token": None, "enabled": False},
+        "saas_uni5pay": {"mode": "test", "enabled": False,
+                         "test_api_key": None, "live_api_key": None},
         "deposit": {"rent_multiplier": 1.0},
         # Kwitantie-afdruk: welk paginaformaat gebruikt de Kiosk voor het
         # renderen van betalingsbonnen. 'a4' = normale A4 kantoorprinter,

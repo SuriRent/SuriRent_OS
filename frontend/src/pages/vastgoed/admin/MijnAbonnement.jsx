@@ -2,7 +2,7 @@
 import { readSeed, writeSeed } from '../../../lib/swr';
 import {
   CheckCircle2, AlertCircle, ArrowUp, ArrowDown, Loader2, Landmark, Banknote, Copy, Check,
-  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown,
+  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown, QrCode,
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, formatError } from '../../../lib/api';
@@ -22,7 +22,7 @@ const intervalLabel = (interval) => ({
   lifetime: 'eenmalig',
   once: 'eenmalig',
 }[interval] || 'maand');
-const METHOD_LABEL = { creditcard: 'Creditcard', ideal: 'iDEAL', bank: 'Bank', stripe: 'Stripe', contant: 'Contant' };
+const METHOD_LABEL = { creditcard: 'Creditcard', ideal: 'iDEAL', bank: 'Bank', stripe: 'Stripe', contant: 'Contant', uni5pay: 'Uni5Pay+' };
 const CARD = 'bg-white rounded-2xl border border-slate-200 shadow-sm';
 
 function StatusPill({ tone, children }) {
@@ -58,7 +58,7 @@ function PayButtons({ invoiceId, onPay, size = 'lg' }) {
   );
 }
 
-function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay }) {
+function PayBanner({ me, openInvoices, stripeOn, uni5payOn, bankOn, onPayMany, onUni5PayMany, onBankPay }) {
   const [sel, setSel] = useState(() => new Set(openInvoices.map((i) => i.id)));
   const key = openInvoices.map((i) => i.id).join(',');
   useEffect(() => { setSel(new Set(openInvoices.map((i) => i.id))); }, [key]);
@@ -121,6 +121,20 @@ function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay })
               <PayButtons onPay={(_, m) => onPayMany(chosen.map((i) => i.id), m)} />
             </div>
           )}
+          {uni5payOn && (
+            <div className={`flex gap-2 ${chosen.length && chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD') ? '' : 'opacity-40'}`}>
+              <button type="button" onClick={() => onUni5PayMany(chosen.map((i) => i.id), 'qr')}
+                disabled={!chosen.length || !chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD')} data-testid="saas-pay-uni5pay-qr-btn"
+                className="h-11 px-3 rounded-xl border-2 border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold text-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed">
+                <QrCode className="w-4 h-4" /> QR
+              </button>
+              <button type="button" onClick={() => onUni5PayMany(chosen.map((i) => i.id), 'link')}
+                disabled={!chosen.length || !chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD')} data-testid="saas-pay-uni5pay-link-btn"
+                className="h-11 px-3 rounded-xl border-2 border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold text-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed">
+                Betaallink
+              </button>
+            </div>
+          )}
           {bankOn && (
             <button type="button" onClick={() => onBankPay(chosen[0].id)} disabled={chosen.length !== 1}
               data-testid="saas-pay-bank-btn"
@@ -132,7 +146,7 @@ function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay })
         {bankOn && chosen.length !== 1 && (
           <p className="text-[11px] text-slate-500">Selecteer precies Ã©Ã©n factuur voor betaling via bankoverschrijving.</p>
         )}
-        {!stripeOn && !bankOn && <p className="text-xs text-slate-500">Neem contact op met SuriRent om uw factuur te betalen.</p>}
+        {!stripeOn && !uni5payOn && !bankOn && <p className="text-xs text-slate-500">Neem contact op met SuriRent om uw factuur te betalen.</p>}
       </div>
     </div>
   );
@@ -175,7 +189,7 @@ function AutopayCard({ autopay, stripeOn, hasOpen, onToggle, onRemove, onSetup, 
   );
 }
 
-function InvoicesPanel({ invoices, stripeOn, bankOn, onPay, onBankPay }) {
+function InvoicesPanel({ invoices, stripeOn, uni5payOn, bankOn, onPay, onUni5Pay, onBankPay }) {
   if (invoices.length === 0) return (
     <div className="p-10 flex flex-col items-center gap-3 text-center">
       <span className="w-16 h-16 rounded-3xl bg-slate-100 text-[#162B45] flex items-center justify-center"><Receipt className="w-8 h-8" /></span>
@@ -213,8 +227,20 @@ function InvoicesPanel({ invoices, stripeOn, bankOn, onPay, onBankPay }) {
                 </StatusPill>
               </div>
               <div className="md:w-[190px] flex md:justify-end justify-end">
-                {open && (stripeOn || bankOn) ? <div className="flex flex-wrap justify-end gap-1">
+                {open && (stripeOn || uni5payOn || bankOn) ? <div className="flex flex-wrap justify-end gap-1">
                   {stripeOn && <PayButtons invoiceId={inv.id} onPay={onPay} size="sm" />}
+                  {uni5payOn && (inv.currency || 'SRD').toUpperCase() === 'SRD' && (
+                    <>
+                      <button type="button" onClick={() => onUni5Pay(inv.id, 'qr')} data-testid={`my-invoice-uni5pay-qr-${inv.id}`}
+                        className="h-8 px-2.5 rounded-lg text-[11px] border border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold inline-flex items-center gap-1">
+                        <QrCode className="w-3.5 h-3.5" /> QR
+                      </button>
+                      <button type="button" onClick={() => onUni5Pay(inv.id, 'link')} data-testid={`my-invoice-uni5pay-link-${inv.id}`}
+                        className="h-8 px-2.5 rounded-lg text-[11px] border border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold">
+                        Betaallink
+                      </button>
+                    </>
+                  )}
                   {bankOn && <button type="button" onClick={() => onBankPay(inv.id)} data-testid={`my-invoice-bank-${inv.id}`}
                     className="h-8 px-2.5 rounded-lg text-[11px] border border-slate-200 hover:border-[#FF5C00] text-slate-700 font-bold inline-flex items-center gap-1">
                     <Landmark className="w-3.5 h-3.5" /> Bank
@@ -422,6 +448,7 @@ export default function MijnAbonnement() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [stripeOn, setStripeOn] = useState(() => !!readSeed('/saas-stripe/public-config'));
+  const [uni5payOn, setUni5PayOn] = useState(false);
   const [tab, setTab] = useState('invoices');
   const [autopay, setAutopay] = useState(() => readSeed('/billing/me/autopay') || null);
   const [apBusy, setApBusy] = useState(false);
@@ -437,6 +464,7 @@ export default function MijnAbonnement() {
 
   useEffect(() => {
     api.get('/saas-stripe/public-config').then(({ data }) => setStripeOn(!!writeSeed('/saas-stripe/public-config', data?.enabled ? 1 : 0))).catch(() => setStripeOn(false));
+    api.get('/saas-uni5pay/public-config').then(({ data }) => setUni5PayOn(!!data?.enabled)).catch(() => setUni5PayOn(false));
   }, []);
 
   const goPay = (invoiceId, method) => {
@@ -452,6 +480,16 @@ export default function MijnAbonnement() {
   const payMany = (ids, method, save) => {
     const back = encodeURIComponent(location.pathname + location.hash);
     navigate(`/saas/checkout/selectie?ids=${ids.join(',')}&method=${method}${save ? '&save=1' : ''}&back=${back}`);
+  };
+
+  const payUni5Pay = (invoiceId, method) => {
+    const back = encodeURIComponent(location.pathname + location.hash);
+    navigate(`/saas/uni5pay/${invoiceId}?method=${method}&back=${back}`);
+  };
+
+  const payUni5PayMany = (ids, method) => {
+    const back = encodeURIComponent(location.pathname + location.hash);
+    navigate(`/saas/uni5pay/selectie?ids=${ids.join(',')}&method=${method}&back=${back}`);
   };
 
   const apCall = async (fn) => {
@@ -506,8 +544,8 @@ export default function MijnAbonnement() {
 
       <section aria-label="Betalingen en facturen" className={`grid grid-cols-1 gap-4 [&>*]:min-w-0 ${stripeOn ? 'xl:grid-cols-5' : ''}`}>
         <div className={stripeOn ? 'xl:col-span-3' : ''}>
-          <PayBanner me={me} openInvoices={sortedOpen} stripeOn={stripeOn} bankOn={showBank}
-            onPayMany={payMany} onBankPay={goBankPay} />
+          <PayBanner me={me} openInvoices={sortedOpen} stripeOn={stripeOn} uni5payOn={uni5payOn} bankOn={showBank}
+            onPayMany={payMany} onUni5PayMany={payUni5PayMany} onBankPay={goBankPay} />
         </div>
         {stripeOn && (
           <div className="xl:col-span-2">
@@ -534,8 +572,8 @@ export default function MijnAbonnement() {
       </nav>
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" data-testid={`my-sub-panel-${tab}`}>
-        {tab === 'invoices' && <InvoicesPanel invoices={invoices} stripeOn={stripeOn} bankOn={showBank}
-          onPay={goPay} onBankPay={goBankPay} />}
+        {tab === 'invoices' && <InvoicesPanel invoices={invoices} stripeOn={stripeOn} uni5payOn={uni5payOn} bankOn={showBank}
+          onPay={goPay} onUni5Pay={payUni5Pay} onBankPay={goBankPay} />}
         {tab === 'payments' && <PaymentsPanel payments={payments} />}
         {tab === 'plans' && (
           <div className="p-5">

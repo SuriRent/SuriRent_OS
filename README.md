@@ -96,6 +96,8 @@ Vul placeholders met eigen waarden in voordat je deployt. Zet geen productiegehe
 
 Optionele integraties zijn niet bruikbaar totdat ze correct zijn geconfigureerd. Instellingen voor klantgebonden e-mail- en andere integraties kunnen daarnaast in de applicatie worden ingesteld.
 
+Uni5Pay+ voor SaaS-abonnementen wordt ingesteld onder **Admin → SaaS-instellingen**; test- en live-API-keys worden versleuteld opgeslagen. De checkout ondersteunt een Uni5Pay-hosted betaallink en directe QR-betaling, alleen in SRD. Facturen worden pas betaald gemarkeerd nadat de backend status, bedrag en valuta server-side bij Uni5Pay heeft geverifieerd. Hiervoor moeten `APP_PUBLIC_URL` en de publieke `/api`-route bereikbaar zijn voor Uni5Pay. Dit schakelt geen Uni5Pay-betaalflow voor huurders of kioskbetalingen in.
+
 Messente-SMS'jes zijn beperkt tot één segment: maximaal 160 GSM-septetten (sommige tekens tellen dubbel) of 70 UTF-16-code-eenheden. Betaalbewijzen gebruiken een korte link die 30 dagen geldig is; hiervoor moet `APP_PUBLIC_URL` een publiek bereikbare HTTPS-origin zijn. Te lange berichten worden niet verzonden.
 
 Bij automatisch aangemaakte huurfacturen probeert de app direct een SMS met een 30 dagen geldige factuurlink te sturen, ook als WhatsApp is ingesteld. Dit vereist een telefoonnummer en ingeschakelde bedrijfsinstellingen voor Messente SMS. Fouten worden gelogd en blokkeren de factuur of betaling niet; verzending wordt niet automatisch opnieuw geprobeerd.

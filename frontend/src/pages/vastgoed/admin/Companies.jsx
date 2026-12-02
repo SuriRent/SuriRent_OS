@@ -4,7 +4,7 @@ import {
   Plus, Trash2, Pencil, X, Check, Loader2, Building2, Users, KeySquare,
   Search, RefreshCw, ArrowUpRight, CalendarDays,
   Banknote, CheckCircle2, CreditCard, Mail, Phone, MapPin, AlertCircle, LogIn, Clock3,
-  Landmark, Receipt, Upload,
+  Landmark, Receipt, Upload, QrCode,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
@@ -59,7 +59,8 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
     Promise.all([
       api.get('/superadmin/subscription-invoices'),
       api.get('/saas-stripe/public-config'),
-    ]).then(([invoiceResponse, stripeResponse]) => {
+      api.get('/saas-uni5pay/public-config').catch(() => ({ data: {} })),
+    ]).then(([invoiceResponse, stripeResponse, uni5payResponse]) => {
       if (!active) return;
       const openInvoices = (Array.isArray(invoiceResponse.data) ? invoiceResponse.data : [])
         .filter((invoice) => invoice.company_id === company.id
@@ -71,7 +72,10 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
       const availableMethods = stripeResponse.data?.enabled
         ? (stripeResponse.data.methods || []).filter((item) => ['card', 'ideal'].includes(item))
         : [];
-      setMethods(availableMethods);
+      const uni5payMethods = uni5payResponse.data?.enabled
+        ? (uni5payResponse.data.methods || []).map((item) => `uni5pay_${item}`)
+        : [];
+      setMethods([...availableMethods, ...uni5payMethods]);
       setMethod(availableMethods[0] || 'bank');
     }).catch((e) => {
       if (active) setError(formatError(e, 'Facturen of betaalmethoden konden niet worden geladen.'));
@@ -101,6 +105,16 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
   const continueToCheckout = async () => {
     setError('');
     if (selectedIds.length === 0) return;
+    if (method.startsWith('uni5pay_')) {
+      if (currency.toUpperCase() !== 'SRD') {
+        setError('Uni5Pay+ is alleen beschikbaar voor facturen in SRD.');
+        return;
+      }
+      const back = encodeURIComponent('/admin/companies');
+      const ids = encodeURIComponent(selectedIds.join(','));
+      navigate(`/saas/uni5pay/selectie?ids=${ids}&method=${method.slice('uni5pay_'.length)}&back=${back}`);
+      return;
+    }
     if (methods.includes(method)) {
       const back = encodeURIComponent('/admin/companies');
       const ids = encodeURIComponent(selectedIds.join(','));
@@ -261,15 +275,18 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
 
               {methods.length === 0 && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                  Online betalen via Stripe is niet geactiveerd. Bankoverschrijving en contant blijven beschikbaar.
+                  Online betalen is niet geactiveerd. Bankoverschrijving en contant blijven beschikbaar.
                 </div>
               )}
               <div className="grid gap-2 sm:grid-cols-2">
                 {[
                   ...methods.map((item) => ({
                     id: item,
-                    label: item === 'ideal' ? 'iDEAL via Stripe' : 'Creditcard via Stripe',
-                    Icon: item === 'ideal' ? Landmark : CreditCard,
+                    label: item === 'ideal' ? 'iDEAL via Stripe'
+                      : item === 'card' ? 'Creditcard via Stripe'
+                        : item === 'uni5pay_qr' ? 'Uni5Pay+ QR'
+                          : 'Uni5Pay+ betaallink',
+                    Icon: item === 'ideal' ? Landmark : item === 'uni5pay_qr' ? QrCode : CreditCard,
                   })),
                   { id: 'bank', label: 'Bankoverschrijving', Icon: Landmark },
                   { id: 'cash', label: 'Contant', Icon: Banknote },
@@ -297,6 +314,11 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                   Bankoverschrijving is alleen beschikbaar voor SRD-facturen.
                 </p>
               )}
+              {method.startsWith('uni5pay_') && currency.toUpperCase() !== 'SRD' && (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Uni5Pay+ is alleen beschikbaar voor SRD-facturen.
+                </p>
+              )}
 
               <div className="flex gap-2">
                 <button type="button" onClick={() => { setError(''); setStep(1); }}
@@ -307,6 +329,7 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                   disabled={busy || selectedIds.length === 0
                     || (['bank', 'cash'].includes(method) && selectedInvoices.length !== 1)
                     || (method === 'bank' && currency.toUpperCase() !== 'SRD')
+                    || (method.startsWith('uni5pay_') && currency.toUpperCase() !== 'SRD')
                     || (!methods.includes(method) && !['bank', 'cash'].includes(method))}
                   className="flex h-12 flex-[2] items-center justify-center gap-2 rounded-xl bg-[#FF5C00] font-bold text-white hover:bg-[#E05200] disabled:cursor-not-allowed disabled:opacity-50">
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" />
@@ -317,7 +340,11 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                     : method === 'bank' ? 'Bankgegevens tonen' : 'Doorgaan naar betalen'}
                 </button>
               </div>
-              {methods.includes(method) && <p className="text-center text-xs text-slate-500">De veilige betaling wordt verwerkt via Stripe.</p>}
+              {methods.includes(method) && <p className="text-center text-xs text-slate-500">
+                {method.startsWith('uni5pay_')
+                  ? 'De betaling wordt veilig verwerkt via Uni5Pay+ in SRD.'
+                  : 'De veilige betaling wordt verwerkt via Stripe.'}
+              </p>}
             </>
           ) : method === 'bank' ? (
             <div className="space-y-4">

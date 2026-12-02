@@ -1,0 +1,130 @@
+import asyncio
+
+import pytest
+from fastapi import HTTPException
+
+from routes import _deps
+from settings_service import merge_section, reveal_section
+
+_deps.require_role = lambda role: lambda: None
+_deps.get_current_user = lambda: None
+
+from routes import saas_uni5pay
+from routes.saas_uni5pay import _merchant_order_no, _payment_amount, _verify_amount
+
+
+def test_payment_amount_sums_srd_balances_without_float_rounding():
+    amount = _payment_amount([
+        {"id": "inv-1", "currency": "SRD", "amount": 12.5, "paid_amount": 2.5},
+        {"id": "inv-2", "currency": "SRD", "balance_due": "0.10"},
+    ])
+
+    assert str(amount) == "10.10"
+
+
+def test_payment_amount_rejects_non_srd_and_fractional_cents():
+    with pytest.raises(HTTPException, match="alleen facturen in SRD"):
+        _payment_amount([{"currency": "USD", "balance_due": "10.00"}])
+    with pytest.raises(HTTPException, match="maximaal twee decimalen"):
+        _payment_amount([{"currency": "SRD", "balance_due": "10.001"}])
+
+
+def test_payment_verification_requires_matching_amount_currency_and_reference():
+    tx = {"original_amount": "10.00", "ext_order_no": "WEB-123"}
+    assert _verify_amount({
+        "amount": "10.00", "currency": "968", "extOrderNo": "WEB-123",
+    }, tx, "extOrderNo")
+    assert not _verify_amount({
+        "amount": "9.99", "currency": "968", "extOrderNo": "WEB-123",
+    }, tx, "extOrderNo")
+    assert not _verify_amount({
+        "amount": "10.00", "currency": "840", "extOrderNo": "WEB-123",
+    }, tx, "extOrderNo")
+    assert not _verify_amount({
+        "amount": "10.00", "currency": "968", "extOrderNo": "WEB-other",
+    }, tx, "extOrderNo")
+
+
+def test_merchant_order_number_is_numeric_and_within_documented_limit():
+    order_no = _merchant_order_no()
+
+    assert order_no.isdigit()
+    assert len(order_no) <= 20
+
+
+def test_saas_uni5pay_api_keys_are_encrypted_at_rest():
+    stored = merge_section("saas_uni5pay", {}, {
+        "mode": "test", "enabled": True,
+        "test_api_key": "test-key-value", "live_api_key": None,
+    })
+
+    assert stored["test_api_key"] != "test-key-value"
+    assert reveal_section("saas_uni5pay", stored)["test_api_key"] == "test-key-value"
+
+
+@pytest.mark.parametrize("method", ["link", "qr"])
+def test_paid_status_requires_matching_server_verified_transaction(monkeypatch, method):
+    tx = {
+        "method": method,
+        "mode": "test",
+        "mcht_order_no": "1234567890123456789",
+        "payment_link_id": "payment-link-id",
+        "ext_order_no": "WEB-123",
+        "original_amount": "10.00",
+    }
+    verified = {
+        "id": "payment-link-id",
+        "extOrderNo": "WEB-123",
+        "amount": "10.00",
+        "currency": "968",
+        "status": "PAID",
+    }
+    marked = []
+
+    async def config():
+        return {"test_api_key": "test-api-key"}
+
+    async def provider_post(path, api_key, payload):
+        assert api_key == "test-api-key"
+        assert path == ("transaction_verify_link" if method == "link" else "transaction_verify")
+        assert payload == (
+            {"id": "payment-link-id"} if method == "link"
+            else {"extOrderNo": "WEB-123", "amount": "10.00", "currency": "968"}
+        )
+        return verified
+
+    async def mark_paid(order_no, provider):
+        marked.append((order_no, provider))
+
+    monkeypatch.setattr(saas_uni5pay, "_config", config)
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", provider_post)
+    monkeypatch.setattr(saas_uni5pay, "_mark_paid", mark_paid)
+
+    assert asyncio.run(saas_uni5pay._verify_and_mark_paid(tx)) == "paid"
+    assert marked == [(tx["mcht_order_no"], "uni5pay")]
+
+
+def test_paid_status_rejects_mismatched_amount(monkeypatch):
+    tx = {
+        "method": "qr",
+        "mode": "test",
+        "mcht_order_no": "1234567890123456789",
+        "ext_order_no": "WEB-123",
+        "original_amount": "10.00",
+    }
+
+    async def config():
+        return {"test_api_key": "test-api-key"}
+
+    async def provider_post(path, api_key, payload):
+        return {"extOrderNo": "WEB-123", "amount": "9.99", "currency": "968", "status": "PAID"}
+
+    async def mark_paid(*args, **kwargs):
+        pytest.fail("A mismatched provider amount must never be recorded as paid.")
+
+    monkeypatch.setattr(saas_uni5pay, "_config", config)
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", provider_post)
+    monkeypatch.setattr(saas_uni5pay, "_mark_paid", mark_paid)
+
+    with pytest.raises(HTTPException, match="transactiegegevens"):
+        asyncio.run(saas_uni5pay._verify_and_mark_paid(tx))

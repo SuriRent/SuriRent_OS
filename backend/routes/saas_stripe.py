@@ -380,21 +380,25 @@ async def _store_card(tx: dict, intent_id: str) -> None:
     await _deps.db.saas_stripe_transactions.update_one({"payment_intent_id": intent_id}, {"$set": {"card_saved": True}})
 
 
-async def _mark_paid(intent_id: str) -> None:
-    """Idempotent: transactie + facturen → paid, betalingen boeken, bedrijf activeren."""
+async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
+    """Idempotently complete a verified Stripe or Uni5Pay invoice payment."""
     now = _deps.iso(_deps.now_utc())
-    res = await _deps.db.saas_stripe_transactions.update_one(
-        {"payment_intent_id": intent_id, "status": {"$ne": "paid"}},
+    is_uni5pay = provider == "uni5pay"
+    transactions = _deps.db.saas_uni5pay_transactions if is_uni5pay else _deps.db.saas_stripe_transactions
+    payment_id_field = "mcht_order_no" if is_uni5pay else "payment_intent_id"
+    res = await transactions.update_one(
+        {payment_id_field: intent_id, "status": {"$ne": "paid"}},
         {"$set": {"status": "paid", "paid_at": now, "updated_at": now}},
     )
     if res.modified_count == 0:
         return
-    tx = await _deps.db.saas_stripe_transactions.find_one({"payment_intent_id": intent_id}, {"_id": 0})
+    tx = await transactions.find_one({payment_id_field: intent_id}, {"_id": 0})
     ids = tx.get("invoice_ids") or [tx["invoice_id"]]
     invs = await _deps.db.subscription_invoices.find({"id": {"$in": ids}}, {"_id": 0}).to_list(100)
-    method_label = "ideal" if tx.get("method") == "ideal" else "creditcard"
+    method_label = "uni5pay" if is_uni5pay else ("ideal" if tx.get("method") == "ideal" else "creditcard")
     company = await _deps.db.companies.find_one({"id": tx.get("company_id")}, {"_id": 0}) or {}
-    note = "Automatisch afgeschreven (creditcard)" if tx.get("autopay") else "Online betaald via Stripe"
+    note = ("Online betaald via Uni5Pay+" if is_uni5pay else
+            ("Automatisch afgeschreven (creditcard)" if tx.get("autopay") else "Online betaald via Stripe"))
     invoice_amounts = tx.get("invoice_amounts") or {}
     all_invoices_paid = True
     for inv in invs:
@@ -408,26 +412,26 @@ async def _mark_paid(intent_id: str) -> None:
         if not updated_invoice or updated_invoice.get("status") != "paid":
             all_invoices_paid = False
         if updated_invoice and updated_invoice.get("status") == "paid":
-            await _deps.db.subscription_invoices.update_one(
-                {"id": inv["id"]},
-                {"$set": {"paid_at": now, "payment_method": method_label,
-                          "stripe_payment_intent_id": intent_id}},
-            )
-        await _deps.db.subscription_payments.insert_one({
+            invoice_payment = {"paid_at": now, "payment_method": method_label}
+            invoice_payment["uni5pay_order_no" if is_uni5pay else "stripe_payment_intent_id"] = intent_id
+            await _deps.db.subscription_invoices.update_one({"id": inv["id"]}, {"$set": invoice_payment})
+        payment_record = {
             "id": _deps.new_id(), "company_id": tx.get("company_id"), "company_name": company.get("name", ""),
             "invoice_id": inv["id"], "amount": payment_amount,
             "currency": inv.get("currency") or tx["original_currency"],
-            "amount_eur_cents": tx["amount_eur_cents"] if len(invs) == 1 else None,
-            "method": method_label, "reference": f"stripe:{intent_id}", "note": note,
-            "paid_at": now, "created_at": now, "created_by": "stripe", "stripe_payment_intent_id": intent_id,
-        })
+            "amount_eur_cents": tx.get("amount_eur_cents") if len(invs) == 1 else None,
+            "method": method_label, "reference": f"{provider}:{intent_id}", "note": note,
+            "paid_at": now, "created_at": now, "created_by": provider,
+        }
+        payment_record["uni5pay_order_no" if is_uni5pay else "stripe_payment_intent_id"] = intent_id
+        await _deps.db.subscription_payments.insert_one(payment_record)
     if _deps.notify_superadmins and invs:
         await _deps.notify_superadmins(
             "payments", "SaaS-betaling ontvangen",
             f"{company.get('name', 'Klant')}: {tx['original_currency']} {tx['original_amount']:,.2f}.",
             {"kind": "saas_payment", "url": "/admin/saas_payments"},
         )
-    if tx.get("save_card") and tx.get("method") == "card":
+    if not is_uni5pay and tx.get("save_card") and tx.get("method") == "card":
         try:
             await _store_card(tx, intent_id)
         except Exception as e:  # noqa: BLE001

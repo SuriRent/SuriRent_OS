@@ -448,6 +448,7 @@ BACKUP_EXTRA_COLLECTIONS = {
     "kiosk_devices_seen": "key",
     "subscription_invoices": "id", "subscription_payments": "id",
     "saas_payment_requests": "id", "saas_payment_plans": "id", "saas_stripe_transactions": "id",
+    "saas_uni5pay_transactions": "id",
     "sent_upcoming_invoice_reminders": ("invoice_id", "days_bucket"),
     "sent_trial_warnings": "_key",
 }
@@ -540,6 +541,7 @@ async def lifespan(app: FastAPI):
     )
     await db.subscription_payments.create_index("company_id")
     await db.subscription_payments.create_index([("company_id", 1), ("paid_at", -1)])
+    await db.saas_uni5pay_transactions.create_index("mcht_order_no", unique=True)
     await db.landing_assets.create_index("id", unique=True)
     await db.saas_payment_plans.create_index([("company_id", 1), ("created_at", -1)])
     await db.contracts.create_index("company_id")
@@ -22043,6 +22045,8 @@ app.include_router(_superadmin_routes.router, prefix="/api")
 # SaaS Stripe betalingen — custom PaymentIntent flow (geen hosted checkout)
 from routes import saas_stripe as _saas_stripe_routes  # noqa: E402
 app.include_router(_saas_stripe_routes.router, prefix="/api")
+from routes import saas_uni5pay as _saas_uni5pay_routes  # noqa: E402
+app.include_router(_saas_uni5pay_routes.router, prefix="/api")
 from routes import company_stripe as _company_stripe_routes  # noqa: E402
 app.include_router(_company_stripe_routes.router, prefix="/api")
 from routes import company_mope as _company_mope_routes  # noqa: E402
