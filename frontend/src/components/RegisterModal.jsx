@@ -22,13 +22,13 @@ const EN_SUBTITLES = [
   'Choose your country and plan, then continue to payment.',
 ];
 
-const inputClass = 'h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm text-slate-900 outline-none transition focus:border-[#FF5C00] focus:ring-4 focus:ring-orange-100';
+const inputClass = 'h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-base text-slate-900 outline-none transition focus:border-[#FF5C00] focus:ring-4 focus:ring-orange-100 sm:h-12 sm:px-4 sm:text-sm';
 
 function Field({ label, optional, lang, children }) {
   return (
     <label className="block text-sm font-bold text-slate-800">
       {label} {optional ? <span className="font-normal text-slate-400">{lang === 'en' ? '(optional)' : '(optioneel)'}</span> : <span className="text-[#FF5C00]">*</span>}
-      <span className="mt-2 block">{children}</span>
+      <span className="mt-1 block sm:mt-2">{children}</span>
     </label>
   );
 }
@@ -51,7 +51,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
   return (
     <RegistrationShell phase="registration" step={w.step + 1} lang={lang} onBack={w.prev} backLabel={w.step === 0 ? tr('Sluiten', 'Close') : tr('Vorige', 'Back')}>
       <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4" data-testid="register-card">
-        <aside className="order-2 rounded-2xl bg-[#FFF9F5] p-4 sm:p-5 lg:order-1 lg:p-4">
+        <aside className="order-2 hidden rounded-2xl bg-[#FFF9F5] p-4 sm:block sm:p-5 lg:order-1 lg:p-4">
           <h2 className="text-lg font-black text-slate-900">{tr('Jouw abonnement', 'Your subscription')}</h2>
           <div className="mt-3 rounded-2xl border border-orange-100 bg-gradient-to-br from-orange-50 to-[#FFF8F4] p-4 sm:p-6 lg:p-4">
             {selectedPlan ? (
@@ -71,9 +71,9 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
           </div>
           <p className="mt-4 rounded-xl bg-orange-50 p-4 text-sm leading-relaxed text-orange-900">{tr('Vul je gegevens in. Na registratie kies je direct je betaalmethode.', 'Enter your details, then choose your payment method.')}</p>
         </aside>
-        <section className="order-1 min-w-0 rounded-2xl border border-slate-100 p-4 sm:p-6 lg:order-2 lg:p-4">
+        <section className="order-1 min-w-0 rounded-2xl bg-white p-4 sm:border sm:border-slate-100 sm:p-6 lg:order-2 lg:p-4">
           <div className="flex items-start justify-between gap-3">
-            <h1 className="text-2xl font-black text-slate-900" data-testid="register-title">{(lang === 'en' ? EN_TITLES : TITLES)[w.step]}</h1>
+            <h1 className="text-xl font-black text-slate-900 sm:text-2xl" data-testid="register-title">{(lang === 'en' ? EN_TITLES : TITLES)[w.step]}</h1>
             <select aria-label="Language / taal" value={lang} data-testid="register-lang-toggle" onChange={(e) => {
               setLang(e.target.value);
               try { localStorage.setItem('register_lang', e.target.value); } catch { /* preference is optional */ }
@@ -83,7 +83,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
           </div>
           <p className="mt-1 text-sm text-slate-600">{(lang === 'en' ? EN_SUBTITLES : SUBTITLES)[w.step]}</p>
           {w.error && <div role="alert" data-testid="register-error" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{w.error}</div>}
-          <div className="mt-5 space-y-4 lg:mt-3 lg:space-y-3">
+          <div className="mt-4 space-y-3 sm:mt-5 sm:space-y-4 lg:mt-3 lg:space-y-3">
             {w.step === 0 && (
               <>
                 <button type="button" onClick={google} data-testid="register-google-btn"
@@ -91,7 +91,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
                   <span className="text-lg font-black text-[#4285F4]">G</span> {tr('Snel registreren met Google', 'Quick sign-up with Google')} <ArrowRight className="h-4 w-4" />
                 </button>
                 <div className="flex items-center gap-3 text-xs font-bold text-slate-400"><span className="h-px flex-1 bg-slate-200" /> {tr('OF', 'OR')} <span className="h-px flex-1 bg-slate-200" /></div>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
                   <Field label={tr('Bedrijfsnaam', 'Company name')} lang={lang}>
                     <input className={inputClass} value={w.companyName} onChange={(e) => w.setCompanyName(e.target.value)} data-testid="register-company" autoComplete="organization" placeholder="Bijv. Demo Vastgoed N.V." />
                   </Field>
@@ -107,13 +107,13 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
               </>
             )}
             {w.step === 1 && (
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
                 <Field label={tr('Voor- en achternaam', 'Full name')} lang={lang}><input className={inputClass} value={w.name} onChange={(e) => w.setName(e.target.value)} data-testid="register-name" autoComplete="name" placeholder={tr('Voor- en achternaam', 'Full name')} /></Field>
                 <Field label={tr('Telefoonnummer', 'Phone')} optional lang={lang}><input className={inputClass} type="tel" value={w.telefoon} onChange={(e) => w.setTelefoon(e.target.value)} data-testid="register-phone" autoComplete="tel" placeholder="+597 880 1001" /></Field>
               </div>
             )}
             {w.step === 2 && (
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
                 <Field label={tr('E-mailadres', 'Email address')} lang={lang}><input className={inputClass} type="email" value={w.email} onChange={(e) => w.setEmail(e.target.value)} data-testid="register-email" autoComplete="email" placeholder="naam@bedrijf.sr" /></Field>
                 <Field label={tr('Wachtwoord', 'Password')} lang={lang}>
                   <span className="relative block"><input className={`${inputClass} pr-12`} type={w.showPw ? 'text' : 'password'} value={w.password} onChange={(e) => w.setPassword(e.target.value)} data-testid="register-password" autoComplete="new-password" placeholder={tr('Minimaal 6 tekens', 'At least 6 characters')} />
@@ -121,13 +121,15 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
                   </span>
                   <span className="mt-2 block"><PasswordStrength password={w.password} lang={lang} /></span>
                 </Field>
-                <Field label={tr('Persoonlijke PIN (4 cijfers)', 'Personal PIN (4 digits)')} lang={lang}><input className={inputClass} type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} value={w.personalPin} onChange={(e) => w.setPersonalPin(e.target.value.replace(/\D/g, '').slice(0, 4))} data-testid="register-personal-pin" placeholder={tr('Kies een PIN', 'Choose a PIN')} /></Field>
-                <Field label={tr('Bevestig je PIN', 'Confirm your PIN')} lang={lang}><input className={inputClass} type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} value={w.confirmPersonalPin} onChange={(e) => w.setConfirmPersonalPin(e.target.value.replace(/\D/g, '').slice(0, 4))} data-testid="register-personal-pin-confirm" placeholder={tr('Herhaal je PIN', 'Repeat your PIN')} /></Field>
+                <div className="grid grid-cols-2 items-end gap-3 sm:contents">
+                  <Field label={tr('Persoonlijke PIN (4 cijfers)', 'Personal PIN (4 digits)')} lang={lang}><input className={inputClass} type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} value={w.personalPin} onChange={(e) => w.setPersonalPin(e.target.value.replace(/\D/g, '').slice(0, 4))} data-testid="register-personal-pin" placeholder={tr('Kies een PIN', 'Choose a PIN')} /></Field>
+                  <Field label={tr('Bevestig je PIN', 'Confirm your PIN')} lang={lang}><input className={inputClass} type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} value={w.confirmPersonalPin} onChange={(e) => w.setConfirmPersonalPin(e.target.value.replace(/\D/g, '').slice(0, 4))} data-testid="register-personal-pin-confirm" placeholder={tr('Herhaal je PIN', 'Repeat your PIN')} /></Field>
+                </div>
                 {w.personalPin.length === 4 && w.confirmPersonalPin.length === 4 && w.personalPin !== w.confirmPersonalPin && <p role="alert" className="text-sm text-red-600">{tr('De PIN-codes komen niet overeen.', 'PINs do not match.')}</p>}
               </div>
             )}
             {w.step === 3 && (
-              <div className="space-y-4">
+              <div className="space-y-3 sm:space-y-4">
                 <div>
                   <p className="mb-2 text-sm font-bold text-slate-800">{tr('Land en valuta', 'Country and currency')}</p>
                   <button type="button" onClick={() => w.setCountry('SR')} data-testid="register-country-sr" aria-pressed={w.country === 'SR'} className="flex w-full items-center justify-between rounded-xl border-2 border-[#FF5C00] bg-orange-50 px-4 py-3 text-sm font-bold text-slate-800"><span>Suriname · SRD</span><Check className="h-4 w-4 text-[#FF5C00]" /></button>
@@ -141,10 +143,10 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
                   ) : w.plans.filter((plan) => Number(plan.amount) > 0).length === 0 ? (
                     <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">{tr('Er zijn momenteel geen betaalde pakketten beschikbaar. Neem contact op met support.', 'No paid plans are currently available. Please contact support.')}</p>
                   ) : (
-                    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                    <div className="grid gap-2 min-[380px]:grid-cols-2 xl:grid-cols-3">
                       {w.plans.filter((plan) => Number(plan.amount) > 0).map((plan) => (
                         <button key={plan.id} type="button" onClick={() => w.setPlan(plan.id)} data-testid={`register-plan-${plan.id}`} aria-pressed={w.plan === plan.id}
-                          className={`rounded-xl border-2 p-4 text-left lg:p-2 ${w.plan === plan.id ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 bg-white hover:border-orange-300'}`}>
+                          className={`rounded-xl border-2 p-3 text-left sm:p-4 lg:p-2 ${w.plan === plan.id ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 bg-white hover:border-orange-300'}`}>
                           <span className="block font-black text-slate-900">{plan.name}</span>
                           <span className="mt-1 block text-xs text-slate-600">{plan.description}</span>
                           <span className="mt-2 block font-black text-[#FF5C00]">{money(plan)}</span>
@@ -157,7 +159,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
             )}
           </div>
           <button type="button" onClick={w.next} disabled={!w.stepValid || w.loading} data-testid="register-next"
-            className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] disabled:cursor-not-allowed disabled:opacity-50 lg:mt-4 lg:h-12">
+            className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] disabled:cursor-not-allowed disabled:opacity-50 sm:mt-6 sm:h-14 lg:mt-4 lg:h-12">
             {w.loading ? <><Loader2 className="h-5 w-5 animate-spin" /> {tr('Account aanmaken...', 'Creating account...')}</> : <>{w.step < 3 ? tr('Volgende', 'Next') : tr('Account aanmaken & betalen', 'Create account & pay')} <ArrowRight className="h-5 w-5" /></>}
           </button>
         </section>

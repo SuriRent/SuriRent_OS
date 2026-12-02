@@ -381,11 +381,16 @@ async def _store_card(tx: dict, intent_id: str) -> None:
 
 
 async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
-    """Idempotently complete a verified Stripe or Uni5Pay invoice payment."""
+    """Idempotently complete a verified SaaS invoice payment."""
     now = _deps.iso(_deps.now_utc())
     is_uni5pay = provider == "uni5pay"
-    transactions = _deps.db.saas_uni5pay_transactions if is_uni5pay else _deps.db.saas_stripe_transactions
-    payment_id_field = "mcht_order_no" if is_uni5pay else "payment_intent_id"
+    is_mope = provider == "mope"
+    if provider not in {"stripe", "uni5pay", "mope"}:
+        raise ValueError("Onbekende betaalprovider")
+    transactions = (_deps.db.saas_uni5pay_transactions if is_uni5pay else
+                    _deps.db.saas_mope_transactions if is_mope else _deps.db.saas_stripe_transactions)
+    payment_id_field = "mcht_order_no" if is_uni5pay else "payment_request_id" if is_mope else "payment_intent_id"
+    reference_field = "uni5pay_order_no" if is_uni5pay else "mope_payment_request_id" if is_mope else "stripe_payment_intent_id"
     res = await transactions.update_one(
         {payment_id_field: intent_id, "status": {"$ne": "paid"}},
         {"$set": {"status": "paid", "paid_at": now, "updated_at": now}},
@@ -395,9 +400,9 @@ async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
     tx = await transactions.find_one({payment_id_field: intent_id}, {"_id": 0})
     ids = tx.get("invoice_ids") or [tx["invoice_id"]]
     invs = await _deps.db.subscription_invoices.find({"id": {"$in": ids}}, {"_id": 0}).to_list(100)
-    method_label = "uni5pay" if is_uni5pay else ("ideal" if tx.get("method") == "ideal" else "creditcard")
+    method_label = "uni5pay" if is_uni5pay else "mope" if is_mope else ("ideal" if tx.get("method") == "ideal" else "creditcard")
     company = await _deps.db.companies.find_one({"id": tx.get("company_id")}, {"_id": 0}) or {}
-    note = ("Online betaald via Uni5Pay+" if is_uni5pay else
+    note = ("Online betaald via Uni5Pay+" if is_uni5pay else "Online betaald via Mopé" if is_mope else
             ("Automatisch afgeschreven (creditcard)" if tx.get("autopay") else "Online betaald via Stripe"))
     invoice_amounts = tx.get("invoice_amounts") or {}
     all_invoices_paid = True
@@ -413,7 +418,7 @@ async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
             all_invoices_paid = False
         if updated_invoice and updated_invoice.get("status") == "paid":
             invoice_payment = {"paid_at": now, "payment_method": method_label}
-            invoice_payment["uni5pay_order_no" if is_uni5pay else "stripe_payment_intent_id"] = intent_id
+            invoice_payment[reference_field] = intent_id
             await _deps.db.subscription_invoices.update_one({"id": inv["id"]}, {"$set": invoice_payment})
         payment_record = {
             "id": _deps.new_id(), "company_id": tx.get("company_id"), "company_name": company.get("name", ""),
@@ -423,7 +428,7 @@ async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
             "method": method_label, "reference": f"{provider}:{intent_id}", "note": note,
             "paid_at": now, "created_at": now, "created_by": provider,
         }
-        payment_record["uni5pay_order_no" if is_uni5pay else "stripe_payment_intent_id"] = intent_id
+        payment_record[reference_field] = intent_id
         await _deps.db.subscription_payments.insert_one(payment_record)
     if _deps.notify_superadmins and invs:
         await _deps.notify_superadmins(
@@ -431,7 +436,7 @@ async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
             f"{company.get('name', 'Klant')}: {tx['original_currency']} {tx['original_amount']:,.2f}.",
             {"kind": "saas_payment", "url": "/admin/saas_payments"},
         )
-    if not is_uni5pay and tx.get("save_card") and tx.get("method") == "card":
+    if provider == "stripe" and tx.get("save_card") and tx.get("method") == "card":
         try:
             await _store_card(tx, intent_id)
         except Exception as e:  # noqa: BLE001

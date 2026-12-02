@@ -44,6 +44,7 @@ beforeEach(() => {
       '/billing/plans?currency=SRD': [plan],
       '/saas-stripe/public-config': { enabled: true, methods: ['card'] },
       '/saas-uni5pay/public-config': { enabled: false, methods: [] },
+      '/saas-mope/public-config': { enabled: false, methods: [] },
       '/billing/bank-details': { enabled: true },
       '/billing/me': { plan },
       '/billing/me/invoices': [{ id: 'invoice-123', amount: 3000, currency: 'SRD' }],
@@ -116,6 +117,8 @@ test('continues from the registration form to payment in the same flow', async (
     await act(async () => root.render(<RegisterModal open initialPlan="starter" onClose={jest.fn()} />));
     const flow = host.querySelector('[data-testid="registration-flow"]');
     expect(flow.textContent).toContain('Stap 1 van 6');
+    const mobilePhases = flow.querySelector('[aria-label="Registratiefasen"]');
+    expect(mobilePhases.querySelector('[aria-current="step"]').textContent).toContain('Registratie');
     expect(flow.querySelector('[data-testid="registration-progress-step-1"]').getAttribute('aria-current')).toBe('step');
     expect(flow.querySelector('[data-testid="registration-progress-step-5"]').textContent).toContain('Betaling');
     await fill('register-company', 'Testbedrijf');
@@ -134,6 +137,7 @@ test('continues from the registration form to payment in the same flow', async (
     expect(register).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[data-testid="registration-flow"]')).toBe(flow);
     expect(flow.textContent).toContain('Stap 5 van 6');
+    expect(flow.querySelector('[aria-label="Registratiefasen"] [aria-current="step"]').textContent).toContain('Betaling');
     expect(flow.querySelector('[data-testid="registration-progress-step-5"]').getAttribute('aria-current')).toBe('step');
     expect(flow.querySelectorAll('[data-testid^="registration-progress-step-"]')).toHaveLength(6);
     expect(flow.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();

@@ -483,6 +483,7 @@ BACKUP_EXTRA_COLLECTIONS = {
     "subscription_invoices": "id", "subscription_payments": "id",
     "saas_payment_requests": "id", "saas_payment_plans": "id", "saas_stripe_transactions": "id",
     "saas_uni5pay_transactions": "id",
+    "saas_mope_transactions": "id",
     "sent_upcoming_invoice_reminders": ("invoice_id", "days_bucket"),
     "sent_trial_warnings": "_key",
 }
@@ -576,6 +577,7 @@ async def lifespan(app: FastAPI):
     await db.subscription_payments.create_index("company_id")
     await db.subscription_payments.create_index([("company_id", 1), ("paid_at", -1)])
     await db.saas_uni5pay_transactions.create_index("mcht_order_no", unique=True)
+    await db.saas_mope_transactions.create_index("payment_request_id", unique=True)
     await db.landing_assets.create_index("id", unique=True)
     await db.saas_payment_plans.create_index([("company_id", 1), ("created_at", -1)])
     await db.contracts.create_index("company_id")
@@ -1350,9 +1352,11 @@ def _detect_country_currency(phone: str) -> tuple:
 async def _require_registration_payment_method() -> None:
     from routes.saas_stripe import _active_cfg as stripe_active_config
     from routes.saas_uni5pay import _active_config as uni5pay_active_config
+    from routes.saas_mope import _active_config as mope_active_config
 
     uni5pay_enabled = (await uni5pay_active_config())["enabled"]
     stripe_enabled = (await stripe_active_config())["enabled"]
+    mope_enabled = (await mope_active_config())["enabled"]
     settings = await db.saas_settings.find_one(
         {"id": SAAS_SETTINGS_ID}, {"_id": 0, "banking": 1},
     ) or {}
@@ -1362,7 +1366,7 @@ async def _require_registration_payment_method() -> None:
         and (banking.get("account_name") or os.environ.get("BILLING_ACCOUNT_NAME") or "").strip()
         and (banking.get("account_number") or os.environ.get("BILLING_ACCOUNT_NUMBER") or "").strip()
     )
-    if not (uni5pay_enabled or stripe_enabled or bank_enabled):
+    if not (uni5pay_enabled or stripe_enabled or mope_enabled or bank_enabled):
         raise HTTPException(
             status_code=503,
             detail="Er is momenteel geen betaalmethode beschikbaar voor registratie. Probeer het later opnieuw.",
@@ -22168,6 +22172,8 @@ from routes import saas_stripe as _saas_stripe_routes  # noqa: E402
 app.include_router(_saas_stripe_routes.router, prefix="/api")
 from routes import saas_uni5pay as _saas_uni5pay_routes  # noqa: E402
 app.include_router(_saas_uni5pay_routes.router, prefix="/api")
+from routes import saas_mope as _saas_mope_routes  # noqa: E402
+app.include_router(_saas_mope_routes.router, prefix="/api")
 from routes import company_stripe as _company_stripe_routes  # noqa: E402
 app.include_router(_company_stripe_routes.router, prefix="/api")
 from routes import company_mope as _company_mope_routes  # noqa: E402

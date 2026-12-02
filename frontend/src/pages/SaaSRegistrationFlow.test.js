@@ -44,6 +44,7 @@ beforeEach(() => {
     const data = {
       '/saas-stripe/public-config': { enabled: true, methods: ['card', 'ideal'] },
       '/saas-uni5pay/public-config': { enabled: true, methods: ['link', 'qr'] },
+      '/saas-mope/public-config': { enabled: true, methods: ['link'] },
       '/billing/bank-details': { enabled: true, bank_name: 'Testbank' },
       '/billing/me': { plan },
       '/billing/me/invoices': [invoice],
@@ -139,6 +140,7 @@ test('Uni5Pay QR stays in registration and uses the registration return path', a
     const data = {
       '/saas-stripe/public-config': { enabled: true, methods: ['card'] },
       '/saas-uni5pay/public-config': { enabled: true, methods: ['link', 'qr'] },
+      '/saas-mope/public-config': { enabled: true, methods: ['link'] },
       '/billing/bank-details': { enabled: true },
       '/billing/me': { plan },
       '/billing/me/invoices': [invoice],
@@ -171,6 +173,47 @@ test('a provider return downloads the PDF only after the matching invoice is con
     expect(host.querySelector('[data-testid="uni5pay-success"]')).not.toBeNull();
     expect(downloadRegistrationCredentialsPdf).toHaveBeenCalledWith('invoice-123');
     expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('Mopé return completes registration only for the confirmed invoice', async () => {
+  mockSearchParams.set('provider', 'mope');
+  mockSearchParams.set('transaction_id', 'mope-tx');
+  getPendingRegistrationInvoiceId.mockReturnValue('invoice-123');
+  downloadRegistrationCredentialsPdf.mockResolvedValue(true);
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-mope/payment-status/mope-tx'
+    ? Promise.resolve({ data: { status: 'paid', invoice_ids: ['invoice-123'] } }) : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    expect(host.textContent).toContain('Mopé heeft je betaling bevestigd.');
+    expect(downloadRegistrationCredentialsPdf).toHaveBeenCalledWith('invoice-123');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('Mopé opens inside registration without starting a payment before confirmation', async () => {
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-mope-link"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(host.textContent).toContain('Betalen met Mopé');
+    expect(host.querySelector('img[alt="Betaal met Mopé"]')).not.toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('Mopé return for another invoice cannot activate registration', async () => {
+  mockSearchParams.set('provider', 'mope');
+  mockSearchParams.set('transaction_id', 'mope-tx');
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-mope/payment-status/mope-tx'
+    ? Promise.resolve({ data: { status: 'paid', invoice_ids: ['other-invoice'] } }) : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    expect(host.querySelector('[role="alert"]').textContent).toContain('niet bij deze factuur');
+    expect(downloadRegistrationCredentialsPdf).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });
 

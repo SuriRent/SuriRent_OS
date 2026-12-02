@@ -209,6 +209,49 @@ function Uni5PaySection() {
   );
 }
 
+function MopeSection() {
+  const [cfg, setCfg] = useState(null);
+  const [enabled, setEnabled] = useState(false);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState({ type: '', text: '' });
+  const load = useCallback(async () => {
+    const { data } = await api.get('/superadmin/saas-mope-config');
+    setCfg(data);
+    setEnabled(data.enabled);
+    setToken('');
+  }, []);
+  useEffect(() => { load().catch((e) => setMsg({ type: 'err', text: formatError(e) })); }, [load]);
+  const save = async () => {
+    setBusy(true); setMsg({ type: '', text: '' });
+    try {
+      await api.put('/superadmin/saas-mope-config', { enabled, api_token: token });
+      await load();
+      setMsg({ type: 'ok', text: 'Mopé-instellingen opgeslagen.' });
+    } catch (e) {
+      setMsg({ type: 'err', text: formatError(e) });
+    } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Mopé abonnementsbetalingen" icon={Landmark} accent="bg-blue-100 text-blue-700">
+      <p className="text-xs text-slate-500">Gebruik het live webshoptoken van het SuriRent-bedrijfsaccount. Een testtoken kan geen echte facturen betalen.</p>
+      {cfg && <>
+        <Field label={cfg.token_set ? 'Webshoptoken — ingesteld' : 'Live webshoptoken'} type="password" mono value={token}
+          placeholder={cfg.token_set ? 'Laat leeg om te behouden' : 'Plak het live Mopé-token'}
+          onChange={setToken} testid="saas-mope-token" />
+        <Toggle label="Mopé-betalingen activeren" value={enabled} onChange={setEnabled}
+          hint="Beschikbaar bij registratie en het hervatten van een registratiebetaling." testid="saas-mope-enabled" />
+        <p className="break-all text-xs text-slate-500">Webhook: {(process.env.REACT_APP_BACKEND_URL || window.location.origin).replace(/\/$/, '')}/api/saas-mope/notify</p>
+        <button type="button" onClick={save} disabled={busy} data-testid="saas-mope-save"
+          className="w-full h-11 rounded-xl bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Mopé opslaan
+        </button>
+      </>}
+      {msg.text && <p role={msg.type === 'err' ? 'alert' : 'status'} className={`text-xs ${msg.type === 'err' ? 'text-red-700' : 'text-emerald-700'}`}>{msg.text}</p>}
+    </Section>
+  );
+}
+
 export default function SaasSettings() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -492,6 +535,7 @@ export default function SaasSettings() {
 
         <StripeSection />
         <Uni5PaySection />
+        <MopeSection />
 
         <Section title="WhatsApp & SMS (Messente)" icon={Smartphone} accent="bg-emerald-100 text-emerald-600">
           <MessenteForm initial={data.messente} receiptMediaUrl={data.whatsapp_receipt_media_url} platform />
