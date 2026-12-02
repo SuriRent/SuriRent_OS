@@ -9868,9 +9868,14 @@ async def request_tenant_signature(tenant_id: str, body: SignatureRequestIn,
         f"Deze link is 24 uur geldig.\n\n"
         f"— {brand_name}"
     )
-    sms_msg = f"Uw handtekening is gevraagd. Teken binnen 24 uur: {sign_url}"
-    if body.message:
-        sms_msg = f"{body.message.strip()}\n{sms_msg}"
+    async def send_signature_sms():
+        tenant_label = await _tenant_sms_identity(t, cid)
+        sms_msg = f"Teken binnen 24u: {sign_url} ({tenant_label})"
+        if body.message:
+            sms_msg = f"{body.message.strip()}\n{sms_msg}"
+        await _send_company_sms(
+            cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek", max_segments=2,
+        )
 
     # Probeer WhatsApp eerst (indien gekozen); fallback naar SMS.
     from messente_service import send_whatsapp, send_sms, MessenteError
@@ -9880,13 +9885,13 @@ async def request_tenant_signature(tenant_id: str, body: SignatureRequestIn,
             await send_whatsapp(messente_cfg, phone, msg)
             used_channel = "whatsapp"
         else:
-            await _send_company_sms(cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek")
+            await send_signature_sms()
             used_channel = "sms"
     except MessenteError as e:
         # Val terug op SMS wanneer WhatsApp faalde (bv. niet gejoinde sandbox).
         if body.channel == "whatsapp":
             try:
-                await _send_company_sms(cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek")
+                await send_signature_sms()
                 used_channel = "sms"
             except MessenteError as e2:
                 raise HTTPException(status_code=502, detail=f"Zowel WhatsApp als SMS faalden: {e2}") from e2
@@ -13026,36 +13031,62 @@ async def _kiosk_ws_admin(ws: WebSocket, cid: str, channel: str):
         _kb_unsubscribe(channel, queue)
 
 
+async def _kiosk_active_receipt_period(company_id: str) -> dict:
+    """Keep kiosk receipts on the latest rent period with an invoice in the system."""
+    invoices = await db.invoices.find(
+        {"company_id": company_id, "status": {"$nin": ["cancelled", "archived"]},
+         "kind": {"$in": [None, "huur"]}, "period_month": {"$ne": None},
+         "period_year": {"$ne": None}},
+        {"_id": 0, "period_month": 1, "period_year": 1},
+    ).sort([("period_year", -1), ("period_month", -1)]).to_list(1)
+    if invoices:
+        month = int(invoices[0]["period_month"])
+        year = int(invoices[0]["period_year"])
+    else:
+        today = now_utc()
+        month, year = today.month, today.year
+
+    start = datetime(year, month, 1, tzinfo=timezone.utc)
+    end = (
+        datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+        if month == 12 else datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    )
+    return {"$or": [
+        {"period_month": month, "period_year": year},
+        {"period_month": None, "period_year": None,
+         "paid_at": {"$gte": start.isoformat(), "$lt": end.isoformat()}},
+    ]}
+
+
 @api.get("/kiosk/print-log")
-async def kiosk_print_log(since: str, employee: Optional[str] = None, _session=Depends(get_kiosk_session)):
-    """Bonnen van vandaag: alle kiosk-betalingen van de medewerker (ook als hij
-    offline printte) + door hem geprinte bonnen, met 'al geprint door beheerder'-status."""
+async def kiosk_print_log(since: Optional[str] = None, employee: Optional[str] = None,
+                          _session=Depends(get_kiosk_session)):
+    """Bonnen van de actuele huurperiode, totdat er een factuur voor de volgende periode is."""
     cid = _session["company_id"]
-    pq = {"company_id": cid, "kiosk_employee_id": {"$ne": None}, "paid_at": {"$gte": since}}
-    lq = {"company_id": cid, "printed_at": {"$gte": since}}
-    if employee:
-        pq["kiosk_employee_id"] = employee
-        lq["emp_key"] = employee
+    period_filter = await _kiosk_active_receipt_period(cid)
+    pq = {"company_id": cid, **period_filter}
     pay_proj = {"_id": 0, "id": 1, "receipt_number": 1, "amount": 1, "currency": 1, "tenant_id": 1,
                 "method": 1, "status": 1, "paid_at": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1,
-                "bank_country": 1, "bank_statement_id": 1}
-    pays, logs = await asyncio.gather(
-        db.payments.find(pq, pay_proj).to_list(1000),
-        db.kiosk_print_log.find(lq, {"_id": 0}).to_list(1000),
-    )
-    have = {p["id"] for p in pays}
-    extra = [l["payment_id"] for l in logs if l["payment_id"] not in have]
-    if extra:
-        pays += await db.payments.find({"id": {"$in": extra}, "company_id": cid}, pay_proj).to_list(1000)
+                "apartment_id": 1, "bank_country": 1, "bank_statement_id": 1}
+    pays = await db.payments.find(pq, pay_proj).to_list(1000)
     # Admin-print-status ook voor betalingen zonder print-event.
     all_logs = {l["payment_id"]: l for l in await db.kiosk_print_log.find(
         {"company_id": cid, "payment_id": {"$in": [p["id"] for p in pays]}}, {"_id": 0}).to_list(2000)}
-    t_by = await _by_id("tenants", [p.get("tenant_id") for p in pays], {"name": 1})
+    t_by = await _by_id("tenants", [p.get("tenant_id") for p in pays], {"name": 1, "apartment_id": 1})
+    apt_ids = [
+        p.get("apartment_id") or t_by.get(p.get("tenant_id"), {}).get("apartment_id")
+        for p in pays
+    ]
+    apt_by = await _by_id("apartments", apt_ids, {"number": 1})
     out = []
     for p in pays:
         l = all_logs.get(p["id"]) or {}
-        if l.get("hidden_at"):
+        if l.get("hidden_at") or not (p.get("kiosk_employee_id") or l.get("emp_key")):
             continue
+        if employee and employee not in (p.get("kiosk_employee_id"), l.get("emp_key")):
+            continue
+        tenant = t_by.get(p.get("tenant_id"), {})
+        apartment_id = p.get("apartment_id") or tenant.get("apartment_id")
         out.append({
             "id": p["id"], "payment_id": p["id"],
             "emp_key": p.get("kiosk_employee_id") or l.get("emp_key"),
@@ -13063,31 +13094,42 @@ async def kiosk_print_log(since: str, employee: Optional[str] = None, _session=D
             "printed_at": l.get("printed_at") or p.get("paid_at"),
             "employee_printed": bool(l.get("printed_at")),
             "admin_printed_at": l.get("admin_printed_at"),
-            "payment": {**p, "tenant_name": t_by.get(p.get("tenant_id"), {}).get("name")},
+            "payment": {
+                **p,
+                "tenant_name": tenant.get("name"),
+                "apartment_number": apt_by.get(apartment_id, {}).get("number"),
+            },
         })
     out.sort(key=lambda r: r["printed_at"] or "", reverse=True)
     return out
 
 
 @api.get("/kiosk/print-log/count")
-async def kiosk_print_log_count(since: str, _session=Depends(get_kiosk_session)):
-    return {"count": len(await kiosk_print_log(since=since, employee=None, _session=_session))}
+async def kiosk_print_log_count(since: Optional[str] = None, _session=Depends(get_kiosk_session)):
+    return {"count": len(await kiosk_print_log(employee=None, _session=_session))}
 
 
 
 @api.get("/kiosk/print-log/employees")
-async def kiosk_print_log_employees(since: str, _session=Depends(get_kiosk_session)):
-    """Medewerkers met bonnen vandaag (ook als ze nu offline zijn)."""
+async def kiosk_print_log_employees(since: Optional[str] = None, _session=Depends(get_kiosk_session)):
+    """Medewerkers met bonnen in de actieve huurperiode (ook als ze nu offline zijn)."""
     cid = _session["company_id"]
-    rows = await db.payments.aggregate([
-        {"$match": {"company_id": cid, "kiosk_employee_id": {"$ne": None}, "paid_at": {"$gte": since}}},
-        {"$group": {"_id": "$kiosk_employee_id", "name": {"$first": "$kiosk_employee_name"}}},
-    ]).to_list(200)
-    logs = await db.kiosk_print_log.aggregate([
-        {"$match": {"company_id": cid, "printed_at": {"$gte": since}}},
-        {"$group": {"_id": "$emp_key", "name": {"$first": "$employee_name"}}},
-    ]).to_list(200)
-    emps = {r["_id"]: r.get("name") or "Medewerker" for r in logs + rows if r["_id"]}
+    period_filter = await _kiosk_active_receipt_period(cid)
+    pays = await db.payments.find(
+        {"company_id": cid, **period_filter},
+        {"_id": 0, "id": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1},
+    ).to_list(1000)
+    logs = await db.kiosk_print_log.find(
+        {"company_id": cid, "payment_id": {"$in": [p["id"] for p in pays]}},
+        {"_id": 0, "payment_id": 1, "emp_key": 1, "employee_name": 1},
+    ).to_list(2000)
+    logs_by_payment = {log["payment_id"]: log for log in logs}
+    emps = {}
+    for payment in pays:
+        log = logs_by_payment.get(payment["id"]) or {}
+        key = payment.get("kiosk_employee_id") or log.get("emp_key")
+        if key:
+            emps[key] = payment.get("kiosk_employee_name") or log.get("employee_name") or "Medewerker"
     return [{"key": k, "name": v} for k, v in sorted(emps.items(), key=lambda x: x[1])]
 
 
@@ -13912,8 +13954,12 @@ async def kiosk_whatsapp_receipt(payment_id: str, _session=Depends(get_kiosk_ses
 
     if has_sms:
         try:
-            sms_msg = await _receipt_sms(cid, payment_id, p_enriched["currency"], p_enriched["amount"])
-            await _send_company_sms(cid, cfg, to, sms_msg, "Betaalbewijs")
+            tenant_label = await _tenant_sms_identity(tenant, cid)
+            sms_msg = await _receipt_sms(
+                cid, payment_id, p_enriched["currency"], p_enriched["amount"],
+                tenant_label=tenant_label, max_segments=2,
+            )
+            await _send_company_sms(cid, cfg, to, sms_msg, "Betaalbewijs", max_segments=2)
             return {"sent": True, "channel": "sms", "to": to}
         except (MessenteError, HTTPException) as e:
             print(f"[kiosk-messente] sms failed payment={payment_id} err={e}")
@@ -21148,7 +21194,7 @@ def _receipt_template(cfg: dict, payment_id: Optional[str], name: str, company: 
 
 
 async def _sms_document_message(company_id: str, document_type: str, document_id: str,
-                                text: str) -> str:
+                                text: str, *, max_segments: int = 1) -> str:
     from urllib.parse import urlsplit
     from messente_service import validate_sms_body
 
@@ -21160,7 +21206,7 @@ async def _sms_document_message(company_id: str, document_type: str, document_id
     token = secrets.token_urlsafe(16)
     url = _public_url(f"/api/r/{token}")
     body = f"{text} {url}"
-    validate_sms_body(body)
+    validate_sms_body(body, max_segments=max_segments)
     await db.sms_receipt_links.insert_one({
         "_id": hashlib.sha256(token.encode("ascii")).hexdigest(),
         "company_id": company_id, "document_type": document_type,
@@ -21170,12 +21216,30 @@ async def _sms_document_message(company_id: str, document_type: str, document_id
     return body
 
 
+async def _tenant_sms_identity(tenant: dict, company_id: str) -> str:
+    name = str(tenant.get("name") or "Huurder").strip()
+    apartment_number = str(tenant.get("apartment_number") or "").strip()
+    apartment_id = tenant.get("apartment_id")
+    if not apartment_number and apartment_id:
+        apartment = await db.apartments.find_one(
+            {"id": apartment_id, "company_id": company_id}, {"_id": 0, "number": 1},
+        )
+        apartment_number = str((apartment or {}).get("number") or "").strip()
+    return f"{name} (app. {apartment_number})" if apartment_number else name
+
+
 async def _receipt_sms(company_id: str, payment_id: str, currency: str, amount: float,
-                       extra: str = "") -> str:
-    text = f"Betaling {currency} {amount:.2f} ontvangen. Bekijk bon:"
+                       extra: str = "", *, tenant_label: Optional[str] = None,
+                       max_segments: int = 1) -> str:
+    text = (
+        f"Betaling {currency} {amount:.2f} ontvangen voor {tenant_label}."
+        if tenant_label else f"Betaling {currency} {amount:.2f} ontvangen."
+    )
     if extra.strip():
         text = f"{extra.strip()}\n{text}"
-    return await _sms_document_message(company_id, "payment", payment_id, text)
+    return await _sms_document_message(
+        company_id, "payment", payment_id, text, max_segments=max_segments,
+    )
 
 
 async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
@@ -21187,22 +21251,27 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
         cfg = await get_company_section(company_id, "messente")
         if not cfg.get("enabled") or not (cfg.get("sms_from") or "").strip():
             raise ValueError("Messente SMS is niet ingeschakeld of de SMS-afzender ontbreekt")
-        text = f"Factuur {invoice['invoice_number']}: {invoice['currency']} {float(invoice['amount']):.2f}. Bekijk factuur:"
-        msg = await _sms_document_message(company_id, "invoice", invoice["id"], text)
-        await _send_company_sms(company_id, cfg, phone, msg, "Nieuwe factuur")
+        tenant_label = await _tenant_sms_identity(tenant, company_id)
+        text = (
+            f"Factuur {invoice['invoice_number']}: {tenant_label}, "
+            f"{invoice['currency']} {float(invoice['amount']):.2f}."
+        )
+        msg = await _sms_document_message(company_id, "invoice", invoice["id"], text, max_segments=2)
+        await _send_company_sms(company_id, cfg, phone, msg, "Nieuwe factuur", max_segments=2)
     except Exception as exc:
         _logging.getLogger("uvicorn.error").warning(
             "Automatische factuur-SMS niet verzonden voor factuur %s: %s", invoice.get("id"), exc,
         )
 
 
-async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purpose: str):
+async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purpose: str,
+                            *, max_segments: int = 1):
     from urllib.parse import urlsplit
     from messente_service import send_sms, _validate_number, validate_sms_body
     from settings_service import encrypt
 
     recipient = _validate_number(to)
-    validate_sms_body(body)
+    validate_sms_body(body, max_segments=max_segments)
     record_id = secrets.token_urlsafe(24)
     base = (os.environ.get("APP_PUBLIC_URL") or "").rstrip("/")
     parsed = urlsplit(base)
@@ -21216,7 +21285,10 @@ async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purp
         "callback_secret": encrypt(cfg.get("api_password")) if callback else None,
     })
     try:
-        result = await send_sms(cfg, recipient, body, dlr_url=callback)
+        send_options = {"dlr_url": callback}
+        if max_segments > 1:
+            send_options["max_segments"] = max_segments
+        result = await send_sms(cfg, recipient, body, **send_options)
     except Exception:
         await db.sms_history.update_one(
             {"_id": record_id, "status": "sending"},
@@ -21289,7 +21361,7 @@ async def sms_history(user=Depends(require_role("admin", "superadmin"))):
 async def _messente_send(cfg: dict, channel: str, to: str, body: str,
                        *, template_kind: Optional[str] = None, variables: Optional[dict] = None,
                        media_url: Optional[str] = None, company_id: Optional[str] = None,
-                       purpose: str = "Bericht"):
+                       purpose: str = "Bericht", max_segments: int = 1):
     from messente_service import send_whatsapp, send_sms, MessenteError
     try:
         if channel == "whatsapp":
@@ -21297,7 +21369,7 @@ async def _messente_send(cfg: dict, channel: str, to: str, body: str,
         elif channel == "sms":
             if not company_id:
                 raise HTTPException(status_code=400, detail="Bedrijf ontbreekt voor SMS-overzicht.")
-            await _send_company_sms(company_id, cfg, to, body, purpose)
+            await _send_company_sms(company_id, cfg, to, body, purpose, max_segments=max_segments)
         else:
             raise HTTPException(status_code=400, detail="Onbekend berichtenkanaal.")
     except MessenteError as e:
@@ -21337,13 +21409,18 @@ async def message_payment_receipt(payment_id: str, body: MessageSendIn, user=Dep
     else:
         from messente_service import MessenteError
         try:
-            msg = await _receipt_sms(company_id_of(user), payment_id, p["currency"], p["amount"], body.message or "")
+            tenant_label = await _tenant_sms_identity(tenant, company_id_of(user))
+            msg = await _receipt_sms(
+                company_id_of(user), payment_id, p["currency"], p["amount"], body.message or "",
+                tenant_label=tenant_label, max_segments=2,
+            )
         except MessenteError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
     await _messente_send(
         cfg, body.channel, to, msg, template_kind=template_kind, variables=variables,
         media_url=_public_url(f"/api/payments/{payment_id}/image"),
         company_id=company_id_of(user), purpose="Betaalbewijs",
+        max_segments=2 if body.channel == "sms" else 1,
     )
     return {"ok": True, "sent_to": to, "channel": body.channel}
 
@@ -21377,9 +21454,12 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
     if body.channel == "sms":
         from messente_service import MessenteError
         try:
+            tenant_label = await _tenant_sms_identity(tenant, company_id_of(user))
             msg = await _sms_document_message(
                 company_id_of(user), "invoice", invoice_id,
-                f"{extra}Factuur {inv['invoice_number']}: {inv['currency']} {invoice_amount:.2f}. Bekijk factuur:",
+                f"{extra}Factuur {inv['invoice_number']}: {tenant_label}, "
+                f"{inv['currency']} {invoice_amount:.2f}.",
+                max_segments=2,
             )
         except MessenteError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
@@ -21389,6 +21469,7 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
             tenant.get("name") or "Huurder", brand_name, f"{inv['currency']} {invoice_amount:.2f}",
             inv["invoice_number"], _public_url(f"/api/invoices/{invoice_id}/image"),
         ),
+        max_segments=2 if body.channel == "sms" else 1,
     )
     return {"ok": True, "sent_to": to, "channel": body.channel}
 
@@ -21526,14 +21607,19 @@ async def tenant_payment_reminder(
         f"Gelieve zo spoedig mogelijk te betalen.\n\n— {brand_name}"
     )
     if channel == "sms":
-        msg = (f"{extra}Herinnering: {len(invs)} openstaande factuur(en), "
-               f"totaal {cur} {total:.2f}. Betaal via de kiosk.")
+        tenant_label = await _tenant_sms_identity(tenant, company_id_of(user))
+        invoice_word = "factuur" if len(invs) == 1 else "facturen"
+        msg = (
+            f"{extra}Herinnering voor {tenant_label}: {len(invs)} openstaande "
+            f"{invoice_word}, totaal {cur} {total:.2f}."
+        )
     await _messente_send(
         cfg, channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Betalingsherinnering",
         variables=whatsapp_variables(
             tenant.get("name") or "Huurder", brand_name, f"{cur} {total:.2f}",
             period_label, _public_url("/kiosk/huurder"),
         ),
+        max_segments=2 if channel == "sms" else 1,
     )
     return {"sent": True, "channel": channel, "to": to, "count": len(invs)}
 
@@ -21595,13 +21681,15 @@ async def message_overdue_reminder(tenant_id: str, body: MessageSendIn, user=Dep
         f"— {brand_name}"
     )
     if body.channel == "sms":
-        msg = f"{extra}Herinnering: {bal['currency']} {bal['balance']:.2f} staat open. Betaal via de kiosk."
+        tenant_label = await _tenant_sms_identity(t, company_id_of(user))
+        msg = f"{extra}Herinnering voor {tenant_label}: {bal['currency']} {bal['balance']:.2f} staat open."
     await _messente_send(
         cfg, body.channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Betalingsherinnering",
         variables=whatsapp_variables(
             t.get("name") or "Huurder", brand_name, f"{bal['currency']} {bal['balance']:.2f}",
             "Openstaand saldo", _public_url("/kiosk/huurder"),
         ),
+        max_segments=2 if body.channel == "sms" else 1,
     )
     return {"ok": True, "sent_to": to, "channel": body.channel}
 

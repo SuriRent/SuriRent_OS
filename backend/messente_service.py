@@ -20,16 +20,35 @@ GSM_BASIC = frozenset(
 GSM_EXTENDED = frozenset("\f^{}\\[~]|€")
 
 
-def validate_sms_body(body: str) -> None:
+def validate_sms_body(body: str, *, max_segments: int = 1) -> None:
     if not body:
         raise MessenteError("SMS-bericht is leeg")
+    if max_segments not in (1, 2):
+        raise ValueError("SMS-validatie ondersteunt één of twee delen")
     if all(char in GSM_BASIC or char in GSM_EXTENDED for char in body):
-        size = sum(2 if char in GSM_EXTENDED else 1 for char in body)
-        limit = 160
+        units = [2 if char in GSM_EXTENDED else 1 for char in body]
+        single_limit, segment_limit = 160, 153
     else:
-        size = len(body.encode("utf-16-be", errors="surrogatepass")) // 2
-        limit = 70
-    if size > limit:
+        units = [
+            len(char.encode("utf-16-be", errors="surrogatepass")) // 2 for char in body
+        ]
+        single_limit, segment_limit = 70, 67
+
+    segments = 1
+    if sum(units) > single_limit:
+        segments, used = 0, 0
+        for size in units:
+            if used + size > segment_limit:
+                segments += 1
+                used = 0
+            used += size
+        if used:
+            segments += 1
+    if segments > max_segments:
+        if max_segments == 2:
+            raise MessenteError(
+                "SMS-bericht is te lang voor twee SMS-delen."
+            )
         raise MessenteError(
             "SMS-bericht is te lang voor één SMS. Kort het bericht in "
             "(maximaal 160 GSM-tekens of 70 Unicode-tekens)."
@@ -146,6 +165,7 @@ async def send_whatsapp(cfg: dict, to: str, body: str, media_url: str | None = N
     return await _send(cfg, "whatsapp", to, message)
 
 
-async def send_sms(cfg: dict, to: str, body: str, *, dlr_url: str | None = None) -> dict:
-    validate_sms_body(body)
+async def send_sms(cfg: dict, to: str, body: str, *, dlr_url: str | None = None,
+                   max_segments: int = 1) -> dict:
+    validate_sms_body(body, max_segments=max_segments)
     return await _send(cfg, "sms", to, {"text": body, "autoconvert": "off"}, dlr_url=dlr_url)

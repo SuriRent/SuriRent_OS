@@ -66,7 +66,6 @@ import KioskTenantSms from '../../components/KioskTenantSms';
 import { KioskBankTransferModal } from '../../components/KioskBankTransferModal';
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
-import CompanySupportNotice from '../../components/CompanySupportNotice';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
 import { buildNfcPayment } from '../../lib/kiosk-nfc-payment';
 import { buildConfirmPayment, canChangeConfirmAmount, parseConfirmAmount } from '../../lib/kiosk-confirm-payment';
@@ -6765,7 +6764,6 @@ export default function KioskLayout() {
     window.addEventListener('kiosk-power-cutoff-receipt', printPowerCutoffReceipt);
     return () => window.removeEventListener('kiosk-power-cutoff-receipt', printPowerCutoffReceipt);
   }, []);
-  const [supportActive, setSupportActive] = useState(false);
   // Start direct op de appartementkeuze.
   const [step, setStep] = useState(() => {
     const isDemoLaunch = new URLSearchParams(window.location.search).get('demo') === '1';
@@ -7524,14 +7522,6 @@ export default function KioskLayout() {
     <KioskThemeCtx.Provider value={themeCtx}>
     <ImpersonationBanner />
     <div className="kiosk-fullscreen kiosk-white bg-white kiosk-ui" data-testid="kiosk-root" data-theme="ui">
-      {!user?.original_user_id && user?.role !== 'superadmin' && (
-        <div
-          className={`absolute inset-x-0 top-0 z-[120] ${supportActive ? 'block' : 'hidden'}`}
-          style={{ height: 'calc(var(--kiosk-sat) + 2.75rem)', paddingTop: 'var(--kiosk-sat)' }}
-        >
-          <CompanySupportNotice kiosk onActiveChange={setSupportActive} />
-        </div>
-      )}
       <KioskLiveStatus isAdmin={hasAdminAccess} onHome={step === 'select'} />
       {manualOpen && <KioskManual onClose={() => setManualOpen(false)} />}
       {/* NFC SCAN TOAST — alleen op het apartement-picker scherm, en alleen
@@ -7566,7 +7556,7 @@ export default function KioskLayout() {
         </div>
       )}
       {showTopHead && (
-        <div ref={headRef} className="kiosk-head-wrap absolute inset-x-0 z-10" style={{ top: supportActive ? 'calc(var(--kiosk-sat) + 2.75rem)' : 0, padding: 'var(--kiosk-sat) 1.5vw 0' }}>
+        <div ref={headRef} className="kiosk-head-wrap absolute inset-x-0 z-10" style={{ top: 0, padding: 'var(--kiosk-sat) 1.5vw 0' }}>
           <DesktopKioskHeader title={STEP_TITLES[step]} currentStep={step}
             currentLocationId={selectedLocationId} currentApartment={apartment}
             totalGroups={1} onAdmin={adminMode}
@@ -7578,7 +7568,7 @@ export default function KioskLayout() {
       )}
       <motion.div key={step} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }}
           className={`absolute inset-0 overflow-y-auto overflow-x-hidden mobile-safe-bottom kiosk-content-scroll ${showTopHead ? 'kiosk-has-head' : ''} ${showDesktopBar ? '' : 'kiosk-no-bar'} ${showMobileKioskBar ? 'kiosk-mobile-has-bar' : ''} ${tenantBar ? 'kiosk-mobile-tenant-bar' : ''}`}
-          style={{ paddingTop: supportActive ? 'calc(var(--kiosk-sat) + 2.75rem)' : 'var(--kiosk-sat)', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
+          style={{ paddingTop: 'var(--kiosk-sat)', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
           {step === 'check' && (
             <div className="h-full bg-orange-500 flex flex-col items-center justify-center gap-4 px-6 text-center">
               {demoLoginError ? (
