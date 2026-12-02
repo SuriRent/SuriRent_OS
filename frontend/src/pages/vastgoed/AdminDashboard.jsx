@@ -5098,7 +5098,7 @@ const SAAS_MOBILE_DOCK_IDS = ['companies', 'saas_invoices'];
 function SaasConsoleDock({ tab, tabs, onChange }) {
   const byId = Object.fromEntries(tabs.map((item) => [item.id, item]));
   return (
-    <nav className="saas-console-dock xl:hidden fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)]"
+    <nav className="saas-console-dock fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] xl:hidden"
       style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 8px)' }}
       aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-dock">
       {SAAS_DOCK_IDS.filter((id) => byId[id]).map((id) => {
@@ -5127,6 +5127,29 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
         <MoreHorizontal className="h-5 w-5 sm:h-6 sm:w-6" />
         <span className="w-full truncate">Meer</span>
       </button>
+    </nav>
+  );
+}
+
+function SaasConsoleDesktopDock({ tab, tabs, onChange }) {
+  return (
+    <nav className="saas-console-desktop-dock fixed inset-x-0 bottom-0 z-40 mx-auto hidden max-w-[1920px] items-stretch gap-1 rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] xl:flex"
+      aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-desktop-dock">
+      {tabs.filter((item) => item.id !== 'saas_settings').map((item) => {
+        const Icon = item.icon;
+        const selected = item.id === tab;
+        return (
+          <button key={item.id} type="button" onClick={() => onChange(item.id)}
+            data-testid={`desktop-tab-${item.id}`} aria-current={selected ? 'page' : undefined}
+            title={item.label}
+            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1.5 py-3 text-center text-[11px] font-bold transition ${
+              selected ? 'bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-md' : 'text-[#1B2A5C] hover:bg-orange-50'
+            }`}>
+            <Icon className="h-4 w-4 shrink-0" strokeWidth={selected ? 2.5 : 2} />
+            <span className="min-w-0 truncate">{item.label}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -5372,28 +5395,6 @@ function SaasConsoleDesktopTopbar({
         </button>
       </div>
     </header>
-  );
-}
-
-function SaasConsoleDesktopNav({ tab, tabs, onChange }) {
-  return (
-    <nav className="hidden xl:flex mx-2 mt-2 min-h-14 items-center gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white px-2 py-2 shadow-sm"
-      aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-desktop-nav">
-      {tabs.filter((item) => item.id !== 'saas_settings').map((item) => {
-        const Icon = item.icon;
-        const selected = item.id === tab;
-        return (
-          <button key={item.id} type="button" onClick={() => onChange(item.id)}
-            data-testid={`desktop-tab-${item.id}`} aria-current={selected ? 'page' : undefined}
-            className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-xs font-bold transition ${
-              selected ? 'bg-emerald-600 text-white shadow-sm' : 'text-[#1B2A5C] hover:bg-emerald-50 hover:text-emerald-800'
-            }`}>
-            <Icon className="h-4 w-4 shrink-0" strokeWidth={selected ? 2.5 : 2} />
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
-    </nav>
   );
 }
 
@@ -5689,7 +5690,7 @@ export default function AdminDashboard() {
             paymentTopbarRef={setPaymentTopbar}
             invoiceTopbarRef={setInvoiceTopbar}
             onCreatePlan={() => setPlansCreateRequest((request) => request + 1)}
-          /><SaasConsoleDesktopNav tab={tab} tabs={tabs} onChange={handleSetTab} /></>
+          /></>
           : <><MobileTopLogo user={user} activeCompany={activeCompany} /><DesktopTopBar user={user} activeCompany={activeCompany} tab={tab} tabs={tabs} onManual={() => setManualOpen(true)} /></>}
         <ImpersonationBanner />
         <TrialBanner />
@@ -5759,6 +5760,7 @@ export default function AdminDashboard() {
       </div>
       {!isSaasConsole && <MobileTabBar active={tab} onChange={handleSetTab} tabs={tabs} user={user}
         onOpenMenu={() => setDrawerOpen(true)} badgeCount={badgeCount} />}
+      {isSaasConsole && <SaasConsoleDesktopDock tab={tab} tabs={tabs} onChange={handleSetTab} />}
       {!isSaasConsole && <MobileSheet open={drawerOpen} onClose={() => setDrawerOpen(false)}
         active={tab} onChange={handleSetTab} onLogout={doLogout}
         onManual={() => setManualOpen(true)}

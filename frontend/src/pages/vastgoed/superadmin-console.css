@@ -45,12 +45,6 @@ html[data-pwa-role="superadmin"] body {
   padding-bottom: calc(10rem + env(safe-area-inset-bottom, 0px)) !important;
 }
 
-@media (min-width: 1280px) {
-  .saas-console-main {
-    padding-bottom: 2rem !important;
-  }
-}
-
 [data-testid="saas-console-mobile-nav"],
 [data-testid="saas-console-header"] {
   border: 0;
