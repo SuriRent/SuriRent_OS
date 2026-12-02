@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  AlertCircle, ArrowLeft, ArrowRight, BadgeCheck, Check, CheckCircle2,
+  AlertCircle, ArrowRight, BadgeCheck, Check, CheckCircle2,
   CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, Zap,
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { REGISTRATION_PAYMENT_OPTIONS, registrationCheckoutPath, registrationPaymentEnabled } from '../lib/registration-payment';
-import { CheckoutBrandHeader } from '../components/CheckoutBrandHeader';
+import RegistrationShell from '../components/RegistrationShell';
 
 const OPTION_DETAILS = {
   'uni5pay-link': { title: 'Uni5Pay Betaallink', description: 'Direct online betalen via Uni5Pay' },
@@ -34,32 +34,6 @@ function intervalLabel(interval) {
   if (interval === 'quarter') return 'kwartaal';
   if (interval === 'lifetime') return 'eenmalig';
   return 'maand';
-}
-
-function Progress() {
-  const steps = [
-    { title: 'Registratie', subtitle: 'Account aangemaakt', state: 'complete' },
-    { title: 'Betaling', subtitle: 'Kies je betaalmethode', state: 'current' },
-    { title: 'Activatie', subtitle: 'Je abonnement wordt geactiveerd', state: 'upcoming' },
-  ];
-  return (
-    <ol className="grid grid-cols-3 gap-2 sm:gap-4" aria-label="Registratievoortgang" data-testid="registration-payment-progress">
-      {steps.map((step, index) => (
-        <li key={step.title} className="relative flex min-w-0 items-start gap-2 sm:gap-3">
-          {index < steps.length - 1 && <span className={`absolute left-9 right-0 top-4 hidden h-px sm:block ${index === 0 ? 'bg-[#FF5C00]' : 'bg-slate-200'}`} />}
-          <span className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-black sm:h-9 sm:w-9 ${
-            step.state === 'upcoming' ? 'bg-slate-200 text-slate-500' : 'bg-[#FF5C00] text-white'
-          }`}>
-            {step.state === 'complete' ? <Check className="h-4 w-4" strokeWidth={3} /> : index + 1}
-          </span>
-          <span className="relative z-10 min-w-0 bg-[#F4F6F9] pr-1 sm:pr-3">
-            <span className={`block truncate text-xs font-extrabold sm:text-sm ${step.state === 'upcoming' ? 'text-slate-500' : 'text-slate-900'}`}>{step.title}</span>
-            <span className="mt-0.5 block text-[10px] leading-tight text-slate-500 sm:text-xs">{step.subtitle}</span>
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
 }
 
 function CardBrands() {
@@ -150,8 +124,9 @@ function SubscriptionSummary({ billing, invoice }) {
   );
 }
 
-export default function SaaSRegistrationPayment() {
-  const { invoiceId } = useParams();
+export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, onBack }) {
+  const { invoiceId: routeInvoiceId } = useParams();
+  const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const navigate = useNavigate();
   const [config, setConfig] = useState(null);
   const [billing, setBilling] = useState(null);
@@ -174,6 +149,10 @@ export default function SaaSRegistrationPayment() {
       const currentBilling = me.data || {};
       const currentInvoice = (invoices.data || []).find((item) => item.id === invoiceId)
         || (currentBilling.pending_invoice?.id === invoiceId ? currentBilling.pending_invoice : null);
+      if (!currentInvoice) {
+        setError('De factuur voor deze registratie kon niet worden gevonden. Neem contact op met support.');
+        return;
+      }
       setConfig({ stripe: stripe.data, uni5pay: uni5pay.data, bank: bank.data });
       setBilling(currentBilling);
       setInvoice(currentInvoice);
@@ -210,21 +189,7 @@ export default function SaaSRegistrationPayment() {
   const currency = (invoice?.currency || billing?.plan?.currency || billing?.currency || 'SRD').toUpperCase();
 
   return (
-    <main className="min-h-screen bg-[#F4F6F9] px-3 pb-5 pt-4 sm:px-6 sm:pt-6" style={{ paddingTop: 'max(env(safe-area-inset-top), 16px)' }}>
-      <div className="mx-auto max-w-[1360px]">
-        <header className="mb-4 flex items-center justify-between gap-3 sm:mb-6">
-          <CheckoutBrandHeader testid="registration-payment-brand" light />
-          <button type="button" onClick={() => navigate(-1)} data-testid="registration-payment-back"
-            className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm font-bold text-slate-800 shadow-sm sm:px-4">
-            <ArrowLeft className="h-4 w-4" /> Terug
-          </button>
-        </header>
-
-        <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:rounded-3xl sm:p-6 lg:p-8">
-          <div className="mx-auto mb-5 max-w-3xl rounded-xl bg-[#F4F6F9] p-3 sm:mb-7 sm:p-4">
-            <Progress />
-          </div>
-
+    <RegistrationShell phase="payment" step={5} onBack={onBack || (() => navigate(-1))} backLabel={onBack ? 'Sluiten' : 'Terug'}>
           {error && (
             <div className="mb-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
@@ -235,7 +200,7 @@ export default function SaaSRegistrationPayment() {
             <div className="flex min-h-64 items-center justify-center gap-2 text-sm font-semibold text-slate-500" data-testid="registration-payment-loading">
               <Loader2 className="h-5 w-5 animate-spin text-[#FF5C00]" /> Betaalgegevens laden…
             </div>
-          ) : (
+          ) : !error && (
             <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-6">
               <aside className="space-y-4 rounded-2xl bg-[#FFF9F5] p-3 sm:p-5" data-testid="registration-payment-subscription">
                 <h1 className="text-lg font-black text-slate-900 sm:text-xl">Jouw abonnement</h1>
@@ -302,12 +267,6 @@ export default function SaaSRegistrationPayment() {
               </section>
             </div>
           )}
-        </section>
-        <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-600 sm:mt-8 sm:px-2">
-          <span>© {new Date().getFullYear()} SuriRent. Alle rechten voorbehouden.</span>
-          <span>Vragen? Neem <a className="font-semibold text-[#D94B00]" href="/contact">contact met ons op</a>.</span>
-        </footer>
-      </div>
-    </main>
+    </RegistrationShell>
   );
 }

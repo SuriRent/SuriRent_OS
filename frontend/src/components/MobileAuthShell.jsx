@@ -292,7 +292,7 @@ export function MobileEmailLogin({ onBack, onForgot, branding, onLoginStart, sho
 const STEPS = ['Bedrijf', 'Persoon', 'Account', 'Pakket'];
 
 // Gedeelde registratie-logica voor mobiele en desktop wizard.
-export function useRegisterWizard({ onClose, initialPlan }) {
+export function useRegisterWizard({ onClose, initialPlan, onRegistered }) {
   const { register } = useAuth();
 
   const [step, setStep] = useState(0);
@@ -308,8 +308,12 @@ export function useRegisterWizard({ onClose, initialPlan }) {
   const [country, setCountry] = useState('SR');
   const [plan, setPlan] = useState(typeof initialPlan === 'string' && initialPlan ? initialPlan : 'starter');
   const [plans, setPlans] = useState([]);
+  const [plansLoading, setPlansLoading] = useState(false);
+  const [plansError, setPlansError] = useState('');
+  const [plansAttempt, setPlansAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [registrationComplete, setRegistrationComplete] = useState(false);
   const [success, setSuccess] = useState(false);
   const [registeredSlug, setRegisteredSlug] = useState('');
 
@@ -318,8 +322,22 @@ export function useRegisterWizard({ onClose, initialPlan }) {
   // "U koos: <naam>" badge direct de leesbare naam kan tonen ipv de plan-id.
   useEffect(() => {
     if (step !== 3 && !initialPlan) return;
-    api.get('/billing/plans?currency=SRD').then((r) => setPlans(r.data)).catch(() => setPlans([]));
-  }, [step, initialPlan]);
+    let active = true;
+    setPlansLoading(true);
+    setPlansError('');
+    api.get('/billing/plans?currency=SRD').then((r) => {
+      if (!Array.isArray(r.data)) throw new Error('Ongeldige pakketgegevens ontvangen.');
+      if (active) setPlans(r.data);
+    }).catch((err) => {
+      if (active) {
+        setPlans([]);
+        setPlansError(formatError(err, 'Pakketten konden niet worden geladen.'));
+      }
+    }).finally(() => {
+      if (active) setPlansLoading(false);
+    });
+    return () => { active = false; };
+  }, [step, initialPlan, plansAttempt]);
 
   // Naam van het gekozen plan voor de sticky "U koos"-badge.
   // Val terug op capitalized plan-id als de catalog nog niet geladen is
@@ -364,7 +382,7 @@ export function useRegisterWizard({ onClose, initialPlan }) {
       && /^\d{4}$/.test(personalPin) && personalPin === confirmPersonalPin;
     if (step === 3) {
       const selectedPlan = plans.find((item) => item.id === plan);
-      return country === 'SR' && Boolean(selectedPlan && Number(selectedPlan.amount) > 0);
+      return !registrationComplete && country === 'SR' && Boolean(selectedPlan && Number(selectedPlan.amount) > 0);
     }
     return false;
   })();
@@ -384,6 +402,7 @@ export function useRegisterWizard({ onClose, initialPlan }) {
         slug: portalPreview.slug,
         personal_pin: personalPin,
       });
+      setRegistrationComplete(true);
       const invoiceId = result?.company?.pending_invoice_id;
       if (!invoiceId) throw new Error('De eerste factuur kon niet worden aangemaakt. Neem contact op met support.');
       saveRegistrationCredentials({
@@ -393,7 +412,8 @@ export function useRegisterWizard({ onClose, initialPlan }) {
         password,
         pin: personalPin,
       });
-      window.location.assign(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`);
+      if (onRegistered) onRegistered(invoiceId);
+      else window.location.assign(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`);
     } catch (e) {
       setError(formatError(e, 'Registratie mislukt'));
     } finally { setLoading(false); }
@@ -420,7 +440,7 @@ export function useRegisterWizard({ onClose, initialPlan }) {
     if (registeredSlug) window.location.assign(`/${registeredSlug}/admin`);
     else window.location.assign('/admin');
   };
-  return { step, companyName, setCompanyName, address, setAddress, name, setName, telefoon, setTelefoon, email, setEmail, password, setPassword, showPw, setShowPw, personalPin, setPersonalPin, confirmPersonalPin, setConfirmPersonalPin, country, setCountry, plan, setPlan, plans, loading, error, success, chosenPlanName, portalPreview, slugStatus, stepValid, next, prev, goToPortal };
+  return { step, companyName, setCompanyName, address, setAddress, name, setName, telefoon, setTelefoon, email, setEmail, password, setPassword, showPw, setShowPw, personalPin, setPersonalPin, confirmPersonalPin, setConfirmPersonalPin, country, setCountry, plan, setPlan, plans, plansLoading, plansError, retryPlans: () => setPlansAttempt((attempt) => attempt + 1), loading, error, success, chosenPlanName, portalPreview, slugStatus, stepValid, next, prev, goToPortal };
 }
 
 export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan }) {

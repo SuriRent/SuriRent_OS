@@ -94,3 +94,23 @@ test('starts checkout for the selected payment method', async () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+test('does not present a payment amount when the registration invoice is missing', async () => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [] }) : originalGet(path));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment />));
+    expect(host.querySelector('[role="alert"]').textContent).toContain('factuur');
+    expect(host.querySelector('[data-testid="registration-payment-submit"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});

@@ -230,8 +230,14 @@ export function AuthProvider({ children }) {
   const register = async (payload) => {
     const { data } = await api.post('/auth/register', payload);
     if (data?.token) localStorage.setItem('admin_token', data.token);
-    cacheUser(data.user);
-    setUser(data.user);
+    const userData = {
+      ...data.user,
+      active_company: data.company || null,
+      _billing_status: data.company?.billing_status || data.user?._billing_status,
+      _billing_access_restricted: data.company?.billing_status === 'pending_payment',
+    };
+    cacheUser(userData);
+    setUser(userData);
     setActiveCompanyMeta(data.company || null);
     return data;
   };
