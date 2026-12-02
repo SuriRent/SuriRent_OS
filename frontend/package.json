@@ -25,7 +25,7 @@
     "postbuild": "node scripts/inline-landing-content.js && node scripts/version-service-worker.js",
     "test": "craco test"
   },
-  "proxy": "https://sandbox.surirent.sr",
+  "proxy": "https://develop.surirent.sr",
   "browserslist": {
     "production": [
       ">0.2%",

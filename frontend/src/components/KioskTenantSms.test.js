@@ -13,7 +13,7 @@ const apartment = { tenant_id: 'tenant-1', number: '1' };
 const Shell = ({ children }) => <div>{children}</div>;
 const options = {
   tenant: { name: 'Huurder', phone: '+5971234567' },
-  invoices: [{ id: 'invoice-1', invoice_number: 'F1', amount: 100, currency: 'SRD' }],
+  invoices: [{ id: 'invoice-1', invoice_number: 'F1', amount: 100, amount_due: 130, currency: 'SRD' }],
   payments: [{ id: 'payment-1', receipt_number: 'B1', amount: 100, currency: 'SRD' }],
 };
 
@@ -33,6 +33,14 @@ async function withComponent(check) {
   }
 }
 
+async function chooseAction(host, action) {
+  const select = host.querySelector('[data-testid="tenant-sms-action"]');
+  await act(async () => {
+    select.value = action;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   api.get.mockResolvedValue({ data: options });
@@ -42,6 +50,16 @@ beforeEach(() => {
 test('counts GSM extensions and Unicode as encoded SMS units', () => {
   expect(smsLength('a'.repeat(158) + '€')).toEqual({ length: 160, limit: 160 });
   expect(smsLength('😀'.repeat(35))).toEqual({ length: 70, limit: 70 });
+});
+
+test('shows a roomy message editor and a selector for SMS types', async () => {
+  await withComponent(async (host) => {
+    const type = host.querySelector('[data-testid="tenant-sms-action"]');
+    expect(Array.from(type.options, (option) => option.textContent)).toEqual([
+      'Zelf typen', 'Factuur', 'Betaalbewijs', 'Herinnering', 'Handtekening',
+    ]);
+    expect(host.querySelector('#tenant-sms-message').style.minHeight).toBe('12rem');
+  });
 });
 
 test('sends a typed message and blocks messages exceeding one segment', async () => {
@@ -69,12 +87,15 @@ test.each([
   ['invoice', 'invoice-1'], ['receipt', 'payment-1'], ['reminder', null], ['signature', null],
 ])('sends selected %s action', async (action, id) => {
   await withComponent(async (host) => {
-    await act(async () => host.querySelector(`[data-testid="tenant-sms-action-${action}"]`).click());
+    await chooseAction(host, action);
     const button = host.querySelector('[data-testid="tenant-sms-send"]');
     if (id) {
       expect(button.disabled).toBe(true);
+      if (action === 'invoice') {
+        expect(host.querySelector('#tenant-sms-document').options[1].textContent).toBe('F1 · SRD 130.00');
+      }
       await act(async () => {
-        const select = host.querySelector('select');
+        const select = host.querySelector('#tenant-sms-document');
         select.value = id;
         select.dispatchEvent(new Event('change', { bubbles: true }));
       });
@@ -95,7 +116,7 @@ test('shows sending errors and prevents sending without a phone number', async (
   api.get.mockResolvedValue({ data: options });
   api.post.mockRejectedValue(new Error('Verzending mislukt'));
   await withComponent(async (host) => {
-    await act(async () => host.querySelector('[data-testid="tenant-sms-action-reminder"]').click());
+    await chooseAction(host, 'reminder');
     await act(async () => host.querySelector('[data-testid="tenant-sms-send"]').click());
     expect(host.querySelector('[role="alert"]').textContent).toBe('Verzending mislukt');
   });

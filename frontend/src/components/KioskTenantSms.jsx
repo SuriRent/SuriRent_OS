@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, MessageCircle } from 'lucide-react';
+import { Loader2, MessageCircle, SlidersHorizontal } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../lib/api';
 
 const GSM_BASIC = new Set(Array.from(
@@ -76,20 +76,25 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
         <div className="space-y-4">
           <p className="text-sm font-bold text-slate-900">{data.tenant.name} · {data.tenant.phone || 'Geen telefoonnummer'}</p>
           {!data.tenant.phone && <p className="text-sm text-red-700">Voeg eerst een telefoonnummer toe aan de huurder.</p>}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Soort SMS">
-            {actions.map(([value, label]) => (
-              <button key={value} type="button" disabled={sending} onClick={() => { setAction(value); setDocumentId(''); setError(''); setSent(''); }}
-                aria-pressed={action === value} data-testid={`tenant-sms-action-${value}`}
-                className={`min-h-11 rounded-xl border-2 px-2 text-sm font-bold ${action === value ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-slate-200 text-slate-700'}`}>
-                {label}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="tenant-sms-action" className="text-sm font-bold text-slate-700">
+              {action === 'message' ? 'Bericht' : 'Berichttype'}
+            </label>
+            <div className="flex shrink-0 items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-orange-600" />
+              <select id="tenant-sms-action" value={action} disabled={sending}
+                onChange={(event) => { setAction(event.target.value); setDocumentId(''); setError(''); setSent(''); }}
+                aria-label="Soort SMS" data-testid="tenant-sms-action"
+                className="h-11 w-40 rounded-xl border-2 border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 focus:border-orange-500">
+                {actions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
           </div>
           {action === 'message' && (
             <div>
-              <label htmlFor="tenant-sms-message" className="block text-sm font-bold text-slate-700">Bericht</label>
               <textarea id="tenant-sms-message" disabled={sending} value={message} onChange={(event) => setMessage(event.target.value)}
-                rows={5} className="mt-1 w-full rounded-xl border-2 border-slate-200 p-3 text-base outline-none focus:border-orange-500" />
+                aria-label="Bericht" rows={8} style={{ minHeight: '12rem' }}
+                className="w-full resize-y rounded-xl border-2 border-slate-200 p-3 text-base outline-none focus:border-orange-500" />
               <p className={`text-sm ${count.length > count.limit ? 'text-red-700' : 'text-slate-500'}`}>
                 {count.length}/{count.limit} voor één SMS{count.limit === 70 ? ' (Unicode)' : ''}
               </p>
@@ -105,7 +110,10 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
                 <option value="">Selecteer...</option>
                 {(documents || []).map((doc) => (
                   <option key={doc.id} value={doc.id}>
-                    {doc.invoice_number || doc.receipt_number} · {fmtMoney(Number(doc.amount || 0), doc.currency || 'SRD')}
+                    {doc.invoice_number || doc.receipt_number} · {fmtMoney(
+                      Number(action === 'invoice' ? (doc.amount_due ?? doc.amount) : doc.amount || 0),
+                      doc.currency || 'SRD',
+                    )}
                   </option>
                 ))}
               </select>

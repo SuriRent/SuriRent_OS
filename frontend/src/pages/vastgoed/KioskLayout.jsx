@@ -826,10 +826,10 @@ function UiLocationPicker({ locationName, locOpts }) {
   const pill = (onClick) => (
     <button type="button" onClick={onClick} title={locationName}
       aria-label={`Locatie: ${locationName}`} data-testid="kiosk-ui-location-pill"
-      className="inline-flex h-12 shrink-0 items-center gap-1.5 rounded-2xl bg-white px-3 text-xs font-bold text-[#1B2A5C] shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)]">
-      <MapPin className="h-3.5 w-3.5 shrink-0 text-[#FF5C00]" />
+      className="inline-flex h-10 sm:h-12 shrink-0 items-center gap-1 sm:gap-1.5 rounded-xl sm:rounded-2xl bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-bold text-[#1B2A5C] shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)]">
+      <MapPin className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#FF5C00]" />
       <span>Locatie</span>
-      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+      <ChevronDown className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-slate-400" />
     </button>
   );
   return (
@@ -1098,14 +1098,14 @@ function ApartmentSelect({
       </div>
 
       {isUi && (
-        <div className="md:hidden flex items-center gap-2 px-1 pt-2 pb-3 sm:px-2">
-          <label className="flex-1 min-w-0 h-12 rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center gap-2 px-4">
-            <Search className="w-5 h-5 text-[#1B2A5C] shrink-0" />
+        <div className="md:hidden flex items-center gap-1.5 px-1 pt-1.5 pb-2 sm:gap-2 sm:px-2">
+          <label className="flex-1 min-w-0 h-10 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4">
+            <Search className="w-4 h-4 sm:w-5 sm:h-5 text-[#1B2A5C] shrink-0" />
             <input value={uiQ} onChange={(e) => setUiQ(e.target.value)} placeholder="Zoek huurder of appartement..." aria-label="Zoek huurder, appartement of locatie" data-testid="kiosk-ui-search"
-              className="w-full min-w-0 bg-transparent outline-none text-sm text-slate-800 placeholder:text-slate-400" />
+              className="w-full min-w-0 bg-transparent outline-none text-[13px] sm:text-sm text-slate-800 placeholder:text-slate-400" />
           </label>
-          <label className="relative shrink-0 w-12 h-12 rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center justify-center text-[#1B2A5C]">
-            <SlidersHorizontal className="w-5 h-5" />
+          <label className="relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center justify-center text-[#1B2A5C]">
+            <SlidersHorizontal className="w-4 h-4 sm:w-5 sm:h-5" />
             <select value={uiFilter} onChange={(e) => setUiFilter(e.target.value)} aria-label="Filter" data-testid="kiosk-ui-filter"
               className="absolute inset-0 opacity-0 w-full h-full">
               {UI_FILTERS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
