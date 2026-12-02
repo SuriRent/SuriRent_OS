@@ -7,7 +7,6 @@ import RegistrationShell from './RegistrationShell';
 import PasswordStrength from './PasswordStrength';
 import SaaSRegistrationPayment from '../pages/SaaSRegistrationPayment';
 
-const STEPS = ['Bedrijf', 'Persoon', 'Account', 'Pakket'];
 const TITLES = ['Hoe heet je bedrijf?', 'Hoe mogen we je noemen?', 'Maak je account aan', 'Kies je pakket'];
 const SUBTITLES = [
   'Vul de bedrijfsgegevens in om je SuriRent-account aan te maken.',
@@ -15,7 +14,6 @@ const SUBTITLES = [
   'Stel je e-mailadres, wachtwoord en persoonlijke PIN in.',
   'Kies je land en pakket. Daarna ga je verder naar betalen.',
 ];
-const EN_STEPS = ['Company', 'Person', 'Account', 'Plan'];
 const EN_TITLES = ['What is your company called?', 'What should we call you?', 'Create your account', 'Choose your plan'];
 const EN_SUBTITLES = [
   'Enter your company details to create your SuriRent account.',
@@ -52,18 +50,10 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
   };
   return (
     <RegistrationShell phase="registration" step={w.step + 1} lang={lang} onBack={w.prev} backLabel={w.step === 0 ? tr('Sluiten', 'Close') : tr('Vorige', 'Back')}>
-      <div className="mb-5 grid grid-cols-4 gap-1.5" aria-label={lang === 'en' ? `Registration step ${w.step + 1} of 4` : `Registratiestap ${w.step + 1} van 4`} data-testid="register-stepper">
-        {(lang === 'en' ? EN_STEPS : STEPS).map((label, index) => (
-          <div key={label} data-testid={`register-stepper-${index}`}>
-            <div className={`h-1.5 rounded-full ${index <= w.step ? 'bg-[#FF5C00]' : 'bg-slate-200'}`} />
-            <span className={`mt-1 block text-[10px] font-bold sm:text-xs ${index === w.step ? 'text-[#D94B00]' : 'text-slate-500'}`}>{label}</span>
-          </div>
-        ))}
-      </div>
-      <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-6" data-testid="register-card">
-        <aside className="order-2 rounded-2xl bg-[#FFF9F5] p-4 sm:p-5 lg:order-1">
+      <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4" data-testid="register-card">
+        <aside className="order-2 rounded-2xl bg-[#FFF9F5] p-4 sm:p-5 lg:order-1 lg:p-4">
           <h2 className="text-lg font-black text-slate-900">{tr('Jouw abonnement', 'Your subscription')}</h2>
-          <div className="mt-3 rounded-2xl border border-orange-100 bg-gradient-to-br from-orange-50 to-[#FFF8F4] p-4 sm:p-6">
+          <div className="mt-3 rounded-2xl border border-orange-100 bg-gradient-to-br from-orange-50 to-[#FFF8F4] p-4 sm:p-6 lg:p-4">
             {selectedPlan ? (
               <>
                 <h3 className="text-xl font-black text-slate-900">{selectedPlan.name}</h3>
@@ -81,7 +71,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
           </div>
           <p className="mt-4 rounded-xl bg-orange-50 p-4 text-sm leading-relaxed text-orange-900">{tr('Vul je gegevens in. Na registratie kies je direct je betaalmethode.', 'Enter your details, then choose your payment method.')}</p>
         </aside>
-        <section className="order-1 min-w-0 rounded-2xl border border-slate-100 p-4 sm:p-6 lg:order-2">
+        <section className="order-1 min-w-0 rounded-2xl border border-slate-100 p-4 sm:p-6 lg:order-2 lg:p-4">
           <div className="flex items-start justify-between gap-3">
             <h1 className="text-2xl font-black text-slate-900" data-testid="register-title">{(lang === 'en' ? EN_TITLES : TITLES)[w.step]}</h1>
             <select aria-label="Language / taal" value={lang} data-testid="register-lang-toggle" onChange={(e) => {
@@ -93,7 +83,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
           </div>
           <p className="mt-1 text-sm text-slate-600">{(lang === 'en' ? EN_SUBTITLES : SUBTITLES)[w.step]}</p>
           {w.error && <div role="alert" data-testid="register-error" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{w.error}</div>}
-          <div className="mt-5 space-y-4">
+          <div className="mt-5 space-y-4 lg:mt-3 lg:space-y-3">
             {w.step === 0 && (
               <>
                 <button type="button" onClick={google} data-testid="register-google-btn"
@@ -151,10 +141,10 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
                   ) : w.plans.filter((plan) => Number(plan.amount) > 0).length === 0 ? (
                     <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">{tr('Er zijn momenteel geen betaalde pakketten beschikbaar. Neem contact op met support.', 'No paid plans are currently available. Please contact support.')}</p>
                   ) : (
-                    <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                       {w.plans.filter((plan) => Number(plan.amount) > 0).map((plan) => (
                         <button key={plan.id} type="button" onClick={() => w.setPlan(plan.id)} data-testid={`register-plan-${plan.id}`} aria-pressed={w.plan === plan.id}
-                          className={`rounded-xl border-2 p-4 text-left ${w.plan === plan.id ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 bg-white hover:border-orange-300'}`}>
+                          className={`rounded-xl border-2 p-4 text-left lg:p-2 ${w.plan === plan.id ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 bg-white hover:border-orange-300'}`}>
                           <span className="block font-black text-slate-900">{plan.name}</span>
                           <span className="mt-1 block text-xs text-slate-600">{plan.description}</span>
                           <span className="mt-2 block font-black text-[#FF5C00]">{money(plan)}</span>
@@ -167,7 +157,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
             )}
           </div>
           <button type="button" onClick={w.next} disabled={!w.stepValid || w.loading} data-testid="register-next"
-            className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] disabled:cursor-not-allowed disabled:opacity-50">
+            className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] disabled:cursor-not-allowed disabled:opacity-50 lg:mt-4 lg:h-12">
             {w.loading ? <><Loader2 className="h-5 w-5 animate-spin" /> {tr('Account aanmaken...', 'Creating account...')}</> : <>{w.step < 3 ? tr('Volgende', 'Next') : tr('Account aanmaken & betalen', 'Create account & pay')} <ArrowRight className="h-5 w-5" /></>}
           </button>
         </section>

@@ -1,18 +1,28 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import SaaSRegistrationPayment from './SaaSRegistrationPayment';
 
 jest.mock('react-router-dom', () => ({
   useNavigate: jest.fn(),
   useParams: jest.fn(),
+  useSearchParams: jest.fn(),
 }));
 
 jest.mock('../lib/api', () => ({
   api: { get: jest.fn() },
   formatError: (error, fallback) => error?.message || fallback,
 }));
+jest.mock('./SaaSStripeCheckout', () => (props) => (
+  <div data-testid="inline-stripe">
+    {props.method}
+    <button onClick={props.onBack}>Andere betaalmethode</button>
+    <button onClick={props.onFailure}>Betaling mislukt</button>
+  </div>
+));
+jest.mock('./SaaSUni5PayCheckout', () => (props) => <div data-testid="inline-uni5pay">{props.method}</div>);
+jest.mock('./SaaSBankCheckout', () => () => <div data-testid="inline-bank" />);
 
 const navigate = jest.fn();
 
@@ -20,6 +30,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   useNavigate.mockReturnValue(navigate);
   useParams.mockReturnValue({ invoiceId: 'invoice-123' });
+  useSearchParams.mockReturnValue([new URLSearchParams()]);
   api.get.mockImplementation((path) => {
     const responses = {
       '/saas-stripe/public-config': { data: { enabled: true, methods: ['card', 'ideal'] } },
@@ -75,7 +86,7 @@ test('shows the subscription, payment progression, and available methods', async
   }
 });
 
-test('starts checkout for the selected payment method', async () => {
+test('opens the selected payment method within registration and routes failed payments to retry', async () => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -85,9 +96,28 @@ test('starts checkout for the selected payment method', async () => {
     await act(async () => root.render(<SaaSRegistrationPayment />));
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
     await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
-    expect(navigate).toHaveBeenCalledWith(
-      '/saas/checkout/invoice-123?method=card&back=%2Fsaas%2Fregistration-payment%2Finvoice-123',
-    );
+    expect(host.querySelector('[data-testid="inline-stripe"]').textContent).toContain('card');
+    expect(navigate).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="inline-stripe"] button:last-child').click());
+    expect(navigate).toHaveBeenCalledWith('/saas/checkout/invoice-123?retry=1', { replace: true });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('restores a provider return inside registration', async () => {
+  useSearchParams.mockReturnValue([new URLSearchParams('provider=uni5pay&transaction_id=tx-123')]);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment />));
+    expect(host.querySelector('[data-testid="inline-uni5pay"]')).not.toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     host.remove();

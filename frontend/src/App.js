@@ -70,6 +70,13 @@ const SaaSBankCheckout = lazyWithRetry(() => import('./pages/SaaSBankCheckout'))
 const SaaSRegistrationPayment = lazyWithRetry(() => import('./pages/SaaSRegistrationPayment'));
 const KioskStripePay = lazyWithRetry(() => import('./pages/KioskStripePay'));
 
+function SaaSCheckoutRoute() {
+  const { search } = useLocation();
+  return new URLSearchParams(search).get('retry') === '1'
+    ? <SaaSRegistrationPayment />
+    : <SaaSStripeCheckout />;
+}
+
 function RouteFallback() {
   // Transparante fallback: we hebben al een HTML __pwa_splash die tot
   // ná auth blijft. Een tweede cream + ring spinner geeft alleen een
@@ -135,7 +142,7 @@ function BrandedRouteTree() {
         <Route path="login" element={<LoginPage />} />
         <Route path="admin/*" element={<Protected><AdminRoute /></Protected>} />
         <Route path="saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
-        <Route path="saas/checkout/:invoiceId" element={<Protected><SaaSStripeCheckout /></Protected>} />
+        <Route path="saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
         <Route path="saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
         <Route path="saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
         <Route path="deel-ontvangst" element={<Protected><SharedReceivePage /></Protected>} />
@@ -181,7 +188,7 @@ function Protected({ children }) {
   if (pendingPayment && !isPaymentRoute && !isSubscriptionRoute) {
     const invoiceId = user.active_company?.pending_invoice_id || user.company?.pending_invoice_id;
     return <Navigate to={invoiceId
-      ? `/saas/registration-payment/${encodeURIComponent(invoiceId)}`
+      ? `/saas/checkout/${encodeURIComponent(invoiceId)}?retry=1`
       : '/admin/mijn_abonnement'} replace />;
   }
   return children;
@@ -304,6 +311,7 @@ function MarketingRoutes() {
       <Route path="/algemene-voorwaarden" element={<MarketingLanding />} />
       <Route path="/privacy" element={<MarketingLanding />} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
       <Route path="/over-surirent" element={<OverSuriRent />} />
       <Route path="/superadmin" element={<Navigate to="/superadmin/login" replace />} />
       <Route path="/superadmin/login" element={<SuperadminLogin />} />
@@ -394,7 +402,7 @@ function AppRoutes() {
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
-      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSStripeCheckout /></Protected>} />
+      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
       <Route path="/saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
       <Route path="/saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
       <Route path="/betalen/:token" element={<KioskStripePay />} />
@@ -451,7 +459,7 @@ function HybridRoutes() {
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
-      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSStripeCheckout /></Protected>} />
+      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
       <Route path="/saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
       <Route path="/saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
       <Route path="/kiosk" element={<KioskLayout />} />

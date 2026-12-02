@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import os
+import re
 import secrets
 import time
 from decimal import Decimal, InvalidOperation
@@ -125,6 +126,9 @@ def _safe_return_path(value: Optional[str]) -> str:
     if not value:
         return "/admin/mijn_abonnement"
     parsed = urlsplit(value)
+    registration_path = re.fullmatch(r"/saas/registration-payment/[A-Za-z0-9_-]+", parsed.path)
+    if registration_path and not (parsed.scheme or parsed.netloc or parsed.query or parsed.fragment):
+        return parsed.path
     if (parsed.scheme or parsed.netloc or not parsed.path.startswith("/admin/")
             or ".." in parsed.path or parsed.path.startswith("//")):
         return "/admin/mijn_abonnement"
@@ -137,6 +141,14 @@ def _callback_urls(transaction_id: str, return_to: Optional[str]) -> tuple[str, 
     if backend_origin.endswith("/api"):
         backend_origin = backend_origin[:-4]
     return_path = _safe_return_path(return_to)
+    if return_path.startswith("/saas/registration-payment/"):
+        success_params = urlencode({"provider": "uni5pay", "transaction_id": transaction_id, "provider_return": "success"})
+        failure_params = urlencode({"provider": "uni5pay", "transaction_id": transaction_id, "provider_return": "failure"})
+        return (
+            f"{app_origin}{return_path}?{success_params}",
+            f"{app_origin}{return_path}?{failure_params}",
+            f"{backend_origin}/api/saas-uni5pay/notify",
+        )
     return (
         f"{app_origin}/saas/uni5pay/{transaction_id}?{urlencode({'transaction_id': transaction_id, 'back': return_path, 'provider_return': 'success'})}",
         f"{app_origin}/saas/uni5pay/{transaction_id}?{urlencode({'transaction_id': transaction_id, 'back': return_path, 'provider_return': 'failure'})}",
@@ -279,7 +291,12 @@ async def create_payment(body: Uni5PayCreateIn, user: dict = Depends(_deps.get_c
 
     transaction_id = _deps.new_id()
     merchant_order_no = _merchant_order_no()
-    app_success, app_failure, notify_url = _callback_urls(transaction_id, body.return_to)
+    return_to = body.return_to
+    if return_to and return_to.startswith("/saas/registration-payment/"):
+        expected = f"/saas/registration-payment/{invoices[0]['id']}" if len(invoices) == 1 else ""
+        if return_to != expected:
+            raise HTTPException(400, "De registratie-factuur komt niet overeen met de betaling.")
+    app_success, app_failure, notify_url = _callback_urls(transaction_id, return_to)
     amount_text = f"{amount:.2f}"
     invoice_ids = [invoice["id"] for invoice in invoices]
     invoice_label = ", ".join(

@@ -52,6 +52,25 @@ def test_merchant_order_number_is_numeric_and_within_documented_limit():
     assert len(order_no) <= 20
 
 
+def test_registration_callback_returns_to_registration_without_trusting_provider_status(monkeypatch):
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test")
+    success, failure, notify = saas_uni5pay._callback_urls(
+        "tx-123", "/saas/registration-payment/inv-123"
+    )
+    assert success == "https://app.example.test/saas/registration-payment/inv-123?provider=uni5pay&transaction_id=tx-123&provider_return=success"
+    assert failure == "https://app.example.test/saas/registration-payment/inv-123?provider=uni5pay&transaction_id=tx-123&provider_return=failure"
+    assert notify == "https://app.example.test/api/saas-uni5pay/notify"
+
+
+@pytest.mark.parametrize("value", [
+    "//evil.example/saas/registration-payment/inv-123",
+    "/saas/registration-payment/inv-123?redirect=https://evil.example",
+    "/saas/registration-payment/../admin",
+])
+def test_registration_return_path_rejects_external_or_invalid_paths(value):
+    assert saas_uni5pay._safe_return_path(value) == "/admin/mijn_abonnement"
+
+
 def test_provider_http_error_includes_safe_provider_reason(monkeypatch):
     class Response:
         status_code = 400

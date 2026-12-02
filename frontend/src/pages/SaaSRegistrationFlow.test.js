@@ -1,0 +1,203 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { api } from '../lib/api';
+import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
+import SaaSRegistrationPayment from './SaaSRegistrationPayment';
+
+const mockConfirmPayment = jest.fn();
+const mockNavigate = jest.fn();
+const mockSearchParams = new URLSearchParams();
+jest.mock('react-router-dom', () => ({
+  useNavigate: () => mockNavigate,
+  useParams: () => ({ invoiceId: 'invoice-123' }),
+  useSearchParams: () => [mockSearchParams],
+}));
+jest.mock('@stripe/stripe-js', () => ({ loadStripe: jest.fn(() => Promise.resolve({})) }));
+jest.mock('@stripe/react-stripe-js', () => ({
+  Elements: ({ children }) => children,
+  PaymentElement: () => <div data-testid="stripe-element" />,
+  useStripe: () => ({ confirmPayment: mockConfirmPayment }),
+  useElements: () => ({}),
+}));
+jest.mock('../lib/api', () => ({
+  api: { get: jest.fn(), post: jest.fn() },
+  formatError: (error, fallback) => error?.message || fallback,
+  fmtMoney: (amount, currency) => `${currency} ${amount}`,
+}));
+jest.mock('../lib/auth', () => ({ useAuth: () => ({ user: { role: 'admin' } }) }));
+jest.mock('../lib/branded-nav', () => ({
+  useBrandedNavigate: () => jest.fn(),
+}));
+jest.mock('../lib/registrationCredentialsPdf', () => ({
+  getPendingRegistrationInvoiceId: jest.fn(() => null),
+  downloadRegistrationCredentialsPdf: jest.fn(),
+}));
+
+const plan = { name: 'Starter', amount: 3000, currency: 'SRD', features: [] };
+const invoice = { id: 'invoice-123', amount: 3000, amount_due: 3000, currency: 'SRD', status: 'open' };
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  for (const key of [...mockSearchParams.keys()]) mockSearchParams.delete(key);
+  getPendingRegistrationInvoiceId.mockReturnValue(null);
+  api.get.mockImplementation((path) => {
+    const data = {
+      '/saas-stripe/public-config': { enabled: true, methods: ['card', 'ideal'] },
+      '/saas-uni5pay/public-config': { enabled: true, methods: ['link', 'qr'] },
+      '/billing/bank-details': { enabled: true, bank_name: 'Testbank' },
+      '/billing/me': { plan },
+      '/billing/me/invoices': [invoice],
+      '/saas-stripe/intent-status/pi-123': { status: 'paid', invoice_ids: ['invoice-123'] },
+    };
+    return Promise.resolve({ data: data[path] });
+  });
+  api.post.mockImplementation((path) => {
+    if (path === '/saas-stripe/create-intent') return Promise.resolve({ data: {
+      method: 'ideal', payment_intent_id: 'pi-123', amount_eur_cents: 500,
+      publishable_key: 'pk_test', client_secret: 'secret', invoices: [invoice],
+    } });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+});
+
+async function setup() {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  await act(async () => root.render(<SaaSRegistrationPayment invoiceId="invoice-123" />));
+  return { host, cleanup: async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  } };
+}
+
+test('iDEAL is completed inside registration with a registration return URL', async () => {
+  mockConfirmPayment.mockResolvedValue({});
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-ideal"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(host.querySelector('[data-testid="stripe-element"]')).not.toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    const returnUrl = new URL(mockConfirmPayment.mock.calls[0][0].confirmParams.return_url);
+    expect(returnUrl.pathname).toBe('/saas/registration-payment/invoice-123');
+    expect(returnUrl.searchParams.get('provider')).toBe('stripe');
+    expect(returnUrl.searchParams.get('pi')).toBe('pi-123');
+    expect(host.querySelector('[data-testid="checkout-success"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
+  } finally { await cleanup(); }
+});
+
+test('a failed card payment opens the matching retry page', async () => {
+  mockConfirmPayment.mockResolvedValue({ error: { type: 'card_error', message: 'Geweigerd' } });
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(mockNavigate).toHaveBeenCalledWith('/saas/checkout/invoice-123?retry=1', { replace: true });
+    expect(host.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('invalid card details stay on the form instead of starting another payment', async () => {
+  mockConfirmPayment.mockResolvedValue({ error: { type: 'validation_error', message: 'Controleer je kaartgegevens' } });
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(host.querySelector('[data-testid="checkout-err"]').textContent).toContain('Controleer je kaartgegevens');
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  } finally { await cleanup(); }
+});
+
+test('bank transfer details open without leaving registration', async () => {
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-bank-bank"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="bank-checkout-details"]').textContent).toContain('Testbank');
+  } finally { await cleanup(); }
+});
+
+test('Uni5Pay QR stays in registration and uses the registration return path', async () => {
+  api.post.mockImplementation((path) => {
+    if (path === '/saas-uni5pay/create-payment') return Promise.resolve({ data: {
+      transaction_id: 'tx-123', method: 'qr', qr_image: 'data:image/png;base64,AA==', invoice_ids: [invoice.id],
+    } });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  api.get.mockImplementation((path) => {
+    if (path === '/saas-uni5pay/payment-status/tx-123') return new Promise(() => {});
+    const data = {
+      '/saas-stripe/public-config': { enabled: true, methods: ['card'] },
+      '/saas-uni5pay/public-config': { enabled: true, methods: ['link', 'qr'] },
+      '/billing/bank-details': { enabled: true },
+      '/billing/me': { plan },
+      '/billing/me/invoices': [invoice],
+    };
+    return Promise.resolve({ data: data[path] });
+  });
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-qr"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
+      method: 'qr', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
+    });
+    expect(host.querySelector('[data-testid="uni5pay-qr"]')).not.toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('a provider return downloads the PDF only after the matching invoice is confirmed paid', async () => {
+  mockSearchParams.set('provider', 'uni5pay');
+  mockSearchParams.set('transaction_id', 'tx-123');
+  mockSearchParams.set('provider_return', 'failure');
+  getPendingRegistrationInvoiceId.mockReturnValue('invoice-123');
+  downloadRegistrationCredentialsPdf.mockResolvedValue(true);
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-uni5pay/payment-status/tx-123'
+    ? Promise.resolve({ data: { status: 'paid', invoice_ids: ['invoice-123'] } }) : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    expect(host.querySelector('[data-testid="uni5pay-success"]')).not.toBeNull();
+    expect(downloadRegistrationCredentialsPdf).toHaveBeenCalledWith('invoice-123');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('a confirmed failed Uni5Pay return opens the retry page', async () => {
+  mockSearchParams.set('provider', 'uni5pay');
+  mockSearchParams.set('transaction_id', 'tx-123');
+  mockSearchParams.set('provider_return', 'success');
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-uni5pay/payment-status/tx-123'
+    ? Promise.resolve({ data: { status: 'failed', invoice_ids: ['invoice-123'] } }) : originalGet(path));
+  const { cleanup } = await setup();
+  try {
+    expect(mockNavigate).toHaveBeenCalledWith('/saas/checkout/invoice-123?retry=1', { replace: true });
+    expect(downloadRegistrationCredentialsPdf).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('a provider return for a different invoice cannot finish registration', async () => {
+  mockSearchParams.set('provider', 'stripe');
+  mockSearchParams.set('pi', 'pi-123');
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-stripe/intent-status/pi-123'
+    ? Promise.resolve({ data: { status: 'paid', invoice_ids: ['different-invoice'] } }) : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    expect(host.querySelector('[data-testid="checkout-success"]')).toBeNull();
+    expect(host.querySelector('[data-testid="checkout-error-msg"]').textContent).toContain('niet bij deze factuur');
+    expect(downloadRegistrationCredentialsPdf).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});

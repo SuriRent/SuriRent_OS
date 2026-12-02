@@ -1,24 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, CheckCircle, ExternalLink, Loader2, QrCode } from 'lucide-react';
+import { AlertCircle, CheckCircle, ExternalLink, Loader2, QrCode } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { CheckoutBrandHeader } from '../components/CheckoutBrandHeader';
+import RegistrationShell from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
-function Shell({ children }) {
+function Shell({ children, onBack, step, centered = true }) {
   return (
-    <div className="min-h-screen bg-[#FF5C00] flex items-center justify-center p-4">
-      <div className="max-w-md w-full">
-        <CheckoutBrandHeader />
-        <div className="bg-white rounded-3xl p-6 sm:p-8 text-center shadow-2xl">{children}</div>
-      </div>
-    </div>
+    <RegistrationShell phase="payment" step={step} onBack={onBack}>
+      <div className={`mx-auto max-w-xl rounded-2xl border border-slate-100 bg-white p-5 sm:p-6 ${centered ? 'text-center' : ''}`}>{children}</div>
+    </RegistrationShell>
   );
 }
 
-export default function SaaSUni5PayCheckout() {
-  const { invoiceId } = useParams();
+export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, registration = false } = {}) {
+  const { invoiceId: routeInvoiceId } = useParams();
+  const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -28,8 +26,11 @@ export default function SaaSUni5PayCheckout() {
   const [checking, setChecking] = useState(false);
   const [finished, setFinished] = useState(false);
   const [pdfError, setPdfError] = useState('');
-  const transactionId = params.get('transaction_id');
-  const back = params.get('back') || (user?.role === 'superadmin' ? '/admin/saas_invoices' : '/admin/mijn_abonnement');
+  const [localTransactionId, setLocalTransactionId] = useState('');
+  const transactionId = localTransactionId || params.get('transaction_id');
+  const back = registration ? `/saas/registration-payment/${encodeURIComponent(invoiceId)}`
+    : params.get('back') || (user?.role === 'superadmin' ? '/admin/saas_invoices' : '/admin/mijn_abonnement');
+  const goBack = onBack || (() => navigate(back));
 
   useEffect(() => {
     if (status !== 'paid') return undefined;
@@ -51,17 +52,24 @@ export default function SaaSUni5PayCheckout() {
     setChecking(true);
     try {
       const { data } = await api.get(`/saas-uni5pay/payment-status/${transactionId}`);
+      if (registration && !(data.invoice_ids || []).includes(invoiceId)) {
+        setErr('Deze betaling hoort niet bij deze factuur. Neem contact op met support.');
+        return 'error';
+      }
       setStatus(data.status);
       setPayment((current) => ({ ...current, ...data }));
       if (data.status === 'paid' || data.status === 'failed' || data.status === 'cancelled') {
         setFinished(true);
+      }
+      if ((data.status === 'failed' || data.status === 'cancelled') && onFailure) {
+        onFailure('De betaling is niet gelukt. Kies een betaalmethode om het opnieuw te proberen.');
       }
       return data.status;
     } catch (e) {
       setErr(e?.response?.data?.detail || 'De betaalstatus kon niet worden gecontroleerd.');
       return 'error';
     } finally { setChecking(false); }
-  }, [transactionId]);
+  }, [transactionId, onFailure, registration, invoiceId]);
 
   useEffect(() => {
     if (transactionId) {
@@ -81,7 +89,7 @@ export default function SaaSUni5PayCheckout() {
     (async () => {
       try {
         const ids = (params.get('ids') || '').split(',').filter(Boolean);
-        const body = { method: params.get('method') === 'qr' ? 'qr' : 'link', return_to: back };
+        const body = { method: (suppliedMethod || params.get('method')) === 'qr' ? 'qr' : 'link', return_to: back };
         if (invoiceId === 'alle') body.all_open = true;
         else if (invoiceId === 'selectie' && ids.length) body.invoice_ids = ids;
         else if (invoiceId && invoiceId !== 'open') body.invoice_id = invoiceId;
@@ -93,18 +101,19 @@ export default function SaaSUni5PayCheckout() {
           return;
         }
         setStatus('pending');
-        navigate(`/saas/uni5pay/${data.transaction_id}?transaction_id=${data.transaction_id}&back=${encodeURIComponent(back)}`,
+        if (registration) setLocalTransactionId(data.transaction_id);
+        else navigate(`/saas/uni5pay/${data.transaction_id}?transaction_id=${data.transaction_id}&back=${encodeURIComponent(back)}`,
           { replace: true });
       } catch (e) {
         if (active) setErr(e?.response?.data?.detail || 'Kon Uni5Pay-betaling niet starten.');
       }
     })();
     return () => { active = false; };
-  }, [checkStatus, invoiceId, params, transactionId]);
+  }, [checkStatus, invoiceId, params, transactionId, suppliedMethod, registration, back, navigate]);
 
   if (err) {
     return (
-      <Shell>
+      <Shell step={registration ? 5 : undefined} onBack={goBack}>
         <AlertCircle className="w-14 h-14 text-red-500 mx-auto mb-3" />
         <h1 className="text-xl font-black text-slate-900 mb-2">
           {transactionId ? 'Betaling controleren' : 'Betaling starten mislukt'}
@@ -116,7 +125,7 @@ export default function SaaSUni5PayCheckout() {
             Opnieuw controleren
           </button>
         )}
-        <button type="button" onClick={() => navigate(back)}
+        <button type="button" onClick={goBack}
           className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">Terug</button>
       </Shell>
     );
@@ -124,13 +133,13 @@ export default function SaaSUni5PayCheckout() {
 
   if (status === 'paid') {
     return (
-      <Shell>
+      <Shell step={registration ? 6 : undefined} onBack={() => navigate(registration ? '/admin/mijn_abonnement' : back)}>
         <div data-testid="uni5pay-success">
           <CheckCircle className="w-16 h-16 text-emerald-500 mx-auto mb-4" />
           <h1 className="text-2xl font-black text-slate-900 mb-2">Betaling gelukt!</h1>
           <p className="text-slate-600 mb-6">Uni5Pay heeft de betaling bevestigd. Uw factuur wordt bijgewerkt.</p>
           {pdfError && <p className="mb-4 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
-          <button onClick={() => navigate(back)} className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">
+          <button onClick={() => navigate(registration ? '/admin/mijn_abonnement' : back)} className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">
             Terug naar abonnement
           </button>
         </div>
@@ -140,18 +149,18 @@ export default function SaaSUni5PayCheckout() {
 
   if (status === 'failed' || status === 'cancelled') {
     return (
-      <Shell>
+      <Shell step={registration ? 5 : undefined} onBack={goBack}>
         <AlertCircle className="w-14 h-14 text-red-500 mx-auto mb-3" />
         <h1 className="text-xl font-black text-slate-900 mb-2">Betaling niet gelukt</h1>
         <p className="text-slate-600 mb-5">De betaling is niet als betaald bevestigd. U kunt het opnieuw proberen.</p>
-        <button onClick={() => navigate(back)} className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">Terug</button>
+        <button onClick={goBack} className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">Terug</button>
       </Shell>
     );
   }
 
   if (!payment && !transactionId) {
     return (
-      <Shell>
+      <Shell step={registration ? 5 : undefined} onBack={goBack}>
         <Loader2 className="w-10 h-10 text-[#FF5C00] animate-spin mx-auto mb-3" />
         <p className="text-sm font-bold text-slate-700">Uni5Pay-betaling voorbereiden…</p>
       </Shell>
@@ -160,16 +169,7 @@ export default function SaaSUni5PayCheckout() {
 
   const invoices = payment?.invoices || (payment?.invoice ? [payment.invoice] : []);
   return (
-    <div className="min-h-screen bg-[#FF5C00] p-4 sm:p-6" style={{ paddingTop: 'max(env(safe-area-inset-top), 16px)' }}>
-      <div className="max-w-xl mx-auto">
-        <div className="flex items-start justify-between gap-3">
-          <CheckoutBrandHeader />
-          <button onClick={() => navigate(back)}
-            className="inline-flex items-center gap-2 text-white font-bold bg-white/15 rounded-xl px-4 py-2 shrink-0">
-            <ArrowLeft className="w-4 h-4" /> Terug
-          </button>
-        </div>
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-2xl">
+    <Shell step={registration ? 5 : undefined} onBack={goBack} centered={false}>
           <h1 className="text-2xl font-black text-slate-900 mb-1">Betalen met Uni5Pay+</h1>
           <p className="text-sm text-slate-500 mb-6">
             {payment?.method === 'qr' ? 'Scan de QR-code met de Uni5Pay+ app.' : 'U wordt doorgestuurd naar de beveiligde betaalpagina.'}
@@ -210,8 +210,6 @@ export default function SaaSUni5PayCheckout() {
             {checking ? <Loader2 className="w-5 h-5 animate-spin" /> : <QrCode className="w-5 h-5" />}
             Status controleren
           </button>
-        </div>
-      </div>
-    </div>
+    </Shell>
   );
 }

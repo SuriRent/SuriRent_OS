@@ -7,6 +7,7 @@ import RegisterModal from './RegisterModal';
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(),
   useParams: () => ({}),
+  useSearchParams: () => [new URLSearchParams()],
 }));
 jest.mock('../lib/auth', () => ({ useAuth: jest.fn() }));
 jest.mock('../lib/api', () => ({
@@ -21,6 +22,9 @@ jest.mock('../lib/kioskEntry', () => ({ afterPasswordLogin: jest.fn() }));
 jest.mock('../lib/registrationCredentialsPdf', () => ({
   saveRegistrationCredentials: jest.fn(),
 }));
+jest.mock('../pages/SaaSStripeCheckout', () => () => null);
+jest.mock('../pages/SaaSUni5PayCheckout', () => () => null);
+jest.mock('../pages/SaaSBankCheckout', () => () => null);
 
 const register = jest.fn();
 const plan = {
@@ -112,6 +116,8 @@ test('continues from the registration form to payment in the same flow', async (
     await act(async () => root.render(<RegisterModal open initialPlan="starter" onClose={jest.fn()} />));
     const flow = host.querySelector('[data-testid="registration-flow"]');
     expect(flow.textContent).toContain('Stap 1 van 6');
+    expect(flow.querySelector('[data-testid="registration-progress-step-1"]').getAttribute('aria-current')).toBe('step');
+    expect(flow.querySelector('[data-testid="registration-progress-step-5"]').textContent).toContain('Betaling');
     await fill('register-company', 'Testbedrijf');
     await next();
     await fill('register-name', 'Test Gebruiker');
@@ -122,11 +128,14 @@ test('continues from the registration form to payment in the same flow', async (
     await fill('register-personal-pin-confirm', '1234');
     await next();
     expect(flow.textContent).toContain('Stap 4 van 6');
+    expect(flow.querySelector('[data-testid="registration-progress-step-4"]').getAttribute('aria-current')).toBe('step');
     expect(flow.querySelector('[data-testid="register-plan-starter"]')).not.toBeNull();
     await next();
     expect(register).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[data-testid="registration-flow"]')).toBe(flow);
     expect(flow.textContent).toContain('Stap 5 van 6');
+    expect(flow.querySelector('[data-testid="registration-progress-step-5"]').getAttribute('aria-current')).toBe('step');
+    expect(flow.querySelectorAll('[data-testid^="registration-progress-step-"]')).toHaveLength(6);
     expect(flow.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
     expect(flow.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
   } finally {
