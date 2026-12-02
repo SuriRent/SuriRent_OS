@@ -11,6 +11,7 @@ import { Loader2, CheckCircle, AlertCircle, Lock, ArrowLeft, CreditCard, Landmar
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CheckoutBrandHeader } from '../components/CheckoutBrandHeader';
+import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
 const stripeCache = {};
 const getStripe = (pk) => {
@@ -128,6 +129,20 @@ export default function SaaSStripeCheckout() {
   const [err, setErr] = useState('');
   const [done, setDone] = useState(false);
   const [checking, setChecking] = useState(!!returnedPi);
+  const [pdfError, setPdfError] = useState('');
+
+  useEffect(() => {
+    if (!done || getPendingRegistrationInvoiceId() !== invoiceId) return undefined;
+    let active = true;
+    downloadRegistrationCredentialsPdf(invoiceId)
+      .then((downloaded) => {
+        if (active && !downloaded) setPdfError('De PDF met je accountgegevens kon niet worden klaargezet.');
+      })
+      .catch(() => {
+        if (active) setPdfError('De PDF kon niet automatisch worden gedownload.');
+      });
+    return () => { active = false; };
+  }, [done, invoiceId]);
 
   useEffect(() => {
     if (returnedPi) {
@@ -166,6 +181,7 @@ export default function SaaSStripeCheckout() {
           </div>
           <h1 className="text-2xl font-black text-slate-900 mb-2">Betaling gelukt!</h1>
           <p className="text-slate-600 mb-6">Uw abonnement is direct geactiveerd. U ontvangt een bevestiging per e-mail.</p>
+          {pdfError && <p className="mb-4 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
           <button onClick={() => navigate(back)} data-testid="checkout-done-btn"
             className="w-full h-12 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold transition-colors">
             Terug naar abonnement

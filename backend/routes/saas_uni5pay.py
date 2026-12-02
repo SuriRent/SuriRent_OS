@@ -104,7 +104,7 @@ async def put_uni5pay_config(body: Uni5PayConfigIn, user: dict = Depends(_deps.r
 
 
 @router.get("/saas-uni5pay/public-config")
-async def public_config(user: dict = Depends(_deps.get_current_user)):
+async def public_config():
     config = await _active_config()
     return {"enabled": config["enabled"], "mode": config["mode"], "currency": "SRD",
             "methods": ["link", "qr"] if config["enabled"] else []}

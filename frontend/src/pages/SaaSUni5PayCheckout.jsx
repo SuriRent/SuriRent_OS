@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, CheckCircle, ExternalLink, Loader2, QrCode } fr
 import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CheckoutBrandHeader } from '../components/CheckoutBrandHeader';
+import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
 function Shell({ children }) {
   return (
@@ -26,8 +27,24 @@ export default function SaaSUni5PayCheckout() {
   const [err, setErr] = useState('');
   const [checking, setChecking] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [pdfError, setPdfError] = useState('');
   const transactionId = params.get('transaction_id');
   const back = params.get('back') || (user?.role === 'superadmin' ? '/admin/saas_invoices' : '/admin/mijn_abonnement');
+
+  useEffect(() => {
+    if (status !== 'paid') return undefined;
+    let active = true;
+    const paidInvoiceId = payment?.invoice_ids?.[0] || invoiceId;
+    if (getPendingRegistrationInvoiceId() !== paidInvoiceId) return undefined;
+    downloadRegistrationCredentialsPdf(paidInvoiceId)
+      .then((downloaded) => {
+        if (active && !downloaded) setPdfError('De PDF met je accountgegevens kon niet worden klaargezet.');
+      })
+      .catch(() => {
+        if (active) setPdfError('De PDF kon niet automatisch worden gedownload.');
+      });
+    return () => { active = false; };
+  }, [invoiceId, payment?.invoice_ids, status]);
 
   const checkStatus = useCallback(async () => {
     if (!transactionId) return null;
@@ -112,6 +129,7 @@ export default function SaaSUni5PayCheckout() {
           <CheckCircle className="w-16 h-16 text-emerald-500 mx-auto mb-4" />
           <h1 className="text-2xl font-black text-slate-900 mb-2">Betaling gelukt!</h1>
           <p className="text-slate-600 mb-6">Uni5Pay heeft de betaling bevestigd. Uw factuur wordt bijgewerkt.</p>
+          {pdfError && <p className="mb-4 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
           <button onClick={() => navigate(back)} className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">
             Terug naar abonnement
           </button>

@@ -5,7 +5,8 @@ import { prefetchApi } from './swr';
 
 // Laad Overzicht-data alvast op de achtergrond zodat het dashboard direct klaarstaat.
 function prefetchDashboard(u) {
-  if (!u?.id || (u.role === 'superadmin' && !localStorage.getItem(ACTIVE_COMPANY_KEY))) return;
+  if (!u?.id || u._billing_access_restricted
+      || (u.role === 'superadmin' && !localStorage.getItem(ACTIVE_COMPANY_KEY))) return;
   try { prefetchApi('/admin/stats')?.catch(() => {}); } catch { /* niet-fataal */ }
 }
 
@@ -156,8 +157,14 @@ export function AuthProvider({ children }) {
       return data;
     }
     if (data?.token) localStorage.setItem('admin_token', data.token);
-    cacheUser(data.user);
-    prefetchDashboard(data.user);
+    const userData = {
+      ...data.user,
+      active_company: data.company || null,
+      _billing_status: data.company?.billing_status || data.user?._billing_status,
+      _billing_access_restricted: data.company?.billing_status === 'pending_payment',
+    };
+    cacheUser(userData);
+    prefetchDashboard(userData);
     // "Onthoud mij" vóór setUser opslaan (setUser triggert direct de redirect).
     try {
       localStorage.removeItem('auto_login_paused');
@@ -168,7 +175,7 @@ export function AuthProvider({ children }) {
         localStorage.removeItem('saved_login_password');
       }
     } catch { /* ignore */ }
-    setUser(data.user);
+    setUser(userData);
     // Onthoud welke gebruiker hier inlogde, voor persoonlijke PIN-flow op PWA.
     try {
       if (data?.user?.email) {

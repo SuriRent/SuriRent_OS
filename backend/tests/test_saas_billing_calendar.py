@@ -10,6 +10,7 @@ from saas_billing_calendar import (
     next_monthly_invoice_date,
     fixed_monthly_invoice_date,
     fixed_monthly_billing_period,
+    immediate_monthly_invoice_period,
     first_monthly_invoice_after_trial,
     invoice_covers_period,
     invoice_fully_covers_period,
@@ -74,6 +75,16 @@ def test_fixed_monthly_invoice_covers_its_billed_calendar_month():
     assert december_start == datetime(2026, 12, 1, tzinfo=timezone.utc)
     assert december_end == datetime(2026, 12, 31, tzinfo=timezone.utc)
     assert saas_invoice_due_date(december_end + timedelta(days=1)) == "2027-01-10"
+
+
+def test_signup_invoice_covers_current_month_and_sets_next_renewal():
+    start, end, next_invoice = immediate_monthly_invoice_period(
+        datetime(2026, 12, 2, 14, tzinfo=timezone.utc),
+    )
+
+    assert start == datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert end == datetime(2026, 12, 31, tzinfo=timezone.utc)
+    assert next_invoice == datetime(2027, 1, 28, tzinfo=timezone.utc)
 
 
 def test_first_post_trial_invoice_covers_current_month_and_skips_duplicate_cycle():

@@ -94,6 +94,7 @@ from saas_billing_calendar import (
     next_monthly_invoice_date as _next_monthly_invoice_date,
     fixed_monthly_invoice_date as _fixed_monthly_invoice_date,
     fixed_monthly_billing_period as _fixed_monthly_billing_period,
+    immediate_monthly_invoice_period as _immediate_monthly_invoice_period,
     first_monthly_invoice_after_trial as _first_monthly_invoice_after_trial,
     invoice_covers_period as _invoice_covers_period,
     invoice_fully_covers_period as _invoice_fully_covers_period,
@@ -155,17 +156,50 @@ async def _bootstrap_superadmin_pin(user_id: str, pin: Optional[str]) -> bool:
 # Auth Dependencies
 # =====================================================================
 def _billing_restriction_detail(access: dict) -> dict:
+    if access["status"] == "pending_payment":
+        message = "Betaal de eerste factuur om uw abonnement en beheerfuncties te activeren."
+    else:
+        message = "De proefperiode en respijtperiode zijn verlopen. Activeer een abonnement om beheerfuncties te hervatten."
     return {
         "code": "billing_restricted",
         "status": access["status"],
-        "message": "De proefperiode en respijtperiode zijn verlopen. Activeer een abonnement om beheerfuncties te hervatten.",
+        "message": message,
         "restricted_at": access["restricted_at"],
     }
 
 
-def _billing_request_is_allowed(request: Request) -> bool:
+def _billing_request_is_allowed(request: Request, status: Optional[str] = None) -> bool:
     path = request.url.path
     method = request.method.upper()
+    if status == "pending_payment":
+        if path.startswith("/api/saas-uni5pay/") and method in {"GET", "POST"}:
+            return True
+        if path == "/api/saas-stripe/public-config" and method == "GET":
+            return True
+        if path in {
+            "/api/saas-stripe/create-intent",
+            "/api/saas-stripe/intent-save-card",
+            "/api/billing/me/bank-invoice",
+            "/api/billing/me/bank-confirm",
+        } and method == "POST":
+            return True
+        if path == "/api/auth/me" and method == "GET":
+            return True
+        if path == "/api/auth/logout" and method == "POST":
+            return True
+        if path == "/api/auth/personal-pin/status" and method == "GET":
+            return True
+        if path == "/api/auth/personal-pin/setup" and method == "POST":
+            return True
+        return method == "GET" and path in {
+            "/api/billing/me",
+            "/api/billing/me/invoices",
+            "/api/billing/me/payments",
+            "/api/billing/me/plans",
+            "/api/billing/me/autopay",
+            "/api/billing/bank-details",
+            "/api/companies/me/profile",
+        }
     if path.startswith("/api/billing/"):
         return True
     if path == "/api/auth/me" and method == "GET":
@@ -205,7 +239,7 @@ async def _enforce_user_billing_access(user: dict, request: Request) -> dict:
     user["_billing_access_restricted"] = access["access_restricted"]
     user["_billing_grace_days_left"] = access["grace_days_left"]
     user["_billing_restricted_at"] = access["restricted_at"]
-    if access["access_restricted"] and not _billing_request_is_allowed(request):
+    if access["access_restricted"] and not _billing_request_is_allowed(request, access["status"]):
         raise HTTPException(status_code=402, detail=_billing_restriction_detail(access))
     return user
 
@@ -1313,6 +1347,28 @@ def _detect_country_currency(phone: str) -> tuple:
     return "SR", "SRD"
 
 
+async def _require_registration_payment_method() -> None:
+    from routes.saas_stripe import _active_cfg as stripe_active_config
+    from routes.saas_uni5pay import _active_config as uni5pay_active_config
+
+    uni5pay_enabled = (await uni5pay_active_config())["enabled"]
+    stripe_enabled = (await stripe_active_config())["enabled"]
+    settings = await db.saas_settings.find_one(
+        {"id": SAAS_SETTINGS_ID}, {"_id": 0, "banking": 1},
+    ) or {}
+    banking = settings.get("banking") or {}
+    bank_enabled = bool(
+        (banking.get("bank_name") or os.environ.get("BILLING_BANK_NAME") or "").strip()
+        and (banking.get("account_name") or os.environ.get("BILLING_ACCOUNT_NAME") or "").strip()
+        and (banking.get("account_number") or os.environ.get("BILLING_ACCOUNT_NUMBER") or "").strip()
+    )
+    if not (uni5pay_enabled or stripe_enabled or bank_enabled):
+        raise HTTPException(
+            status_code=503,
+            detail="Er is momenteel geen betaalmethode beschikbaar voor registratie. Probeer het later opnieuw.",
+        )
+
+
 @api.post("/auth/register")
 async def register(body: RegisterIn, request: Request, response: Response):
     email = body.email.lower().strip()
@@ -1322,9 +1378,14 @@ async def register(body: RegisterIn, request: Request, response: Response):
     personal_pin = (body.personal_pin or "").strip()
     if personal_pin and (not personal_pin.isdigit() or len(personal_pin) != 4):
         raise HTTPException(status_code=400, detail="Persoonlijke PIN moet uit precies 4 cijfers bestaan")
+    if not (body.company_name or "").strip():
+        raise HTTPException(status_code=400, detail="Bedrijfsnaam is verplicht om een abonnement te registreren.")
 
     company_id = None
     company_payload = None
+    selected_plan = None
+    registration_invoice = None
+    self_serve_company = False
 
     # Self-serve onboarding: when company_name is provided, create a new tenant.
     if (body.company_name or "").strip():
@@ -1332,6 +1393,11 @@ async def register(body: RegisterIn, request: Request, response: Response):
         selected_plan = await _fetch_plan_by_id(body.plan or "starter")
         if not selected_plan or selected_plan.get("active") is False:
             raise HTTPException(status_code=400, detail="Gekozen abonnement is niet beschikbaar")
+        if float(selected_plan.get("amount") or 0) <= 0:
+            raise HTTPException(status_code=400, detail="Kies een betaald abonnement om te registreren.")
+        if (selected_plan.get("currency") or "SRD").upper() != "SRD":
+            raise HTTPException(status_code=400, detail="Nieuwe registraties zijn momenteel alleen beschikbaar in SRD.")
+        await _require_registration_payment_method()
         # Slug moet expliciet worden opgegeven — geen auto-generatie meer op
         # basis van bedrijfsnaam. Frontend valideert al maar backend valideert
         # opnieuw zodat een direct-API-call niet omzeild kan worden.
@@ -1360,7 +1426,6 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 detail=f"Slug '{slug}' is al in gebruik. Kies een andere naam.",
             )
         now = now_utc()
-        starts_trial = float(selected_plan.get("amount") or 0) > 0
         # Explicit country choice overrides phone-based detection
         if body.country == "NL":
             country, currency = "NL", "EUR"
@@ -1368,12 +1433,17 @@ async def register(body: RegisterIn, request: Request, response: Response):
             country, currency = "SR", "SRD"
         else:
             country, currency = _detect_country_currency(body.telefoon)
+        if country != "SR" or currency != "SRD":
+            raise HTTPException(
+                status_code=400,
+                detail="Nieuwe registraties zijn momenteel alleen beschikbaar voor Suriname (SRD).",
+            )
         c = {
             "id": new_id(),
             "name": body.company_name.strip(),
             "slug": slug,
             "plan": body.plan or "starter",  # selected package
-            "billing_status": "trial" if starts_trial else "active",
+            "billing_status": "pending_payment",
             "telefoon": (body.telefoon or "").strip(),
             "address": (body.address or "").strip(),
             "owner_email": email,
@@ -1381,24 +1451,22 @@ async def register(body: RegisterIn, request: Request, response: Response):
             "currency": currency,
             "created_at": iso(now),
         }
-        if starts_trial:
-            c["trial_started_at"] = iso(now)
-            c["trial_ends_at"] = iso(now + timedelta(days=14))
         await db.companies.insert_one(c)
         company_id = c["id"]
-        company_payload = {k: c[k] for k in ("id", "slug", "name", "plan")}
-        await _notify_superadmins(
-            "new_customers", "Nieuwe klant geregistreerd",
-            f"{c['name']} heeft zich aangemeld voor SuriRent.",
-            {"kind": "saas_new_customer", "url": "/admin/companies"},
+        self_serve_company = True
+        try:
+            registration_invoice = await _ensure_open_invoice_for_company(c, email)
+        except Exception:
+            await db.companies.delete_one({"id": company_id})
+            raise
+        await db.companies.update_one(
+            {"id": company_id},
+            {"$set": {"pending_invoice_id": registration_invoice["id"]}},
         )
-
-    else:
-        # Backwards compat: join the default company when company_name is omitted.
-        default = await db.companies.find_one({"slug": DEFAULT_COMPANY_SLUG}, {"_id": 0})
-        if default:
-            company_id = default["id"]
-            company_payload = {k: default[k] for k in ("id", "slug", "name", "plan")}
+        c["pending_invoice_id"] = registration_invoice["id"]
+        company_payload = {
+            k: c[k] for k in ("id", "slug", "name", "plan", "billing_status", "pending_invoice_id")
+        }
 
     if company_payload and company_id:
         company_payload["limits"] = await _resolve_company_limits(company_id)
@@ -1420,7 +1488,23 @@ async def register(body: RegisterIn, request: Request, response: Response):
     if personal_pin:
         user_doc["personal_pin_hash"] = hash_password(personal_pin)
         user_doc["personal_pin_set_at"] = registered_at
-    await db.users.insert_one(user_doc)
+    try:
+        await db.users.insert_one(user_doc)
+    except Exception:
+        if self_serve_company:
+            await db.subscription_invoices.delete_one({
+                "id": registration_invoice["id"],
+                "company_id": company_id,
+                "status": "open",
+            })
+            await db.companies.delete_one({"id": company_id})
+        raise
+    if self_serve_company:
+        await _notify_superadmins(
+            "new_customers", "Nieuwe klant geregistreerd",
+            f"{company_payload['name']} heeft zich aangemeld voor SuriRent.",
+            {"kind": "saas_new_customer", "url": "/admin/companies"},
+        )
     token = create_token({
         "sub": user_doc["id"], "email": email, "type": "access",
         "company_id": company_id, "role": "admin",
@@ -1433,11 +1517,12 @@ async def register(body: RegisterIn, request: Request, response: Response):
     # Welcome email — best-effort, never fails registration
     if company_payload:
         try:
+            c = await db.companies.find_one({"id": company_id}, {"_id": 0}) or {}
             from email_service import send_email as _send_smtp, send_platform_email, wrap_template
             app_url = (os.environ.get("APP_PUBLIC_URL") or "https://app.surirent.sr").rstrip("/")
             slug = c.get("slug")
             login_query_url = f"{app_url}/login?c={slug}"
-            plan_info = PLAN_PRICES.get(c.get("plan", "starter"), PLAN_PRICES["starter"])
+            plan_info = selected_plan or PLAN_PRICES.get(c.get("plan", "starter"), PLAN_PRICES["starter"])
             pin_row = ""
             sub_block = ""
             # Generate the onboarding PDF + inline QR for the email body
@@ -1471,8 +1556,8 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 onboarding_pdf_bytes = None
             content = f"""
                 <h1>Welkom bij SuriRent!</h1>
-                <p>Uw eigen Vastgoed omgeving is aangemaakt voor
-                  <strong>{company_payload['name']}</strong>. U kunt direct inloggen op uw persoonlijke link:</p>
+                <p>Uw SuriRent-omgeving is aangemaakt voor
+                  <strong>{company_payload['name']}</strong>. Voltooi de eerste Uni5Pay+-betaling om het abonnement en de beheerfuncties te activeren:</p>
                 <p><a href="{login_query_url}" style="display:inline-block;background:#FF5C00;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;">Open mijn omgeving</a></p>
                 <p style="font-size:12px;color:#64748b;word-break:break-all;">{login_query_url}</p>
                 {qr_block}
@@ -1489,7 +1574,7 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 <table class="kv">
                   <tr><td>Pakket</td><td>{plan_info['name']}</td></tr>
                   <tr><td>Prijs</td><td>{plan_info['currency']} {int(plan_info['amount']):,} / {_plan_interval_label(plan_info)}</td></tr>
-                  <tr><td>Proefperiode</td><td>14 dagen gratis</td></tr>
+                  <tr><td>Activering</td><td>Voltooi de Uni5Pay+-betaling om uw abonnement te activeren.</td></tr>
                 </table>
 
                 <p style="margin-top:18px;">📎 <strong>Bijgevoegd</strong>: een PDF welkomstpakket met alle inloggegevens, QR-code en installatie-instructies voor iOS en Android. Print of bewaar 'm voor uw administratie.</p>
@@ -1562,7 +1647,11 @@ async def login(body: LoginIn, request: Request, response: Response):
     if user.get("company_id"):
         c = await db.companies.find_one({"id": user["company_id"]}, {"_id": 0})
         if c:
-            company = {k: c[k] for k in ("id", "slug", "name", "plan")}
+            company = {
+                k: c[k] for k in (
+                    "id", "slug", "name", "plan", "billing_status", "pending_invoice_id",
+                ) if k in c
+            }
             company["limits"] = await _resolve_company_limits(user["company_id"])
     return {
         "token": token,
@@ -2144,7 +2233,11 @@ async def me(user=Depends(get_current_user)):
     if active_id:
         c = await db.companies.find_one({"id": active_id}, {"_id": 0})
         if c:
-            company = {k: c[k] for k in ("id", "slug", "name", "plan")}
+            company = {
+                k: c[k] for k in (
+                    "id", "slug", "name", "plan", "billing_status", "pending_invoice_id",
+                ) if k in c
+            }
             company["limits"] = await _resolve_company_limits(active_id)
             # Expose de onboarding-flag zodat de frontend na reload nog
             # steeds weet dat er een "Kies uw portalnaam" modal moet komen.
@@ -2169,6 +2262,42 @@ async def me(user=Depends(get_current_user)):
 class GoogleCallbackIn(BaseModel):
     session_id: str
     company_slug: Optional[str] = None  # scope naar deze company als opgegeven
+    plan: Optional[str] = None
+
+
+async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str) -> dict:
+    await _seed_plan_catalog()
+    plan = await _fetch_plan_by_id(plan_id)
+    if not plan or plan.get("active") is False:
+        raise HTTPException(status_code=400, detail="Gekozen abonnement is niet beschikbaar")
+    if float(plan.get("amount") or 0) <= 0 or (plan.get("currency") or "SRD").upper() != "SRD":
+        raise HTTPException(status_code=400, detail="Google-registratie vereist een betaald SRD-abonnement.")
+    await _require_registration_payment_method()
+
+    company = {
+        "id": new_id(),
+        "slug": slug,
+        "name": name,
+        "plan": plan_id,
+        "billing_status": "pending_payment",
+        "owner_email": email,
+        "country": "SR",
+        "currency": "SRD",
+        "needs_onboarding": True,
+        "created_at": iso(now_utc()),
+    }
+    await db.companies.insert_one(company)
+    try:
+        invoice = await _ensure_open_invoice_for_company(company, email)
+    except Exception:
+        await db.companies.delete_one({"id": company["id"]})
+        raise
+    await db.companies.update_one(
+        {"id": company["id"]},
+        {"$set": {"pending_invoice_id": invoice["id"]}},
+    )
+    company["pending_invoice_id"] = invoice["id"]
+    return company
 
 
 @api.post("/auth/google/callback")
@@ -2232,21 +2361,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
             while await db.companies.find_one({"slug": slug}, {"_id": 1}):
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
-            new_company_id = new_id()
-            await db.companies.insert_one({
-                "id": new_company_id,
-                "slug": slug,
-                "name": name,
-                "plan": "starter",
-                "billing_status": "trial",
-                "trial_started_at": iso(now_utc()),
-                "trial_ends_at": iso(now_utc() + timedelta(days=14)),
-                "owner_email": email,
-                # Markeer als auto-generated zodat de frontend na de
-                # Google-callback een "Kies uw portalnaam" modal opent.
-                "needs_onboarding": True,
-                "created_at": iso(now_utc()),
-            })
+            company = await _create_google_pending_company(
+                name, email, slug, body.plan or "starter",
+            )
+            new_company_id = company["id"]
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
                 f"{name or email} heeft zich aangemeld via Google.",
@@ -2273,21 +2391,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
             while await db.companies.find_one({"slug": slug}, {"_id": 1}):
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
-            company_id = new_id()
-            await db.companies.insert_one({
-                "id": company_id,
-                "slug": slug,
-                "name": name,
-                "plan": "starter",
-                "billing_status": "trial",
-                "trial_started_at": iso(now_utc()),
-                "trial_ends_at": iso(now_utc() + timedelta(days=14)),
-                "owner_email": email,
-                # Nieuwe Google user zonder eigen bedrijfsnaam gekozen —
-                # frontend toont "Kies uw portalnaam" modal na de callback.
-                "needs_onboarding": True,
-                "created_at": iso(now_utc()),
-            })
+            company = await _create_google_pending_company(
+                name, email, slug, body.plan or "starter",
+            )
+            company_id = company["id"]
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
                 f"{name or email} heeft zich aangemeld via Google.",
@@ -2346,8 +2453,14 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
     needs_onb = False
     cid_final = user_doc.get("company_id")
     if cid_final:
-        co = await db.companies.find_one({"id": cid_final}, {"_id": 0, "needs_onboarding": 1})
+        co = await db.companies.find_one(
+            {"id": cid_final},
+            {"_id": 0, "id": 1, "slug": 1, "name": 1, "plan": 1,
+             "billing_status": 1, "pending_invoice_id": 1, "needs_onboarding": 1},
+        )
         needs_onb = bool(co and co.get("needs_onboarding"))
+    else:
+        co = None
     return {
         "user_id": user_doc.get("user_id") or user_doc.get("id"),
         "access_token": create_token({
@@ -2359,6 +2472,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         "email": email, "name": name, "picture": picture,
         "role": user_doc.get("role", "admin"),
         "needs_onboarding": needs_onb,
+        "company": co,
     }
 
 
@@ -3166,10 +3280,14 @@ async def billing_bank_details():
     Reads from saas_settings first, falls back to env vars."""
     doc = await db.saas_settings.find_one({"id": SAAS_SETTINGS_ID}, {"_id": 0}) or {}
     b = (doc.get("banking") or {}) if doc else {}
+    bank_name = b.get("bank_name") or os.environ.get("BILLING_BANK_NAME") or ""
+    account_name = b.get("account_name") or os.environ.get("BILLING_ACCOUNT_NAME") or ""
+    account_number = b.get("account_number") or os.environ.get("BILLING_ACCOUNT_NUMBER") or ""
     return {
-        "bank_name": b.get("bank_name") or os.environ.get("BILLING_BANK_NAME", "DSB Bank N.V."),
-        "account_name": b.get("account_name") or os.environ.get("BILLING_ACCOUNT_NAME", "SuriRent N.V."),
-        "account_number": b.get("account_number") or os.environ.get("BILLING_ACCOUNT_NUMBER", "12.34.56.789"),
+        "enabled": bool(bank_name.strip() and account_name.strip() and account_number.strip()),
+        "bank_name": bank_name or "DSB Bank N.V.",
+        "account_name": account_name or "SuriRent N.V.",
+        "account_number": account_number or "12.34.56.789",
         "swift": b.get("swift") or os.environ.get("BILLING_SWIFT", "DSBBSRPA"),
         "reference_template": "ABONNEMENT — <BEDRIJF> — <PERIODE>",
         "currency": "SRD",
@@ -3347,8 +3465,7 @@ async def billing_me_checkout_options(user=Depends(get_current_user)):
 
 
 async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
-    """Find an open invoice for this company; if none, create one for the current plan
-    (so a customer in trial / expired state can pay even before any invoice was issued).
+    """Find an open invoice or create an invoice for the current plan.
     Invoice is denominated in the company's display currency (SRD for SR, EUR for NL)."""
     cid = c["id"]
     try:
@@ -3363,7 +3480,9 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
     interval = str((plan or {}).get("interval") or "month").lower()
     next_invoice_at = None
     if interval == "month":
-        if c.get("trial_ends_at") and not c.get("subscription_started_at"):
+        if c.get("billing_status") == "pending_payment" and not c.get("subscription_started_at"):
+            period_start_dt, period_end_dt, next_invoice_at = _immediate_monthly_invoice_period(now)
+        elif c.get("trial_ends_at") and not c.get("subscription_started_at"):
             try:
                 trial_ends_at = datetime.fromisoformat(
                     str(c["trial_ends_at"]).replace("Z", "+00:00"),
@@ -3800,6 +3919,8 @@ async def _activate_company_after_saas_payment(
         update["pending_invoice_id"] = None
         update["pending_charge_key"] = None
         update["plan_changed_at"] = iso(now)
+    elif c.get("billing_status") == "pending_payment":
+        update["pending_invoice_id"] = None
     elif plan_in_payment and plan_in_payment != c.get("plan"):
         update["plan"] = plan_in_payment
     update_doc = {"$set": update}

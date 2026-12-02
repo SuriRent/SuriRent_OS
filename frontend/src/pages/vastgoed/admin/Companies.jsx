@@ -10,6 +10,7 @@ import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
 
 const BILLING_STATUSES = {
+  pending_payment: { label: 'Wacht op betaling', className: 'bg-amber-50 text-amber-700 ring-amber-200' },
   trial: { label: 'Proefperiode', className: 'bg-amber-50 text-amber-700 ring-amber-200' },
   active: { label: 'Actief abonnement', className: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
   expired: { label: 'Verlopen', className: 'bg-red-50 text-red-700 ring-red-200' },

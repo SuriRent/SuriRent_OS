@@ -23,6 +23,7 @@ const invoicePeriodEnd = (startDate, interval) => {
 };
 
 const STATUS_STYLES = {
+  pending_payment: { label: 'Wacht op betaling', bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-500' },
   trial: { label: 'Proefperiode', bg: 'bg-sky-50', text: 'text-sky-700', dot: 'bg-sky-500' },
   active: { label: 'Actief', bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-500' },
   expired: { label: 'Verlopen', bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-500' },

@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, CheckCircle2, Copy, Landmark, Loader2, Upload, AlertCircle } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { useBrandedNavigate } from '../lib/branded-nav';
+import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
 const isOpen = (invoice) => !['paid', 'superseded', 'cancelled', 'void'].includes(invoice.status);
 const money = (amount, currency = 'SRD') =>
@@ -37,6 +38,7 @@ export default function SaaSBankCheckout() {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState('');
+  const [pdfError, setPdfError] = useState('');
 
   const backParam = params.get('back');
   const back = backParam && backParam.startsWith('/') && !backParam.startsWith('//')
@@ -48,6 +50,19 @@ export default function SaaSBankCheckout() {
     : '';
 
   useEffect(() => {
+    if (result?.status !== 'paid' || getPendingRegistrationInvoiceId() !== invoiceId) return undefined;
+    let active = true;
+    downloadRegistrationCredentialsPdf(invoiceId)
+      .then((downloaded) => {
+        if (active && !downloaded) setPdfError('De PDF met je accountgegevens kon niet worden klaargezet.');
+      })
+      .catch(() => {
+        if (active) setPdfError('De PDF kon niet automatisch worden gedownload.');
+      });
+    return () => { active = false; };
+  }, [invoiceId, result?.status]);
+
+  useEffect(() => {
     let active = true;
     Promise.all([
       api.get('/billing/me'),
@@ -56,17 +71,23 @@ export default function SaaSBankCheckout() {
     ]).then(async ([me, invoices, bank]) => {
       if (!active) return;
       const open = (invoices.data || []).filter(isOpen);
+      const allInvoices = invoices.data || [];
       let selected = invoiceId === 'open'
         ? open.sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)))[0]
-        : open.find((item) => item.id === invoiceId);
-      if (!selected && invoiceId === 'open') {
+        : allInvoices.find((item) => item.id === invoiceId);
+      if (bank.data?.enabled && !selected && invoiceId === 'open') {
         await api.post('/billing/me/bank-invoice');
         const refreshed = await api.get('/billing/me/invoices');
         selected = (refreshed.data || []).filter(isOpen)
           .sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)))[0];
       }
       if (!active) return;
-      if (!selected) {
+      if (selected?.status === 'paid' && selected.id === invoiceId) {
+        setInvoice(selected);
+        setResult({ status: 'paid', invoice_paid: true });
+      } else if (!bank.data?.enabled) {
+        setError('Bankoverschrijving is momenteel niet geconfigureerd.');
+      } else if (!selected) {
         setError('Er is geen openstaande factuur gevonden om via bankoverschrijving te betalen.');
       } else if ((selected.currency || me.data.currency || 'SRD').toUpperCase() !== 'SRD') {
         setError('Bankoverschrijving is momenteel alleen beschikbaar voor facturen in SRD.');
@@ -197,6 +218,7 @@ export default function SaaSBankCheckout() {
                   <p className="text-sm text-emerald-700 mt-1">
                     {result.invoice_paid ? 'De factuur is voldaan en uw abonnement is geactiveerd.' : 'De betaling is geboekt; het resterende factuursaldo blijft open.'}
                   </p>
+                  {pdfError && <p className="mt-2 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
                   <button onClick={() => navigate(back)} className="mt-3 h-10 px-4 rounded-xl bg-emerald-600 text-white font-bold" data-testid="bank-checkout-success-back">
                     Terug naar mijn abonnement
                   </button>

@@ -76,7 +76,7 @@ function PayBanner({ me, openInvoices, stripeOn, uni5payOn, bankOn, onPayMany, o
   const chosen = openInvoices.filter((i) => sel.has(i.id));
   const total = chosen.reduce((s, i) => s + Number(i.amount || 0), 0);
   const cur = openInvoices[0].currency;
-  const urgent = me.status === 'expired' || openInvoices.length > 1;
+  const urgent = ['expired', 'pending_payment'].includes(me.status) || openInvoices.length > 1;
   const toggle = (id) => setSel((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allOn = chosen.length === openInvoices.length;
   return (
@@ -88,9 +88,15 @@ function PayBanner({ me, openInvoices, stripeOn, uni5payOn, bankOn, onPayMany, o
         </span>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-black text-slate-900">
-            {me.status === 'expired' ? 'Uw abonnement is verlopen' : openInvoices.length > 1 ? `${openInvoices.length} facturen staan open` : 'Openstaande factuur'}
+            {me.status === 'pending_payment'
+              ? 'Betaal om uw abonnement te activeren'
+              : me.status === 'expired' ? 'Uw abonnement is verlopen' : openInvoices.length > 1 ? `${openInvoices.length} facturen staan open` : 'Openstaande factuur'}
           </p>
-          <p className="text-xs text-slate-500 mt-0.5">Kies welke facturen u nu wilt betalen.</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {me.status === 'pending_payment'
+              ? 'Uw account krijgt toegang zodra de eerste betaling is bevestigd.'
+              : 'Kies welke facturen u nu wilt betalen.'}
+          </p>
         </div>
         {openInvoices.length > 1 && (
           <button onClick={() => setSel(allOn ? new Set() : new Set(openInvoices.map((i) => i.id)))} data-testid="saas-pay-select-all"
@@ -535,7 +541,7 @@ export default function MijnAbonnement() {
   const openInvoices = invoices.filter(isOpen);
   const sortedOpen = [...openInvoices].sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)));
   const oldestOpen = sortedOpen[0];
-  const showBank = !!bank && (me.currency || 'SRD') === 'SRD';
+  const showBank = !!bank?.enabled && (me.currency || 'SRD') === 'SRD';
 
   return (
     <div className="space-y-6" data-testid="mijn-abonnement">

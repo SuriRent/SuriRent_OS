@@ -24,6 +24,8 @@ import { useAuth } from '../lib/auth';
 import { RESERVED_SLUGS, useBrandedNavigate } from '../lib/branded-nav';
 import { setPreferredRole } from '../lib/pwaRole';
 import { publicMarketingUrl } from '../lib/env';
+import { savePendingGoogleRegistration } from '../lib/registration-payment';
+import { saveRegistrationCredentials } from '../lib/registrationCredentialsPdf';
 import PasswordStrength from './PasswordStrength';
 
 // ────────────────────────────────────────────────────────────────────
@@ -285,9 +287,9 @@ export function MobileEmailLogin({ onBack, onForgot, branding, onLoginStart, sho
 //   2) Persoon       (name + telefoon)
 //   3) Account       (email + wachtwoord + persoonlijke PIN)
 //   4) Pakket+Land   (country + plan)
-//   5) Controleren   (review all details) → submit
+//   Daarna wordt het account aangemaakt en volgt direct de betaalpagina.
 // =====================================================================
-const STEPS = ['Bedrijf', 'Persoon', 'Account', 'Pakket', 'Controleren'];
+const STEPS = ['Bedrijf', 'Persoon', 'Account', 'Pakket'];
 
 // Gedeelde registratie-logica voor mobiele en desktop wizard.
 export function useRegisterWizard({ onClose, initialPlan }) {
@@ -316,9 +318,8 @@ export function useRegisterWizard({ onClose, initialPlan }) {
   // "U koos: <naam>" badge direct de leesbare naam kan tonen ipv de plan-id.
   useEffect(() => {
     if (step !== 3 && !initialPlan) return;
-    const q = country === 'NL' ? '?currency=EUR' : '?currency=SRD';
-    api.get(`/billing/plans${q}`).then((r) => setPlans(r.data)).catch(() => setPlans([]));
-  }, [step, country, initialPlan]);
+    api.get('/billing/plans?currency=SRD').then((r) => setPlans(r.data)).catch(() => setPlans([]));
+  }, [step, initialPlan]);
 
   // Naam van het gekozen plan voor de sticky "U koos"-badge.
   // Val terug op capitalized plan-id als de catalog nog niet geladen is
@@ -361,8 +362,10 @@ export function useRegisterWizard({ onClose, initialPlan }) {
     if (step === 1) return name.trim().length >= 2;
     if (step === 2) return /\S+@\S+\.\S+/.test(email) && password.length >= 6
       && /^\d{4}$/.test(personalPin) && personalPin === confirmPersonalPin;
-    if (step === 3) return Boolean(country && plan);
-    if (step === 4) return true;
+    if (step === 3) {
+      const selectedPlan = plans.find((item) => item.id === plan);
+      return country === 'SR' && Boolean(selectedPlan && Number(selectedPlan.amount) > 0);
+    }
     return false;
   })();
 
@@ -381,9 +384,16 @@ export function useRegisterWizard({ onClose, initialPlan }) {
         slug: portalPreview.slug,
         personal_pin: personalPin,
       });
-      const newSlug = result?.company?.slug || '';
-      if (newSlug) setRegisteredSlug(newSlug);
-      setSuccess(true);
+      const invoiceId = result?.company?.pending_invoice_id;
+      if (!invoiceId) throw new Error('De eerste factuur kon niet worden aangemaakt. Neem contact op met support.');
+      saveRegistrationCredentials({
+        invoiceId,
+        url: `${window.location.origin}/${result?.company?.slug || portalPreview.slug}`,
+        email: email.trim(),
+        password,
+        pin: personalPin,
+      });
+      window.location.assign(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`);
     } catch (e) {
       setError(formatError(e, 'Registratie mislukt'));
     } finally { setLoading(false); }
@@ -397,7 +407,7 @@ export function useRegisterWizard({ onClose, initialPlan }) {
       }
       return;
     }
-    if (step < 4) setStep((s) => s + 1);
+    if (step < 3) setStep((s) => s + 1);
     else submit();
   };
   const prev = () => {
@@ -410,7 +420,7 @@ export function useRegisterWizard({ onClose, initialPlan }) {
     if (registeredSlug) window.location.assign(`/${registeredSlug}/admin`);
     else window.location.assign('/admin');
   };
-  return { step, setStep, companyName, setCompanyName, address, setAddress, name, setName, telefoon, setTelefoon, email, setEmail, password, setPassword, showPw, setShowPw, personalPin, setPersonalPin, confirmPersonalPin, setConfirmPersonalPin, country, setCountry, plan, setPlan, plans, loading, error, success, chosenPlanName, portalPreview, slugStatus, stepValid, next, prev, goToPortal };
+  return { step, companyName, setCompanyName, address, setAddress, name, setName, telefoon, setTelefoon, email, setEmail, password, setPassword, showPw, setShowPw, personalPin, setPersonalPin, confirmPersonalPin, setConfirmPersonalPin, country, setCountry, plan, setPlan, plans, loading, error, success, chosenPlanName, portalPreview, slugStatus, stepValid, next, prev, goToPortal };
 }
 
 export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan }) {
@@ -429,7 +439,7 @@ export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan
           <h2 className="text-3xl font-black text-white tracking-tight mb-2">Welkom!</h2>
           <p className="text-white/90 font-medium mb-1">{companyName}</p>
           <p className="text-white/80 text-sm mb-8 max-w-sm">
-            Je eigen vastgoed-omgeving is aangemaakt en klaar voor gebruik. 14 dagen gratis proberen.
+            Voltooi de betaling om je abonnement te activeren.
           </p>
           <button onClick={goToPortal} data-testid="register-success-continue"
             className="w-full max-w-sm h-14 bg-white text-[#0F0F0F] rounded-full text-lg font-black shadow-[0_8px_20px_-6px_rgba(0,0,0,0.35)] active:scale-[0.97] transition-all flex items-center justify-center gap-2">
@@ -516,7 +526,7 @@ export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan
         {step === 3 && (
           <div className="mt-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/15 backdrop-blur-sm border border-white/20">
             <Sparkles className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase">14 dagen gratis</span>
+            <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase">Kies je betaalmethode bij het afrekenen</span>
           </div>
         )}
       </div>
@@ -538,6 +548,7 @@ export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan
                 Verschijnt alleen op de eerste stap zodat gebruikers die
                 al bezig zijn niet worden afgeleid. */}
             <button type="button" onClick={() => {
+                savePendingGoogleRegistration(plan);
                 const redirectUrl = window.location.origin + '/auth/callback';
                 window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
               }}
@@ -623,7 +634,6 @@ export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan
             <div className="grid grid-cols-2 gap-2.5">
               {[
                 { code: 'SR', flag: '🇸🇷', label: 'Suriname', sub: 'SRD' },
-                { code: 'NL', flag: '🇳🇱', label: 'Nederland', sub: 'EUR' },
               ].map((c) => {
                 const sel = country === c.code;
                 return (
@@ -649,7 +659,7 @@ export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan
               </div>
             ) : (
               <div className="space-y-2">
-                {plans.map((p) => {
+                {plans.filter((p) => Number(p.amount) > 0).map((p) => {
                   const sel = plan === p.id;
                   return (
                     <button key={p.id} type="button" onClick={() => setPlan(p.id)}

@@ -86,6 +86,13 @@ def fixed_monthly_billing_period(issue_at: datetime) -> tuple[datetime, datetime
     return period_start, period_end
 
 
+def immediate_monthly_invoice_period(issue_at: datetime) -> tuple[datetime, datetime, datetime]:
+    """Return the current month's period and the next 28th renewal for signup billing."""
+    period_start, period_end = fixed_monthly_billing_period(issue_at)
+    next_invoice_at = fixed_monthly_invoice_date(period_end, include_current=False)
+    return period_start, period_end, next_invoice_at
+
+
 def first_monthly_invoice_after_trial(
     trial_ends_at: datetime,
 ) -> tuple[datetime, datetime, datetime]:

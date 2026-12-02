@@ -134,7 +134,7 @@ async def test_stripe_config(user: dict = Depends(_deps.require_role("superadmin
 
 
 @router.get("/saas-stripe/public-config")
-async def public_config(user: dict = Depends(_deps.get_current_user)):
+async def public_config():
     cfg = await _active_cfg()
     return {"enabled": cfg["enabled"], "mode": cfg["mode"], "methods": ["card", "ideal"]}
 
