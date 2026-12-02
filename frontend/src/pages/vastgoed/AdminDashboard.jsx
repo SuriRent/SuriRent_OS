@@ -5098,7 +5098,7 @@ const SAAS_MOBILE_DOCK_IDS = ['companies', 'saas_invoices'];
 function SaasConsoleDock({ tab, tabs, onChange }) {
   const byId = Object.fromEntries(tabs.map((item) => [item.id, item]));
   return (
-    <nav className="saas-console-dock fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)]"
+    <nav className="saas-console-dock xl:hidden fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)]"
       style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 8px)' }}
       aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-dock">
       {SAAS_DOCK_IDS.filter((id) => byId[id]).map((id) => {
@@ -5275,7 +5275,7 @@ function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount,
 }
 
 function SaasConsoleDesktopTopbar({
-  user, tab, tabs, companySearchQuery, onCompanySearchChange, companyStatusFilter, onCompanyStatusChange,
+  user, tab, tabs, onChange, companySearchQuery, onCompanySearchChange, companyStatusFilter, onCompanyStatusChange,
   onCreateCompany, onRefreshCompanies, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan,
 }) {
   const current = tabs.find((item) => item.id === tab);
@@ -5361,8 +5361,39 @@ function SaasConsoleDesktopTopbar({
           <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]" />
           <span className="text-xs font-bold text-slate-700">{user?.name || user?.email || 'Superadmin'}</span>
         </div>
+        <button type="button" onClick={() => onChange('saas_settings')}
+          data-testid="saas-desktop-settings" aria-label="Instellingen" title="Instellingen"
+          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+            tab === 'saas_settings'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+          }`}>
+          <SettingsIcon className="h-5 w-5" />
+        </button>
       </div>
     </header>
+  );
+}
+
+function SaasConsoleDesktopNav({ tab, tabs, onChange }) {
+  return (
+    <nav className="hidden xl:flex mx-2 mt-2 min-h-14 items-center gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white px-2 py-2 shadow-sm"
+      aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-desktop-nav">
+      {tabs.filter((item) => item.id !== 'saas_settings').map((item) => {
+        const Icon = item.icon;
+        const selected = item.id === tab;
+        return (
+          <button key={item.id} type="button" onClick={() => onChange(item.id)}
+            data-testid={`desktop-tab-${item.id}`} aria-current={selected ? 'page' : undefined}
+            className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-xs font-bold transition ${
+              selected ? 'bg-emerald-600 text-white shadow-sm' : 'text-[#1B2A5C] hover:bg-emerald-50 hover:text-emerald-800'
+            }`}>
+            <Icon className="h-4 w-4 shrink-0" strokeWidth={selected ? 2.5 : 2} />
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -5648,7 +5679,7 @@ export default function AdminDashboard() {
             invoiceTopbarRef={setInvoiceMobileTopbar}
             onCreatePlan={() => setPlansCreateRequest((request) => request + 1)}
           /><SaasConsoleDesktopTopbar
-            user={user} tab={tab} tabs={tabs} companySearchQuery={companySearchQuery}
+            user={user} tab={tab} tabs={tabs} onChange={handleSetTab} companySearchQuery={companySearchQuery}
             companyStatusFilter={companyStatusFilter}
             onCompanySearchChange={setCompanySearchQuery}
             onCompanyStatusChange={setCompanyStatusFilter}
@@ -5658,12 +5689,11 @@ export default function AdminDashboard() {
             paymentTopbarRef={setPaymentTopbar}
             invoiceTopbarRef={setInvoiceTopbar}
             onCreatePlan={() => setPlansCreateRequest((request) => request + 1)}
-          /></>
+          /><SaasConsoleDesktopNav tab={tab} tabs={tabs} onChange={handleSetTab} /></>
           : <><MobileTopLogo user={user} activeCompany={activeCompany} /><DesktopTopBar user={user} activeCompany={activeCompany} tab={tab} tabs={tabs} onManual={() => setManualOpen(true)} /></>}
         <ImpersonationBanner />
         <TrialBanner />
-        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F1F2F4] md:pb-24' : ''}`}
-          style={isSaasConsole ? { paddingBottom: 'calc(10rem + env(safe-area-inset-bottom, 0px))' } : undefined}>
+        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F1F2F4] saas-console-main' : ''}`}>
           <div className={isSaasConsole ? 'w-full max-w-[1920px] mx-auto' : ''}>
           {isSaasConsole && activeCompanyId && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3"
