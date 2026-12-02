@@ -21360,6 +21360,7 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
     if not to:
         raise HTTPException(status_code=400, detail="Geen telefoonnummer — vul een nummer in of voeg toe aan de huurder")
     brand_name = await _brand_name_of(company_id_of(user))
+    invoice_amount = float(inv.get("amount_due") or inv.get("amount") or 0)
     months_nl = ["januari", "februari", "maart", "april", "mei", "juni",
                  "juli", "augustus", "september", "oktober", "november", "december"]
     period = f"{months_nl[inv['period_month'] - 1]} {inv['period_year']}"
@@ -21368,7 +21369,7 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
         f"{extra}"
         f"Hallo {tenant.get('name', 'huurder')},\n\n"
         f"Je factuur {inv['invoice_number']} voor {period}:\n"
-        f"• Bedrag: {inv['currency']} {inv['amount']:.2f}\n"
+        f"• Bedrag: {inv['currency']} {invoice_amount:.2f}\n"
         f"• Status: {inv['status']}\n\n"
         f"Bon JPG: {_public_url(f'/api/invoices/{invoice_id}/image')}\n\n"
         f"— {brand_name}"
@@ -21378,14 +21379,14 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
         try:
             msg = await _sms_document_message(
                 company_id_of(user), "invoice", invoice_id,
-                f"{extra}Factuur {inv['invoice_number']}: {inv['currency']} {inv['amount']:.2f}. Bekijk factuur:",
+                f"{extra}Factuur {inv['invoice_number']}: {inv['currency']} {invoice_amount:.2f}. Bekijk factuur:",
             )
         except MessenteError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
     await _messente_send(
         cfg, body.channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Factuur",
         variables=whatsapp_variables(
-            tenant.get("name") or "Huurder", brand_name, f"{inv['currency']} {inv['amount']:.2f}",
+            tenant.get("name") or "Huurder", brand_name, f"{inv['currency']} {invoice_amount:.2f}",
             inv["invoice_number"], _public_url(f"/api/invoices/{invoice_id}/image"),
         ),
     )
@@ -21414,22 +21415,61 @@ async def tenant_payment_reminder(
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
 
     invs = await db.invoices.find(
-        {**sc, "tenant_id": tenant_id, "status": {"$in": ["open", "sent", "pending", "overdue"]}},
-        {"_id": 0},
+        {**sc, "tenant_id": tenant_id, "status": {"$nin": ["paid", "archived"]}},
+        {"_id": 0, "id": 1, "invoice_number": 1, "amount": 1, "amount_due": 1,
+         "paid_amount": 1, "currency": 1, "period_month": 1, "period_year": 1,
+         "due_date": 1},
     ).sort([("period_year", 1), ("period_month", 1)]).to_list(60)
+    invoicing = await db.company_settings.find_one(
+        {"company_id": company_id_of(user)}, {"_id": 0, "invoicing": 1},
+    ) or {}
+    grace_wd = 10
+    try:
+        if isinstance(invoicing.get("invoicing"), dict):
+            grace_wd = int(invoicing["invoicing"].get("grace_workdays") or 10)
+    except (TypeError, ValueError):
+        pass
+    today = now_utc().date()
+    months_nl = ["januari", "februari", "maart", "april", "mei", "juni",
+                 "juli", "augustus", "september", "oktober", "november", "december"]
+    reminder_invoices = []
+    for invoice in invs:
+        invoice_total = float(invoice.get("amount_due") or invoice.get("amount") or 0)
+        outstanding = round(max(invoice_total - float(invoice.get("paid_amount") or 0), 0), 2)
+        if outstanding <= 0.005:
+            continue
+        bucket = _classify_invoice_bucket(
+            invoice.get("period_month"), invoice.get("period_year"), today, grace_wd,
+            due_date=invoice.get("due_date"),
+        )
+        if bucket == "future":
+            continue
+        try:
+            month = int(invoice.get("period_month") or 0)
+        except (TypeError, ValueError):
+            month = 0
+        year = invoice.get("period_year")
+        invoice["_reminder_period"] = (
+            f"{months_nl[month - 1].capitalize()} {year}" if 1 <= month <= 12 and year
+            else (months_nl[month - 1].capitalize() if 1 <= month <= 12
+                  else invoice.get("invoice_number") or "Openstaande factuur")
+        )
+        invoice["_reminder_outstanding"] = outstanding
+        reminder_invoices.append(invoice)
+    invs = reminder_invoices
     if not invs:
         raise HTTPException(status_code=400, detail="Deze huurder heeft geen openstaande facturen")
 
-    months_nl = ["januari", "februari", "maart", "april", "mei", "juni",
-                 "juli", "augustus", "september", "oktober", "november", "december"]
     cur = invs[0].get("currency", "SRD")
-    total = sum(float(i.get("amount", 0)) for i in invs)
+    total = round(sum(i["_reminder_outstanding"] for i in invs), 2)
     lines = []
     for i in invs:
         image_link = _public_url(f"/api/invoices/{i['id']}/image")
-        month_lbl = months_nl[i['period_month']-1].capitalize()
-        lines.append(f"• {month_lbl} {i['period_year']}: {cur} {float(i['amount']):.2f}\n  {image_link}")
-    period_label = ", ".join(f"{months_nl[i['period_month']-1].capitalize()} {i['period_year']}" for i in invs[:3])
+        invoice_currency = i.get("currency") or cur
+        lines.append(
+            f"• {i['_reminder_period']}: {invoice_currency} {i['_reminder_outstanding']:.2f}\n  {image_link}"
+        )
+    period_label = ", ".join(i["_reminder_period"] for i in invs[:3])
     if len(invs) > 3:
         period_label += f" (+{len(invs) - 3} meer)"
 
@@ -21442,8 +21482,8 @@ async def tenant_payment_reminder(
         brand_kwargs = await _tenant_email_brand(company_id_of(user))
         extra_note = f"<p>{custom_msg}</p>" if custom_msg else ""
         rows = "".join(
-            f"<tr><td>{months_nl[i['period_month']-1].capitalize()} {i['period_year']}</td>"
-            f"<td style='text-align:right'><b>{cur} {float(i['amount']):.2f}</b></td></tr>"
+            f"<tr><td>{i['_reminder_period']}</td>"
+            f"<td style='text-align:right'><b>{i.get('currency') or cur} {i['_reminder_outstanding']:.2f}</b></td></tr>"
             for i in invs
         )
         content = f"""
@@ -21586,7 +21626,8 @@ async def kiosk_tenant_sms_options(tenant_id: str, session=Depends(get_kiosk_ses
     invoices, payments = await asyncio.gather(
         db.invoices.find(
             {**tenant_scope, "status": {"$nin": ["cancelled", "archived"]}},
-            {"_id": 0, "id": 1, "invoice_number": 1, "amount": 1, "currency": 1, "created_at": 1},
+            {"_id": 0, "id": 1, "invoice_number": 1, "amount": 1, "amount_due": 1,
+             "paid_amount": 1, "currency": 1, "created_at": 1},
         ).sort("created_at", -1).to_list(50),
         db.payments.find(
             {**tenant_scope, "status": "approved"},

@@ -828,6 +828,96 @@ def test_kiosk_sms_uses_existing_tenant_actions(monkeypatch, action):
     assert chosen.await_args.kwargs["user"]["active_company_id"] == "company-1"
 
 
+def test_invoice_sms_uses_invoice_amount_due(monkeypatch):
+    import server
+
+    invoice = {
+        "id": "invoice-1", "tenant_id": "tenant-1", "invoice_number": "F1",
+        "period_month": 12, "period_year": 2026, "status": "open",
+        "amount": 25000, "amount_due": 26000, "currency": "SRD",
+    }
+    send_document = AsyncMock(return_value="Factuur F1: SRD 26000.00. Bekijk factuur:")
+    monkeypatch.setattr(server, "scope", lambda _user: {"company_id": "company-1"})
+    monkeypatch.setattr(server, "company_id_of", lambda _user: "company-1")
+    monkeypatch.setattr(server, "_messente_or_400", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(server, "_enrich_invoice", AsyncMock(side_effect=lambda value: value))
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="SuriRent"))
+    monkeypatch.setattr(server, "_sms_document_message", send_document)
+    monkeypatch.setattr(server, "_messente_send", AsyncMock())
+    monkeypatch.setattr(server, "whatsapp_variables", lambda *_args: {})
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        invoices=SimpleNamespace(find_one=AsyncMock(return_value=invoice)),
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value={
+            "name": "Huurder", "phone": "+5971234567",
+        })),
+    ))
+
+    result = asyncio.run(server.message_invoice(
+        "invoice-1", SimpleNamespace(channel="sms", to=None, message=None),
+        user={"active_company_id": "company-1"},
+    ))
+    assert result["ok"] is True
+    assert "SRD 26000.00" in send_document.await_args.args[2]
+
+
+def test_kiosk_payment_reminder_matches_outstanding_kiosk_invoice_total(monkeypatch):
+    from datetime import datetime, timezone
+    import server
+
+    invoices = [
+        {"id": "current", "tenant_id": "tenant-1", "company_id": "company-1",
+         "period_month": 12, "period_year": 2026, "status": "open",
+         "amount": 25000, "amount_due": 26000, "paid_amount": 0, "currency": "SRD"},
+        {"id": "future", "tenant_id": "tenant-1", "company_id": "company-1",
+         "period_month": 1, "period_year": 2027, "status": "open",
+         "amount": 9000, "amount_due": 9000, "paid_amount": 0, "currency": "SRD"},
+        {"id": "paid", "tenant_id": "tenant-1", "company_id": "company-1",
+         "period_month": 12, "period_year": 2026, "status": "paid",
+         "amount": 4000, "amount_due": 4000, "paid_amount": 4000, "currency": "SRD"},
+    ]
+
+    class Cursor:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def sort(self, *_args):
+            return self
+
+        async def to_list(self, _limit):
+            return self.rows
+
+    def find(query, _projection):
+        excluded = query["status"]["$nin"]
+        rows = [invoice for invoice in invoices
+                if invoice["tenant_id"] == query["tenant_id"]
+                and invoice["company_id"] == query["company_id"]
+                and invoice["status"] not in excluded]
+        return Cursor(rows)
+
+    send = AsyncMock()
+    monkeypatch.setattr(server, "scope", lambda _user: {"company_id": "company-1"})
+    monkeypatch.setattr(server, "company_id_of", lambda _user: "company-1")
+    monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 12, 2, tzinfo=timezone.utc))
+    monkeypatch.setattr(server, "_messente_or_400", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="SuriRent"))
+    monkeypatch.setattr(server, "_messente_send", send)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value={
+            "name": "Huurder", "phone": "+5971234567",
+        })),
+        invoices=SimpleNamespace(find=find),
+        company_settings=SimpleNamespace(find_one=AsyncMock(return_value={
+            "invoicing": {"grace_workdays": 10},
+        })),
+    ))
+
+    result = asyncio.run(server.tenant_payment_reminder(
+        "tenant-1", {"channel": "sms"}, user={"active_company_id": "company-1"},
+    ))
+    assert result["count"] == 1
+    assert "totaal SRD 26000.00" in send.await_args.args[3]
+
+
 def test_kiosk_sms_rejects_missing_session_and_other_company_tenant(monkeypatch):
     import server
 
