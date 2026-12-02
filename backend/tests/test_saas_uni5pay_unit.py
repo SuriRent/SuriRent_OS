@@ -52,6 +52,33 @@ def test_merchant_order_number_is_numeric_and_within_documented_limit():
     assert len(order_no) <= 20
 
 
+def test_provider_http_error_includes_safe_provider_reason(monkeypatch):
+    class Response:
+        status_code = 400
+        is_success = False
+
+        def json(self):
+            return {"rspMsg": "Invalid terminal"}
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient", Client)
+
+    with pytest.raises(HTTPException, match="HTTP 400: Invalid terminal"):
+        asyncio.run(saas_uni5pay._provider_post("qrcode_online", "test-key", {}))
+
+
 def test_saas_uni5pay_api_keys_are_encrypted_at_rest():
     stored = merge_section("saas_uni5pay", {}, {
         "mode": "test", "enabled": True,

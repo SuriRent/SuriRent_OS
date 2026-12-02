@@ -183,13 +183,21 @@ async def _provider_post(path: str, api_key: str, payload: dict) -> dict:
     except httpx.RequestError:
         raise HTTPException(502, "Uni5Pay is momenteel niet bereikbaar.")
 
-    if response.status_code in (401, 403):
-        raise HTTPException(502, "Uni5Pay heeft de API-key geweigerd. Controleer de gekozen modus en sleutel.")
-    if not response.is_success:
-        raise HTTPException(502, "Uni5Pay kon het verzoek niet verwerken.")
     try:
         result = response.json()
     except ValueError:
+        result = None
+
+    if response.status_code in (401, 403):
+        raise HTTPException(502, "Uni5Pay heeft de API-key geweigerd. Controleer de gekozen modus en sleutel.")
+    if not response.is_success:
+        message = result.get("rspMsg") if isinstance(result, dict) else None
+        if isinstance(message, str) and message.strip():
+            detail = f"Uni5Pay antwoordde met HTTP {response.status_code}: {message.strip()[:120]}"
+        else:
+            detail = f"Uni5Pay antwoordde met HTTP {response.status_code}."
+        raise HTTPException(502, detail)
+    if result is None:
         raise HTTPException(502, "Uni5Pay gaf een ongeldig antwoord terug.")
     if not isinstance(result, dict):
         raise HTTPException(502, "Uni5Pay gaf een ongeldig antwoord terug.")

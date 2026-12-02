@@ -89,7 +89,9 @@ export default function SaaSUni5PayCheckout() {
     return (
       <Shell>
         <AlertCircle className="w-14 h-14 text-red-500 mx-auto mb-3" />
-        <h1 className="text-xl font-black text-slate-900 mb-2">Betaling controleren</h1>
+        <h1 className="text-xl font-black text-slate-900 mb-2">
+          {transactionId ? 'Betaling controleren' : 'Betaling starten mislukt'}
+        </h1>
         <p className="text-slate-600 mb-5" role="alert">{err}</p>
         {transactionId && (
           <button type="button" onClick={() => { setErr(''); checkStatus(); }}
