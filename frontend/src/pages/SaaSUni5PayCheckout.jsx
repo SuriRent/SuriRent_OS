@@ -86,6 +86,11 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       return () => { active = false; };
     }
 
+    if ((suppliedMethod || params.get('method')) === 'qr') {
+      setErr('Uni5Pay QR is uitgeschakeld. Kies de Uni5Pay-betaallink.');
+      return undefined;
+    }
+
     let active = true;
     (async () => {
       try {

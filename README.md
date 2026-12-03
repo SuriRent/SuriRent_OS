@@ -167,8 +167,10 @@ behouden de opgeslagen, versleutelde sleutels. De SaaS-koppeling van de
 superadmin blijft hiervan gescheiden.
 
 De pakketlimiet `allow_uni5pay` bepaalt de beschikbaarheid, standaard bij
-Professional en Lifetime. Na activering verschijnen QR en betaallink in beide
-kiosks bij SRD-betalingen. De server verifieert bedrag, valuta en transactie
+Professional en Lifetime. Na activering verschijnt de betaallink in beide
+kiosks bij SRD-betalingen. Nieuwe Uni5Pay QR-betalingen zijn uitgeschakeld in de
+operator-kiosk en SaaS-checkout; bestaande QR-transacties blijven controleerbaar.
+De server verifieert bedrag, valuta en transactie
 bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
 HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.
 

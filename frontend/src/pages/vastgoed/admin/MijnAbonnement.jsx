@@ -2,7 +2,7 @@
 import { readSeed, writeSeed } from '../../../lib/swr';
 import {
   CheckCircle2, AlertCircle, ArrowUp, ArrowDown, Loader2, Landmark, Banknote, Copy, Check,
-  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown, QrCode,
+  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown,
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, formatError } from '../../../lib/api';
@@ -129,11 +129,6 @@ function PayBanner({ me, openInvoices, stripeOn, uni5payOn, bankOn, onPayMany, o
           )}
           {uni5payOn && (
             <div className={`flex gap-2 ${chosen.length && chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD') ? '' : 'opacity-40'}`}>
-              <button type="button" onClick={() => onUni5PayMany(chosen.map((i) => i.id), 'qr')}
-                disabled={!chosen.length || !chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD')} data-testid="saas-pay-uni5pay-qr-btn"
-                className="h-11 px-3 rounded-xl border-2 border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold text-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed">
-                <QrCode className="w-4 h-4" /> QR
-              </button>
               <button type="button" onClick={() => onUni5PayMany(chosen.map((i) => i.id), 'link')}
                 disabled={!chosen.length || !chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD')} data-testid="saas-pay-uni5pay-link-btn"
                 className="h-11 px-3 rounded-xl border-2 border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold text-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed">
@@ -237,10 +232,6 @@ function InvoicesPanel({ invoices, stripeOn, uni5payOn, bankOn, onPay, onUni5Pay
                   {stripeOn && <PayButtons invoiceId={inv.id} onPay={onPay} size="sm" />}
                   {uni5payOn && (inv.currency || 'SRD').toUpperCase() === 'SRD' && (
                     <>
-                      <button type="button" onClick={() => onUni5Pay(inv.id, 'qr')} data-testid={`my-invoice-uni5pay-qr-${inv.id}`}
-                        className="h-8 px-2.5 rounded-lg text-[11px] border border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold inline-flex items-center gap-1">
-                        <QrCode className="w-3.5 h-3.5" /> QR
-                      </button>
                       <button type="button" onClick={() => onUni5Pay(inv.id, 'link')} data-testid={`my-invoice-uni5pay-link-${inv.id}`}
                         className="h-8 px-2.5 rounded-lg text-[11px] border border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold">
                         Betaallink

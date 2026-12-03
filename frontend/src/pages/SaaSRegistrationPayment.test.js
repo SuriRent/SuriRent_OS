@@ -79,6 +79,7 @@ test('shows the subscription, payment progression, and available methods', async
     expect(host.textContent).toContain('Automatische facturatie');
     expect(host.textContent).toContain('Kies je betaalmethode');
     expect(host.querySelector('[data-testid="registration-payment-uni5pay-link"]').getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('[data-testid="registration-payment-uni5pay-qr"]')).toBeNull();
     const card = host.querySelector('[data-testid="registration-payment-stripe-card"]');
     expect(card.querySelector('[aria-label="Visa, Mastercard en UnionPay"] img').getAttribute('src')).toBe('/payment-logos/unionpay.png');
     expect(host.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
@@ -89,7 +90,6 @@ test('shows the subscription, payment progression, and available methods', async
     const options = Array.from(dsb.parentElement.children, (element) => element.dataset.testid);
     expect(options).toEqual([
       'registration-payment-uni5pay-link',
-      'registration-payment-uni5pay-qr',
       'registration-payment-dsb-epay',
       'registration-payment-mope-link',
       'registration-payment-stripe-card',
@@ -141,7 +141,6 @@ test('payment button shows the logo of the selected method', async () => {
     const submit = host.querySelector('[data-testid="registration-payment-submit"]');
     expect(submit.querySelector('img').getAttribute('src')).toBe('/payment-logos/uni5pay.webp');
     for (const [method, selector] of [
-      ['uni5pay-qr', 'img[src="/payment-logos/uni5pay.webp"]'],
       ['stripe-card', '[aria-label="Visa, Mastercard en UnionPay"]'],
       ['stripe-ideal', '[aria-label="iDEAL"]'],
       ['bank-bank', '[aria-label="Bank"]'],
@@ -183,7 +182,6 @@ test('opens the selected payment method within registration and routes failed pa
 
 test.each([
   ['uni5pay-link', 'inline-uni5pay'],
-  ['uni5pay-qr', 'inline-uni5pay'],
   ['stripe-card', 'inline-stripe'],
   ['stripe-ideal', 'inline-stripe'],
   ['bank-bank', 'inline-bank'],

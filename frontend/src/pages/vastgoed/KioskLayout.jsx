@@ -3391,7 +3391,6 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
     ...(stripeCfg?.enabled && stripeCfg.methods.includes('ideal') ? [{ v: 'ideal', l: 'iDEAL', sub: 'Direct naar uw bank', icon: LandmarkIcon, accent: 'pink', stripe: 'ideal' }] : []),
     ...(mopeEnabled ? [{ v: 'mope', l: 'Mopé', sub: 'Scan de QR-code en betaal met Mopé', icon: Wallet, accent: 'orange' }] : []),
     ...(uni5payConfig?.enabled && cur === 'SRD' ? [
-      { v: 'uni5pay_qr', l: 'Uni5Pay+ QR', sub: 'Scan met uw banking app', icon: ScanLine, accent: 'red', uni5pay: 'qr' },
       { v: 'uni5pay_link', l: 'Uni5Pay+', sub: 'Direct online betalen', icon: Smartphone, accent: 'red', uni5pay: 'link' },
     ] : []),
   ];

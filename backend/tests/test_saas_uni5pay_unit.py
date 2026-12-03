@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -11,6 +12,29 @@ _deps.get_current_user = lambda: None
 
 from routes import saas_uni5pay
 from routes.saas_uni5pay import _merchant_order_no, _payment_amount, _verify_amount
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_public_config_never_offers_qr_but_keeps_enabled_link(monkeypatch, enabled):
+    monkeypatch.setattr(saas_uni5pay, "_active_config", AsyncMock(return_value={
+        "enabled": enabled, "mode": "test",
+    }))
+    config = asyncio.run(saas_uni5pay.public_config())
+    assert config["methods"] == (["link"] if enabled else [])
+
+
+def test_new_qr_payment_is_rejected_without_loading_invoices_or_contacting_uni5pay(monkeypatch):
+    invoices = AsyncMock()
+    provider = AsyncMock()
+    monkeypatch.setattr(saas_uni5pay, "_resolve_invoices", invoices)
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", provider)
+    with pytest.raises(HTTPException, match="QR is uitgeschakeld") as raised:
+        asyncio.run(saas_uni5pay.create_payment(
+            saas_uni5pay.Uni5PayCreateIn(invoice_id="invoice-a", method="qr"), {"id": "admin-a"},
+        ))
+    assert raised.value.status_code == 400
+    invoices.assert_not_awaited()
+    provider.assert_not_awaited()
 
 
 def test_payment_amount_sums_srd_balances_without_float_rounding():

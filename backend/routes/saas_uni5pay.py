@@ -108,7 +108,7 @@ async def put_uni5pay_config(body: Uni5PayConfigIn, user: dict = Depends(_deps.r
 async def public_config():
     config = await _active_config()
     return {"enabled": config["enabled"], "mode": config["mode"], "currency": "SRD",
-            "methods": ["link", "qr"] if config["enabled"] else []}
+            "methods": ["link"] if config["enabled"] else []}
 
 
 def _public_origin(*names: str) -> str:
@@ -300,6 +300,8 @@ async def _verify_and_mark_paid(tx: dict) -> str:
 
 @router.post("/saas-uni5pay/create-payment")
 async def create_payment(body: Uni5PayCreateIn, user: dict = Depends(_deps.get_current_user)):
+    if body.method == "qr":
+        raise HTTPException(400, "Uni5Pay QR is uitgeschakeld. Kies de Uni5Pay-betaallink.")
     invoices = await _resolve_invoices(body, user)
     amount = _payment_amount(invoices)
     config = await _active_config()

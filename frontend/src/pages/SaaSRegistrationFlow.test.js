@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api } from '../lib/api';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 import SaaSRegistrationPayment from './SaaSRegistrationPayment';
+import SaaSUni5PayCheckout from './SaaSUni5PayCheckout';
 
 const mockConfirmPayment = jest.fn();
 const mockPaymentElementOptions = jest.fn();
@@ -65,13 +66,13 @@ beforeEach(() => {
   });
 });
 
-async function setup() {
+async function setup(component = <SaaSRegistrationPayment invoiceId="invoice-123" />) {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  await act(async () => root.render(<SaaSRegistrationPayment invoiceId="invoice-123" />));
+  await act(async () => root.render(component));
   return { host: document.body, cleanup: async () => {
     await act(async () => root.unmount());
     host.remove();
@@ -163,36 +164,33 @@ test('Uni5Pay link starts only after Pay without another confirmation in the pop
   } finally { await cleanup(); }
 });
 
-test('Uni5Pay QR stays in registration and uses the registration return path', async () => {
+test('a direct QR checkout URL cannot start a new payment or silently switch methods', async () => {
+  mockSearchParams.set('method', 'qr');
+  const { host, cleanup } = await setup(<SaaSUni5PayCheckout invoiceId="invoice-123" />);
+  try {
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Uni5Pay QR is uitgeschakeld');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('an existing QR payment can still be checked in registration without starting another payment', async () => {
+  jest.useFakeTimers();
+  mockSearchParams.set('provider', 'uni5pay');
+  mockSearchParams.set('method', 'qr');
+  mockSearchParams.set('transaction_id', 'tx-123');
   const qrImage = 'data:image/png;base64,AA==';
-  const deepLink = 'uni5pay+://payment?qrcode=test-invoice-123';
-  api.post.mockImplementation((path) => {
-    if (path === '/saas-uni5pay/create-payment') return Promise.resolve({ data: {
-      transaction_id: 'tx-123', method: 'qr', mode: 'test',
-      qr_image: qrImage, deep_link: deepLink, invoice_ids: [invoice.id],
-    } });
-    throw new Error(`Unexpected request: ${path}`);
-  });
+  const originalGet = api.get.getMockImplementation();
   api.get.mockImplementation((path) => {
-    if (path === '/saas-uni5pay/payment-status/tx-123') return new Promise(() => {});
-    const data = {
-      '/saas-stripe/public-config': { enabled: true, methods: ['card'] },
-      '/saas-uni5pay/public-config': { enabled: true, methods: ['link', 'qr'] },
-      '/saas-mope/public-config': { enabled: true, methods: ['link'] },
-      '/billing/bank-details': { enabled: true },
-      '/billing/me': { plan },
-      '/billing/me/invoices': [invoice],
-    };
-    return Promise.resolve({ data: data[path] });
+    if (path === '/saas-uni5pay/payment-status/tx-123') return Promise.resolve({ data: {
+      status: 'pending', method: 'qr', mode: 'test',
+      qr_image: qrImage, invoice_ids: [invoice.id],
+    } });
+    return originalGet(path);
   });
   const { host, cleanup } = await setup();
   try {
-    await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-qr"]').click());
     expect(api.post).not.toHaveBeenCalled();
-    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
-    expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
-      method: 'qr', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
-    });
     const qrCard = host.querySelector('[data-testid="uni5pay-qr-card"]');
     expect(qrCard).not.toBeNull();
     expect(qrCard.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(qrImage);
@@ -210,7 +208,10 @@ test('Uni5Pay QR stays in registration and uses the registration return path', a
     expect(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent).toBe('Uni5Pay QR Code');
     expect(host.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
     expect(mockNavigate).not.toHaveBeenCalled();
-  } finally { await cleanup(); }
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
 });
 
 test('the QR-only popup completes only after automatic server confirmation', async () => {

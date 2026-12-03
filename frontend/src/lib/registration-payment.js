@@ -1,6 +1,5 @@
 export const REGISTRATION_PAYMENT_OPTIONS = [
   { provider: 'uni5pay', method: 'link', label: 'Betaallink' },
-  { provider: 'uni5pay', method: 'qr', label: 'QR-code' },
   { provider: 'mope', method: 'link', label: 'Mopé' },
   { provider: 'stripe', method: 'card', label: 'Creditcard' },
   { provider: 'stripe', method: 'ideal', label: 'iDEAL' },

@@ -132,9 +132,9 @@ def test_only_company_administrators_can_change_keys(store, role):
     ("company-a", "qr"), ("company-a", "link"), ("company-b", "qr"), ("company-b", "link"),
 ])
 def test_create_uses_only_company_key_and_retains_test_mode(store, cid, method):
-    result = asyncio.run(payments.kiosk_request(
+    result = asyncio.run(payments._create_request(
         payments.PaymentRequestIn(amount=10.01, method=method, tenant_id=f"{cid}-tenant"),
-        {"company_id": cid},
+        cid, f"{cid}-tenant",
     ))
     path, key, payload = store.provider.call_args.args
     assert key == f"{cid}-test-api-key"
@@ -147,6 +147,28 @@ def test_create_uses_only_company_key_and_retains_test_mode(store, cid, method):
     assert result["qr_image"] if method == "qr" else result["payment_link"]
     assert key not in str(result)
     assert store.transactions[0]["company_id"] == cid
+
+
+def test_operator_kiosk_offers_only_link_and_still_creates_link_payments(store):
+    config = asyncio.run(payments.kiosk_config({"company_id": "company-a"}))
+    assert config["methods"] == ["link"]
+    result = asyncio.run(payments.kiosk_request(
+        payments.PaymentRequestIn(amount=10, method="link", tenant_id="company-a-tenant"),
+        {"company_id": "company-a"},
+    ))
+    assert result["method"] == "link"
+    assert store.provider.call_args.args[0] == "qrcode_online"
+
+
+def test_operator_kiosk_rejects_new_qr_without_creating_a_provider_payment(store):
+    with pytest.raises(HTTPException, match="QR is uitgeschakeld") as raised:
+        asyncio.run(payments.kiosk_request(
+            payments.PaymentRequestIn(amount=10, method="qr", tenant_id="company-a-tenant"),
+            {"company_id": "company-a"},
+        ))
+    assert raised.value.status_code == 400
+    store.provider.assert_not_awaited()
+    assert store.transactions == []
 
 
 @pytest.mark.parametrize("method", ["qr", "link"])
@@ -201,7 +223,7 @@ def test_return_rejects_unrecognised_destinations(store):
 def test_cannot_create_for_another_companys_tenant(store):
     with pytest.raises(HTTPException) as raised:
         asyncio.run(payments.kiosk_request(
-            payments.PaymentRequestIn(amount=10, tenant_id="company-b-tenant"),
+            payments.PaymentRequestIn(amount=10, method="link", tenant_id="company-b-tenant"),
             {"company_id": "company-a"},
         ))
     assert raised.value.status_code == 404
@@ -209,9 +231,9 @@ def test_cannot_create_for_another_companys_tenant(store):
 
 
 def pending_transaction(store):
-    return asyncio.run(payments.kiosk_request(
+    return asyncio.run(payments._create_request(
         payments.PaymentRequestIn(amount=10, tenant_id="company-a-tenant"),
-        {"company_id": "company-a"},
+        "company-a", "company-a-tenant",
     ))["id"]
 
 
