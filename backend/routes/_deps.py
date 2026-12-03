@@ -58,5 +58,6 @@ require_plan_feature = None            # async (company_id, feature_key, feature
 company_has_plan_feature = None         # async (company_id, feature_key) -> bool
 enrich_rent_invoices = None
 book_rent_checkout = None
+broadcast_company_event = None
 send_company_sms = None
 get_company_section = None

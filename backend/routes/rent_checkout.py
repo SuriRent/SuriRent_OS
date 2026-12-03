@@ -208,16 +208,32 @@ async def _release_invoices(link: dict):
     )
 
 
+async def _publish_paid(link: dict):
+    try:
+        await _deps.broadcast_company_event(
+            link["company_id"], {"type": "change", "path": "/api/payments", "method": "POST"},
+        )
+        await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "status": "paid"}, {"$set": {"live_update_sent": True}},
+        )
+        link["live_update_sent"] = True
+    except Exception:
+        log.exception("Live-update huurbetaling mislukt; wordt opnieuw geprobeerd: checkout %s", link["id"])
+
+
 async def _sync(link: dict):
-    if link["status"] != "pending":
+    if link["status"] not in {"pending", "paid"} or (link["status"] == "paid" and link.get("live_update_sent")):
         return link
     claim = await _deps.db.rent_checkouts.update_one(
-        {"id": link["id"], "status": "pending", "$or": [
+        {"id": link["id"], "status": link["status"], "$or": [
             {"last_checked": {"$exists": False}}, {"last_checked": {"$lte": time.time() - 4}},
         ]}, {"$set": {"last_checked": time.time()}},
     )
     if not claim.modified_count:
         return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
+    if link["status"] == "paid":
+        await _publish_paid(link)
+        return link
     tx = await _provider_tx(link)
     expected = link["amount_cents"]
     actual = tx.get("amount_cents") if link["method"] == "mope" else (
@@ -262,19 +278,21 @@ async def _sync(link: dict):
         payment = await _deps.book_rent_checkout(link)
         await _release_invoices(link)
         result = {"status": "paid", "payment_id": payment["id"], "receipt_number": payment["receipt_number"],
-                  "paid_at": _now()}
+                  "paid_at": _now(), "live_update_sent": False}
         saved = await _deps.db.rent_checkouts.update_one(
             {"id": link["id"], "status": "processing"}, {"$set": result},
         )
         if not saved.modified_count:
             raise HTTPException(409, "De checkoutstatus is tijdens de verwerking gewijzigd.")
-        return {**link, **result}
     except Exception:
         await _deps.db.rent_checkouts.update_one(
             {"id": link["id"]}, {"$set": {"status": "review"}},
         )
         log.exception("Ontvangen huurbetaling vereist controle: checkout %s", link["id"])
         raise HTTPException(502, "De betaling is ontvangen, maar de verwerking vereist controle. Betaal niet opnieuw en neem contact op met uw verhuurder.")
+    completed = {**link, **result}
+    await _publish_paid(completed)
+    return completed
 
 
 async def _summary(link: dict):
@@ -376,6 +394,15 @@ async def start_payment(token: str, body: StartIn, response: Response):
 
 
 async def poll_pending():
+    semaphore = asyncio.Semaphore(5)
+
+    async def refresh(link):
+        async with semaphore:
+            try:
+                await _sync(link)
+            except Exception:
+                log.exception("Huur-checkout statuscontrole mislukt: %s", link["id"])
+
     while True:
         try:
             stale = await _deps.db.rent_checkouts.update_many(
@@ -385,14 +412,12 @@ async def poll_pending():
             )
             if stale.modified_count:
                 log.warning("%s onderbroken huur-checkouts vereisen controle", stale.modified_count)
-            rows = await _deps.db.rent_checkouts.find({"status": "pending"}, {"_id": 0}).sort(
+            rows = await _deps.db.rent_checkouts.find({"$or": [
+                {"status": "pending"}, {"status": "paid", "live_update_sent": {"$ne": True}},
+            ]}, {"_id": 0}).sort(
                 "last_checked", 1,
             ).limit(25).to_list(25)
-            for link in rows:
-                try:
-                    await _sync(link)
-                except Exception:
-                    log.exception("Huur-checkout statuscontrole mislukt: %s", link["id"])
+            await asyncio.gather(*(refresh(link) for link in rows))
         except Exception:
             log.exception("Huur-checkout achtergrondcontrole mislukt")
-        await asyncio.sleep(30)
+        await asyncio.sleep(5)

@@ -530,6 +530,7 @@ async def lifespan(app: FastAPI):
     await db.rent_checkouts.create_index("id", unique=True)
     await db.rent_checkouts.create_index("token_hash", unique=True)
     await db.rent_checkouts.create_index([("status", 1), ("last_checked", 1)])
+    await db.rent_checkouts.create_index([("status", 1), ("live_update_sent", 1), ("last_checked", 1)])
     await db.rent_checkouts.create_index([("company_id", 1), ("tenant_id", 1)])
     await db.invoices.create_index([("company_id", 1), ("status", 1)])
     await db.invoices.create_index([("company_id", 1), ("created_at", -1)])
@@ -22274,6 +22275,7 @@ _route_deps.require_plan_feature = _require_plan_feature
 _route_deps.company_has_plan_feature = _company_has_plan_feature
 _route_deps.enrich_rent_invoices = _enrich_invoices_batch
 _route_deps.book_rent_checkout = _book_rent_checkout
+_route_deps.broadcast_company_event = _sse_broadcast
 _route_deps.send_company_sms = _send_company_sms
 _route_deps.get_company_section = get_company_section
 app.include_router(_nfc_routes.router, prefix="/api")

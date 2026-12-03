@@ -202,6 +202,12 @@ betaalbewijs. Bij onzekere creatie of verwerking blokkeert de checkout nieuwe
 betalingen en vraagt zij om controle door de verhuurder; betaal dan niet opnieuw.
 Test- en livemodus volgen de bestaande bedrijfsinstellingen.
 
+Na een volledig geboekte betaling ontvangen kiosk, beheer en huurdersportaal
+direct een live-ververssignaal via de bestaande bedrijfskanalen. Mislukte
+live-updates worden opnieuw geprobeerd zonder de betaling opnieuw te boeken.
+De achtergrondcontrole wacht vijf seconden tussen rondes en controleert maximaal
+vijf checkouts tegelijk, zodat een trage provider niet alle andere controles blokkeert.
+
 ## Mappenstructuur
 
 ```text

@@ -25,6 +25,7 @@ METHODS = checkout._methods
 PROVIDER_TX = checkout._provider_tx
 TOKEN = "a" * 32
 USER = {"role": "admin", "company_id": "company-a"}
+REAL_SLEEP = asyncio.sleep
 
 
 def matches(row, query):
@@ -61,6 +62,10 @@ class Cursor:
     def sort(self, fields, direction=None):
         for field, order in reversed(fields if isinstance(fields, list) else [(fields, direction)]):
             self.rows.sort(key=lambda row: row.get(field, 0), reverse=order == -1)
+        return self
+
+    def limit(self, count):
+        self.rows = self.rows[:count]
         return self
 
     async def to_list(self, length):
@@ -144,6 +149,7 @@ def store(monkeypatch):
     monkeypatch.setattr(_deps, "get_company_section", AsyncMock(return_value={"enabled": True, "sms_from": "Rental"}))
     monkeypatch.setattr(_deps, "send_company_sms", AsyncMock())
     monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(return_value={"id": "payment-a", "receipt_number": "B001"}))
+    monkeypatch.setattr(_deps, "broadcast_company_event", AsyncMock())
     monkeypatch.setattr(checkout, "_origin", lambda: "https://app.example.test")
     monkeypatch.setattr(checkout, "_methods", AsyncMock(return_value=[{"id": "mope", "label": "Mope"}]))
     monkeypatch.setattr(checkout.secrets, "token_urlsafe", lambda size: TOKEN)
@@ -279,6 +285,7 @@ def test_start_uses_current_server_balance_and_resumes_one_request(store):
         return_url=f"https://app.example.test/huur/{TOKEN}",
     )
     _deps.book_rent_checkout.assert_not_awaited()
+    _deps.broadcast_company_event.assert_not_awaited()
 
 
 def test_overlapping_links_cannot_start_second_provider_payment(store):
@@ -318,6 +325,12 @@ def test_verified_payment_books_once_even_after_link_expires(store):
     assert "rent_checkout_reservation" not in store.invoices.rows[0]
     _deps.book_rent_checkout.assert_awaited_once()
     checkout.mope.consume_mope_payment.assert_awaited_once()
+    _deps.broadcast_company_event.assert_awaited_once_with(
+        "company-a", {"type": "change", "path": "/api/payments", "method": "POST"},
+    )
+    assert store.rent_checkouts.rows[0]["live_update_sent"] is True
+    asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
+    _deps.broadcast_company_event.assert_awaited_once()
 
 
 @pytest.mark.parametrize("change", [{"amount_cents": 1}, {"currency": "USD"}])
@@ -329,6 +342,7 @@ def test_mismatched_provider_data_never_books(store, change):
         asyncio.run(checkout._sync(store.rent_checkouts.rows[0]))
     _deps.book_rent_checkout.assert_not_awaited()
     checkout.mope.consume_mope_payment.assert_not_awaited()
+    _deps.broadcast_company_event.assert_not_awaited()
 
 
 def test_booking_failure_keeps_reservation_and_requires_review(store):
@@ -342,6 +356,7 @@ def test_booking_failure_keeps_reservation_and_requires_review(store):
     assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
     asyncio.run(start())
     _deps.book_rent_checkout.assert_awaited_once()
+    _deps.broadcast_company_event.assert_not_awaited()
 
 
 def test_cancelled_payment_releases_invoice_reservation(store):
@@ -352,6 +367,83 @@ def test_cancelled_payment_releases_invoice_reservation(store):
     assert result["status"] == "failed"
     assert "rent_checkout_reservation" not in store.invoices.rows[0]
     _deps.book_rent_checkout.assert_not_awaited()
+    _deps.broadcast_company_event.assert_not_awaited()
+
+
+def test_unconfirmed_payment_does_not_publish_a_live_update(store):
+    asyncio.run(send())
+    asyncio.run(start())
+    result = asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
+    assert result["status"] == "pending"
+    _deps.book_rent_checkout.assert_not_awaited()
+    _deps.broadcast_company_event.assert_not_awaited()
+
+
+def test_live_update_failure_retries_without_rebooking_or_reconsuming_payment(store):
+    asyncio.run(send())
+    asyncio.run(start())
+    checkout._provider_tx.return_value["status"] = "paid"
+    _deps.broadcast_company_event.side_effect = RuntimeError("event bus unavailable")
+    result = asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
+    assert result["status"] == store.rent_checkouts.rows[0]["status"] == "paid"
+    assert store.rent_checkouts.rows[0]["live_update_sent"] is False
+    _deps.broadcast_company_event.side_effect = None
+    store.rent_checkouts.rows[0]["last_checked"] = 0
+    result = asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
+    assert result["live_update_sent"] is True
+    assert _deps.broadcast_company_event.await_count == 2
+    _deps.book_rent_checkout.assert_awaited_once()
+    checkout.mope.consume_mope_payment.assert_awaited_once()
+    checkout._provider_tx.assert_awaited_once()
+
+
+def test_background_poll_books_without_browser_and_retries_unsent_live_update(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    checkout._provider_tx.return_value["status"] = "paid"
+    store.rent_checkouts.rows.append({
+        **store.rent_checkouts.rows[0], "id": "paid-before-restart", "status": "paid", "last_checked": 0,
+    })
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(checkout.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(checkout.poll_pending())
+    assert all(link["status"] == "paid" and link["live_update_sent"] for link in store.rent_checkouts.rows)
+    assert _deps.broadcast_company_event.await_count == 2
+    _deps.book_rent_checkout.assert_awaited_once()
+    assert sleep.await_args.args[0] <= 5
+
+
+def test_slow_or_failing_provider_does_not_block_other_checks_and_concurrency_is_bounded(store, monkeypatch):
+    store.rent_checkouts.rows = [{"id": str(index), "status": "pending"} for index in range(8)]
+    checked = []
+    active = maximum = 0
+
+    async def scenario():
+        fast_started = asyncio.Event()
+
+        async def sync(link):
+            nonlocal active, maximum
+            active += 1
+            maximum = max(maximum, active)
+            try:
+                if link["id"] == "0":
+                    await fast_started.wait()
+                    raise RuntimeError("provider unavailable")
+                fast_started.set()
+                await REAL_SLEEP(0)
+            finally:
+                checked.append(link["id"])
+                active -= 1
+
+        monkeypatch.setattr(checkout, "_sync", sync)
+        await asyncio.wait_for(checkout.poll_pending(), timeout=1)
+
+    monkeypatch.setattr(checkout.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(scenario())
+    assert set(checked) == {str(index) for index in range(8)}
+    assert 1 < maximum <= 5
 
 
 def test_methods_require_company_license_and_exclude_direct_qr(store, monkeypatch):
@@ -571,6 +663,13 @@ def test_verified_checkout_uses_real_invoice_allocation_and_preserves_every_cent
     asyncio.run(start())
     for row, amount in zip(store.invoices.rows[:2], paid_amounts):
         row.update({"paid_amount": amount, "status": "paid" if amount == row["amount"] else "partial"})
+    published = []
+
+    async def publish(channel, event):
+        published.append((copy.deepcopy(store.rent_checkouts.rows[0]), copy.deepcopy(store.payments.rows)))
+
+    bus = AsyncMock(side_effect=publish)
+    kiosk = AsyncMock()
     context = {
         "db": store, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
         "Optional": Optional, "List": List, "asyncio": asyncio,
@@ -578,11 +677,15 @@ def test_verified_checkout_uses_real_invoice_allocation_and_preserves_every_cent
         "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
         "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
         "_sync_plan_installments_with_invoice": AsyncMock(),
+        "_bus_publish": bus, "_kb_publish": kiosk,
+        "_sse_channel": lambda cid: f"admin:{cid}",
+        "_kiosk_admin_channel": lambda cid: f"kiosk-admin:{cid}",
     }
     for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
-                     "_create_payment_doc", "_book_rent_checkout"):
+                     "_create_payment_doc", "_book_rent_checkout", "_sse_broadcast"):
         server_function(function, context)
     monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(side_effect=context["_book_rent_checkout"]))
+    monkeypatch.setattr(_deps, "broadcast_company_event", AsyncMock(side_effect=context["_sse_broadcast"]))
     checkout._provider_tx.return_value["status"] = "paid"
     result = asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
     assert result["status"] == "paid"
@@ -593,5 +696,19 @@ def test_verified_checkout_uses_real_invoice_allocation_and_preserves_every_cent
     assert {item["invoice_id"] for item in allocations} <= {"invoice-a", "invoice-b"}
     assert store.invoices.rows[2]["paid_amount"] == 0
     assert all(row["status"] == "paid" for row in store.invoices.rows[:2])
+    assert result["live_update_sent"] is True
+    assert len(published) == 1
+    committed_checkout, committed_payments = published[0]
+    assert committed_checkout["status"] == "paid"
+    assert committed_checkout["payment_id"] == payment["id"]
+    assert committed_payments == store.payments.rows
+    bus.assert_awaited_once_with(
+        "admin:company-a", {"type": "change", "path": "/api/payments", "method": "POST"},
+    )
+    kiosk.assert_awaited_once_with(
+        "kiosk-admin:company-a", {"type": "data_changed", "path": "/api/payments"},
+    )
     asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
     assert len(store.payments.rows) == 1
+    bus.assert_awaited_once()
+    kiosk.assert_awaited_once()
