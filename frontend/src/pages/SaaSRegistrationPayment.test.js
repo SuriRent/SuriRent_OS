@@ -188,7 +188,7 @@ test.each([
   ['stripe-ideal', 'inline-stripe'],
   ['bank-bank', 'inline-bank'],
   ['mope-link', 'inline-mope'],
-])('selecting %s only opens checkout after pressing Pay, without a popup', async (method, checkoutId) => {
+])('selecting %s opens its popup only after pressing Pay', async (method, checkoutId) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -200,16 +200,32 @@ test.each([
     await act(async () => host.querySelector(`[data-testid="registration-payment-${method}"]`).click());
     expect(host.querySelector(`[data-testid="registration-payment-${method}"]`).getAttribute('aria-pressed')).toBe('true');
     expect(host.querySelector('[data-testid^="inline-"]')).toBeNull();
-    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
-    expect(host.querySelector(`[data-testid="${checkoutId}"]`)).not.toBeNull();
-    expect(host.querySelector('[data-testid="registration-payment"]')).toBeNull();
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    const submit = host.querySelector('[data-testid="registration-payment-submit"]');
+    submit.focus();
+    await act(async () => submit.click());
+    const dialog = document.body.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.querySelector(`[data-testid="${checkoutId}"]`)).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-payment"]').closest('[inert]')).not.toBeNull();
+    const close = dialog.querySelector('[aria-label="Betaalvenster sluiten"]');
+    expect(document.activeElement).toBe(close);
     expect(navigate).not.toHaveBeenCalled();
     if (method === 'stripe-card') {
-      await act(async () => host.querySelector('[data-testid="inline-stripe"] button').click());
-      expect(host.querySelector('[data-testid="inline-stripe"]')).toBeNull();
-      expect(host.querySelector(`[data-testid="registration-payment-${method}"]`).getAttribute('aria-pressed')).toBe('true');
+      await act(async () => close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })));
+      const lastButton = dialog.querySelector('[data-testid="inline-stripe"] button:last-child');
+      expect(document.activeElement).toBe(lastButton);
+      await act(async () => lastButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
+      expect(document.activeElement).toBe(close);
+      await act(async () => dialog.querySelector('[data-testid="inline-stripe"] button').click());
+    } else if (method === 'stripe-ideal') {
+      await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    } else {
+      await act(async () => close.click());
     }
+    expect(document.body.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
+    expect(host.querySelector(`[data-testid="registration-payment-${method}"]`).getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(submit);
   } finally {
     await act(async () => root.unmount());
     host.remove();

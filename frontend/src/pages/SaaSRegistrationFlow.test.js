@@ -145,7 +145,7 @@ test('bank transfer details open without leaving registration', async () => {
   } finally { await cleanup(); }
 });
 
-test('Uni5Pay link starts only after Pay without another confirmation or popup', async () => {
+test('Uni5Pay link starts only after Pay without another confirmation in the popup', async () => {
   api.post.mockImplementation(() => new Promise(() => {}));
   const { host, cleanup } = await setup();
   try {
@@ -154,7 +154,7 @@ test('Uni5Pay link starts only after Pay without another confirmation or popup',
     expect(api.post).not.toHaveBeenCalled();
     const submit = host.querySelector('[data-testid="registration-payment-submit"]');
     await act(async () => { submit.click(); submit.click(); });
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(host.textContent).not.toContain('Verder naar Uni5Pay+');
     expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
       method: 'link', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
@@ -238,7 +238,7 @@ test('Mopé return completes registration only for the confirmed invoice', async
     expect(host.querySelectorAll('[data-testid="registration-shell"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
     expect(downloadRegistrationCredentialsPdf).toHaveBeenCalledWith('invoice-123');
-    await act(async () => host.querySelector('[data-testid="registration-payment-back"]').click());
+    await act(async () => host.querySelector('[aria-label="Betaalvenster sluiten"]').click());
     expect(mockNavigate).toHaveBeenCalledWith('/admin/mijn_abonnement');
     expect(api.post).not.toHaveBeenCalled();
   } finally { await cleanup(); }

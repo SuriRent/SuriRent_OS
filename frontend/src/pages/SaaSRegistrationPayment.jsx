@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, ArrowRight, BadgeCheck, Check, CheckCircle2,
-  CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, Zap,
+  CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, X, Zap,
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { REGISTRATION_PAYMENT_OPTIONS, registrationPaymentEnabled } from '../lib/registration-payment';
-import RegistrationShell from '../components/RegistrationShell';
+import Modal from '../components/Modal';
+import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import SaaSStripeCheckout from './SaaSStripeCheckout';
 import SaaSUni5PayCheckout from './SaaSUni5PayCheckout';
 import SaaSBankCheckout from './SaaSBankCheckout';
@@ -112,6 +113,80 @@ function PaymentOption({ option, selected, onSelect, disabled = false }) {
   );
 }
 
+function PaymentModal({ option, amount, currency, paid, onClose, children }) {
+  const titleId = useId();
+  const dialogRef = useRef(null);
+  const closeRef = useRef(null);
+  const title = OPTION_DETAILS[`${option.provider}-${option.method}`]?.title || option.label || 'Betalen';
+
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    closeRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === 'Tab') {
+        const focusable = Array.from(dialogRef.current.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])'));
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [onClose]);
+
+  return (
+    <Modal>
+      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/65 p-2 backdrop-blur-3xl sm:p-6">
+        <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="registration-payment-modal"
+          className="flex max-h-[calc(100dvh-16px)] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/60 bg-white shadow-[0_32px_120px_-24px_rgba(0,0,0,0.65)] sm:max-h-[calc(100dvh-48px)]">
+          <header className="relative shrink-0 border-b border-orange-100 bg-gradient-to-br from-orange-50 via-white to-orange-50/60 px-5 pb-5 pt-6 sm:px-8 sm:pb-6 sm:pt-8">
+            <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#FF8A3D] via-[#FF5C00] to-amber-300" />
+            <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
+              className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] sm:right-5 sm:top-5">
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <p className="mb-4 flex items-center gap-1.5 pr-10 text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#D94B00]">
+              <LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" /> Beveiligd afrekenen
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex min-w-0 max-w-full items-center gap-3 sm:gap-4">
+                <span className="flex h-14 w-20 shrink-0 items-center justify-center rounded-2xl border border-slate-100 bg-white px-2 shadow-sm sm:w-24">
+                  <PaymentBrand option={option} compact />
+                </span>
+                <div className="min-w-0">
+                  <h2 id={titleId} className="break-words text-xl font-black tracking-tight text-slate-900 sm:text-2xl">{paid ? 'Betaling afgerond' : title}</h2>
+                  <p className="mt-1 text-xs text-slate-500 sm:text-sm">{paid ? 'Je abonnement is geactiveerd' : 'Rond je registratie veilig af'}</p>
+                </div>
+              </div>
+              <div className="rounded-2xl border border-orange-100 bg-white/80 px-4 py-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{paid ? 'Betaald' : 'Te betalen'}</p>
+                <p className="mt-0.5 text-xl font-black tracking-tight text-slate-900">{money(amount, currency)}</p>
+              </div>
+            </div>
+          </header>
+          <div className="min-h-0 overflow-y-auto overscroll-contain bg-slate-50/60 p-3 sm:p-6">{children}</div>
+          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-white px-5 py-3 text-[11px] text-slate-500 sm:px-8">
+            <span className="flex items-center gap-1.5"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" /> Versleutelde betaling</span>
+            <span className="font-bold text-slate-700">SuriRent</span>
+          </footer>
+        </section>
+      </div>
+    </Modal>
+  );
+}
+
 function SubscriptionSummary({ billing, invoice }) {
   const plan = billing?.plan || {};
   const planName = plan.name || invoice?.plan || billing?.plan_id || 'Abonnement';
@@ -166,6 +241,8 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
+  const [paid, setPaid] = useState(false);
+  const embeddedCheckout = useMemo(() => ({ onPaid: () => setPaid(true) }), []);
   const [checkout, setCheckout] = useState(() => {
     if (returningProvider === 'stripe' && (params.get('pi') || params.get('payment_intent'))) {
       return { provider: 'stripe', method: returningMethod === 'ideal' ? 'ideal' : 'card' };
@@ -184,9 +261,13 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     navigate(retryPath, { replace: true });
   }, [navigate, retryPath]);
   const backToMethods = useCallback(() => {
+    if (paid) {
+      navigate('/admin/mijn_abonnement');
+      return;
+    }
     setCheckout(null);
     if (returningProvider) navigate(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`, { replace: true });
-  }, [invoiceId, navigate, returningProvider]);
+  }, [invoiceId, navigate, paid, returningProvider]);
 
   useEffect(() => {
     const scrollContainer = document.querySelector('[data-testid="registration-flow"]') || document.scrollingElement;
@@ -242,7 +323,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   }, [availableOptions, selected]);
 
   const startPayment = () => {
-    if (checkout) return;
+    if (checkout || paid) return;
     const option = availableOptions.find((item) => `${item.provider}-${item.method}` === selected);
     if (option) setCheckout(option);
   };
@@ -266,10 +347,10 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     }
   }
 
-  if (checkoutContent) return checkoutContent;
-
   return (
-    <RegistrationShell phase="payment" step={5} fillHeight onBack={onBack || (() => navigate(-1))} backLabel={onBack ? 'Sluiten' : 'Terug'}>
+    <>
+    <div inert={checkout ? true : undefined}>
+    <RegistrationShell phase="payment" step={paid ? 6 : 5} fillHeight onBack={onBack || (() => navigate(-1))} backLabel={onBack ? 'Sluiten' : 'Terug'}>
           {error && (
             <div className="mb-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
@@ -336,7 +417,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
 
                 {availableOptions.length > 0 && (
                   <div className="mt-3 border-t border-slate-200 pt-3 sm:mt-5 sm:border-slate-100 sm:pt-4 lg:mt-3 lg:pt-3 lg:[@media(min-height:850px)]:mt-5 lg:[@media(min-height:850px)]:pt-4">
-                    <button type="button" onClick={startPayment} disabled={!selected}
+                    <button type="button" onClick={startPayment} disabled={!selected || !!checkout || paid}
                       data-testid="registration-payment-submit"
                       className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 lg:[@media(min-height:850px)]:h-14">
                       {selectedOption && <span className="flex max-w-[90px] shrink-0 items-center justify-center rounded-md bg-white px-1.5 py-1" aria-hidden="true"><PaymentBrand option={selectedOption} compact /></span>}
@@ -352,5 +433,12 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
             </div>
           )}
     </RegistrationShell>
+    </div>
+    {checkout && (
+      <PaymentModal option={checkout} amount={amount} currency={currency} paid={paid} onClose={backToMethods}>
+        <EmbeddedRegistrationCheckout.Provider value={embeddedCheckout}>{checkoutContent}</EmbeddedRegistrationCheckout.Provider>
+      </PaymentModal>
+    )}
+    </>
   );
 }
