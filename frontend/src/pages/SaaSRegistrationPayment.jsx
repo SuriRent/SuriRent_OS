@@ -118,6 +118,7 @@ function PaymentModal({ option, amount, currency, paid, onClose, children }) {
   const dialogRef = useRef(null);
   const closeRef = useRef(null);
   const title = OPTION_DETAILS[`${option.provider}-${option.method}`]?.title || option.label || 'Betalen';
+  const qrOnly = option.provider === 'uni5pay' && option.method === 'qr' && !paid;
 
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -151,13 +152,13 @@ function PaymentModal({ option, amount, currency, paid, onClose, children }) {
       <div className="fixed inset-0 z-[9999] isolate flex items-center justify-center p-2 sm:p-6">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
         <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="registration-payment-modal"
-          className="relative flex max-h-[calc(100dvh-16px)] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/60 bg-white shadow-[0_32px_120px_-24px_rgba(0,0,0,0.65)] sm:max-h-[calc(100dvh-48px)]">
-          <header className="relative shrink-0 border-b border-orange-100 bg-gradient-to-br from-orange-50 via-white to-orange-50/60 px-5 pb-5 pt-6 sm:px-8 sm:pb-6 sm:pt-8">
+          className={`relative flex max-h-[calc(100dvh-16px)] w-full flex-col overflow-hidden shadow-[0_32px_120px_-24px_rgba(0,0,0,0.65)] sm:max-h-[calc(100dvh-48px)] ${qrOnly ? 'max-w-sm rounded-[2rem] bg-white' : 'max-w-4xl rounded-3xl border border-white/60 bg-white'}`}>
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
+            className={`absolute z-10 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] ${qrOnly ? 'right-2 top-2' : 'right-3 top-3 sm:right-5 sm:top-5'}`}>
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+          {qrOnly ? <h2 id={titleId} className="sr-only">{title}</h2> : <header className="relative shrink-0 border-b border-orange-100 bg-gradient-to-br from-orange-50 via-white to-orange-50/60 px-5 pb-5 pt-6 sm:px-8 sm:pb-6 sm:pt-8">
             <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#FF8A3D] via-[#FF5C00] to-amber-300" />
-            <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
-              className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] sm:right-5 sm:top-5">
-              <X className="h-5 w-5" aria-hidden="true" />
-            </button>
             <p className="mb-4 flex items-center gap-1.5 pr-10 text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#D94B00]">
               <LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" /> Beveiligd afrekenen
             </p>
@@ -176,12 +177,12 @@ function PaymentModal({ option, amount, currency, paid, onClose, children }) {
                 <p className="mt-0.5 text-xl font-black tracking-tight text-slate-900">{money(amount, currency)}</p>
               </div>
             </div>
-          </header>
-          <div className="min-h-0 overflow-y-auto overscroll-contain bg-slate-50/60 p-3 sm:p-6">{children}</div>
-          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-white px-5 py-3 text-[11px] text-slate-500 sm:px-8">
+          </header>}
+          <div className={`min-h-0 overflow-y-auto overscroll-contain ${qrOnly ? '' : 'bg-slate-50/60 p-3 sm:p-6'}`}>{children}</div>
+          {!qrOnly && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-white px-5 py-3 text-[11px] text-slate-500 sm:px-8">
             <span className="flex items-center gap-1.5"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" /> Versleutelde betaling</span>
             <span className="font-bold text-slate-700">SuriRent</span>
-          </footer>
+          </footer>}
         </section>
       </div>
     </Modal>

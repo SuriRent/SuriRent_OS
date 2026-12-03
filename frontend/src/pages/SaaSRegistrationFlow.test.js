@@ -164,9 +164,12 @@ test('Uni5Pay link starts only after Pay without another confirmation in the pop
 });
 
 test('Uni5Pay QR stays in registration and uses the registration return path', async () => {
+  const qrImage = 'data:image/png;base64,AA==';
+  const deepLink = 'uni5pay+://payment?qrcode=test-invoice-123';
   api.post.mockImplementation((path) => {
     if (path === '/saas-uni5pay/create-payment') return Promise.resolve({ data: {
-      transaction_id: 'tx-123', method: 'qr', qr_image: 'data:image/png;base64,AA==', invoice_ids: [invoice.id],
+      transaction_id: 'tx-123', method: 'qr', mode: 'test',
+      qr_image: qrImage, deep_link: deepLink, invoice_ids: [invoice.id],
     } });
     throw new Error(`Unexpected request: ${path}`);
   });
@@ -190,9 +193,87 @@ test('Uni5Pay QR stays in registration and uses the registration return path', a
     expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
       method: 'qr', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
     });
-    expect(host.querySelector('[data-testid="uni5pay-qr"]')).not.toBeNull();
+    const qrCard = host.querySelector('[data-testid="uni5pay-qr-card"]');
+    expect(qrCard).not.toBeNull();
+    expect(qrCard.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(qrImage);
+    expect(qrCard.querySelector('img[alt="Uni5Pay+"]').getAttribute('src')).toBe('/payment-logos/uni5pay.webp');
+    expect(qrCard.querySelector('[data-testid="uni5pay-qr-merchant"]').textContent).toContain('SuriRent');
+    expect(qrCard.textContent).toContain('Scan om te betalen');
+    expect(qrCard.textContent).toContain('Testmodus');
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.querySelector('a')).toBeNull();
+    expect(dialog.querySelector('header')).toBeNull();
+    expect(dialog.querySelector('footer')).toBeNull();
+    expect(dialog.querySelector('[data-testid="uni5pay-summary"]')).toBeNull();
+    expect(dialog.querySelectorAll('button')).toHaveLength(1);
+    expect(dialog.querySelector('button').getAttribute('aria-label')).toBe('Betaalvenster sluiten');
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent).toBe('Uni5Pay QR Code');
+    expect(host.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
     expect(mockNavigate).not.toHaveBeenCalled();
   } finally { await cleanup(); }
+});
+
+test('the QR-only popup completes only after automatic server confirmation', async () => {
+  jest.useFakeTimers();
+  mockSearchParams.set('provider', 'uni5pay');
+  mockSearchParams.set('method', 'qr');
+  mockSearchParams.set('transaction_id', 'tx-123');
+  const pending = {
+    status: 'pending', method: 'qr', mode: 'test',
+    invoice_ids: [invoice.id], qr_image: 'data:image/png;base64,AA==',
+  };
+  let resolveStatus;
+  const statusRequest = jest.fn()
+    .mockResolvedValueOnce({ data: pending })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-uni5pay/payment-status/tx-123'
+    ? statusRequest() : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    const qr = dialog.querySelector('[data-testid="uni5pay-qr"]');
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(dialog.querySelector('[data-testid="uni5pay-qr"]')).toBe(qr);
+    expect(dialog.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
+    await act(async () => resolveStatus({ data: { ...pending, status: 'paid' } }));
+    expect(dialog.querySelector('[data-testid="uni5pay-success"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
+});
+
+test('the QR card retains a way to check payment after automatic polling ends', async () => {
+  jest.useFakeTimers();
+  mockSearchParams.set('provider', 'uni5pay');
+  mockSearchParams.set('method', 'qr');
+  mockSearchParams.set('transaction_id', 'tx-123');
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-uni5pay/payment-status/tx-123'
+    ? Promise.resolve({ data: {
+      status: 'pending', method: 'qr', invoice_ids: [invoice.id], qr_image: 'data:image/png;base64,AA==',
+    } }) : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      await act(async () => jest.advanceTimersByTime(3000));
+    }
+    const card = host.querySelector('[data-testid="uni5pay-qr-card"]');
+    const retry = card.querySelector('button');
+    expect(card.querySelector('[data-testid="uni5pay-qr"]')).not.toBeNull();
+    expect(retry.textContent).toContain('Opnieuw controleren');
+    const previousRequests = api.get.mock.calls.length;
+    await act(async () => retry.click());
+    expect(api.get.mock.calls.length).toBe(previousRequests + 1);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
 });
 
 test('a Uni5Pay startup error is shown immediately without marking the invoice paid', async () => {
@@ -224,6 +305,7 @@ test('Uni5Pay keeps the pending form stable while refreshing and only finishes a
     const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
     const backdrop = dialog.previousElementSibling;
     const summary = dialog.querySelector('[data-testid="uni5pay-summary"]');
+    expect(dialog.querySelector('[data-testid="uni5pay-qr-card"]')).toBeNull();
     const status = dialog.querySelector('[role="status"]');
     const statusText = status.textContent;
     const button = Array.from(dialog.querySelectorAll('button')).find((item) => item.textContent.includes('Status controleren'));

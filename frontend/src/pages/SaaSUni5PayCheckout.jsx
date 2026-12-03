@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, QrCode, RefreshCw, Wallet } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { CheckoutBrandHeader } from '../components/CheckoutBrandHeader';
 import RegistrationShell from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
@@ -168,25 +169,62 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   }
 
   const invoices = payment?.invoices || (payment?.invoice ? [payment.invoice] : []);
+  const isQr = payment.method === 'qr';
+  const qrOnly = isQr && registration;
+  const qrCard = isQr ? (
+    <div className="mx-auto w-full max-w-sm overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#FF1522] via-[#EE0012] to-[#C90010] p-3 pb-5 text-center shadow-[0_16px_40px_-20px_rgba(190,0,10,0.65)]" data-testid="uni5pay-qr-card">
+      <div className={`rounded-[1.4rem] bg-white px-4 pb-3 ${qrOnly ? 'pt-10' : 'pt-4'}`}>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <p className="text-xl font-black tracking-tight text-slate-900">Wij accepteren</p>
+          {payment.mode === 'test' && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-amber-800">Testmodus</span>}
+        </div>
+        <img src="/payment-logos/uni5pay.webp" alt="Uni5Pay+" className="mx-auto mt-2 h-auto w-full max-w-64 object-contain" />
+        {payment.qr_image && <img src={payment.qr_image} alt="Uni5Pay QR-code" className="mx-auto mt-3 aspect-square w-full max-w-60 object-contain" data-testid="uni5pay-qr" />}
+        <div className="mt-3 flex justify-center border-t border-slate-100 pt-3 [&>div]:mb-0">
+          <CheckoutBrandHeader light testid="uni5pay-qr-merchant" />
+        </div>
+      </div>
+      {qrOnly && finished ? (
+        <button type="button" onClick={checkStatus} disabled={checking} aria-busy={checking}
+          className="mt-3 min-h-11 w-full rounded-xl px-2 text-lg font-black text-white underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-wait">
+          Opnieuw controleren
+        </button>
+      ) : <p className="mt-4 text-xl font-black tracking-tight text-white sm:text-2xl">Scan om te betalen</p>}
+    </div>
+  ) : null;
+  if (qrOnly) {
+    return (
+      <Shell step={5} onBack={goBack} wide>
+        {qrCard}
+        <p className="sr-only" role="status" aria-live="polite">
+          {finished ? 'Nog geen bevestiging. Controleer de betaalstatus opnieuw.' : 'Wachten op betaling. Je betaalstatus wordt automatisch gecontroleerd.'}
+        </p>
+      </Shell>
+    );
+  }
+
+  const invoiceSummary = (
+    <aside className="min-w-0 rounded-2xl bg-[#FFF9F5] p-4">
+      <h2 className="mb-3 text-lg font-black text-slate-900">Jouw factuur</h2>
+      <div className="rounded-2xl border border-orange-100 bg-orange-50 p-4" data-testid="uni5pay-summary">
+        {invoices.length > 0 && <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">
+          {invoices.length > 1 ? 'Facturen' : 'Factuur'}
+        </p>}
+        {invoices.map((invoice) => <div key={invoice.id} className="row-label-value py-1">
+          <span className="font-bold text-slate-700">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}{invoice.plan ? ` · ${invoice.plan}` : ''}</span>
+          <span className="font-bold text-slate-900">{fmtMoney(invoice.amount, 'SRD')}</span>
+        </div>)}
+        <div className={`row-label-value ${invoices.length ? 'mt-2 border-t border-slate-200 pt-2' : ''}`}>
+          <span className="text-sm text-slate-500">Totaal te betalen</span>
+          <span className="text-xl font-black text-[#FF5C00]">{fmtMoney(payment.total_amount || payment.amount, 'SRD')}</span>
+        </div>
+      </div>
+    </aside>
+  );
   return (
     <Shell step={registration ? 5 : undefined} onBack={goBack} wide>
-      <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4">
-        <aside className="min-w-0 rounded-2xl bg-[#FFF9F5] p-4">
-          <h2 className="mb-3 text-lg font-black text-slate-900">Jouw factuur</h2>
-          <div className="rounded-2xl border border-orange-100 bg-orange-50 p-4" data-testid="uni5pay-summary">
-            {invoices.length > 0 && <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">
-              {invoices.length > 1 ? 'Facturen' : 'Factuur'}
-            </p>}
-            {invoices.map((invoice) => <div key={invoice.id} className="row-label-value py-1">
-              <span className="font-bold text-slate-700">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}{invoice.plan ? ` · ${invoice.plan}` : ''}</span>
-              <span className="font-bold text-slate-900">{fmtMoney(invoice.amount, 'SRD')}</span>
-            </div>)}
-            <div className={`row-label-value ${invoices.length ? 'mt-2 border-t border-slate-200 pt-2' : ''}`}>
-              <span className="text-sm text-slate-500">Totaal te betalen</span>
-              <span className="text-xl font-black text-[#FF5C00]">{fmtMoney(payment.total_amount || payment.amount, 'SRD')}</span>
-            </div>
-          </div>
-        </aside>
+      <div className={`grid items-start gap-5 lg:gap-4 ${isQr ? 'md:grid-cols-2' : 'lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)]'}`}>
+        {isQr ? qrCard : invoiceSummary}
         <section className="min-w-0 rounded-2xl border border-slate-100 bg-white p-4 sm:p-5">
           <div className="mb-5 flex items-start justify-between gap-3">
             <div>
@@ -198,21 +236,19 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
                 {payment.method === 'qr' ? 'Uni5Pay+ QR-code' : 'Uni5Pay+'}
               </p>
             </div>
-            {payment.mode === 'test' && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-amber-800">Testmodus</span>}
+            {payment.mode === 'test' && !isQr && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-amber-800">Testmodus</span>}
           </div>
-          <p className="text-sm leading-relaxed text-slate-500">
+          {isQr && invoiceSummary}
+          <p className={`text-sm leading-relaxed text-slate-500 ${isQr ? 'mt-4' : ''}`}>
             {payment?.method === 'qr'
               ? 'Scan de QR-code met de Uni5Pay+ app. Je betaalstatus wordt automatisch bijgewerkt.'
               : 'Heb je betaald via Uni5Pay+? Je betaalstatus wordt hier automatisch bijgewerkt.'}
           </p>
-          {payment?.qr_image && <div className="mt-5 text-center">
-            <div className="mx-auto w-fit max-w-full rounded-2xl border border-slate-200 bg-white p-3">
-              <img src={payment.qr_image} alt="Uni5Pay QR-code" className="aspect-square w-48 max-w-full object-contain" data-testid="uni5pay-qr" />
-            </div>
-            {payment.deep_link && <a href={payment.deep_link} className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-[#D94B00] hover:underline">
+          {isQr && payment.deep_link && (
+            <a href={payment.deep_link} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 transition-colors hover:bg-red-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
               Open in Uni5Pay+ <ExternalLink className="h-4 w-4" aria-hidden="true" />
-            </a>}
-          </div>}
+            </a>
+          )}
           <div className="mt-5 flex items-start gap-3 rounded-2xl border border-orange-100 bg-orange-50/70 p-4" role="status" aria-live="polite" aria-atomic="true">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#D94B00]">
               <Clock3 className="h-4 w-4" aria-hidden="true" />
