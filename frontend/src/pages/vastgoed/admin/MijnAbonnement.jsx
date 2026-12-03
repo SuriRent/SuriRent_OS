@@ -433,7 +433,7 @@ function BankPanel({ details, invoice, amount, currency, company, onSuccess, onE
   );
 }
 
-export default function MijnAbonnement() {
+export default function MijnAbonnement({ plansOnly = false }) {
   const seed = readSeed('/billing/me:bundle');
   const [me, setMe] = useState(seed?.me ?? null);
   const [plans, setPlans] = useState(seed?.plans ?? []);
@@ -527,17 +527,36 @@ export default function MijnAbonnement() {
     try { await api.post('/companies/me/cancel-subscription'); window.location.reload(); } catch (e) { setErr(formatError(e, 'Opzeggen mislukt')); }
   };
 
-  if (loading || !me) return <div className="py-16 flex items-center justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>;
+  if (loading || !me) return plansOnly && err
+    ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{err}</p>
+    : <div className="py-16 flex items-center justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>;
 
   const openInvoices = invoices.filter(isOpen);
   const sortedOpen = [...openInvoices].sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)));
   const oldestOpen = sortedOpen[0];
   const showBank = !!bank?.enabled && (me.currency || 'SRD') === 'SRD';
+  const notices = <>
+    {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm" data-testid="my-sub-error">{err}</div>}
+    {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl p-3 text-sm" data-testid="my-sub-msg">{msg}</div>}
+  </>;
+  const planOptions = (
+    <div className="p-5">
+      <div className={`grid grid-cols-1 md:grid-cols-2 gap-4 ${plansOnly ? '' : 'xl:grid-cols-3'}`}>
+        {plans.map((p) => <PlanCard key={p.id} plan={p} currentPlanId={me.plan_id} onSelect={changePlan} busy={busy} />)}
+      </div>
+      <p className="text-xs text-slate-400 mt-4">Tijdens de proefperiode treedt de wijziging direct in werking. Bij een actief abonnement geldt de nieuwe prijs vanaf de volgende vernieuwing.</p>
+    </div>
+  );
+  if (plansOnly) return (
+    <div className="space-y-4" data-testid="subscription-plan-picker">
+      {notices}
+      {planOptions}
+    </div>
+  );
 
   return (
     <div className="space-y-6" data-testid="mijn-abonnement">
-      {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm" data-testid="my-sub-error">{err}</div>}
-      {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl p-3 text-sm" data-testid="my-sub-msg">{msg}</div>}
+      {notices}
 
       <section aria-label="Betalingen en facturen" className={`grid grid-cols-1 gap-4 [&>*]:min-w-0 ${stripeOn ? 'xl:grid-cols-5' : ''}`}>
         <div className={stripeOn ? 'xl:col-span-3' : ''}>
@@ -572,14 +591,7 @@ export default function MijnAbonnement() {
         {tab === 'invoices' && <InvoicesPanel invoices={invoices} stripeOn={stripeOn} uni5payOn={uni5payOn} bankOn={showBank}
           onPay={goPay} onUni5Pay={payUni5Pay} onBankPay={goBankPay} />}
         {tab === 'payments' && <PaymentsPanel payments={payments} />}
-        {tab === 'plans' && (
-          <div className="p-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {plans.map((p) => <PlanCard key={p.id} plan={p} currentPlanId={me.plan_id} onSelect={changePlan} busy={busy} />)}
-            </div>
-            <p className="text-xs text-slate-400 mt-4">Tijdens de proefperiode treedt de wijziging direct in werking. Bij een actief abonnement geldt de nieuwe prijs vanaf de volgende vernieuwing.</p>
-          </div>
-        )}
+        {tab === 'plans' && planOptions}
         {tab === 'bank' && showBank && (
           <BankPanel details={bank} invoice={oldestOpen} amount={me.monthly_amount} currency={me.currency} company={me.company_name || 'UW BEDRIJF'}
             onSuccess={() => { setMsg('Betaling automatisch goedgekeurd â€” abonnement is geactiveerd!'); load(); }} onErr={setErr} />

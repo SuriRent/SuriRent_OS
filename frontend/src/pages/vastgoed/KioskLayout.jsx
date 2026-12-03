@@ -6150,11 +6150,14 @@ function TenantInfoModal({ apartment, mode, onClose }) {
 const UI_NEW_PAGES = ['onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'];
 const UI_ADMIN_STEPS = ['facturen', 'locaties', 'huurders', 'appartementen', 'contracten', 'betalingen', 'regelingen', ...UI_NEW_PAGES].map((x) => `admin:${x}`);
 
-function KioskUiPageShell({ children, testId }) {
+function KioskUiPageShell({ children, testId, fixedAction = false }) {
+  const panelRef = useRef(null);
+  useVisualViewportPosition(panelRef, 768);
   useWhitePageBehindModal(767);
   return createPortal((
-    <div className="fixed inset-0 z-[120] overflow-x-hidden overflow-y-auto overscroll-contain bg-[#F4F6FB]" style={{ WebkitOverflowScrolling: 'touch', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }} data-testid={testId}>
-      <div className="kiosk-ui w-full overflow-x-hidden">{children}</div>
+    <div className="fixed inset-0 z-[120] overflow-hidden overscroll-contain bg-[#F4F6FB]" data-testid={testId}>
+      <div ref={panelRef} className={`kiosk-ui h-full w-full ${fixedAction ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto'}`}
+        style={fixedAction ? undefined : { WebkitOverflowScrolling: 'touch', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>{children}</div>
     </div>
   ), document.body);
 }
@@ -6162,6 +6165,7 @@ function KioskUiPageShell({ children, testId }) {
 function KioskUiAdminStep({ id, onBack, children }) {
   const meta = KIOSK_ADMIN_PAGES[id] || {};
   const Page = meta.Page;
+  const newItemFixed = ['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'borg'].includes(id);
   const pageLabel = id === 'regelingen' ? 'Regelingen' : meta.label || id;
   const pageSubtitle = id === 'regelingen' ? 'Beheer betalingsregelingen'
     : id === 'facturen' ? 'Facturen per huurder'
@@ -6172,8 +6176,8 @@ function KioskUiAdminStep({ id, onBack, children }) {
             : id === 'borg' ? 'Ontvangen en afgehandelde borgen beheren'
               : id === 'stroom' ? 'Beheer de stroom per appartement' : undefined;
   return (
-    <KioskUiPageShell testId={`kiosk-popup-${id}`}>
-      <KioskUiAdminPage title={meta.label || id} label={pageLabel} subtitle={pageSubtitle} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'borg'].includes(id)} onBack={onBack}
+    <KioskUiPageShell testId={`kiosk-popup-${id}`} fixedAction={newItemFixed}>
+      <KioskUiAdminPage title={meta.label || id} label={pageLabel} subtitle={pageSubtitle} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={newItemFixed} onBack={onBack}
       onClose={['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'].includes(id) ? onBack : undefined} testId={`kiosk-ui-${id}`}>
         {children || (Page ? (id === 'facturen' ? <Page embedded ui onBack={onBack} /> : <Page embedded />) : null)}
       </KioskUiAdminPage>
@@ -7677,7 +7681,7 @@ export default function KioskLayout() {
           )}
           {step === 'kasgeld' && (
             isMobileViewport && isUi ? (
-              <KioskUiPageShell testId="kiosk-popup-kasgeld">
+              <KioskUiPageShell testId="kiosk-popup-kasgeld" fixedAction>
                 <KioskUiAdminPage title="Kasgeld" label="Kasgeld" subtitle="Kasoverzicht en mutaties"
                   Icon={Wallet} newItem={UI_NEW.kasgeld} newItemFixed onClose={goBack} testId="kiosk-ui-kasgeld">
                   <div className="kiosk-ui w-full overflow-x-hidden"><KasgeldPanel embedded ui /></div>

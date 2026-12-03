@@ -6,6 +6,8 @@ import { kioskCheckoutReturnPath, saveKioskCheckout } from '../lib/kiosk-subscri
 import SubscriptionBell from './SubscriptionBell';
 
 const mockCheckoutProps = jest.fn();
+const mockPlanProps = jest.fn();
+const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
 jest.mock('react-router-dom', () => {
   global.TextEncoder = require('util').TextEncoder;
   return jest.requireActual('react-router');
@@ -23,6 +25,13 @@ jest.mock('../pages/SaaSRegistrationPayment', () => ({
     </div>;
   },
 }));
+jest.mock('../pages/vastgoed/admin/MijnAbonnement', () => ({
+  __esModule: true,
+  default: (props) => {
+    mockPlanProps(props);
+    return <div data-testid="mock-plan-picker">Beschikbare pakketten</div>;
+  },
+}));
 
 function Location() {
   const location = useLocation();
@@ -30,6 +39,10 @@ function Location() {
 }
 
 beforeEach(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: jest.fn((query) => ({ matches: window.innerWidth >= Number(query.match(/\d+/)[0]) })),
+  });
   jest.clearAllMocks();
   sessionStorage.clear();
   api.get.mockImplementation((path) => {
@@ -40,6 +53,11 @@ beforeEach(() => {
     };
     return Promise.resolve({ data: data[path] });
   });
+});
+
+afterEach(() => {
+  if (originalMatchMedia) Object.defineProperty(window, 'matchMedia', originalMatchMedia);
+  else delete window.matchMedia;
 });
 
 async function setup({ popup = true, path = '/kiosk?terminal=1#beheer' } = {}) {
@@ -80,11 +98,14 @@ test('kiosk invoices have one Pay button, isolated from header styling, without 
     expect(panel.closest('[data-testid="kiosk-subscription-bell"]')).toBeNull();
     expect(panel.querySelectorAll('[data-testid^="subscription-pay-"]')).toHaveLength(1);
     expect(find('subscription-pay-invoice-123').textContent).toContain('Betalen');
+    expect(find('subscription-change-plan').textContent).toContain('upgraden of downgraden');
+    expect(find('subscription-bell-btn').getAttribute('aria-label')).toContain('Abonnement');
+    expect(find('subscription-bell-btn').querySelector('.lucide-crown')).not.toBeNull();
     expect(panel.textContent).not.toMatch(/Creditcard|iDEAL|Bankoverschrijving|Naar Mijn abonnement/);
     // A portalled panel must not be mistaken for an outside click.
     await act(async () => panel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
     expect(find('subscription-panel')).toBe(panel);
-    await act(async () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    await click(find('subscription-panel-backdrop'));
     expect(find('subscription-panel')).toBeNull();
   } finally { await cleanup(); }
 });
@@ -106,6 +127,51 @@ test('Pay opens the matching invoice in one modal without leaving the kiosk or c
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
     expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
   } finally { await cleanup(); }
+});
+
+test('mobile overview, package choices and checkout fill the viewport without leaving the kiosk', async () => {
+  const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+  const viewport = Object.assign(new EventTarget(), { width: 390, height: 700, offsetTop: 0, offsetLeft: 0 });
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    await act(async () => new Promise(requestAnimationFrame));
+    expect(find('subscription-panel').style.width).toBe('390px');
+    expect(find('subscription-panel').style.height).toBe('700px');
+    await click(find('subscription-change-plan'));
+    await act(async () => new Promise(requestAnimationFrame));
+    expect(find('subscription-panel')).toBeNull();
+    expect(find('subscription-plans').style.height).toBe('700px');
+    expect(mockPlanProps).toHaveBeenLastCalledWith(expect.objectContaining({ plansOnly: true }));
+    expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
+    await click(document.querySelector('[aria-label="Pakketkeuze sluiten"]'));
+    expect(find('subscription-plans')).toBeNull();
+    expect(document.activeElement).toBe(find('subscription-bell-btn'));
+    await openCheckout();
+    await act(async () => new Promise(requestAnimationFrame));
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog.style.width).toBe('390px');
+    expect(dialog.style.height).toBe('700px');
+    expect(dialog.style.top).toBe('0px');
+    expect(dialog.style.left).toBe('0px');
+    viewport.height = 450;
+    viewport.offsetTop = 20;
+    await act(async () => {
+      viewport.dispatchEvent(new Event('resize'));
+      await new Promise(requestAnimationFrame);
+    });
+    expect(dialog.style.height).toBe('450px');
+    expect(dialog.style.top).toBe('20px');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+    Object.defineProperty(window, 'innerWidth', originalWidth);
+    if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport);
+    else delete window.visualViewport;
+  }
 });
 
 test.each([4817.74, undefined])('the subscription alert shows the unpaid balance, not the original total: %s', async (balanceDue) => {
@@ -159,6 +225,21 @@ test('a provider return reopens the popup and closing preserves the branded kios
   } finally { await cleanup(); }
 });
 
+test('package changes stay available when there are no unpaid invoices', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [] }) : get(path));
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-empty')).not.toBeNull();
+    await click(find('subscription-change-plan'));
+    expect(find('mock-plan-picker')).not.toBeNull();
+    expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
 test('the regular admin bell keeps its existing payment links', async () => {
   const { cleanup } = await setup({ popup: false, path: '/admin' });
   try {
@@ -178,7 +259,7 @@ test('blocked session storage shows an error instead of opening a checkout that 
   try {
     await openCheckout();
     expect(find('subscription-panel').querySelector('[role="alert"]').textContent).toContain('Sta sessieopslag toe');
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(find('subscription-checkout')).toBeNull();
     expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
     expect(api.post).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalled();
