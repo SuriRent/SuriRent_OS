@@ -300,9 +300,13 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     }
   }, [availableOptions, selected]);
 
-  const startPayment = () => {
-    const option = availableOptions.find((item) => `${item.provider}-${item.method}` === selected);
-    if (option) setCheckout({ ...option, needsConfirmation: option.provider === 'uni5pay' && option.method === 'link' });
+  const startPayment = (key = selected) => {
+    if (checkout || paid) return;
+    const option = availableOptions.find((item) => `${item.provider}-${item.method}` === key);
+    if (option) {
+      setSelected(key);
+      setCheckout(option);
+    }
   };
 
   const amount = invoice?.amount_due ?? invoice?.amount ?? billing?.plan?.amount ?? billing?.monthly_amount ?? 0;
@@ -315,21 +319,10 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     if (checkout.provider === 'stripe') {
       const returnUrl = `/saas/registration-payment/${encodeURIComponent(invoiceId)}?provider=stripe&method=${encodeURIComponent(checkout.method)}`;
       checkoutContent = <SaaSStripeCheckout {...props} method={checkout.method} returnUrl={returnUrl} />;
-    } else if (checkout.needsConfirmation) {
-      checkoutContent = (
-        <div className="mx-auto max-w-md text-center">
-          <h1 className="text-xl font-black text-slate-900">Betalen met Uni5Pay+</h1>
-          <p className="mt-2 text-sm text-slate-600">Je gaat naar de beveiligde betaalpagina van Uni5Pay+ om de betaling af te ronden.</p>
-          <button type="button" onClick={() => setCheckout((current) => ({ ...current, needsConfirmation: false }))}
-            className="mt-5 h-12 w-full rounded-xl bg-[#FF5C00] font-bold text-white">
-            Verder naar Uni5Pay+
-          </button>
-        </div>
-      );
     } else if (checkout.provider === 'uni5pay') {
       checkoutContent = <SaaSUni5PayCheckout {...props} method={checkout.method} />;
     } else if (checkout.provider === 'mope') {
-      checkoutContent = <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} />;
+      checkoutContent = <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} autoStart />;
     } else {
       checkoutContent = <SaaSBankCheckout {...props} />;
     }
@@ -368,7 +361,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
 
               <section className="min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:p-4 lg:[@media(min-height:850px)]:flex lg:[@media(min-height:850px)]:flex-col lg:[@media(min-height:850px)]:p-6" data-testid="registration-payment">
                 <h2 className="text-xl font-black text-slate-900 sm:text-2xl">Kies je betaalmethode</h2>
-                <p className="mt-1 text-xs text-slate-600 sm:text-sm">Selecteer de manier waarop je wilt betalen. Alle betalingen zijn veilig en versleuteld.</p>
+                <p className="mt-1 text-xs text-slate-600 sm:text-sm">Klik op een betaalmethode om direct te starten. Alle betalingen zijn veilig en versleuteld.</p>
 
                 {availableOptions.length === 0 && !error && (
                   <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900" role="alert">
@@ -379,7 +372,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                   {displayOptions.map((option) => {
                     const key = `${option.provider}-${option.method}`;
                     const disabled = option.provider === 'dsb' || (option.provider === 'mope' && !availableOptions.some((item) => item.provider === 'mope'));
-                    return <PaymentOption key={key} option={option} disabled={disabled} selected={selected === key} onSelect={() => setSelected(key)} />;
+                    return <PaymentOption key={key} option={option} disabled={disabled} selected={selected === key} onSelect={() => startPayment(key)} />;
                   })}
                 </div>
                 {availableOptions.length > 0 && (
@@ -403,14 +396,14 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
 
                 {availableOptions.length > 0 && (
                   <div className="mt-3 border-t border-slate-200 pt-3 sm:mt-5 sm:border-slate-100 sm:pt-4 lg:mt-3 lg:pt-3 lg:[@media(min-height:850px)]:mt-5 lg:[@media(min-height:850px)]:pt-4">
-                    <button type="button" onClick={startPayment} disabled={!selected}
+                    <button type="button" onClick={() => startPayment()} disabled={!selected || !!checkout || paid}
                       data-testid="registration-payment-submit"
                       className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 lg:[@media(min-height:850px)]:h-14">
                       {selectedOption && <span className="flex max-w-[90px] shrink-0 items-center justify-center rounded-md bg-white px-1.5 py-1" aria-hidden="true"><PaymentBrand option={selectedOption} compact /></span>}
                       <span>Betaal {money(amount, currency)}</span> <ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" />
                     </button>
                     <p className="mt-2 text-center text-xs text-slate-500 sm:mt-3 lg:mt-2">
-                      Door te betalen ga je akkoord met onze{' '}
+                      Door een betaalmethode te starten ga je akkoord met onze{' '}
                       <a className="font-semibold text-[#D94B00] underline" href="/algemene-voorwaarden">algemene voorwaarden</a>.
                     </p>
                   </div>

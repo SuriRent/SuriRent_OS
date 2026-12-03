@@ -23,6 +23,7 @@ jest.mock('./SaaSStripeCheckout', () => (props) => (
 ));
 jest.mock('./SaaSUni5PayCheckout', () => (props) => <div data-testid="inline-uni5pay">{props.method}</div>);
 jest.mock('./SaaSBankCheckout', () => () => <div data-testid="inline-bank" />);
+jest.mock('./SaaSMopeCheckout', () => () => <div data-testid="inline-mope" />);
 
 const navigate = jest.fn();
 
@@ -116,6 +117,10 @@ test('shows unavailable DSB e-Pay without enabling payment when no methods are c
   try {
     await act(async () => root.render(<SaaSRegistrationPayment />));
     expect(host.querySelector('[data-testid="registration-payment-dsb-epay"]').disabled).toBe(true);
+    const mope = host.querySelector('[data-testid="registration-payment-mope-link"]');
+    expect(mope.disabled).toBe(true);
+    await act(async () => mope.click());
+    expect(document.body.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
     expect(host.querySelector('[role="alert"]').textContent).toContain('geen betaalmethode beschikbaar');
     expect(host.querySelector('[data-testid="registration-payment-submit"]')).toBeNull();
   } finally {
@@ -144,6 +149,7 @@ test('payment button shows the logo of the selected method', async () => {
     ]) {
       await act(async () => host.querySelector(`[data-testid="registration-payment-${method}"]`).click());
       expect(submit.querySelector(selector)).not.toBeNull();
+      await act(async () => document.body.querySelector('[aria-label="Betaalvenster sluiten"]').click());
     }
     await act(async () => host.querySelector('[data-testid="registration-payment-dsb-epay"]').click());
     expect(submit.querySelector('img').getAttribute('src')).toBe('/payment-logos/mope-orange.png');
@@ -163,7 +169,6 @@ test('opens the selected payment method within registration and routes failed pa
   try {
     await act(async () => root.render(<SaaSRegistrationPayment />));
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
-    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(document.body.querySelector('[data-testid="inline-stripe"]').textContent).toContain('card');
     expect(navigate).not.toHaveBeenCalled();
     await act(async () => document.body.querySelector('[data-testid="inline-stripe"] button:last-child').click());
@@ -183,10 +188,9 @@ test('opens checkout in a closable dialog without leaving the payment methods', 
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => root.render(<SaaSRegistrationPayment />));
-    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
-    const submit = host.querySelector('[data-testid="registration-payment-submit"]');
-    submit.focus();
-    await act(async () => submit.click());
+    const method = host.querySelector('[data-testid="registration-payment-stripe-card"]');
+    method.focus();
+    await act(async () => method.click());
     const dialog = document.body.querySelector('[data-testid="registration-payment-modal"]');
     expect(dialog.getAttribute('role')).toBe('dialog');
     expect(dialog.getAttribute('aria-modal')).toBe('true');
@@ -195,7 +199,7 @@ test('opens checkout in a closable dialog without leaving the payment methods', 
     expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(document.body.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
-    expect(document.activeElement).toBe(submit);
+    expect(document.activeElement).toBe(method);
     expect(navigate).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());

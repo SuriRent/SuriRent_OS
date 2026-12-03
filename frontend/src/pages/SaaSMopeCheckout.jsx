@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 import RegistrationShell from '../components/RegistrationShell';
 
-export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure }) {
+export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoStart = false }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const transactionId = params.get('provider') === 'mope' ? params.get('transaction_id') : null;
@@ -13,6 +13,7 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pdfError, setPdfError] = useState('');
+  const started = useRef(false);
 
   const checkStatus = useCallback(async () => {
     setBusy(true);
@@ -55,7 +56,7 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure }) {
     return () => { active = false; };
   }, [invoiceId, status]);
 
-  const start = async () => {
+  const start = useCallback(async () => {
     setBusy(true); setError('');
     try {
       const { data } = await api.post('/saas-mope/create-payment', { invoice_id: invoiceId });
@@ -64,7 +65,13 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure }) {
       setError(formatError(e, 'De Mopé-betaling kon niet worden gestart.'));
       setBusy(false);
     }
-  };
+  }, [invoiceId]);
+
+  useEffect(() => {
+    if (!autoStart || transactionId || started.current) return;
+    started.current = true;
+    start();
+  }, [autoStart, start, transactionId]);
 
   return (
     <RegistrationShell phase="payment" step={status === 'paid' ? 6 : 5} onBack={onBack}>
