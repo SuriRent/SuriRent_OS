@@ -256,11 +256,17 @@ async def _verified_provider_status(tx: dict, api_key: str) -> str:
             "amount": f'{Decimal(str(tx["original_amount"])):.2f}',
             "currency": CURRENCY_CODE,
         })
-        # Pending QR responses may omit all transaction details.
-        if str(result.get("status", "")).upper() == "PENDING" and not any(
-            field in result for field in ("extOrderNo", "amount", "currency")
-        ):
-            return "pending"
+        # A status-only QR reply is sufficient for pending, never for booking.
+        if not any(field in result for field in ("extOrderNo", "amount", "currency")):
+            status = str(result.get("status", "")).upper()
+            if status == "PENDING":
+                return "pending"
+            if status == "PAID":
+                raise HTTPException(
+                    502,
+                    "Uni5Pay meldt deze betaling als betaald, maar de transactiegegevens "
+                    "voor de controle ontbreken. Betaal niet opnieuw en neem contact op met support.",
+                )
         valid_reference = _verify_amount(result, tx, "extOrderNo")
         valid_amount = valid_reference
 

@@ -217,18 +217,28 @@ def test_webhook_verifies_provider_instead_of_trusting_payload(monkeypatch):
     assert len(verified) == 1
 
 
-def test_verified_mope_payment_is_recorded_and_activates_once(monkeypatch):
-    records, activated = [], []
-    tx = {**TX, "status": "pending", "original_amount": 10.0, "invoice_amounts": {"inv-1": 10.0}}
+@pytest.mark.parametrize("provider,transaction_field,reference_field,original_amount,message_amount", [
+    ("mope", "payment_request_id", "mope_payment_request_id", 10.0, "10.00"),
+    ("uni5pay", "mcht_order_no", "uni5pay_order_no", "5000.00", "5,000.00"),
+])
+def test_verified_payment_is_recorded_notified_and_activates_once(
+    monkeypatch, provider, transaction_field, reference_field, original_amount, message_amount,
+):
+    records, activated, notifications, emails = [], [], [], []
+    transaction_id = PAYMENT_ID if provider == "mope" else "1234567890123456789"
+    tx = {**TX, transaction_field: transaction_id, "status": "pending",
+          "original_amount": original_amount, "invoice_amounts": {"inv-1": original_amount}}
 
     class Transactions:
         async def update_one(self, query, update):
+            assert query == {transaction_field: transaction_id, "status": {"$ne": "paid"}}
             if tx["status"] == "paid":
                 return SimpleNamespace(modified_count=0)
             tx.update(update["$set"])
             return SimpleNamespace(modified_count=1)
 
-        async def find_one(self, *args):
+        async def find_one(self, query, *args):
+            assert query == {transaction_field: transaction_id}
             return tx
 
     class Invoices:
@@ -258,23 +268,32 @@ def test_verified_mope_payment_is_recorded_and_activates_once(monkeypatch):
     async def activate(company_id, **kwargs):
         activated.append(company_id)
 
-    async def email(*args):
-        pass
+    async def notify(*args):
+        notifications.append(args)
 
-    db = SimpleNamespace(saas_mope_transactions=Transactions(), subscription_invoices=Invoices(),
-                         companies=Companies(), subscription_payments=Payments())
+    async def email(*args):
+        emails.append(args)
+
+    db = SimpleNamespace(subscription_invoices=Invoices(), companies=Companies(), subscription_payments=Payments())
+    setattr(db, f"saas_{provider}_transactions", Transactions())
     monkeypatch.setattr(_deps, "db", db, raising=False)
     monkeypatch.setattr(_deps, "now_utc", lambda: datetime.now(timezone.utc), raising=False)
     monkeypatch.setattr(_deps, "iso", lambda value: value.isoformat(), raising=False)
     monkeypatch.setattr(_deps, "new_id", lambda: "payment-1", raising=False)
-    monkeypatch.setattr(_deps, "notify_superadmins", None, raising=False)
+    monkeypatch.setattr(_deps, "notify_superadmins", notify, raising=False)
     monkeypatch.setattr(_deps, "activate_company_after_payment", activate, raising=False)
     monkeypatch.setattr(_deps, "send_saas_payment_email", email, raising=False)
     monkeypatch.setattr(saas_stripe, "update_invoice_paid_amount", paid)
     monkeypatch.setattr(saas_stripe, "apply_saas_plan_payment", plan)
-    asyncio.run(saas_stripe._mark_paid(PAYMENT_ID, provider="mope"))
-    asyncio.run(saas_stripe._mark_paid(PAYMENT_ID, provider="mope"))
+    asyncio.run(saas_stripe._mark_paid(transaction_id, provider=provider))
+    asyncio.run(saas_stripe._mark_paid(transaction_id, provider=provider))
     assert len(records) == 1
-    assert records[0]["method"] == "mope"
-    assert records[0]["mope_payment_request_id"] == PAYMENT_ID
+    assert records[0]["method"] == provider
+    assert records[0]["amount"] == float(original_amount)
+    assert records[0][reference_field] == transaction_id
+    assert notifications == [(
+        "payments", "SaaS-betaling ontvangen", f"Example: SRD {message_amount}.",
+        {"kind": "saas_payment", "url": "/admin/saas_payments"},
+    )]
     assert activated == ["company-1"]
+    assert len(emails) == 1

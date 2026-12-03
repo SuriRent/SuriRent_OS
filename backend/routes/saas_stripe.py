@@ -433,7 +433,7 @@ async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
     if _deps.notify_superadmins and invs:
         await _deps.notify_superadmins(
             "payments", "SaaS-betaling ontvangen",
-            f"{company.get('name', 'Klant')}: {tx['original_currency']} {tx['original_amount']:,.2f}.",
+            f"{company.get('name', 'Klant')}: {tx['original_currency']} {float(tx['original_amount']):,.2f}.",
             {"kind": "saas_payment", "url": "/admin/saas_payments"},
         )
     if provider == "stripe" and tx.get("save_card") and tx.get("method") == "card":

@@ -188,5 +188,7 @@ def test_status_rejects_incomplete_or_mismatched_transaction_details(monkeypatch
     monkeypatch.setattr(saas_uni5pay, "_provider_post", provider_post)
     monkeypatch.setattr(saas_uni5pay, "_mark_paid", mark_paid)
 
-    with pytest.raises(HTTPException, match="transactiegegevens"):
+    with pytest.raises(HTTPException, match="transactiegegevens") as exc:
         asyncio.run(saas_uni5pay._verify_and_mark_paid(tx))
+    if provider_status == "PAID" and not details:
+        assert "Betaal niet opnieuw" in exc.value.detail
