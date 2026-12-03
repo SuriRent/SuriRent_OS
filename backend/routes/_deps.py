@@ -56,3 +56,7 @@ publish_power_cutoff_receipt = None    # async (company_id, receipt_data) -> Non
 get_overdue_tenants = None             # async (company_id) -> [{tenant_id, amounts, ...}]
 require_plan_feature = None            # async (company_id, feature_key, feature_label) -> None
 company_has_plan_feature = None         # async (company_id, feature_key) -> bool
+enrich_rent_invoices = None
+book_rent_checkout = None
+send_company_sms = None
+get_company_section = None

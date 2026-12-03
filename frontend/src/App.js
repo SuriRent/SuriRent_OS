@@ -69,6 +69,7 @@ const SaaSUni5PayCheckout = lazyWithRetry(() => import('./pages/SaaSUni5PayCheck
 const SaaSBankCheckout = lazyWithRetry(() => import('./pages/SaaSBankCheckout'));
 const SaaSRegistrationPayment = lazyWithRetry(() => import('./pages/SaaSRegistrationPayment'));
 const KioskStripePay = lazyWithRetry(() => import('./pages/KioskStripePay'));
+const RentCheckout = lazyWithRetry(() => import('./pages/RentCheckout'));
 
 function SaaSCheckoutRoute() {
   const { search } = useLocation();
@@ -511,6 +512,11 @@ export default function App() {
   // custom_domain is van een bedrijf, renderen we DIRECT TenantPublicLanding
   // ipv de standaard routes. Skipt zichzelf op system hosts.
   const tenant = useTenantLandingResolver();
+  if (/^\/huur\/[^/]+\/?$/.test(pathname)) {
+    return <Suspense fallback={<RouteFallback />}><Routes>
+      <Route path="/huur/:token" element={<RentCheckout key={pathname} />} />
+    </Routes></Suspense>;
+  }
   if (pathname === '/bankgegevens' || pathname === '/bankgegevens/') {
     return <Suspense fallback={<RouteFallback />}><KioskBankDetailsPage /></Suspense>;
   }

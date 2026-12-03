@@ -172,6 +172,30 @@ kiosks bij SRD-betalingen. De server verifieert bedrag, valuta en transactie
 bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
 HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.
 
+### Huur betalen via SMS
+
+Open het factuuroverzicht van een huurder en kies **SMS-betaallink versturen**.
+Selecteer de openstaande facturen en bevestig verzending naar het opgeslagen
+telefoonnummer. Het bedrijf moet SMS-verzending en minstens een gelicentieerde
+online betaalmethode hebben ingesteld. De SMS-afleverstatus staat in de bestaande
+SMS-geschiedenis; aangeboden betekent niet automatisch afgeleverd.
+
+De persoonlijke `/huur/<token>`-link is zeven dagen geldig en vereist geen login.
+Hij biedt de bedrijfseigen Mopé-, Uni5Pay+-betaallink-, creditcard- en
+iDEAL-koppelingen aan, voor zover geactiveerd. Stripe rekent om naar EUR volgens
+de bestaande bedrijfskoppeling; de huurfactuur behoudt haar oorspronkelijke valuta.
+Directe Uni5Pay-QR wordt hier niet aangeboden zolang volledige verificatie ontbreekt.
+De SaaS-betaalaccounts van de superadmin worden niet gebruikt.
+
+Alleen een server-side bevestigde providerbetaling wordt op de geselecteerde
+huurfacturen geboekt. De achtergrondcontrole loopt ook door nadat de browser is
+gesloten. Dubbele aanvragen hervatten dezelfde betaling; overlappende links kunnen
+niet tegelijk dezelfde facturen betalen. Een intussen elders voldaan bedrag blijft
+huurderskrediet. Na verwerking toont de checkout het bonnummer en een afdrukbaar
+betaalbewijs. Bij onzekere creatie of verwerking blokkeert de checkout nieuwe
+betalingen en vraagt zij om controle door de verhuurder; betaal dan niet opnieuw.
+Test- en livemodus volgen de bestaande bedrijfsinstellingen.
+
 ## Mappenstructuur
 
 ```text

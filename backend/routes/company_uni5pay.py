@@ -85,7 +85,9 @@ class PaymentRequestIn(BaseModel):
     method: Literal["qr", "link"] = "qr"
 
 
-async def _create_request(body: PaymentRequestIn, cid: str, tenant_id: str) -> dict:
+async def _create_request(
+    body: PaymentRequestIn, cid: str, tenant_id: str, *, return_url: Optional[str] = None,
+) -> dict:
     await _deps.require_plan_feature(cid, "allow_uni5pay", "Uni5Pay-betalingen")
     config = _active(await _config(cid))
     if not config["enabled"]:
@@ -99,7 +101,7 @@ async def _create_request(body: PaymentRequestIn, cid: str, tenant_id: str) -> d
     origin = provider._public_origin("REACT_APP_BACKEND_URL", "APP_PUBLIC_URL", "PUBLIC_APP_URL")
     if origin.endswith("/api"):
         origin = origin[:-4]
-    return_url = f"{origin}/api/kiosk/uni5pay/return"
+    return_url = return_url or f"{origin}/api/kiosk/uni5pay/return"
     order_no = provider._merchant_order_no()
     payload = {
         "mchtOrderNo": order_no, "amount": f"{Decimal(cents) / 100:.2f}",

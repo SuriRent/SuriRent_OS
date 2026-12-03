@@ -479,6 +479,7 @@ BACKUP_EXTRA_COLLECTIONS = {
     "tenant_notes": "id", "fines": "id", "power_devices": "id", "power_log": "id",
     "kiosk_pins": "company_id", "kiosk_printers": "id", "kiosk_id_owners": "kiosk_id",
     "kiosk_emp_state": "emp_key", "kiosk_stripe_payments": "id", "kiosk_mope_payments": "id",
+    "rent_checkouts": "id",
     "kiosk_print_log": "id", "kiosk_uni5pay_payments": "id",
     "bank_statements": "id", "landing_assets": "id", "audit_log": "id",
     "notifications": "id", "fcm_tokens": "id", "sent_invoice_reminders": "invoice_id",
@@ -525,6 +526,11 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index([("company_id", 1), ("status", 1), ("paid_at", -1)])
     await db.payments.create_index("invoice_id")
     await db.payments.create_index("id")
+    await db.payments.create_index("rent_checkout_id", unique=True, sparse=True)
+    await db.rent_checkouts.create_index("id", unique=True)
+    await db.rent_checkouts.create_index("token_hash", unique=True)
+    await db.rent_checkouts.create_index([("status", 1), ("last_checked", 1)])
+    await db.rent_checkouts.create_index([("company_id", 1), ("tenant_id", 1)])
     await db.invoices.create_index([("company_id", 1), ("status", 1)])
     await db.invoices.create_index([("company_id", 1), ("created_at", -1)])
     await db.apartments.create_index([("company_id", 1), ("status", 1)])
@@ -821,7 +827,14 @@ async def lifespan(app: FastAPI):
     except Exception as _e:  # noqa: BLE001
         print(f"[startup] borgverrekening backfill failed: {_e}")
 
+    from routes.rent_checkout import poll_pending
+    rent_checkout_task = asyncio.create_task(poll_pending())
     yield
+    rent_checkout_task.cancel()
+    try:
+        await rent_checkout_task
+    except asyncio.CancelledError:
+        pass
     if _reminder_task_handle:
         _reminder_task_handle.cancel()
     if _overdue_task_handle:
@@ -10991,7 +11004,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         # deze auto-create zou de Facturen-pagina leeg blijven en geen
         # audit-trail hebben. We maken alleen een factuur wanneer er een
         # duidelijke periode is (expliciet in body of afgeleid van paid_at).
-        if matched_invoice is None and apt_id:
+        if matched_invoice is None and apt_id and not explicit_invoice_ids:
             # Bepaal de periode: expliciet uit body → anders uit huidige datum.
             _now = now_utc()
             period_m = body.period_month or _now.month
@@ -11066,9 +11079,14 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     # `invoice_ids` mee voor de doelmaand, of de factuur wordt auto-created)
     # loopt het bedrag door de reguliere allocatie hieronder — de overflow-
     # logica zet dan zelf `credit_remaining` als er nog iets overblijft.
-    if body.category == "vooruitbetaling" and status == "approved" and not matched_invoice:
+    # Zijn expliciet geselecteerde huurfacturen intussen voldaan, dan blijft
+    # ook die betaling krediet in plaats van een nieuwe factuur te maken.
+    if (status == "approved" and not matched_invoice
+            and (body.category == "vooruitbetaling" or (body.category == "huur" and explicit_invoice_ids))):
         doc["credit_remaining"] = float(body.amount or 0)
         doc["credit_applied_at"] = None
+        if body.category == "huur":
+            doc["credit_origin"] = "overflow"
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
     await db.payments.insert_one(doc)
@@ -11152,6 +11170,42 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     if status == "approved":
         await _reconcile_power_after_payment(doc.get("company_id"))
     return doc
+
+
+async def _book_rent_checkout(checkout: dict) -> dict:
+    from routes.rent_checkout import _invoices
+
+    existing = await db.payments.find_one(
+        {"rent_checkout_id": checkout["id"], "company_id": checkout["company_id"]}, {"_id": 0},
+    )
+    if existing:
+        raise HTTPException(409, "Deze online huurbetaling vereist controle voordat zij opnieuw wordt verwerkt.")
+    invoices = await _invoices(checkout["invoice_ids"], checkout["company_id"], checkout["tenant_id"])
+    amount = checkout["amount_cents"] / 100
+    metadata = {"rent_checkout_id": checkout["id"]}
+    if not any(row["remaining_amount"] > 0 for row in invoices):
+        metadata.update({"credit_remaining": amount, "credit_origin": "overflow"})
+    method = checkout["method"]
+    body = PaymentIn(
+        tenant_id=checkout["tenant_id"], amount=amount, currency=checkout["currency"],
+        method=method, invoice_ids=checkout["invoice_ids"], category="huur",
+        received_by="Online huur-checkout", note="Online betaald via beveiligde huur-betaallink",
+        stripe_payment_intent_id=checkout["provider_id"] if method in {"creditcard", "ideal"} else None,
+        mope_payment_request_id=checkout["provider_id"] if method == "mope" else None,
+        uni5pay_transaction_id=checkout["provider_id"] if method == "uni5pay_link" else None,
+    )
+    payment = await _create_payment_doc(
+        body, company_id=checkout["company_id"], approved_by="Online huur-checkout",
+        bank_statement_metadata=metadata,
+    )
+    stored = await db.payments.find_one(
+        {"id": payment["id"], "company_id": checkout["company_id"]}, {"_id": 0},
+    )
+    allocated = sum(float(item["amount"]) for item in (stored or {}).get("allocations", []))
+    credit = float((stored or {}).get("credit_remaining") or 0)
+    if abs(allocated + credit - amount) >= 0.005:
+        raise HTTPException(502, "De ontvangen betaling is nog niet volledig aan de huurfacturen toegewezen.")
+    return payment
 
 
 @api.get("/payments", response_model=List[PaymentOut])
@@ -22203,6 +22257,10 @@ _route_deps.publish_power_cutoff_receipt = _publish_power_cutoff_receipt
 _route_deps.get_overdue_tenants = _company_overdue_tenants
 _route_deps.require_plan_feature = _require_plan_feature
 _route_deps.company_has_plan_feature = _company_has_plan_feature
+_route_deps.enrich_rent_invoices = _enrich_invoices_batch
+_route_deps.book_rent_checkout = _book_rent_checkout
+_route_deps.send_company_sms = _send_company_sms
+_route_deps.get_company_section = get_company_section
 app.include_router(_nfc_routes.router, prefix="/api")
 app.include_router(_saas_ops_routes.router, prefix="/api")
 app.include_router(_superadmin_routes.router, prefix="/api")
@@ -22220,6 +22278,8 @@ from routes import company_mope as _company_mope_routes  # noqa: E402
 app.include_router(_company_mope_routes.router, prefix="/api")
 from routes import company_uni5pay as _company_uni5pay_routes  # noqa: E402
 app.include_router(_company_uni5pay_routes.router, prefix="/api")
+from routes import rent_checkout as _rent_checkout_routes  # noqa: E402
+app.include_router(_rent_checkout_routes.router, prefix="/api")
 from routes import power as _power_routes  # noqa: E402
 app.include_router(_power_routes.router, prefix="/api")
 

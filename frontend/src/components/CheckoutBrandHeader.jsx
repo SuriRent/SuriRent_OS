@@ -6,7 +6,7 @@ export function CheckoutBrandHeader({ name, logoUrl, testid = 'checkout-brand', 
     <div className="flex items-center gap-3 mb-5" data-testid={testid}>
       {logoUrl ? (
         <div className="w-12 h-12 rounded-2xl bg-white p-1.5 shadow-lg shrink-0 overflow-hidden">
-          <img src={logoUrl} alt={label} className="w-full h-full object-contain" />
+          <img src={logoUrl} alt={label} referrerPolicy="no-referrer" className="w-full h-full object-contain" />
         </div>
       ) : (
         <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#FF8A3D] to-[#C74600] p-2 shadow-[0_8px_18px_-6px_rgba(0,0,0,0.35)] ring-2 ring-white/70 shrink-0">
