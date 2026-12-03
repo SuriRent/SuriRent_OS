@@ -125,7 +125,7 @@ test('shows unavailable DSB e-Pay without enabling payment when no methods are c
   }
 });
 
-test('payment button shows the icon of the selected method', async () => {
+test('payment button shows the logo of the selected method', async () => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -134,19 +134,19 @@ test('payment button shows the icon of the selected method', async () => {
   try {
     await act(async () => root.render(<SaaSRegistrationPayment />));
     const submit = host.querySelector('[data-testid="registration-payment-submit"]');
-    expect(submit.querySelector('.lucide-wallet')).not.toBeNull();
-    for (const [method, icon] of [
-      ['uni5pay-qr', 'qr-code'],
-      ['stripe-card', 'credit-card'],
-      ['stripe-ideal', 'landmark'],
-      ['bank-bank', 'landmark'],
-      ['mope-link', 'wallet'],
+    expect(submit.querySelector('img').getAttribute('src')).toBe('/payment-logos/uni5pay.webp');
+    for (const [method, selector] of [
+      ['uni5pay-qr', 'img[src="/payment-logos/uni5pay.webp"]'],
+      ['stripe-card', '[aria-label="Visa, Mastercard en UnionPay"]'],
+      ['stripe-ideal', '[aria-label="iDEAL"]'],
+      ['bank-bank', '[aria-label="Bank"]'],
+      ['mope-link', 'img[src="/payment-logos/mope-orange.png"]'],
     ]) {
       await act(async () => host.querySelector(`[data-testid="registration-payment-${method}"]`).click());
-      expect(submit.querySelector(`.lucide-${icon}`)).not.toBeNull();
+      expect(submit.querySelector(selector)).not.toBeNull();
     }
     await act(async () => host.querySelector('[data-testid="registration-payment-dsb-epay"]').click());
-    expect(submit.querySelector('.lucide-wallet')).not.toBeNull();
+    expect(submit.querySelector('img').getAttribute('src')).toBe('/payment-logos/mope-orange.png');
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -164,10 +164,39 @@ test('opens the selected payment method within registration and routes failed pa
     await act(async () => root.render(<SaaSRegistrationPayment />));
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
     await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
-    expect(host.querySelector('[data-testid="inline-stripe"]').textContent).toContain('card');
+    expect(document.body.querySelector('[data-testid="inline-stripe"]').textContent).toContain('card');
     expect(navigate).not.toHaveBeenCalled();
-    await act(async () => host.querySelector('[data-testid="inline-stripe"] button:last-child').click());
+    await act(async () => document.body.querySelector('[data-testid="inline-stripe"] button:last-child').click());
     expect(navigate).toHaveBeenCalledWith('/saas/checkout/invoice-123?retry=1', { replace: true });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('opens checkout in a closable dialog without leaving the payment methods', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment />));
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    const submit = host.querySelector('[data-testid="registration-payment-submit"]');
+    submit.focus();
+    await act(async () => submit.click());
+    const dialog = document.body.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.getAttribute('role')).toBe('dialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.querySelector('[data-testid="inline-stripe"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-payment-stripe-card"]').getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.body.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
+    expect(document.activeElement).toBe(submit);
+    expect(navigate).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -184,7 +213,7 @@ test('restores a provider return inside registration', async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => root.render(<SaaSRegistrationPayment />));
-    expect(host.querySelector('[data-testid="inline-uni5pay"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="inline-uni5pay"]')).not.toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
