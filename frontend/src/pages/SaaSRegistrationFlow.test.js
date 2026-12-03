@@ -207,6 +207,46 @@ test('a Uni5Pay startup error is shown immediately without marking the invoice p
   } finally { await cleanup(); }
 });
 
+test('Uni5Pay keeps the pending form stable while refreshing and only finishes after confirmation', async () => {
+  jest.useFakeTimers();
+  mockSearchParams.set('provider', 'uni5pay');
+  mockSearchParams.set('transaction_id', 'tx-123');
+  const pending = { status: 'pending', invoice_ids: [invoice.id], invoices: [invoice], amount: 3000, method: 'link' };
+  let resolveStatus;
+  const statusRequest = jest.fn()
+    .mockResolvedValueOnce({ data: pending })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-uni5pay/payment-status/tx-123'
+    ? statusRequest() : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    const backdrop = dialog.previousElementSibling;
+    const summary = dialog.querySelector('[data-testid="uni5pay-summary"]');
+    const status = dialog.querySelector('[role="status"]');
+    const statusText = status.textContent;
+    const button = Array.from(dialog.querySelectorAll('button')).find((item) => item.textContent.includes('Status controleren'));
+    expect(summary.textContent).toContain('SRD 3000');
+    expect(summary.textContent).toContain('#INVOICE-');
+    expect(button.getAttribute('aria-busy')).toBe('false');
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(dialog.previousElementSibling).toBe(backdrop);
+    expect(dialog.querySelector('[data-testid="uni5pay-summary"]')).toBe(summary);
+    expect(status.textContent).toBe(statusText);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.disabled).toBe(true);
+    expect(dialog.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
+    await act(async () => resolveStatus({ data: { ...pending, status: 'paid' } }));
+    expect(dialog.querySelector('[data-testid="uni5pay-success"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
+});
+
 test('a provider return downloads the PDF only after the matching invoice is confirmed paid', async () => {
   mockSearchParams.set('provider', 'uni5pay');
   mockSearchParams.set('transaction_id', 'tx-123');

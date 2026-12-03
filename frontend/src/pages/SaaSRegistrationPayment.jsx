@@ -148,9 +148,10 @@ function PaymentModal({ option, amount, currency, paid, onClose, children }) {
 
   return (
     <Modal>
-      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/65 p-2 backdrop-blur-3xl sm:p-6">
+      <div className="fixed inset-0 z-[9999] isolate flex items-center justify-center p-2 sm:p-6">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
         <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="registration-payment-modal"
-          className="flex max-h-[calc(100dvh-16px)] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/60 bg-white shadow-[0_32px_120px_-24px_rgba(0,0,0,0.65)] sm:max-h-[calc(100dvh-48px)]">
+          className="relative flex max-h-[calc(100dvh-16px)] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/60 bg-white shadow-[0_32px_120px_-24px_rgba(0,0,0,0.65)] sm:max-h-[calc(100dvh-48px)]">
           <header className="relative shrink-0 border-b border-orange-100 bg-gradient-to-br from-orange-50 via-white to-orange-50/60 px-5 pb-5 pt-6 sm:px-8 sm:pb-6 sm:pt-8">
             <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#FF8A3D] via-[#FF5C00] to-amber-300" />
             <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"

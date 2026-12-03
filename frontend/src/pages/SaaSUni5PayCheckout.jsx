@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle, ExternalLink, Loader2, QrCode } from 'lucide-react';
+import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, ReceiptText, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import RegistrationShell from '../components/RegistrationShell';
@@ -9,7 +9,9 @@ import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } f
 function Shell({ children, onBack, step, centered = true }) {
   return (
     <RegistrationShell phase="payment" step={step} onBack={onBack}>
-      <div className={`mx-auto max-w-xl rounded-2xl border border-slate-100 bg-white p-5 sm:p-6 ${centered ? 'text-center' : ''}`}>{children}</div>
+      <div className={centered
+        ? 'mx-auto max-w-xl rounded-2xl border border-slate-100 bg-white p-5 text-center sm:p-6'
+        : 'mx-auto w-full max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm'}>{children}</div>
     </RegistrationShell>
   );
 }
@@ -158,11 +160,11 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
     );
   }
 
-  if (!payment && !transactionId) {
+  if (!payment) {
     return (
       <Shell step={registration ? 5 : undefined} onBack={goBack}>
         <Loader2 className="w-10 h-10 text-[#FF5C00] animate-spin mx-auto mb-3" />
-        <p className="text-sm font-bold text-slate-700">Uni5Pay-betaling voorbereiden…</p>
+        <p className="text-sm font-bold text-slate-700">{transactionId ? 'Betaalstatus controleren…' : 'Uni5Pay-betaling voorbereiden…'}</p>
       </Shell>
     );
   }
@@ -170,46 +172,64 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   const invoices = payment?.invoices || (payment?.invoice ? [payment.invoice] : []);
   return (
     <Shell step={registration ? 5 : undefined} onBack={goBack} centered={false}>
-          <h1 className="text-2xl font-black text-slate-900 mb-1">Betalen met Uni5Pay+</h1>
-          <p className="text-sm text-slate-500 mb-6">
-            {payment?.method === 'qr' ? 'Scan de QR-code met de Uni5Pay+ app.' : 'U wordt doorgestuurd naar de beveiligde betaalpagina.'}
+      <div className="grid sm:grid-cols-[minmax(0,0.85fr),minmax(0,1.15fr)]">
+        <aside className="min-w-0 bg-slate-900 p-5 text-white sm:p-6" data-testid="uni5pay-summary">
+          <div className="mb-6 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-orange-300">
+            <ReceiptText className="h-4 w-4 shrink-0" aria-hidden="true" /> Betaaloverzicht
+          </div>
+          <p className="text-xs font-medium text-slate-400">Totaal te betalen</p>
+          <p className="mt-1 break-words text-2xl font-black tracking-tight sm:text-3xl">
+            {fmtMoney(payment?.total_amount || payment?.amount, 'SRD')}
           </p>
-          {invoices.length > 0 && (
-            <div className="bg-slate-50 rounded-2xl p-4 mb-5 text-left" data-testid="uni5pay-summary">
-              <p className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">
-                {invoices.length > 1 ? 'Facturen' : 'Factuur'}
+          {invoices.length > 0 && <div className="mt-6 border-t border-white/10 pt-4">
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+              {invoices.length > 1 ? 'Facturen' : 'Factuur'}
+            </p>
+            <div className="space-y-2">
+              {invoices.map((invoice) => <div key={invoice.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                <span className="min-w-0 break-all font-semibold text-slate-200">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}</span>
+                <span className="shrink-0 text-slate-400">{fmtMoney(invoice.amount, 'SRD')}</span>
+              </div>)}
+            </div>
+          </div>}
+          <div className="mt-6 flex items-center gap-2 text-xs text-slate-400">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" /> Veilig via Uni5Pay+
+          </div>
+        </aside>
+        <div className="min-w-0 p-5 sm:p-6">
+          <h1 className="text-xl font-black tracking-tight text-slate-900">Voltooi je betaling</h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-500">
+            {payment?.method === 'qr'
+              ? 'Scan de QR-code met de Uni5Pay+ app. Je betaalstatus wordt automatisch bijgewerkt.'
+              : 'Heb je betaald via Uni5Pay+? Je betaalstatus wordt hier automatisch bijgewerkt.'}
+          </p>
+          {payment?.qr_image && <div className="mt-5 text-center">
+            <div className="mx-auto w-fit max-w-full rounded-2xl border border-slate-200 bg-white p-3">
+              <img src={payment.qr_image} alt="Uni5Pay QR-code" className="aspect-square w-48 max-w-full object-contain" data-testid="uni5pay-qr" />
+            </div>
+            {payment.deep_link && <a href={payment.deep_link} className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-[#D94B00] hover:underline">
+              Open in Uni5Pay+ <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </a>}
+          </div>}
+          <div className="mt-5 flex items-start gap-3 rounded-2xl border border-orange-100 bg-orange-50/70 p-4" role="status" aria-live="polite" aria-atomic="true">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#D94B00]">
+              <Clock3 className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900">{finished ? 'Nog geen bevestiging' : 'Wachten op betaling'}</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                {finished ? 'Controleer de status opnieuw als je de betaling hebt afgerond.' : 'Je kunt dit venster open laten. We controleren de betaling veilig bij Uni5Pay+.'}
               </p>
-              {invoices.map((invoice) => (
-                <div key={invoice.id} className="flex items-center justify-between gap-3 py-1 text-sm">
-                  <span className="font-bold text-slate-700">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}</span>
-                  <span className="font-bold text-slate-900">{fmtMoney(invoice.amount, 'SRD')}</span>
-                </div>
-              ))}
-              <div className="flex justify-between border-t border-slate-200 mt-2 pt-2 font-black">
-                <span>Totaal</span><span>{fmtMoney(payment.total_amount || payment.amount, 'SRD')}</span>
-              </div>
             </div>
-          )}
-          {payment?.qr_image && (
-            <div className="mb-5">
-              <img src={payment.qr_image} alt="Uni5Pay QR-code" className="w-64 h-64 mx-auto" data-testid="uni5pay-qr" />
-              {payment.deep_link && (
-                <a href={payment.deep_link} className="inline-flex items-center gap-2 text-sm text-[#FF5C00] font-bold mt-2">
-                  Open in Uni5Pay+ <ExternalLink className="w-4 h-4" />
-                </a>
-              )}
-            </div>
-          )}
-          <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 mb-5">
-            {checking || !finished
-              ? 'Wachten op betaling. De status wordt veilig bij Uni5Pay gecontroleerd.'
-              : 'De betaling is nog niet bevestigd. Controleer de status opnieuw.'}
           </div>
           <button type="button" onClick={checkStatus} disabled={!transactionId || checking}
-            className="w-full h-12 rounded-xl bg-[#FF5C00] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50">
-            {checking ? <Loader2 className="w-5 h-5 animate-spin" /> : <QrCode className="w-5 h-5" />}
+            aria-busy={checking}
+            className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] disabled:cursor-not-allowed disabled:bg-slate-900">
+            <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
             Status controleren
           </button>
+        </div>
+      </div>
     </Shell>
   );
 }
