@@ -45,7 +45,7 @@ export default function DemoResetTimer() {
   return (
     <div
       data-testid="demo-reset-timer"
-      className="fixed left-1/2 -translate-x-1/2 bottom-3 z-[9999] pointer-events-none rounded-full bg-black/80 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur"
+      className="fixed left-1/2 -translate-x-1/2 bottom-3 z-[110] pointer-events-none rounded-full bg-black/80 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur"
       style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
     >
       {left === 0 ? 'Demo wordt gereset…' : `Demo reset over ${mm}:${ss}`}
