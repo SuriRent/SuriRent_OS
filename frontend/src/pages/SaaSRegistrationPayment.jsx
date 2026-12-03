@@ -92,21 +92,21 @@ function PaymentOption({ option, selected, onSelect, disabled = false }) {
   return (
     <button type="button" onClick={onSelect} disabled={disabled} aria-pressed={disabled ? undefined : selected}
       data-testid={`registration-payment-${key}`}
-      className={`relative grid min-h-[54px] w-full grid-cols-[32px,72px,minmax(0,1fr),16px] items-center gap-1.5 rounded-xl border-2 px-2 py-1.5 text-left transition sm:min-h-[82px] sm:grid-cols-[54px,160px,minmax(0,1fr),24px] sm:gap-3 sm:rounded-2xl sm:px-5 sm:py-3 lg:min-h-[54px] lg:grid-cols-[40px,130px,minmax(0,1fr),20px] lg:px-3 lg:py-1.5 xl:[@media(max-height:740px)]:grid-cols-[36px,90px,minmax(0,1fr),20px] xl:[@media(max-height:740px)]:gap-2 ${
+      className={`registration-payment-option relative grid min-h-[54px] w-full grid-cols-[32px,72px,minmax(0,1fr),16px] items-center gap-1.5 rounded-xl border-2 px-2 py-1.5 text-left transition sm:min-h-[82px] sm:grid-cols-[54px,160px,minmax(0,1fr),24px] sm:gap-3 sm:rounded-2xl sm:px-5 sm:py-3 lg:min-h-[54px] lg:grid-cols-[40px,130px,minmax(0,1fr),20px] lg:px-3 lg:py-1.5 ${
         disabled ? 'cursor-not-allowed border-slate-200 bg-slate-50' : selected ? 'border-[#FF5C00] bg-orange-50/60 shadow-sm' : 'border-slate-200 bg-white hover:border-orange-300'
       }`}>
       {selected && key === 'uni5pay-link' && (
         <span className="absolute -top-2 right-2 rounded-full bg-[#FF5C00] px-2 py-0.5 text-[8px] font-black text-white sm:-top-3 sm:right-6 sm:px-3 sm:py-1 sm:text-[10px]">Meest gekozen</span>
       )}
-      <span className={`flex h-8 w-8 items-center justify-center rounded-lg sm:h-11 sm:w-11 sm:rounded-xl lg:h-9 lg:w-9 ${selected ? 'bg-orange-100' : 'bg-slate-50'}`}>
+      <span className={`registration-payment-icon flex h-8 w-8 items-center justify-center rounded-lg sm:h-11 sm:w-11 sm:rounded-xl lg:h-9 lg:w-9 ${selected ? 'bg-orange-100' : 'bg-slate-50'}`}>
         <Icon className={`h-5 w-5 sm:h-6 sm:w-6 ${key.startsWith('uni5pay') || key === 'mope-link' ? 'text-[#FF5C00]' : 'text-slate-800'}`} aria-hidden="true" />
       </span>
-      <span className="flex min-w-0 items-center">
+      <span className="registration-payment-logo flex min-w-0 items-center">
         <PaymentBrand option={option} />
       </span>
       <span className="min-w-0">
-        <span className={`block text-xs font-extrabold leading-tight sm:text-base ${disabled ? 'text-slate-500' : 'text-slate-900'}`}>{details.title}</span>
-        <span className="mt-0.5 block text-[10px] leading-snug text-slate-600 sm:mt-1 sm:text-sm lg:mt-0 lg:text-xs lg:[@media(min-height:850px)]:mt-1 lg:[@media(min-height:850px)]:text-sm">{disabled ? 'Niet beschikbaar' : details.description}</span>
+        <span className={`registration-payment-title block text-xs font-extrabold leading-tight sm:text-base ${disabled ? 'text-slate-500' : 'text-slate-900'}`}>{details.title}</span>
+        <span className="registration-payment-description mt-0.5 block text-[10px] leading-snug text-slate-600 sm:mt-1 sm:text-sm lg:mt-0 lg:text-xs 2xl:[@media(min-height:1080px)]:mt-1 2xl:[@media(min-height:1080px)]:text-sm">{disabled ? 'Niet beschikbaar' : details.description}</span>
       </span>
       {!disabled && <ArrowRight className={`h-4 w-4 sm:h-5 sm:w-5 ${selected ? 'text-[#FF5C00]' : 'text-slate-400'}`} aria-hidden="true" />}
     </button>
@@ -196,7 +196,7 @@ function SubscriptionSummary({ billing, invoice }) {
   const interval = intervalLabel(plan.interval);
   const features = Array.isArray(plan.features) ? plan.features.filter(Boolean) : [];
   return (
-    <section className="rounded-2xl border border-orange-100 bg-gradient-to-br from-orange-50 to-[#FFF8F4] p-3 sm:rounded-3xl sm:p-6 lg:p-4 lg:[@media(min-height:850px)]:p-6" data-testid="registration-payment-summary">
+    <section className="rounded-2xl border border-orange-100 bg-gradient-to-br from-orange-50 to-[#FFF8F4] p-3 sm:rounded-3xl sm:p-6 lg:p-4 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment-summary">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FF8A3D] to-[#FF5C00] text-white shadow-sm sm:h-14 sm:w-14">
@@ -368,8 +368,8 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
               <Loader2 className="h-5 w-5 animate-spin text-[#FF5C00]" /> Betaalgegevens laden…
             </div>
           ) : !error && (
-            <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4 lg:[@media(min-height:850px)]:flex-1">
-              <aside className="sm:space-y-4 sm:rounded-2xl sm:bg-[#FFF9F5] sm:p-5 lg:space-y-3 lg:p-4 lg:[@media(min-height:850px)]:space-y-5 lg:[@media(min-height:850px)]:p-6" data-testid="registration-payment-subscription">
+            <div className="grid gap-4 sm:gap-5 lg:flex-1 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4">
+              <aside className="sm:space-y-4 sm:rounded-2xl sm:bg-[#FFF9F5] sm:p-5 lg:space-y-3 lg:p-4 2xl:[@media(min-height:1080px)]:space-y-5 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment-subscription">
                 <h1 className="hidden text-lg font-black text-slate-900 sm:block sm:text-xl">Jouw abonnement</h1>
                 <SubscriptionSummary billing={billing} invoice={invoice} />
                 <div className="hidden rounded-2xl border border-orange-100 bg-orange-50 p-4 sm:flex sm:items-start sm:gap-3 lg:p-3">
@@ -381,16 +381,16 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                 </div>
               </aside>
 
-              <section className="min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:p-4 lg:[@media(min-height:850px)]:flex lg:[@media(min-height:850px)]:flex-col lg:[@media(min-height:850px)]:p-6" data-testid="registration-payment">
+              <section className="registration-payment-methods min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:flex lg:flex-col lg:p-4 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment">
                 <h2 className="text-xl font-black text-slate-900 sm:text-2xl">Kies je betaalmethode</h2>
-                <p className="mt-1 text-xs text-slate-600 sm:text-sm">Selecteer een betaalmethode en klik onderaan op Betalen om te starten. Alle betalingen zijn veilig en versleuteld.</p>
+                <p className="mt-1 text-xs text-slate-600 sm:text-sm">Kies een betaalmethode. Start daarna met de betaalknop onderaan.</p>
 
                 {availableOptions.length === 0 && !error && (
                   <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900" role="alert">
                     Er is momenteel geen betaalmethode beschikbaar. Neem contact op met support.
                   </div>
                 )}
-                <div className="mt-3 grid gap-1.5 sm:mt-5 sm:gap-2.5 lg:mt-3 lg:gap-1.5 lg:[@media(min-height:850px)]:mt-5 lg:[@media(min-height:850px)]:flex-1 lg:[@media(min-height:850px)]:auto-rows-fr lg:[@media(min-height:850px)]:gap-3 xl:[@media(max-height:740px)]:grid-cols-2">
+                <div className="registration-payment-options mt-3 grid gap-1.5 sm:mt-5 sm:gap-2.5 lg:mt-3 lg:auto-rows-fr lg:flex-1 lg:gap-1.5 2xl:[@media(min-height:1080px)]:mt-5 2xl:[@media(min-height:1080px)]:gap-3">
                   {displayOptions.map((option) => {
                     const key = `${option.provider}-${option.method}`;
                     const disabled = option.provider === 'dsb' || (option.provider === 'mope' && !availableOptions.some((item) => item.provider === 'mope'));
@@ -398,7 +398,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                   })}
                 </div>
                 {availableOptions.length > 0 && (
-                    <div className="mt-3 grid grid-cols-2 gap-2 min-[380px]:grid-cols-4 sm:mt-5 sm:gap-3 lg:mt-3 lg:[@media(min-height:850px)]:mt-5">
+                    <div className="mt-3 grid grid-cols-2 gap-2 min-[380px]:grid-cols-4 sm:mt-5 sm:gap-3 lg:mt-3 2xl:[@media(min-height:1080px)]:mt-5">
                       {[
                         { icon: ShieldCheck, title: 'SSL Beveiligd', subtitle: 'Je gegevens zijn veilig', color: 'text-emerald-600' },
                         { icon: LockKeyhole, title: 'Veilige betaling', subtitle: 'Versleutelde betaling', color: 'text-emerald-600' },
@@ -417,10 +417,10 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                 )}
 
                 {availableOptions.length > 0 && (
-                  <div className="mt-3 border-t border-slate-200 pt-3 sm:mt-5 sm:border-slate-100 sm:pt-4 lg:mt-3 lg:pt-3 lg:[@media(min-height:850px)]:mt-5 lg:[@media(min-height:850px)]:pt-4">
+                  <div className="mt-3 border-t border-slate-200 pt-3 sm:mt-5 sm:border-slate-100 sm:pt-4 lg:mt-3 lg:pt-3 2xl:[@media(min-height:1080px)]:mt-5 2xl:[@media(min-height:1080px)]:pt-4">
                     <button type="button" onClick={startPayment} disabled={!selected || !!checkout || paid}
                       data-testid="registration-payment-submit"
-                      className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 lg:[@media(min-height:850px)]:h-14">
+                      className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 2xl:[@media(min-height:1080px)]:h-14">
                       {selectedOption && <span className="flex max-w-[90px] shrink-0 items-center justify-center rounded-md bg-white px-1.5 py-1" aria-hidden="true"><PaymentBrand option={selectedOption} compact /></span>}
                       <span>Betaal {money(amount, currency)}</span> <ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" />
                     </button>

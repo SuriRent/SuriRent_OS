@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, ReceiptText, RefreshCw, ShieldCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, QrCode, RefreshCw, Wallet } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import RegistrationShell from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
-function Shell({ children, onBack, step, centered = true }) {
+function Shell({ children, onBack, step, wide = false }) {
   return (
     <RegistrationShell phase="payment" step={step} onBack={onBack}>
-      <div className={centered
-        ? 'mx-auto max-w-xl rounded-2xl border border-slate-100 bg-white p-5 text-center sm:p-6'
-        : 'mx-auto w-full max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm'}>{children}</div>
+      {wide ? children : <div className="mx-auto max-w-xl rounded-2xl border border-slate-100 bg-white p-5 text-center sm:p-6">{children}</div>}
     </RegistrationShell>
   );
 }
@@ -171,34 +169,38 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
 
   const invoices = payment?.invoices || (payment?.invoice ? [payment.invoice] : []);
   return (
-    <Shell step={registration ? 5 : undefined} onBack={goBack} centered={false}>
-      <div className="grid sm:grid-cols-[minmax(0,0.85fr),minmax(0,1.15fr)]">
-        <aside className="min-w-0 bg-slate-900 p-5 text-white sm:p-6" data-testid="uni5pay-summary">
-          <div className="mb-6 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-orange-300">
-            <ReceiptText className="h-4 w-4 shrink-0" aria-hidden="true" /> Betaaloverzicht
-          </div>
-          <p className="text-xs font-medium text-slate-400">Totaal te betalen</p>
-          <p className="mt-1 break-words text-2xl font-black tracking-tight sm:text-3xl">
-            {fmtMoney(payment?.total_amount || payment?.amount, 'SRD')}
-          </p>
-          {invoices.length > 0 && <div className="mt-6 border-t border-white/10 pt-4">
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+    <Shell step={registration ? 5 : undefined} onBack={goBack} wide>
+      <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4">
+        <aside className="min-w-0 rounded-2xl bg-[#FFF9F5] p-4">
+          <h2 className="mb-3 text-lg font-black text-slate-900">Jouw factuur</h2>
+          <div className="rounded-2xl border border-orange-100 bg-orange-50 p-4" data-testid="uni5pay-summary">
+            {invoices.length > 0 && <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">
               {invoices.length > 1 ? 'Facturen' : 'Factuur'}
-            </p>
-            <div className="space-y-2">
-              {invoices.map((invoice) => <div key={invoice.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-                <span className="min-w-0 break-all font-semibold text-slate-200">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}</span>
-                <span className="shrink-0 text-slate-400">{fmtMoney(invoice.amount, 'SRD')}</span>
-              </div>)}
+            </p>}
+            {invoices.map((invoice) => <div key={invoice.id} className="row-label-value py-1">
+              <span className="font-bold text-slate-700">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}{invoice.plan ? ` · ${invoice.plan}` : ''}</span>
+              <span className="font-bold text-slate-900">{fmtMoney(invoice.amount, 'SRD')}</span>
+            </div>)}
+            <div className={`row-label-value ${invoices.length ? 'mt-2 border-t border-slate-200 pt-2' : ''}`}>
+              <span className="text-sm text-slate-500">Totaal te betalen</span>
+              <span className="text-xl font-black text-[#FF5C00]">{fmtMoney(payment.total_amount || payment.amount, 'SRD')}</span>
             </div>
-          </div>}
-          <div className="mt-6 flex items-center gap-2 text-xs text-slate-400">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" /> Veilig via Uni5Pay+
           </div>
         </aside>
-        <div className="min-w-0 p-5 sm:p-6">
-          <h1 className="text-xl font-black tracking-tight text-slate-900">Voltooi je betaling</h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-500">
+        <section className="min-w-0 rounded-2xl border border-slate-100 bg-white p-4 sm:p-5">
+          <div className="mb-5 flex items-start justify-between gap-3">
+            <div>
+              <h1 className="mb-1 text-2xl font-black tracking-tight text-slate-900">Afrekenen</h1>
+              <p className="inline-flex items-center gap-1.5 text-sm text-slate-500">
+                {payment.method === 'qr'
+                  ? <QrCode className="h-4 w-4 text-[#FF5C00]" aria-hidden="true" />
+                  : <Wallet className="h-4 w-4 text-[#FF5C00]" aria-hidden="true" />}
+                {payment.method === 'qr' ? 'Uni5Pay+ QR-code' : 'Uni5Pay+'}
+              </p>
+            </div>
+            {payment.mode === 'test' && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-amber-800">Testmodus</span>}
+          </div>
+          <p className="text-sm leading-relaxed text-slate-500">
             {payment?.method === 'qr'
               ? 'Scan de QR-code met de Uni5Pay+ app. Je betaalstatus wordt automatisch bijgewerkt.'
               : 'Heb je betaald via Uni5Pay+? Je betaalstatus wordt hier automatisch bijgewerkt.'}
@@ -224,11 +226,12 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
           </div>
           <button type="button" onClick={checkStatus} disabled={!transactionId || checking}
             aria-busy={checking}
-            className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] disabled:cursor-not-allowed disabled:bg-slate-900">
-            <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
+            className="mt-5 inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-base font-black text-white shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] transition-colors hover:bg-[#E05200] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] disabled:cursor-not-allowed disabled:bg-[#FF5C00]">
+            <RefreshCw className="h-5 w-5 shrink-0" aria-hidden="true" />
             Status controleren
           </button>
-        </div>
+          <p className="mt-4 text-center text-xs text-slate-400">Veilige betaling · Je betaalstatus wordt rechtstreeks bij Uni5Pay+ gecontroleerd.</p>
+        </section>
       </div>
     </Shell>
   );

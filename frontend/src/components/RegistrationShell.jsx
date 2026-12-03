@@ -18,9 +18,9 @@ export default function RegistrationShell({ phase, step, onBack, backLabel = 'Te
   const phases = en ? ['Registration', 'Payment', 'Activation'] : ['Registratie', 'Betaling', 'Activatie'];
   const currentPhase = step <= 4 ? 1 : step === 5 ? 2 : 3;
   return (
-    <main className={`min-h-screen bg-[#F4F6F9] px-3 pb-5 pt-4 sm:px-6 lg:pb-0 ${fillHeight ? 'lg:[@media(min-height:850px)]:flex lg:[@media(min-height:850px)]:pb-4' : ''}`} style={{ paddingTop: 'max(env(safe-area-inset-top), 12px)' }} data-testid="registration-shell">
-      <div className={`mx-auto w-full max-w-[1360px] ${fillHeight ? 'lg:[@media(min-height:850px)]:flex lg:[@media(min-height:850px)]:flex-1 lg:[@media(min-height:850px)]:flex-col' : ''}`}>
-        <header className="mb-3 flex items-center justify-between gap-3 sm:mb-4 lg:mb-3">
+    <main className={`bg-[#F4F6F9] px-3 pt-4 sm:px-6 ${fillHeight ? 'registration-checkout flex min-h-[100dvh] pb-4' : 'min-h-screen pb-5 lg:pb-0'}`} style={{ paddingTop: 'max(env(safe-area-inset-top), 12px)' }} data-testid="registration-shell">
+      <div className={`mx-auto w-full max-w-[1360px] ${fillHeight ? 'flex min-w-0 flex-1 flex-col' : ''}`}>
+        <header className="mb-3 flex shrink-0 items-center justify-between gap-3 sm:mb-4 lg:mb-3">
           <div className="[&>div]:mb-0"><CheckoutBrandHeader testid="registration-payment-brand" light /></div>
           {onBack && (
             <button type="button" onClick={onBack} data-testid={phase === 'registration' ? 'register-back' : 'registration-payment-back'}
@@ -29,7 +29,7 @@ export default function RegistrationShell({ phase, step, onBack, backLabel = 'Te
             </button>
           )}
         </header>
-        <section className={`sm:rounded-3xl sm:border sm:border-slate-200 sm:bg-white sm:p-6 sm:shadow-sm lg:p-4 ${fillHeight ? 'lg:[@media(min-height:850px)]:flex lg:[@media(min-height:850px)]:flex-1 lg:[@media(min-height:850px)]:flex-col lg:[@media(min-height:850px)]:p-6' : ''}`}>
+        <section className={`sm:rounded-3xl sm:border sm:border-slate-200 sm:bg-white sm:p-6 sm:shadow-sm lg:p-4 ${fillHeight ? 'flex flex-1 flex-col 2xl:[@media(min-height:1080px)]:p-6' : ''}`}>
           {step && <ol className="mb-3 grid grid-cols-3 gap-1 border-y border-slate-200 py-2 sm:hidden" aria-label={en ? 'Registration phases' : 'Registratiefasen'}>
             {phases.map((label, index) => {
               const phaseNumber = index + 1;
@@ -45,7 +45,7 @@ export default function RegistrationShell({ phase, step, onBack, backLabel = 'Te
               );
             })}
           </ol>}
-          {step && <div className="mb-4 hidden rounded-xl bg-[#F4F6F9] p-3 sm:block lg:mb-3 lg:p-2">
+          {step && <div className="registration-checkout-progress mb-4 hidden rounded-xl bg-[#F4F6F9] p-3 sm:block lg:mb-3 lg:p-2">
             <ol className="grid grid-cols-3 gap-2 sm:grid-cols-6 sm:gap-3" aria-label={en ? 'Registration progress' : 'Registratievoortgang'} data-testid="registration-payment-progress">
               {stages.map((stage, index) => {
                 const active = index + 1 === step;
@@ -69,7 +69,7 @@ export default function RegistrationShell({ phase, step, onBack, backLabel = 'Te
           {step && <p className="mb-3 text-xs font-bold text-[#D94B00]" data-testid="register-step-label">{en ? `Step ${step} of 6` : `Stap ${step} van 6`}<span className="sm:hidden"> · {stages[step - 1]}</span></p>}
           {children}
         </section>
-        <footer className="mt-4 hidden flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-600 sm:flex sm:px-2 lg:mt-1">
+        <footer className={`shrink-0 flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-600 sm:px-2 ${fillHeight ? 'mt-3 flex' : 'mt-4 hidden sm:flex lg:mt-1'}`} data-testid="registration-footer">
           <span>© {new Date().getFullYear()} SuriRent. Alle rechten voorbehouden.</span>
           <span>Vragen? Neem <a className="font-semibold text-[#D94B00]" href="/contact">contact met ons op</a>.</span>
         </footer>
