@@ -44,7 +44,7 @@ function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid }) {
       <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:p-6"
         data-testid="subscription-checkout-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="subscription-checkout-title"
-          className="flex max-h-[calc(100dvh-24px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-48px)]">
+          className="flex max-h-[calc(100dvh-24px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-48px)]">
           <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
             <h2 id="subscription-checkout-title" className="text-xl font-black text-slate-900">Abonnement betalen</h2>
             <button ref={closeButton} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
