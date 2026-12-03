@@ -1728,6 +1728,12 @@ DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "demo1234")  # noqa: S105 — pu
 DEMO_COMPANY_SLUG = os.environ.get("DEMO_COMPANY_SLUG", "demo")
 
 
+def _is_demo_account(user: dict) -> bool:
+    return user.get("is_demo") is True or (
+        (user.get("email") or "").strip().casefold() == DEMO_EMAIL.strip().casefold()
+    )
+
+
 # ============================================================
 # QR CODE LOGIN — Cross-device authentication (WhatsApp Web style)
 # ============================================================
@@ -1999,6 +2005,8 @@ async def superadmin_pin_login(body: _SuperadminPinLoginIn, request: Request, re
 @api.post("/auth/personal-pin/setup")
 async def personal_pin_setup(body: _PinSetupIn, user=Depends(get_current_user)):
     """Stel of update de persoonlijke 4-cijferige PIN van de huidige gebruiker."""
+    if _is_demo_account(user):
+        raise HTTPException(status_code=403, detail="Voor een demo-account kan geen persoonlijke PIN worden ingesteld.")
     pin = (body.pin or "").strip()
     if not pin.isdigit() or len(pin) != 4:
         raise HTTPException(status_code=400, detail="PIN moet uit precies 4 cijfers bestaan")
@@ -2073,7 +2081,10 @@ async def personal_pin_login(body: _PinLoginIn, request: Request, response: Resp
 async def personal_pin_status(user=Depends(get_current_user)):
     """Frontend gebruikt dit om te checken of PIN al ingesteld is."""
     u = await db.users.find_one({"id": user["id"]}, {"_id": 0, "personal_pin_hash": 1})
-    return {"has_pin": bool(u and u.get("personal_pin_hash"))}
+    return {
+        "has_pin": bool(u and u.get("personal_pin_hash")),
+        "setup_allowed": not _is_demo_account(user),
+    }
 
 
 @api.post("/auth/demo-login")

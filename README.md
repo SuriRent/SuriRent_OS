@@ -50,6 +50,7 @@ De backend draait bewust met één worker: achtergrondtaken en PIN-throttling ge
 - `SUPERADMIN_PIN` is optioneel en wordt alleen gebruikt om een ontbrekende superadmin-pincode eenmalig in te stellen. De PIN wordt gehasht opgeslagen; een bestaande PIN wordt nooit overschreven. Verwijder de variabele uit Coolify nadat de eerste start met succes is afgerond. Als de database al een PIN-hash bevat, wordt deze variabele genegeerd.
 - De standaard databasenaam is `vastgoed_kiosk`; die naam staat ook in `.env.example`.
 - De Compose-configuratie schakelt het opnieuw instellen van de demo-PIN en de periodieke demo-reset uit.
+- Het gedeelde demo-account (`is_demo` of het ingestelde `DEMO_EMAIL`) krijgt geen persoonlijke-PIN-setup bij inloggen of in de PWA. Het opslaan van een persoonlijke PIN is voor dit account uitgeschakeld; gewone accounts behouden hun PIN-setup.
 
 ### Omgevingsvariabelen
 

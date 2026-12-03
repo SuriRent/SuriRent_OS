@@ -1,5 +1,5 @@
 // AuthCallback — verwerkt Emergent Google OAuth callback.
-import { enterKioskAfterLogin } from '../../lib/kioskEntry';
+import { enterKioskAfterLogin, personalPinSetupRequired } from '../../lib/kioskEntry';
 // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS,
 // THIS BREAKS THE AUTH. Redirect URL wordt afgeleid van window.location.origin
 // door LoginPage.
@@ -75,7 +75,7 @@ export default function AuthCallback() {
         };
         // Eerste login op dit apparaat: verplicht een persoonlijke PIN kiezen.
         const st = await api.get('/auth/personal-pin/status').then((x) => x.data).catch(() => null);
-        if (st && st.has_pin === false && u?.role !== 'superadmin') { setPinNext(() => proceed); return; }
+        if (personalPinSetupRequired(st) && u?.role !== 'superadmin') { setPinNext(() => proceed); return; }
         proceed();
       })
       .catch(() => {

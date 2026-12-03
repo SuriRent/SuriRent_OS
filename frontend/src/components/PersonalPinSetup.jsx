@@ -5,6 +5,7 @@
 import { useState, useEffect } from 'react';
 import { api, formatError } from '../lib/api';
 import { isStandalonePWA } from '../lib/pwaRole';
+import { personalPinSetupRequired } from '../lib/kioskEntry';
 import { Loader2, Check, X as XIcon, KeyRound } from 'lucide-react';
 
 const SKIP_KEY = 'personal_pin_setup_skipped';
@@ -22,15 +23,17 @@ export default function PersonalPinSetup({ mandatory = false, onDone } = {}) {
     // Toon alleen wanneer: (a) PWA standalone, (b) admin token aanwezig,
     // (c) gebruiker heeft nog geen PIN, (d) niet eerder geskipped op dit device.
     if (!isStandalonePWA()) return;
+    if (new URLSearchParams(window.location.search).get('demo') === '1') return;
     let skipped = false;
     try { skipped = localStorage.getItem(SKIP_KEY) === '1'; } catch { /* ignore */ }
     if (skipped) return;
-    if (!localStorage.getItem('admin_token')) return;
+    const token = localStorage.getItem('admin_token');
+    if (!token) return;
     let cancelled = false;
     (async () => {
       try {
         const { data } = await api.get('/auth/personal-pin/status');
-        if (!cancelled && data && data.has_pin === false) setOpen(true);
+        if (!cancelled && localStorage.getItem('admin_token') === token && personalPinSetupRequired(data)) setOpen(true);
       } catch { /* gracefully degrade */ }
     })();
     return () => { cancelled = true; };
