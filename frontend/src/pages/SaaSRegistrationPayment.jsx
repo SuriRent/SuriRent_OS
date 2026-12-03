@@ -15,7 +15,7 @@ import SaaSMopeCheckout from './SaaSMopeCheckout';
 const OPTION_DETAILS = {
   'uni5pay-link': { title: 'Uni5Pay +', description: 'Direct online betalen via Uni5Pay' },
   'uni5pay-qr': { title: 'Uni5Pay QR Code', description: 'Scan de QR-code met je banking app' },
-  'stripe-card': { title: 'Creditcard', description: 'Betaal veilig met Visa, Mastercard, Amex of UnionPay' },
+  'stripe-card': { title: 'Creditcard', description: 'Betaal veilig met Visa, Mastercard of UnionPay' },
   'stripe-ideal': { title: 'iDEAL', description: 'Betaal eenvoudig via je Nederlandse bank' },
   'bank-bank': { title: 'Bankoverschrijving', description: 'Maak het bedrag over vanaf je bankrekening' },
   'dsb-epay': { title: 'Pay via DSB e-Pay', description: 'Niet beschikbaar' },
@@ -46,13 +46,12 @@ function intervalLabel(interval) {
 
 function CardBrands() {
   return (
-    <span className="flex max-w-full origin-left flex-wrap items-center gap-x-1 gap-y-0.5 sm:gap-x-1.5 xl:[@media(max-height:740px)]:scale-75" aria-label="Visa, Mastercard, American Express en UnionPay">
+    <span className="flex max-w-full origin-left flex-wrap items-center gap-x-1 gap-y-0.5 sm:gap-x-1.5 xl:[@media(max-height:740px)]:scale-75" aria-label="Visa, Mastercard en UnionPay">
       <span className="text-[10px] font-black italic text-[#1434CB] sm:text-sm">VISA</span>
       <span className="relative flex h-3 w-5 items-center sm:h-5 sm:w-8">
         <span className="absolute left-0 h-3 w-3 rounded-full bg-[#EB001B] sm:h-5 sm:w-5" />
         <span className="absolute right-0 h-3 w-3 rounded-full bg-[#F79E1B]/95 mix-blend-multiply sm:h-5 sm:w-5" />
       </span>
-      <span className="rounded-sm bg-[#1472C4] px-0.5 py-0.5 text-[6px] font-black text-white sm:px-1 sm:text-[8px]">AMEX</span>
       <img src="/payment-logos/unionpay.png" alt="" className="h-3 w-auto sm:h-5" />
     </span>
   );
@@ -237,6 +236,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
 
   const amount = invoice?.amount_due ?? invoice?.amount ?? billing?.plan?.amount ?? billing?.monthly_amount ?? 0;
   const currency = (invoice?.currency || billing?.plan?.currency || billing?.currency || 'SRD').toUpperCase();
+  const SelectedIcon = OPTION_ICONS[selected] || LockKeyhole;
 
   if (checkout) {
     const props = { invoiceId, onBack: backToMethods, onFailure: handleFailure, registration: true };
@@ -320,7 +320,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                     <button type="button" onClick={startPayment} disabled={!selected}
                       data-testid="registration-payment-submit"
                       className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 lg:[@media(min-height:850px)]:h-14">
-                      <><LockKeyhole className="h-5 w-5" /> Betaal {money(amount, currency)} <ArrowRight className="h-5 w-5" /></>
+                      <SelectedIcon className="h-5 w-5" aria-hidden="true" /> Betaal {money(amount, currency)} <ArrowRight className="h-5 w-5" aria-hidden="true" />
                     </button>
                     <p className="mt-2 text-center text-xs text-slate-500 sm:mt-3 lg:mt-2">
                       Door te betalen ga je akkoord met onze{' '}

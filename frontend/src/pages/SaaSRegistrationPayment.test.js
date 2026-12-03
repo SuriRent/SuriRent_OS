@@ -79,7 +79,7 @@ test('shows the subscription, payment progression, and available methods', async
     expect(host.textContent).toContain('Kies je betaalmethode');
     expect(host.querySelector('[data-testid="registration-payment-uni5pay-link"]').getAttribute('aria-pressed')).toBe('true');
     const card = host.querySelector('[data-testid="registration-payment-stripe-card"]');
-    expect(card.querySelector('[aria-label="Visa, Mastercard, American Express en UnionPay"] img').getAttribute('src')).toBe('/payment-logos/unionpay.png');
+    expect(card.querySelector('[aria-label="Visa, Mastercard en UnionPay"] img').getAttribute('src')).toBe('/payment-logos/unionpay.png');
     expect(host.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
     const dsb = host.querySelector('[data-testid="registration-payment-dsb-epay"]');
     expect(dsb.disabled).toBe(true);
@@ -118,6 +118,35 @@ test('shows unavailable DSB e-Pay without enabling payment when no methods are c
     expect(host.querySelector('[data-testid="registration-payment-dsb-epay"]').disabled).toBe(true);
     expect(host.querySelector('[role="alert"]').textContent).toContain('geen betaalmethode beschikbaar');
     expect(host.querySelector('[data-testid="registration-payment-submit"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('payment button shows the icon of the selected method', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment />));
+    const submit = host.querySelector('[data-testid="registration-payment-submit"]');
+    expect(submit.querySelector('.lucide-wallet')).not.toBeNull();
+    for (const [method, icon] of [
+      ['uni5pay-qr', 'qr-code'],
+      ['stripe-card', 'credit-card'],
+      ['stripe-ideal', 'landmark'],
+      ['bank-bank', 'landmark'],
+      ['mope-link', 'wallet'],
+    ]) {
+      await act(async () => host.querySelector(`[data-testid="registration-payment-${method}"]`).click());
+      expect(submit.querySelector(`.lucide-${icon}`)).not.toBeNull();
+    }
+    await act(async () => host.querySelector('[data-testid="registration-payment-dsb-epay"]').click());
+    expect(submit.querySelector('.lucide-wallet')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
