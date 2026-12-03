@@ -3,14 +3,14 @@
  * Stripe Elements inline (geen hosted checkout). Ondersteunt Creditcard en
  * iDEAL (?method=card|ideal). `:invoiceId` = 'open' → oudste open factuur.
  */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { Loader2, CheckCircle, AlertCircle, Lock, CreditCard, Landmark } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import RegistrationShell from '../components/RegistrationShell';
+import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
 const stripeCache = {};
@@ -137,10 +137,12 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
   const { user } = useAuth();
   const method = (suppliedMethod || params.get('method')) === 'ideal' ? 'ideal' : 'card';
   const returnedPi = params.get('pi') || params.get('payment_intent');
   const back = params.get('back') || (user?.role === 'superadmin' ? '/admin/saas_invoices' : '/admin/mijn_abonnement');
+  const goDone = embeddedCheckout?.onDone || (() => navigate(registration ? '/admin/mijn_abonnement' : back));
   const [intent, setIntent] = useState(null);
   const [err, setErr] = useState('');
   const [done, setDone] = useState(false);
@@ -192,7 +194,7 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
 
   if (done) {
     return (
-      <Shell step={registration ? 6 : undefined} onBack={() => navigate(registration ? '/admin/mijn_abonnement' : back)}>
+      <Shell step={registration ? 6 : undefined} onBack={goDone}>
         <div data-testid="checkout-success" className="text-center">
           <div className="w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-4">
             <CheckCircle className="w-11 h-11" />
@@ -200,9 +202,9 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
           <h1 className="text-2xl font-black text-slate-900 mb-2">Betaling gelukt!</h1>
           <p className="text-slate-600 mb-6">Uw abonnement is direct geactiveerd. U ontvangt een bevestiging per e-mail.</p>
           {pdfError && <p className="mb-4 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
-          <button onClick={() => navigate(registration ? '/admin/mijn_abonnement' : back)} data-testid="checkout-done-btn"
+          <button onClick={goDone} data-testid="checkout-done-btn"
             className="w-full h-12 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold transition-colors">
-            Terug naar abonnement
+            {embeddedCheckout?.doneLabel || 'Terug naar abonnement'}
           </button>
         </div>
       </Shell>

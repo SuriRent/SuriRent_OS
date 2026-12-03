@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Check, CheckCircle2, Copy, Landmark, Loader2, Upload, AlertCircle } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { useBrandedNavigate } from '../lib/branded-nav';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
-import RegistrationShell from '../components/RegistrationShell';
+import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 
 const isOpen = (invoice) => !['paid', 'superseded', 'cancelled', 'void'].includes(invoice.status);
 const money = (amount, currency = 'SRD') =>
@@ -32,6 +32,7 @@ export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack,
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
   const navigate = useBrandedNavigate();
+  const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
   const fileRef = useRef(null);
   const [data, setData] = useState(null);
   const [invoice, setInvoice] = useState(null);
@@ -218,8 +219,8 @@ export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack,
                     {result.invoice_paid ? 'De factuur is voldaan en uw abonnement is geactiveerd.' : 'De betaling is geboekt; het resterende factuursaldo blijft open.'}
                   </p>
                   {pdfError && <p className="mt-2 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
-                  <button onClick={() => navigate(registration ? '/admin/mijn_abonnement' : back)} className="mt-3 h-10 px-4 rounded-xl bg-emerald-600 text-white font-bold" data-testid="bank-checkout-success-back">
-                    Terug naar mijn abonnement
+                  <button onClick={embeddedCheckout?.onDone || (() => navigate(registration ? '/admin/mijn_abonnement' : back))} className="mt-3 h-10 px-4 rounded-xl bg-emerald-600 text-white font-bold" data-testid="bank-checkout-success-back">
+                    {embeddedCheckout?.doneLabel || 'Terug naar mijn abonnement'}
                   </button>
                 </div>
               )}

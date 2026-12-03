@@ -4,6 +4,8 @@ import { api } from '../lib/api';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 import SaaSRegistrationPayment from './SaaSRegistrationPayment';
 import SaaSUni5PayCheckout from './SaaSUni5PayCheckout';
+import { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
+import { saveKioskCheckout } from '../lib/kiosk-subscription-checkout';
 
 const mockConfirmPayment = jest.fn();
 const mockPaymentElementOptions = jest.fn();
@@ -13,6 +15,7 @@ jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
   useParams: () => ({ invoiceId: 'invoice-123' }),
   useSearchParams: () => [mockSearchParams],
+  Navigate: ({ to }) => <output data-testid="kiosk-return">{to}</output>,
 }));
 jest.mock('@stripe/stripe-js', () => ({ loadStripe: jest.fn(() => Promise.resolve({})) }));
 jest.mock('@stripe/react-stripe-js', () => ({
@@ -43,6 +46,7 @@ const invoice = { id: 'invoice-123', amount: 3000, amount_due: 3000, currency: '
 
 beforeEach(() => {
   jest.clearAllMocks();
+  sessionStorage.clear();
   for (const key of [...mockSearchParams.keys()]) mockSearchParams.delete(key);
   getPendingRegistrationInvoiceId.mockReturnValue(null);
   api.get.mockImplementation((path) => {
@@ -420,5 +424,123 @@ test('a provider return for a different invoice cannot finish registration', asy
     expect(host.querySelector('[data-testid="checkout-success"]')).toBeNull();
     expect(host.querySelector('[data-testid="checkout-error-msg"]').textContent).toContain('niet bij deze factuur');
     expect(downloadRegistrationCredentialsPdf).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('embedded card checkout completes locally and refreshes the kiosk only after confirmation', async () => {
+  mockConfirmPayment.mockResolvedValue({});
+  const onPaid = jest.fn();
+  const onClose = jest.fn();
+  const { host, cleanup } = await setup(
+    <EmbeddedRegistrationCheckout.Provider value={{ onPaid }}>
+      <SaaSRegistrationPayment invoiceId="invoice-123" embedded onBack={onClose} />
+    </EmbeddedRegistrationCheckout.Provider>,
+  );
+  try {
+    expect(host.querySelector('[data-testid="registration-shell"]')).toBeNull();
+    expect(host.textContent).not.toContain('Je account is aangemaakt');
+    expect(host.querySelector('a[href="/algemene-voorwaarden"]').target).toBe('_blank');
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    expect(api.post).not.toHaveBeenCalled();
+    const pay = host.querySelector('[data-testid="registration-payment-submit"]');
+    await act(async () => { pay.click(); pay.click(); });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(onPaid).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(onPaid).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="checkout-done-btn"]').click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('embedded payment failure returns to methods inside the popup instead of navigating away', async () => {
+  mockConfirmPayment.mockResolvedValue({ error: { type: 'card_error', message: 'Geweigerd' } });
+  const onReset = jest.fn();
+  const { host, cleanup } = await setup(
+    <EmbeddedRegistrationCheckout.Provider value={{ onPaid: jest.fn() }}>
+      <SaaSRegistrationPayment invoiceId="invoice-123" embedded onBack={jest.fn()} onReset={onReset} />
+    </EmbeddedRegistrationCheckout.Provider>,
+  );
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(host.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
+    expect(host.querySelector('[role="status"]').textContent).toContain('nog niet afgerond');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test.each([['uni5pay', 3000], ['mope', 5000]])('embedded %s return resumes the existing transaction and waits for server confirmation', async (provider, delay) => {
+  jest.useFakeTimers();
+  mockSearchParams.set('provider', provider);
+  mockSearchParams.set('transaction_id', 'tx-123');
+  mockSearchParams.set('provider_return', 'success');
+  const originalGet = api.get.getMockImplementation();
+  const statusRequest = jest.fn()
+    .mockResolvedValueOnce({ data: { status: 'pending', invoice_ids: [invoice.id], method: 'link' } })
+    .mockResolvedValue({ data: { status: 'paid', invoice_ids: [invoice.id], method: 'link' } });
+  api.get.mockImplementation((path) => path === `/saas-${provider}/payment-status/tx-123`
+    ? statusRequest() : originalGet(path));
+  const onPaid = jest.fn();
+  const onClose = jest.fn();
+  const { host, cleanup } = await setup(
+    <EmbeddedRegistrationCheckout.Provider value={{ onPaid }}>
+      <SaaSRegistrationPayment invoiceId="invoice-123" embedded onBack={onClose} />
+    </EmbeddedRegistrationCheckout.Provider>,
+  );
+  try {
+    expect(onPaid).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTime(delay));
+    expect(onPaid).toHaveBeenCalledTimes(1);
+    const done = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Terug naar kiosk');
+    expect(done).toBeDefined();
+    await act(async () => done.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); jest.useRealTimers(); }
+});
+
+test('a hosted provider return restores the kiosk before mounting a payment component', async () => {
+  saveKioskCheckout(invoice.id, '/kiosk?terminal=1');
+  mockSearchParams.set('provider', 'stripe');
+  mockSearchParams.set('pi', 'pi-123');
+  const { host, cleanup } = await setup();
+  try {
+    expect(host.querySelector('[data-testid="kiosk-return"]').textContent).toContain('/kiosk?terminal=1&subscription_checkout=invoice-123');
+    expect(host.querySelector('[data-testid="checkout-success"]')).toBeNull();
+    expect(api.get.mock.calls.some(([path]) => path.includes('intent-status'))).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test.each([true, false])('embedded bank proof closes locally, including partial payment (invoice paid: %s)', async (invoicePaid) => {
+  api.post.mockResolvedValue({ data: { status: 'paid', invoice_paid: invoicePaid } });
+  const onPaid = jest.fn();
+  const onClose = jest.fn();
+  const { host, cleanup } = await setup(
+    <EmbeddedRegistrationCheckout.Provider value={{ onPaid }}>
+      <SaaSRegistrationPayment invoiceId={invoice.id} embedded onBack={onClose} />
+    </EmbeddedRegistrationCheckout.Provider>,
+  );
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-bank-bank"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    const input = host.querySelector('[data-testid="bank-checkout-file"]');
+    Object.defineProperty(input, 'files', { value: [new File(['demo'], 'bewijs.pdf', { type: 'application/pdf' })] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(api.post).toHaveBeenCalledWith('/billing/me/bank-confirm', expect.any(FormData), expect.any(Object));
+    expect(onPaid).toHaveBeenCalledTimes(invoicePaid ? 1 : 0);
+    await act(async () => host.querySelector('[data-testid="bank-checkout-success-back"]').click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });

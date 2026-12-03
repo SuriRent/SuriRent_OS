@@ -1,9 +1,69 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useId, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Bell, X, CheckCircle2, CreditCard, Landmark, AlertTriangle, Receipt, Clock, ChevronRight } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useBrandedSlug } from '../lib/branded-nav';
 import { useAdminEvents } from '../lib/admin-events';
+import Modal from './Modal';
+import { EmbeddedRegistrationCheckout } from './RegistrationShell';
+import { KIOSK_CHECKOUT_PARAM, clearKioskCheckout, kioskCheckoutBasePath, saveKioskCheckout } from '../lib/kiosk-subscription-checkout';
+
+const SaaSRegistrationPayment = lazy(() => import('../pages/SaaSRegistrationPayment'));
+
+function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid }) {
+  const dialog = useRef(null);
+  const closeButton = useRef(null);
+  const embedded = useMemo(() => ({ onPaid }), [onPaid]);
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    closeButton.current?.focus();
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === 'Tab') {
+        const items = [...dialog.current.querySelectorAll('button:not(:disabled),a[href],input:not(:disabled):not([type="hidden"]),select:not(:disabled),textarea:not(:disabled),iframe,[tabindex="0"]')];
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (event.shiftKey && (document.activeElement === first || !dialog.current.contains(document.activeElement))) {
+          event.preventDefault(); last?.focus();
+        } else if (!event.shiftKey && (document.activeElement === last || !dialog.current.contains(document.activeElement))) {
+          event.preventDefault(); first?.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [onClose]);
+  return (
+    <Modal>
+      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:p-6"
+        data-testid="subscription-checkout-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+        <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="subscription-checkout-title"
+          className="flex max-h-[calc(100dvh-24px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-48px)]">
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <h2 id="subscription-checkout-title" className="text-xl font-black text-slate-900">Abonnement betalen</h2>
+            <button ref={closeButton} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200">
+              <X className="h-5 w-5" />
+            </button>
+          </header>
+          <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6" data-testid="subscription-checkout-body">
+            <EmbeddedRegistrationCheckout.Provider value={embedded}>
+              <Suspense fallback={<p role="status">Betaalgegevens laden...</p>}>
+                <SaaSRegistrationPayment invoiceId={invoiceId} embedded onBack={onClose} onReset={onReset} />
+              </Suspense>
+            </EmbeddedRegistrationCheckout.Provider>
+          </div>
+        </section>
+      </div>
+    </Modal>
+  );
+}
 
 const CLOSED = ['paid', 'superseded', 'cancelled', 'void'];
 const DAY = 86400000;
@@ -44,15 +104,21 @@ const TONES = {
   orange: 'bg-orange-50 text-[#FF5C00]',
 };
 
-export default function SubscriptionBell({ onOpenSub, backPath, compact = false } = {}) {
+export default function SubscriptionBell({ onOpenSub, backPath, compact = false, checkoutInPopup = false } = {}) {
   const navigate = useNavigate();
+  const location = useLocation();
   const slug = useBrandedSlug();
   const [me, setMe] = useState(null);
   const [invoices, setInvoices] = useState([]);
   const [stripeOn, setStripeOn] = useState(false);
   const [bankOn, setBankOn] = useState(false);
   const [open, setOpen] = useState(false);
+  const [checkoutInvoice, setCheckoutInvoice] = useState(() => checkoutInPopup
+    ? new URLSearchParams(location.search).get(KIOSK_CHECKOUT_PARAM) : null);
+  const [checkoutError, setCheckoutError] = useState('');
+  const triggerRef = useRef(null);
   const panelRef = useRef(null);
+  const panelId = useId();
   const subPath = `${slug ? `/c/${slug}` : ''}/admin/instellingen#abonnement`;
 
   const load = useCallback(async () => {
@@ -81,7 +147,9 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false 
 
   useEffect(() => {
     if (!open) return undefined;
-    const onClick = (e) => { if (panelRef.current && !panelRef.current.contains(e.target)) setOpen(false); };
+    const onClick = (e) => {
+      if (!panelRef.current?.contains(e.target) && !triggerRef.current?.contains(e.target)) setOpen(false);
+    };
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onClick);
     document.addEventListener('touchstart', onClick);
@@ -97,6 +165,35 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false 
   const count = alerts.length;
   const urgent = alerts.some((a) => a.tone === 'red');
 
+  const resetCheckout = useCallback(() => {
+    if (new URLSearchParams(location.search).has(KIOSK_CHECKOUT_PARAM)) {
+      navigate(kioskCheckoutBasePath(location), { replace: true });
+    }
+  }, [location, navigate]);
+  const closeCheckout = useCallback(() => {
+    try {
+      clearKioskCheckout();
+    } catch (error) {
+      setCheckoutError('Het opgeslagen betaalvenster kon niet worden gewist. Vernieuw de kiosk.');
+      setOpen(true);
+      console.error('[kiosk-checkout] Betaalvenster wissen mislukt:', error);
+    }
+    setCheckoutInvoice(null);
+    resetCheckout();
+    load();
+    triggerRef.current?.querySelector('button')?.focus();
+  }, [load, resetCheckout]);
+  const openCheckout = (inv) => {
+    try {
+      saveKioskCheckout(inv.id, kioskCheckoutBasePath(location));
+      setCheckoutError('');
+      setOpen(false);
+      setCheckoutInvoice(inv.id);
+    } catch (error) {
+      setCheckoutError('Het betaalvenster kon niet worden geopend. Sta sessieopslag toe en probeer opnieuw.');
+      console.error('[kiosk-checkout] Betaalvenster openen mislukt:', error);
+    }
+  };
   const pay = (inv, method) => {
     setOpen(false);
     navigate(`/saas/checkout/${inv.id}?method=${method}&back=${encodeURIComponent(backPath || subPath)}`);
@@ -108,8 +205,9 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false 
   const goSub = () => { setOpen(false); if (onOpenSub) onOpenSub(); else navigate(subPath); };
 
   return (
-    <div className="relative" ref={panelRef} data-testid="subscription-bell-wrapper">
+    <div className="relative" ref={triggerRef} data-testid="subscription-bell-wrapper">
       <button type="button" onClick={() => setOpen((v) => !v)} data-testid="subscription-bell-btn"
+        aria-expanded={open} aria-controls={open ? panelId : undefined}
         aria-label={count > 0 ? `${count} abonnementsmeldingen` : 'Geen abonnementsmeldingen'}
         className={`relative ${compact ? 'w-8 h-8 rounded-full' : 'w-12 h-12 md:w-14 md:h-14 landscape:w-10 landscape:h-10 rounded-2xl landscape:rounded-xl'} flex items-center justify-center transition-colors active:scale-95 ${
           count > 0
@@ -125,11 +223,11 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false 
         )}
       </button>
 
-      {open && (
-        <div className="fixed inset-x-3 z-50 sm:left-auto sm:right-3 sm:w-[380px]"
-          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 68px)' }} data-testid="subscription-panel">
-          <div className="bg-white rounded-2xl border border-orange-100 shadow-[0_24px_48px_-12px_rgba(15,23,42,0.25)] overflow-hidden animate-slide-up">
-            <div className="px-4 py-3 bg-gradient-to-br from-[#FFF4EC] to-[#FFE6D3] border-b border-orange-100 flex items-center justify-between gap-2">
+      {open && createPortal(
+        <div ref={panelRef} id={panelId} className="fixed inset-x-3 z-[150] sm:left-auto sm:right-3 sm:w-[380px]"
+          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 68px)', maxHeight: 'calc(100dvh - env(safe-area-inset-top, 0px) - 80px)' }} data-testid="subscription-panel">
+          <div className="flex max-h-[inherit] flex-col bg-white rounded-2xl border border-orange-100 shadow-[0_24px_48px_-12px_rgba(15,23,42,0.25)] overflow-hidden animate-slide-up">
+            <div className="shrink-0 px-4 py-3 bg-gradient-to-br from-[#FFF4EC] to-[#FFE6D3] border-b border-orange-100 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm font-black text-slate-900 truncate">Abonnement {count > 0 && <span className={urgent ? 'text-red-500' : 'text-[#FF5C00]'}>({count})</span>}</p>
                 {me?.plan?.name && <p className="text-[11px] text-slate-500 truncate">{me.plan.name} · {fmt(me.monthly_amount, me.currency)}/maand</p>}
@@ -139,7 +237,8 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false 
               </button>
             </div>
 
-            <div className="max-h-[60vh] landscape:max-h-[40vh] overflow-y-auto">
+            <div className="min-h-0 max-h-[60vh] overflow-y-auto">
+              {checkoutError && <p role="alert" className="px-4 py-3 text-sm text-red-700">{checkoutError}</p>}
               {count === 0 ? (
                 <div className="px-4 py-8 text-center" data-testid="subscription-empty">
                   <div className="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center mx-auto mb-2">
@@ -158,7 +257,12 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false 
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-bold text-slate-900">{a.title}</p>
                           <p className="text-[11px] text-slate-500 mt-0.5">{a.text}</p>
-                          {(a.pay || a.bankPay) && (
+                          {checkoutInPopup && a.invoice ? (
+                            <button type="button" onClick={() => openCheckout(a.invoice)} data-testid={`subscription-pay-${a.id}`}
+                              className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#FF5C00] px-4 py-2 text-sm font-bold text-white hover:bg-[#E05200]">
+                              <CreditCard className="h-4 w-4" /> Betalen
+                            </button>
+                          ) : (a.pay || a.bankPay) && (
                             <div className="flex flex-wrap gap-1.5 mt-2">
                               {a.pay && <>
                                 <button onClick={() => pay(a.invoice, 'card')} data-testid={`subscription-pay-card-${a.id}`}
@@ -185,13 +289,15 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false 
                 </ul>
               )}
             </div>
-            <button onClick={goSub} data-testid="subscription-panel-open"
-              className="w-full px-4 py-3 border-t border-orange-100 bg-slate-50/60 hover:bg-orange-50 text-sm font-bold text-[#FF5C00] flex items-center justify-center gap-1 transition-colors">
+            {!checkoutInPopup && <button onClick={goSub} data-testid="subscription-panel-open"
+              className="shrink-0 w-full px-4 py-3 border-t border-orange-100 bg-slate-50/60 hover:bg-orange-50 text-sm font-bold text-[#FF5C00] flex items-center justify-center gap-1 transition-colors">
               Naar Mijn abonnement <ChevronRight className="w-4 h-4" />
-            </button>
+            </button>}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
+      {checkoutInvoice && <SubscriptionCheckout key={checkoutInvoice} invoiceId={checkoutInvoice} onClose={closeCheckout} onReset={resetCheckout} onPaid={load} />}
     </div>
   );
 }

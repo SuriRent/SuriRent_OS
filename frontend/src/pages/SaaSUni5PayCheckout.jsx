@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, QrCode, RefreshCw, Wallet } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import Uni5PayQrCard from '../components/Uni5PayQrCard';
-import RegistrationShell from '../components/RegistrationShell';
+import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
 function Shell({ children, onBack, step, wide = false }) {
@@ -20,6 +20,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
   const { user } = useAuth();
   const [payment, setPayment] = useState(null);
   const [status, setStatus] = useState('');
@@ -32,6 +33,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   const back = registration ? `/saas/registration-payment/${encodeURIComponent(invoiceId)}`
     : params.get('back') || (user?.role === 'superadmin' ? '/admin/saas_invoices' : '/admin/mijn_abonnement');
   const goBack = onBack || (() => navigate(back));
+  const goDone = embeddedCheckout?.onDone || (() => navigate(registration ? '/admin/mijn_abonnement' : back));
 
   useEffect(() => {
     if (status !== 'paid') return undefined;
@@ -139,14 +141,14 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
 
   if (status === 'paid') {
     return (
-      <Shell step={registration ? 6 : undefined} onBack={() => navigate(registration ? '/admin/mijn_abonnement' : back)}>
+      <Shell step={registration ? 6 : undefined} onBack={goDone}>
         <div data-testid="uni5pay-success">
           <CheckCircle className="w-16 h-16 text-emerald-500 mx-auto mb-4" />
           <h1 className="text-2xl font-black text-slate-900 mb-2">Betaling gelukt!</h1>
           <p className="text-slate-600 mb-6">Uni5Pay heeft de betaling bevestigd. Uw factuur wordt bijgewerkt.</p>
           {pdfError && <p className="mb-4 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
-          <button onClick={() => navigate(registration ? '/admin/mijn_abonnement' : back)} className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">
-            Terug naar abonnement
+          <button onClick={goDone} className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold">
+            {embeddedCheckout?.doneLabel || 'Terug naar abonnement'}
           </button>
         </div>
       </Shell>

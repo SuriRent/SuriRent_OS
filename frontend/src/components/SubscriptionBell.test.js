@@ -1,0 +1,170 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { api } from '../lib/api';
+import { kioskCheckoutReturnPath, saveKioskCheckout } from '../lib/kiosk-subscription-checkout';
+import SubscriptionBell from './SubscriptionBell';
+
+const mockCheckoutProps = jest.fn();
+jest.mock('react-router-dom', () => {
+  global.TextEncoder = require('util').TextEncoder;
+  return jest.requireActual('react-router');
+});
+jest.mock('../lib/api', () => ({ api: { get: jest.fn(), post: jest.fn() } }));
+jest.mock('../lib/admin-events', () => ({ useAdminEvents: jest.fn() }));
+jest.mock('../lib/branded-nav', () => ({ useBrandedSlug: () => null }));
+jest.mock('../pages/SaaSRegistrationPayment', () => ({
+  __esModule: true,
+  default: (props) => {
+    mockCheckoutProps(props);
+    return <div data-testid="checkout-content">Factuur {props.invoiceId}
+      <button onClick={props.onBack}>Sluit checkout</button>
+      <button onClick={props.onReset}>Andere methode</button>
+    </div>;
+  },
+}));
+
+function Location() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}{location.hash}</output>;
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  sessionStorage.clear();
+  api.get.mockImplementation((path) => {
+    const data = {
+      '/billing/me': { currency: 'SRD', plan: { name: 'Professional' }, monthly_amount: 3000 },
+      '/billing/me/invoices': [{ id: 'invoice-123', amount: 3000, currency: 'SRD', status: 'open' }],
+      '/saas-stripe/public-config': { enabled: true },
+    };
+    return Promise.resolve({ data: data[path] });
+  });
+});
+
+async function setup({ popup = true, path = '/kiosk?terminal=1#beheer' } = {}) {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={[path]}>
+      <header className="kiosk-ui" data-testid="kiosk-subscription-bell">
+        <SubscriptionBell compact checkoutInPopup={popup} />
+      </header>
+      <Location />
+    </MemoryRouter>,
+  ));
+  return { cleanup: async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  } };
+}
+const find = (id) => document.querySelector(`[data-testid="${id}"]`);
+const click = async (node) => act(async () => node.click());
+async function openCheckout() {
+  await click(find('subscription-bell-btn'));
+  await click(find('subscription-pay-invoice-123'));
+}
+
+test('kiosk invoices have one Pay button, isolated from header styling, without an abonnement link', async () => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-stripe/public-config'
+    ? Promise.resolve({ data: { enabled: false } }) : originalGet(path));
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    const panel = find('subscription-panel');
+    expect(panel.closest('[data-testid="kiosk-subscription-bell"]')).toBeNull();
+    expect(panel.querySelectorAll('[data-testid^="subscription-pay-"]')).toHaveLength(1);
+    expect(find('subscription-pay-invoice-123').textContent).toContain('Betalen');
+    expect(panel.textContent).not.toMatch(/Creditcard|iDEAL|Bankoverschrijving|Naar Mijn abonnement/);
+    // A portalled panel must not be mistaken for an outside click.
+    await act(async () => panel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    expect(find('subscription-panel')).toBe(panel);
+    await act(async () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    expect(find('subscription-panel')).toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('Pay opens the matching invoice in one modal without leaving the kiosk or creating a payment', async () => {
+  const { cleanup } = await setup();
+  try {
+    await openCheckout();
+    expect(find('subscription-panel')).toBeNull();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(find('checkout-content').textContent).toContain('invoice-123');
+    expect(mockCheckoutProps).toHaveBeenLastCalledWith(expect.objectContaining({ invoiceId: 'invoice-123', embedded: true }));
+    expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
+    const last = find('checkout-content').querySelectorAll('button')[1];
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })));
+    expect(document.activeElement).toBe(last);
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
+    expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
+  } finally { await cleanup(); }
+});
+
+test.each(['escape', 'close', 'backdrop'])('%s closes the popup, refreshes billing and restores focus', async (action) => {
+  const { cleanup } = await setup();
+  try {
+    await openCheckout();
+    const previousLoads = api.get.mock.calls.filter(([path]) => path === '/billing/me').length;
+    if (action === 'escape') {
+      await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    } else {
+      await click(action === 'close' ? document.querySelector('[aria-label="Betaalvenster sluiten"]') : find('subscription-checkout-backdrop'));
+    }
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
+    expect(api.get.mock.calls.filter(([path]) => path === '/billing/me').length).toBe(previousLoads + 1);
+    expect(document.activeElement).toBe(find('subscription-bell-btn'));
+    expect(kioskCheckoutReturnPath('invoice-123', new URLSearchParams('provider=mope&transaction_id=tx'))).toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('a provider return reopens the popup and closing preserves the branded kiosk URL', async () => {
+  saveKioskCheckout('invoice-123', '/c/test/kiosk?terminal=1#beheer');
+  const { cleanup } = await setup({
+    path: '/c/test/kiosk?terminal=1&subscription_checkout=invoice-123&provider=uni5pay&transaction_id=tx#beheer',
+  });
+  try {
+    expect(find('checkout-content')).not.toBeNull();
+    await click(find('checkout-content').querySelectorAll('button')[1]);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(find('location').textContent).toBe('/c/test/kiosk?terminal=1#beheer');
+    await click(document.querySelector('[aria-label="Betaalvenster sluiten"]'));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(find('location').textContent).toBe('/c/test/kiosk?terminal=1#beheer');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('the regular admin bell keeps its existing payment links', async () => {
+  const { cleanup } = await setup({ popup: false, path: '/admin' });
+  try {
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-panel-open').textContent).toContain('Naar Mijn abonnement');
+    expect(find('subscription-pay-invoice-123')).toBeNull();
+    await click(find('subscription-pay-card-invoice-123'));
+    expect(find('location').textContent).toContain('/saas/checkout/invoice-123?method=card');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('blocked session storage shows an error instead of opening a checkout that cannot return to the kiosk', async () => {
+  const { cleanup } = await setup();
+  const storage = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage blocked'); });
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await openCheckout();
+    expect(find('subscription-panel').querySelector('[role="alert"]').textContent).toContain('Sta sessieopslag toe');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalled();
+  } finally { storage.mockRestore(); log.mockRestore(); await cleanup(); }
+});

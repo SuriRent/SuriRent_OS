@@ -1,0 +1,32 @@
+import {
+  kioskCheckoutBasePath, kioskCheckoutReturnPath, saveKioskCheckout, clearKioskCheckout,
+} from './kiosk-subscription-checkout';
+
+beforeEach(() => sessionStorage.clear());
+
+test.each(['stripe', 'uni5pay', 'mope'])('%s resumes only the matching invoice at its original kiosk', (provider) => {
+  saveKioskCheckout('invoice-123', '/c/bedrijf/kiosk?terminal=2#beheer');
+  const params = new URLSearchParams({
+    provider, transaction_id: 'tx-123', pi: 'pi-123', method: 'card', provider_return: 'success',
+    payment_intent_client_secret: 'not-forwarded', back: 'https://other.invalid',
+  });
+  const path = kioskCheckoutReturnPath('invoice-123', params);
+  const url = new URL(path, window.location.origin);
+  expect(url.pathname).toBe('/c/bedrijf/kiosk');
+  expect(url.hash).toBe('#beheer');
+  expect(url.searchParams.get('terminal')).toBe('2');
+  expect(url.searchParams.get('subscription_checkout')).toBe('invoice-123');
+  expect(url.searchParams.get('transaction_id')).toBe('tx-123');
+  expect(url.searchParams.get('provider')).toBe(provider);
+  expect(url.searchParams.has('payment_intent_client_secret')).toBe(false);
+  expect(url.searchParams.has('back')).toBe(false);
+  expect(kioskCheckoutReturnPath('another-invoice', params)).toBeNull();
+  expect(kioskCheckoutBasePath(url)).toBe('/c/bedrijf/kiosk?terminal=2#beheer');
+  clearKioskCheckout();
+  expect(kioskCheckoutReturnPath('invoice-123', params)).toBeNull();
+});
+
+test.each(['https://other.invalid/kiosk', '//other.invalid/kiosk', '/admin', '/kiosk/huurder'])('cannot save a non-operator kiosk return URL: %s', (path) => {
+  expect(() => saveKioskCheckout('invoice-123', path)).toThrow('ongeldig');
+  expect(kioskCheckoutReturnPath('invoice-123', new URLSearchParams('provider=mope'))).toBeNull();
+});

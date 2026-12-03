@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, ArrowRight, BadgeCheck, Check, CheckCircle2,
   CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, X, Zap,
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { REGISTRATION_PAYMENT_OPTIONS, registrationPaymentEnabled } from '../lib/registration-payment';
+import { kioskCheckoutReturnPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import SaaSStripeCheckout from './SaaSStripeCheckout';
@@ -230,13 +231,15 @@ function SubscriptionSummary({ billing, invoice }) {
   );
 }
 
-export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, onBack }) {
+export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, onBack, embedded = false, onReset }) {
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const returningProvider = params.get('provider');
   const returningMethod = params.get('method');
+  const parentCheckout = useContext(EmbeddedRegistrationCheckout);
+  const kioskReturnPath = embedded ? null : kioskCheckoutReturnPath(invoiceId, params);
   const [config, setConfig] = useState(null);
   const [billing, setBilling] = useState(null);
   const [invoice, setInvoice] = useState(null);
@@ -244,7 +247,22 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
   const [paid, setPaid] = useState(false);
-  const embeddedCheckout = useMemo(() => ({ onPaid: () => setPaid(true) }), []);
+  const [failed, setFailed] = useState(false);
+  const notifiedPaid = useRef(false);
+  const markPaid = useCallback(() => {
+    setPaid(true);
+    if (!notifiedPaid.current) {
+      notifiedPaid.current = true;
+      if (embedded) parentCheckout?.onPaid();
+    }
+  }, [embedded, parentCheckout]);
+  const doneCheckout = useCallback(() => {
+    if (embedded) onBack();
+    else navigate('/admin/mijn_abonnement');
+  }, [embedded, navigate, onBack]);
+  const embeddedCheckout = useMemo(() => ({
+    onPaid: markPaid, onDone: doneCheckout, doneLabel: embedded ? 'Terug naar kiosk' : undefined,
+  }), [doneCheckout, embedded, markPaid]);
   const [checkout, setCheckout] = useState(() => {
     if (returningProvider === 'stripe' && (params.get('pi') || params.get('payment_intent'))) {
       return { provider: 'stripe', method: returningMethod === 'ideal' ? 'ideal' : 'card' };
@@ -260,21 +278,32 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const retryPath = `/saas/checkout/${encodeURIComponent(invoiceId)}?retry=1`;
   const handleFailure = useCallback(() => {
     setCheckout(null);
+    if (embedded) {
+      setFailed(true);
+      onReset?.();
+      return;
+    }
     navigate(retryPath, { replace: true });
-  }, [navigate, retryPath]);
+  }, [embedded, navigate, onReset, retryPath]);
   const backToMethods = useCallback(() => {
     if (paid) {
-      navigate('/admin/mijn_abonnement');
+      doneCheckout();
       return;
     }
     setCheckout(null);
+    if (embedded) {
+      onReset?.();
+      return;
+    }
     if (returningProvider) navigate(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`, { replace: true });
-  }, [invoiceId, navigate, paid, returningProvider]);
+  }, [doneCheckout, embedded, invoiceId, navigate, onReset, paid, returningProvider]);
 
   useEffect(() => {
-    const scrollContainer = document.querySelector('[data-testid="registration-flow"]') || document.scrollingElement;
+    const scrollContainer = embedded
+      ? document.querySelector('[data-testid="subscription-checkout-body"]')
+      : document.querySelector('[data-testid="registration-flow"]') || document.scrollingElement;
     if (scrollContainer) scrollContainer.scrollTop = 0;
-  }, [checkout]);
+  }, [checkout, embedded]);
 
   useEffect(() => {
     let active = true;
@@ -291,7 +320,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
       const currentInvoice = (invoices.data || []).find((item) => item.id === invoiceId)
         || (currentBilling.pending_invoice?.id === invoiceId ? currentBilling.pending_invoice : null);
       if (!currentInvoice) {
-        setError('De factuur voor deze registratie kon niet worden gevonden. Neem contact op met support.');
+        setError('De factuur kon niet worden gevonden. Neem contact op met support.');
         return;
       }
       setConfig({ stripe: stripe.data, uni5pay: uni5pay.data, mope: mope.data, bank: bank.data });
@@ -327,7 +356,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const startPayment = () => {
     if (checkout || paid) return;
     const option = availableOptions.find((item) => `${item.provider}-${item.method}` === selected);
-    if (option) setCheckout(option);
+    if (option) { setFailed(false); setCheckout(option); }
   };
 
   const amount = invoice?.amount_due ?? invoice?.amount ?? billing?.plan?.amount ?? billing?.monthly_amount ?? 0;
@@ -349,6 +378,20 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     }
   }
 
+  if (kioskReturnPath) return <Navigate to={kioskReturnPath} replace />;
+
+  if (embedded && checkout) {
+    return (
+      <EmbeddedRegistrationCheckout.Provider value={embeddedCheckout}>
+        {!paid && <button type="button" onClick={backToMethods} data-testid="subscription-checkout-methods"
+          className="mb-4 rounded-xl bg-slate-100 px-4 py-3 text-sm font-bold text-slate-800">
+          Andere betaalmethode
+        </button>}
+        {checkoutContent}
+      </EmbeddedRegistrationCheckout.Provider>
+    );
+  }
+
   return (
     <>
     <div inert={checkout ? true : undefined}>
@@ -358,7 +401,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
             </div>
           )}
-          {params.get('retry') === '1' && (
+          {(failed || params.get('retry') === '1') && (
             <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
               Je betaling is nog niet afgerond. Kies een betaalmethode om te betalen.
             </div>
@@ -373,13 +416,13 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
               <aside className="sm:space-y-4 sm:rounded-2xl sm:bg-[#FFF9F5] sm:p-5 lg:space-y-3 lg:p-4 2xl:[@media(min-height:1080px)]:space-y-5 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment-subscription">
                 <h1 className="hidden text-lg font-black text-slate-900 sm:block sm:text-xl">Jouw abonnement</h1>
                 <SubscriptionSummary billing={billing} invoice={invoice} />
-                <div className="hidden rounded-2xl border border-orange-100 bg-orange-50 p-4 sm:flex sm:items-start sm:gap-3 lg:p-3">
+                {!embedded && <div className="hidden rounded-2xl border border-orange-100 bg-orange-50 p-4 sm:flex sm:items-start sm:gap-3 lg:p-3">
                   <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#FF5C00]" />
                   <div>
                     <p className="text-sm font-extrabold text-[#D94B00]">Je account is aangemaakt!</p>
                     <p className="mt-1 text-xs leading-relaxed text-orange-900">Rond de betaling af om je abonnement te activeren.</p>
                   </div>
-                </div>
+                </div>}
               </aside>
 
               <section className="registration-payment-methods min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:flex lg:flex-col lg:p-4 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment">
@@ -427,7 +470,8 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                     </button>
                     <p className="mt-2 text-center text-xs text-slate-500 sm:mt-3 lg:mt-2">
                       Door te betalen ga je akkoord met onze{' '}
-                      <a className="font-semibold text-[#D94B00] underline" href="/algemene-voorwaarden">algemene voorwaarden</a>.
+                      <a className="font-semibold text-[#D94B00] underline" href="/algemene-voorwaarden"
+                        target={embedded ? '_blank' : undefined} rel={embedded ? 'noopener noreferrer' : undefined}>algemene voorwaarden</a>.
                     </p>
                   </div>
                 )}

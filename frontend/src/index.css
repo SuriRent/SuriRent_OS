@@ -1660,7 +1660,7 @@ body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-standard-f
 .kiosk-ui [data-testid="kiosk-header-company"], .kiosk-ui-hero h2, .kiosk-ui-card p, .kiosk-ui-stat p {
   letter-spacing: 0 !important; font-weight: 800;
 }
-.kiosk-ui [data-testid="kiosk-subscription-bell"] button {
+.kiosk-ui [data-testid="kiosk-subscription-bell"] [data-testid="subscription-bell-btn"] {
   width: 46px; height: 46px; border-radius: 9999px; background: #fff !important;
   box-shadow: 0 6px 16px -8px rgba(15,23,42,0.4); color: #1B2A5C !important;
 }

@@ -281,14 +281,14 @@ function useAdminRole(isAdmin) {
   return role;
 }
 
-// Abonnement-bel (zelfde als beheeromgeving) — opent Mijn abonnement als kiosk-popup.
+// Abonnementsbetalingen blijven in een popup binnen de kiosk.
 function KioskBell() {
   const { isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(isAdmin);
   if (!isAdmin || !role || role === 'boekhouder' || role === 'superadmin' || role === 'staff') return null;
   return (
     <div className="kiosk-bell shrink-0" data-testid="kiosk-subscription-bell">
-      <SubscriptionBell compact backPath="/kiosk" onOpenSub={() => navAdmin('inst-abonnement')} />
+      <SubscriptionBell compact checkoutInPopup />
     </div>
   );
 }

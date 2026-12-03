@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
-import RegistrationShell from '../components/RegistrationShell';
+import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 
 export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoStart = false }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
+  const goDone = embeddedCheckout?.onDone || (() => navigate('/admin/mijn_abonnement'));
   const transactionId = params.get('provider') === 'mope' ? params.get('transaction_id') : null;
   const [status, setStatus] = useState('pending');
   const [busy, setBusy] = useState(false);
@@ -74,14 +76,14 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
   }, [autoStart, start, transactionId]);
 
   return (
-    <RegistrationShell phase="payment" step={status === 'paid' ? 6 : 5} onBack={status === 'paid' ? () => navigate('/admin/mijn_abonnement') : onBack}>
+    <RegistrationShell phase="payment" step={status === 'paid' ? 6 : 5} onBack={status === 'paid' ? goDone : onBack}>
       <div className="mx-auto max-w-xl rounded-2xl bg-white p-5 text-center sm:border sm:border-slate-100 sm:p-6">
         {status === 'paid' ? <>
           <CheckCircle className="mx-auto mb-4 h-16 w-16 text-emerald-500" />
           <h1 className="mb-2 text-2xl font-black text-slate-900">Betaling gelukt!</h1>
           <p className="mb-5 text-slate-600">Mopé heeft je betaling bevestigd.</p>
           {pdfError && <p role="alert" className="mb-4 text-sm text-red-700">{pdfError}</p>}
-          <button type="button" onClick={() => navigate('/admin/mijn_abonnement')} className="h-12 w-full rounded-xl bg-slate-900 font-bold text-white">Terug naar abonnement</button>
+          <button type="button" onClick={goDone} className="h-12 w-full rounded-xl bg-slate-900 font-bold text-white">{embeddedCheckout?.doneLabel || 'Terug naar abonnement'}</button>
         </> : <>
           <h1 className="mb-2 text-2xl font-black text-slate-900">Betalen met Mopé</h1>
           <p className="mb-5 text-sm text-slate-600">{transactionId
