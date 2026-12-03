@@ -78,7 +78,8 @@ test('shows the subscription, payment progression, and available methods', async
     expect(host.textContent).toContain('Automatische facturatie');
     expect(host.textContent).toContain('Kies je betaalmethode');
     expect(host.querySelector('[data-testid="registration-payment-uni5pay-link"]').getAttribute('aria-pressed')).toBe('true');
-    expect(host.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
+    const card = host.querySelector('[data-testid="registration-payment-stripe-card"]');
+    expect(card.querySelector('[aria-label="Visa, Mastercard, American Express en UnionPay"] img').getAttribute('src')).toBe('/payment-logos/unionpay.png');
     expect(host.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
     const dsb = host.querySelector('[data-testid="registration-payment-dsb-epay"]');
     expect(dsb.disabled).toBe(true);

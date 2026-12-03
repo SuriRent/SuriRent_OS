@@ -15,7 +15,7 @@ import SaaSMopeCheckout from './SaaSMopeCheckout';
 const OPTION_DETAILS = {
   'uni5pay-link': { title: 'Uni5Pay +', description: 'Direct online betalen via Uni5Pay' },
   'uni5pay-qr': { title: 'Uni5Pay QR Code', description: 'Scan de QR-code met je banking app' },
-  'stripe-card': { title: 'Creditcard', description: 'Betaal veilig met Visa, Mastercard of Amex' },
+  'stripe-card': { title: 'Creditcard', description: 'Betaal veilig met Visa, Mastercard, Amex of UnionPay' },
   'stripe-ideal': { title: 'iDEAL', description: 'Betaal eenvoudig via je Nederlandse bank' },
   'bank-bank': { title: 'Bankoverschrijving', description: 'Maak het bedrag over vanaf je bankrekening' },
   'dsb-epay': { title: 'Pay via DSB e-Pay', description: 'Niet beschikbaar' },
@@ -46,13 +46,14 @@ function intervalLabel(interval) {
 
 function CardBrands() {
   return (
-    <span className="flex origin-left items-center gap-1 sm:gap-1.5 xl:[@media(max-height:740px)]:scale-75" aria-label="Visa, Mastercard en American Express">
+    <span className="flex max-w-full origin-left flex-wrap items-center gap-x-1 gap-y-0.5 sm:gap-x-1.5 xl:[@media(max-height:740px)]:scale-75" aria-label="Visa, Mastercard, American Express en UnionPay">
       <span className="text-[10px] font-black italic text-[#1434CB] sm:text-sm">VISA</span>
       <span className="relative flex h-3 w-5 items-center sm:h-5 sm:w-8">
         <span className="absolute left-0 h-3 w-3 rounded-full bg-[#EB001B] sm:h-5 sm:w-5" />
         <span className="absolute right-0 h-3 w-3 rounded-full bg-[#F79E1B]/95 mix-blend-multiply sm:h-5 sm:w-5" />
       </span>
       <span className="rounded-sm bg-[#1472C4] px-0.5 py-0.5 text-[6px] font-black text-white sm:px-1 sm:text-[8px]">AMEX</span>
+      <img src="/payment-logos/unionpay.png" alt="" className="h-3 w-auto sm:h-5" />
     </span>
   );
 }

@@ -79,7 +79,11 @@ function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId 
 
   return (
     <form onSubmit={submit} className="space-y-5" data-testid="checkout-form">
-      <PaymentElement options={{ layout: 'tabs', defaultValues: { billingDetails: { address: { country: 'NL' } } } }} />
+      <PaymentElement options={{
+        layout: 'tabs',
+        defaultValues: { billingDetails: { address: { country: 'SR' } } },
+        wallets: { link: 'never' },
+      }} />
       {intent.can_save_card && <SaveCardToggle intent={intent} />}
       {err && (
         <div className="flex items-start gap-2 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700" data-testid="checkout-err">

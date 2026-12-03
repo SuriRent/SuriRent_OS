@@ -5,6 +5,7 @@ import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } f
 import SaaSRegistrationPayment from './SaaSRegistrationPayment';
 
 const mockConfirmPayment = jest.fn();
+const mockPaymentElementOptions = jest.fn();
 const mockNavigate = jest.fn();
 const mockSearchParams = new URLSearchParams();
 jest.mock('react-router-dom', () => ({
@@ -15,7 +16,10 @@ jest.mock('react-router-dom', () => ({
 jest.mock('@stripe/stripe-js', () => ({ loadStripe: jest.fn(() => Promise.resolve({})) }));
 jest.mock('@stripe/react-stripe-js', () => ({
   Elements: ({ children }) => children,
-  PaymentElement: () => <div data-testid="stripe-element" />,
+  PaymentElement: ({ options }) => {
+    mockPaymentElementOptions(options);
+    return <div data-testid="stripe-element" />;
+  },
   useStripe: () => ({ confirmPayment: mockConfirmPayment }),
   useElements: () => ({}),
 }));
@@ -102,6 +106,18 @@ test('a failed card payment opens the matching retry page', async () => {
     await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(mockNavigate).toHaveBeenCalledWith('/saas/checkout/invoice-123?retry=1', { replace: true });
     expect(host.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('card checkout defaults to Suriname without the optional Link signup', async () => {
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(mockPaymentElementOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      defaultValues: { billingDetails: { address: { country: 'SR' } } },
+      wallets: { link: 'never' },
+    }));
   } finally { await cleanup(); }
 });
 
