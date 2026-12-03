@@ -7,7 +7,8 @@ from typing import Optional, Literal
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from routes import _deps
@@ -141,10 +142,60 @@ def test_create_uses_only_company_key_and_retains_test_mode(store, cid, method):
     assert payload["amount"] == "10.01"
     assert payload["currency"] == "968"
     assert payload["url_notify"] == "https://app.example.test/api/kiosk/uni5pay/notify"
+    assert payload["url_success"] == payload["url_failure"] == "https://app.example.test/api/kiosk/uni5pay/return"
     assert result["mode"] == "test"
     assert result["qr_image"] if method == "qr" else result["payment_link"]
     assert key not in str(result)
     assert store.transactions[0]["company_id"] == cid
+
+
+@pytest.mark.parametrize("method", ["qr", "link"])
+def test_tenant_payment_returns_to_tenant_kiosk(store, method):
+    asyncio.run(payments.tenant_request(
+        payments.PaymentRequestIn(amount=10, method=method),
+        {"company_id": "company-a", "id": "company-a-tenant"},
+    ))
+    payload = store.provider.call_args.args[2]
+    assert payload["url_success"] == payload["url_failure"] == (
+        "https://app.example.test/api/kiosk/uni5pay/return?portal=tenant"
+    )
+
+
+def test_sms_checkout_keeps_its_personal_return_url(store):
+    return_url = f"https://app.example.test/huur/{'a' * 32}"
+    asyncio.run(payments._create_request(
+        payments.PaymentRequestIn(amount=10, method="link"), "company-a", "company-a-tenant",
+        return_url=return_url,
+    ))
+    payload = store.provider.call_args.args[2]
+    assert payload["url_success"] == payload["url_failure"] == return_url
+
+
+@pytest.mark.parametrize("query,destination", [
+    ("", "/kiosk"),
+    ("?portal=tenant", "/kiosk/huurder"),
+    ("?status=PAID&next=https://other.example.test", "/kiosk"),
+])
+def test_return_redirects_to_app_without_confirming_or_booking_payment(store, query, destination):
+    app = FastAPI()
+    app.include_router(payments.router, prefix="/api")
+    with TestClient(app) as client:
+        response = client.get(f"/api/kiosk/uni5pay/return{query}", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{destination}?uni5pay_return=1"
+    assert response.headers["cache-control"] == "no-store"
+    store.provider.assert_not_awaited()
+    store.db.kiosk_uni5pay_payments.find_one_and_update.assert_not_awaited()
+    store.db.kiosk_uni5pay_payments.update_one.assert_not_awaited()
+
+
+def test_return_rejects_unrecognised_destinations(store):
+    app = FastAPI()
+    app.include_router(payments.router, prefix="/api")
+    with TestClient(app) as client:
+        response = client.get("/api/kiosk/uni5pay/return?portal=https://other.example.test", follow_redirects=False)
+    assert response.status_code == 422
+    assert "location" not in response.headers
 
 
 def test_cannot_create_for_another_companys_tenant(store):

@@ -172,6 +172,12 @@ kiosks bij SRD-betalingen. De server verifieert bedrag, valuta en transactie
 bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
 HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.
 
+De Uni5Pay+-betaallink opent in een apart tabblad. Bij terugkeer sluit dit
+betaalvenster automatisch, zodat de oorspronkelijke kiosk de bestaande betaling
+kan afronden. Blokkeert de browser automatisch sluiten, dan opent de gewone kiosk
+of huurderskiosk opnieuw. De retourroute zelf bevestigt of boekt geen betaling;
+dat blijft afhankelijk van de geverifieerde betaalstatus.
+
 ### Huur betalen via SMS
 
 Open het factuuroverzicht van een huurder en kies **SMS-betaallink versturen**.

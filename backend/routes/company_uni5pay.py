@@ -6,7 +6,7 @@ from typing import Literal, Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from . import _deps, saas_uni5pay as provider
@@ -87,6 +87,7 @@ class PaymentRequestIn(BaseModel):
 
 async def _create_request(
     body: PaymentRequestIn, cid: str, tenant_id: str, *, return_url: Optional[str] = None,
+    tenant_portal: bool = False,
 ) -> dict:
     await _deps.require_plan_feature(cid, "allow_uni5pay", "Uni5Pay-betalingen")
     config = _active(await _config(cid))
@@ -101,7 +102,9 @@ async def _create_request(
     origin = provider._public_origin("REACT_APP_BACKEND_URL", "APP_PUBLIC_URL", "PUBLIC_APP_URL")
     if origin.endswith("/api"):
         origin = origin[:-4]
-    return_url = return_url or f"{origin}/api/kiosk/uni5pay/return"
+    return_url = return_url or (
+        f"{origin}/api/kiosk/uni5pay/return" + ("?portal=tenant" if tenant_portal else "")
+    )
     order_no = provider._merchant_order_no()
     payload = {
         "mchtOrderNo": order_no, "amount": f"{Decimal(cents) / 100:.2f}",
@@ -221,7 +224,7 @@ async def kiosk_status(payment_id: str, session: dict = Depends(_deps.get_kiosk_
 
 @router.post("/tenant-portal/uni5pay/request")
 async def tenant_request(body: PaymentRequestIn, tenant: dict = Depends(_deps.get_tenant_session)):
-    return await _create_request(body, tenant["company_id"], tenant["id"])
+    return await _create_request(body, tenant["company_id"], tenant["id"], tenant_portal=True)
 
 
 @router.get("/tenant-portal/uni5pay/status/{payment_id}")
@@ -229,14 +232,12 @@ async def tenant_status(payment_id: str, tenant: dict = Depends(_deps.get_tenant
     return _summary(await _get_payment(payment_id, tenant["company_id"], tenant["id"]))
 
 
-@router.get("/kiosk/uni5pay/return", response_class=HTMLResponse)
-async def payment_return():
-    return (
-        '<!doctype html><html lang="nl"><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        '<title>Uni5Pay - SuriRent</title><body>'
-        '<h1>Terug naar de kiosk</h1><p>U kunt dit venster sluiten en teruggaan naar de kiosk. '
-        'De kiosk controleert uw betaalstatus automatisch bij Uni5Pay.</p></body></html>'
+@router.get("/kiosk/uni5pay/return", response_class=RedirectResponse)
+async def payment_return(portal: Literal["kiosk", "tenant"] = "kiosk"):
+    path = "/kiosk/huurder" if portal == "tenant" else "/kiosk"
+    return RedirectResponse(
+        f"{path}?uni5pay_return=1", status_code=303,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 
 

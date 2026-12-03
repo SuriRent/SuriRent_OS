@@ -70,6 +70,7 @@ const SaaSBankCheckout = lazyWithRetry(() => import('./pages/SaaSBankCheckout'))
 const SaaSRegistrationPayment = lazyWithRetry(() => import('./pages/SaaSRegistrationPayment'));
 const KioskStripePay = lazyWithRetry(() => import('./pages/KioskStripePay'));
 const RentCheckout = lazyWithRetry(() => import('./pages/RentCheckout'));
+const Uni5PayReturn = lazyWithRetry(() => import('./pages/Uni5PayReturn'));
 
 function SaaSCheckoutRoute() {
   const { search } = useLocation();
@@ -498,7 +499,7 @@ function HybridRoutes() {
 }
 
 export default function App() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   useRegisterServiceWorker();
   useSheetSwipeToDismiss();
   // Globale tik-geluiden voor elke knop + keypad + text-input. Werkt
@@ -512,6 +513,10 @@ export default function App() {
   // custom_domain is van een bedrijf, renderen we DIRECT TenantPublicLanding
   // ipv de standaard routes. Skipt zichzelf op system hosts.
   const tenant = useTenantLandingResolver();
+  if ((pathname === '/kiosk' || pathname === '/kiosk/huurder')
+      && new URLSearchParams(search).get('uni5pay_return') === '1') {
+    return <Suspense fallback={<RouteFallback />}><Uni5PayReturn /></Suspense>;
+  }
   if (/^\/huur\/[^/]+\/?$/.test(pathname)) {
     return <Suspense fallback={<RouteFallback />}><Routes>
       <Route path="/huur/:token" element={<RentCheckout key={pathname} />} />
