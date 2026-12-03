@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useBrandedSlug } from '../lib/branded-nav';
 import { useAdminEvents } from '../lib/admin-events';
+import { billingInvoiceBalance } from '../lib/registration-payment';
 import Modal from './Modal';
 import { EmbeddedRegistrationCheckout } from './RegistrationShell';
 import { KIOSK_CHECKOUT_PARAM, clearKioskCheckout, kioskCheckoutBasePath, saveKioskCheckout } from '../lib/kiosk-subscription-checkout';
@@ -92,7 +93,7 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
       id: inv.id, invoice: inv, tone: overdue ? 'red' : 'orange', icon: Receipt,
       pay: stripeOn, bankPay: bankOn && (inv.currency || me.currency || 'SRD').toUpperCase() === 'SRD',
       title: overdue ? 'Achterstallige factuur' : 'Nieuwe factuur',
-      text: `${fmt(inv.amount, inv.currency)} · ${fmtDate(inv.period_start)} → ${fmtDate(inv.period_end)}`,
+      text: `${fmt(billingInvoiceBalance(inv), inv.currency)} · ${fmtDate(inv.period_start)} → ${fmtDate(inv.period_end)}`,
     });
   }
   return out;

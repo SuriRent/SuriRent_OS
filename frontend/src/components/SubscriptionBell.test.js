@@ -108,6 +108,22 @@ test('Pay opens the matching invoice in one modal without leaving the kiosk or c
   } finally { await cleanup(); }
 });
 
+test.each([4817.74, undefined])('the subscription alert shows the unpaid balance, not the original total: %s', async (balanceDue) => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [{
+      id: 'invoice-123', amount: 7720.97, paid_amount: 2903.23, balance_due: balanceDue,
+      currency: 'SRD', status: 'open',
+    }] }) : originalGet(path));
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-panel').textContent).toContain('SRD 4.817,74');
+    expect(find('subscription-panel').textContent).not.toContain('7.720,97');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
 test.each(['escape', 'close', 'backdrop'])('%s closes the popup, refreshes billing and restores focus', async (action) => {
   const { cleanup } = await setup();
   try {

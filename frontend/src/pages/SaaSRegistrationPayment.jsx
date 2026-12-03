@@ -5,7 +5,7 @@ import {
   CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, X, Zap,
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
-import { REGISTRATION_PAYMENT_OPTIONS, registrationPaymentEnabled } from '../lib/registration-payment';
+import { REGISTRATION_PAYMENT_OPTIONS, billingInvoiceBalance, registrationPaymentEnabled } from '../lib/registration-payment';
 import { kioskCheckoutReturnPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
@@ -194,7 +194,7 @@ function SubscriptionSummary({ billing, invoice }) {
   const plan = billing?.plan || {};
   const planName = plan.name || invoice?.plan || billing?.plan_id || 'Abonnement';
   const currency = (invoice?.currency || plan.currency || billing?.currency || 'SRD').toUpperCase();
-  const amount = Number(invoice?.amount_due ?? invoice?.amount ?? plan.amount ?? billing?.monthly_amount ?? 0);
+  const amount = invoice ? billingInvoiceBalance(invoice) : Number(plan.amount ?? billing?.monthly_amount ?? 0);
   const interval = intervalLabel(plan.interval);
   const features = Array.isArray(plan.features) ? plan.features.filter(Boolean) : [];
   return (
@@ -359,7 +359,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     if (option) { setFailed(false); setCheckout(option); }
   };
 
-  const amount = invoice?.amount_due ?? invoice?.amount ?? billing?.plan?.amount ?? billing?.monthly_amount ?? 0;
+  const amount = invoice ? billingInvoiceBalance(invoice) : billing?.plan?.amount ?? billing?.monthly_amount ?? 0;
   const currency = (invoice?.currency || billing?.plan?.currency || billing?.currency || 'SRD').toUpperCase();
   const selectedOption = availableOptions.find((option) => `${option.provider}-${option.method}` === selected);
 

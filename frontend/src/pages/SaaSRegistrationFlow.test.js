@@ -168,6 +168,49 @@ test('Uni5Pay link starts only after Pay without another confirmation in the pop
   } finally { await cleanup(); }
 });
 
+test.each([
+  { embedded: false, balance_due: 4817.74 },
+  { embedded: true, balance_due: 4817.74 },
+  { embedded: false },
+  { embedded: true },
+])('partially paid billing invoices show the remaining amount throughout checkout: %j', async ({ embedded, ...balance }) => {
+  const partialInvoice = {
+    ...invoice, amount: 7720.97, amount_due: 7720.97, paid_amount: 2903.23, ...balance,
+  };
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [partialInvoice] }) : originalGet(path));
+  api.post.mockImplementation(() => new Promise(() => {}));
+  const { host, cleanup } = await setup(<SaaSRegistrationPayment invoiceId="invoice-123" embedded={embedded} />);
+  try {
+    const submit = host.querySelector('[data-testid="registration-payment-submit"]');
+    expect(submit.textContent).toContain('Betaal SRD 4.817,74');
+    expect(host.textContent).not.toContain('7.720,97');
+    if (!embedded) {
+      expect(host.querySelector('[data-testid="registration-payment-summary"]').textContent).toContain('SRD 4.817,74');
+    }
+    await act(async () => submit.click());
+    if (!embedded) {
+      expect(host.querySelector('[data-testid="registration-payment-modal"] header').textContent).toContain('SRD 4.817,74');
+    }
+    expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
+      method: 'link', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
+    });
+  } finally { await cleanup(); }
+});
+
+test('an explicit zero balance does not fall back to the original invoice or plan amount', async () => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [{ ...invoice, balance_due: 0 }] }) : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    expect(host.querySelector('[data-testid="registration-payment-submit"]').textContent).toContain('Betaal SRD 0,00');
+    expect(host.querySelector('[data-testid="registration-payment-summary"]').textContent).toContain('SRD 0,00');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
 test('a direct QR checkout URL cannot start a new payment or silently switch methods', async () => {
   mockSearchParams.set('method', 'qr');
   const { host, cleanup } = await setup(<SaaSUni5PayCheckout invoiceId="invoice-123" />);

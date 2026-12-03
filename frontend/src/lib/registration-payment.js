@@ -6,6 +6,12 @@ export const REGISTRATION_PAYMENT_OPTIONS = [
   { provider: 'bank', method: 'bank', label: 'Bankoverschrijving' },
 ];
 
+export function billingInvoiceBalance(invoice) {
+  if (invoice.balance_due != null) return Number(invoice.balance_due);
+  if (invoice.amount == null) return Number(invoice.amount_due ?? 0);
+  return Number(invoice.amount) - Number(invoice.paid_amount ?? 0);
+}
+
 export function registrationPaymentEnabled(config, provider, method) {
   if (provider === 'bank') return Boolean(config?.bank?.enabled);
   const providerConfig = config?.[provider];
