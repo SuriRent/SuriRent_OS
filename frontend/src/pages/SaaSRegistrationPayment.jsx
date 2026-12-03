@@ -390,7 +390,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                     Er is momenteel geen betaalmethode beschikbaar. Neem contact op met support.
                   </div>
                 )}
-                <div className="registration-payment-options mt-3 grid gap-1.5 sm:mt-5 sm:gap-2.5 lg:mt-3 lg:auto-rows-fr lg:flex-1 lg:gap-1.5 2xl:[@media(min-height:1080px)]:mt-5 2xl:[@media(min-height:1080px)]:gap-3">
+                <div className="registration-payment-options mt-3 grid gap-1.5 sm:mt-5 sm:gap-2.5 lg:mt-3 lg:gap-1.5 2xl:[@media(min-height:1080px)]:mt-5 2xl:[@media(min-height:1080px)]:gap-3">
                   {displayOptions.map((option) => {
                     const key = `${option.provider}-${option.method}`;
                     const disabled = option.provider === 'dsb' || (option.provider === 'mope' && !availableOptions.some((item) => item.provider === 'mope'));
