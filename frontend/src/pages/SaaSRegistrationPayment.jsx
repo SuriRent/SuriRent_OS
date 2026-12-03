@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, ArrowRight, BadgeCheck, Check, CheckCircle2,
-  CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, X, Zap,
+  CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, Zap,
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { REGISTRATION_PAYMENT_OPTIONS, registrationPaymentEnabled } from '../lib/registration-payment';
-import Modal from '../components/Modal';
-import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
+import RegistrationShell from '../components/RegistrationShell';
 import SaaSStripeCheckout from './SaaSStripeCheckout';
 import SaaSUni5PayCheckout from './SaaSUni5PayCheckout';
 import SaaSBankCheckout from './SaaSBankCheckout';
@@ -113,58 +112,6 @@ function PaymentOption({ option, selected, onSelect, disabled = false }) {
   );
 }
 
-function PaymentModal({ title, onClose, children }) {
-  const dialogRef = useRef(null);
-  const closeRef = useRef(null);
-  useEffect(() => {
-    const previousFocus = document.activeElement;
-    closeRef.current?.focus();
-    const onKeyDown = (event) => {
-      const dialog = dialogRef.current;
-      if (!dialog?.contains(document.activeElement)) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      } else if (event.key === 'Tab') {
-        const focusable = Array.from(dialog.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])'));
-        if (!focusable.length) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      if (previousFocus?.isConnected) previousFocus.focus();
-    };
-  }, [onClose]);
-
-  return (
-    <Modal>
-      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 p-3 sm:p-6">
-        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={title} data-testid="registration-payment-modal"
-          className="flex max-h-[calc(100dvh-24px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-48px)]">
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-6">
-            <h2 className="text-base font-black text-slate-900">{title}</h2>
-            <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">
-              <X className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">{children}</div>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 function SubscriptionSummary({ billing, invoice }) {
   const plan = billing?.plan || {};
   const planName = plan.name || invoice?.plan || billing?.plan_id || 'Abonnement';
@@ -219,8 +166,6 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
-  const [paid, setPaid] = useState(false);
-  const embeddedCheckout = useMemo(() => ({ onPaid: () => setPaid(true) }), []);
   const [checkout, setCheckout] = useState(() => {
     if (returningProvider === 'stripe' && (params.get('pi') || params.get('payment_intent'))) {
       return { provider: 'stripe', method: returningMethod === 'ideal' ? 'ideal' : 'card' };
@@ -238,14 +183,10 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     setCheckout(null);
     navigate(retryPath, { replace: true });
   }, [navigate, retryPath]);
-  const backToMethods = useCallback(() => {
-    if (paid) {
-      navigate('/admin/mijn_abonnement');
-      return;
-    }
+  const backToMethods = () => {
     setCheckout(null);
     if (returningProvider) navigate(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`, { replace: true });
-  }, [invoiceId, navigate, paid, returningProvider]);
+  };
 
   useEffect(() => {
     const scrollContainer = document.querySelector('[data-testid="registration-flow"]') || document.scrollingElement;
@@ -302,41 +243,26 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
 
   const startPayment = () => {
     const option = availableOptions.find((item) => `${item.provider}-${item.method}` === selected);
-    if (option) setCheckout({ ...option, needsConfirmation: option.provider === 'uni5pay' && option.method === 'link' });
+    if (option) setCheckout(option);
   };
 
   const amount = invoice?.amount_due ?? invoice?.amount ?? billing?.plan?.amount ?? billing?.monthly_amount ?? 0;
   const currency = (invoice?.currency || billing?.plan?.currency || billing?.currency || 'SRD').toUpperCase();
   const selectedOption = availableOptions.find((option) => `${option.provider}-${option.method}` === selected);
 
-  let checkoutContent = null;
   if (checkout) {
     const props = { invoiceId, onBack: backToMethods, onFailure: handleFailure, registration: true };
     if (checkout.provider === 'stripe') {
       const returnUrl = `/saas/registration-payment/${encodeURIComponent(invoiceId)}?provider=stripe&method=${encodeURIComponent(checkout.method)}`;
-      checkoutContent = <SaaSStripeCheckout {...props} method={checkout.method} returnUrl={returnUrl} />;
-    } else if (checkout.needsConfirmation) {
-      checkoutContent = (
-        <div className="mx-auto max-w-md text-center">
-          <h1 className="text-xl font-black text-slate-900">Betalen met Uni5Pay+</h1>
-          <p className="mt-2 text-sm text-slate-600">Je gaat naar de beveiligde betaalpagina van Uni5Pay+ om de betaling af te ronden.</p>
-          <button type="button" onClick={() => setCheckout((current) => ({ ...current, needsConfirmation: false }))}
-            className="mt-5 h-12 w-full rounded-xl bg-[#FF5C00] font-bold text-white">
-            Verder naar Uni5Pay+
-          </button>
-        </div>
-      );
-    } else if (checkout.provider === 'uni5pay') {
-      checkoutContent = <SaaSUni5PayCheckout {...props} method={checkout.method} />;
-    } else if (checkout.provider === 'mope') {
-      checkoutContent = <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} />;
-    } else {
-      checkoutContent = <SaaSBankCheckout {...props} />;
+      return <SaaSStripeCheckout {...props} method={checkout.method} returnUrl={returnUrl} />;
     }
+    if (checkout.provider === 'uni5pay') return <SaaSUni5PayCheckout {...props} method={checkout.method} />;
+    if (checkout.provider === 'mope') return <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} />;
+    return <SaaSBankCheckout {...props} />;
   }
 
   return (
-    <RegistrationShell phase="payment" step={paid ? 6 : 5} fillHeight onBack={onBack || (() => navigate(-1))} backLabel={onBack ? 'Sluiten' : 'Terug'}>
+    <RegistrationShell phase="payment" step={5} fillHeight onBack={onBack || (() => navigate(-1))} backLabel={onBack ? 'Sluiten' : 'Terug'}>
           {error && (
             <div className="mb-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
@@ -418,11 +344,6 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
               </section>
             </div>
           )}
-      {checkout && (
-        <PaymentModal title={OPTION_DETAILS[`${checkout.provider}-${checkout.method}`]?.title || 'Betalen'} onClose={backToMethods}>
-          <EmbeddedRegistrationCheckout.Provider value={embeddedCheckout}>{checkoutContent}</EmbeddedRegistrationCheckout.Provider>
-        </PaymentModal>
-      )}
     </RegistrationShell>
   );
 }
