@@ -179,6 +179,12 @@ Selecteer de openstaande facturen en bevestig verzending naar het opgeslagen
 telefoonnummer. Het bedrijf moet SMS-verzending en minstens een gelicentieerde
 online betaalmethode hebben ingesteld. De SMS-afleverstatus staat in de bestaande
 SMS-geschiedenis; aangeboden betekent niet automatisch afgeleverd.
+Ook **Betalingsherinnering > SMS** voegt standaard een persoonlijke betaallink
+toe voor de openstaande, niet-toekomstige facturen uit die herinnering. De optie
+kan worden uitgeschakeld voor een gewone herinnerings-sms. Een actieve online
+betaalmethode is nodig voor de link; inclusief eventuele extra tekst blijft het
+bericht beperkt tot twee SMS-delen. WhatsApp, e-mail en automatische herinneringen
+blijven ongewijzigd.
 
 De persoonlijke `/huur/<token>`-link is zeven dagen geldig en vereist geen login.
 Hij biedt de bedrijfseigen Mopé-, Uni5Pay+-betaallink-, creditcard- en

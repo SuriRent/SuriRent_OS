@@ -3,19 +3,39 @@ import { X, Check, Loader2, MessageCircle, Mail } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../../lib/api';
 import KeyboardSafeModal from '../../../../components/KeyboardSafeModal';
 
+const TONES = [
+  { key: 'friendly', label: 'Vriendelijk',
+    text: 'Vriendelijke herinnering — u heeft nog openstaande huur. Kunnen we deze week de betaling verwachten?',
+    sms: 'Vriendelijke herinnering: wilt u de openstaande huur betalen?' },
+  { key: 'reminder', label: 'Herinnering',
+    text: 'Wij zien dat de huur nog niet is voldaan. Graag zo snel mogelijk overmaken zodat we geen extra kosten in rekening hoeven te brengen.',
+    sms: 'Uw huur staat nog open. Betaal op tijd om extra kosten te voorkomen.' },
+  { key: 'urgent', label: 'Dringend',
+    text: 'LAATSTE HERINNERING: de huur is meerdere maanden achterstallig. Neem direct contact op om verdere stappen te voorkomen.',
+    sms: 'LAATSTE HERINNERING: betaal uw achterstallige huur of neem direct contact op.' },
+  { key: 'none', label: 'Geen extra bericht', text: '', sms: '' },
+];
+
 // =====================================================================
 // Reminder modal — WhatsApp / SMS / E-mail betalingsherinnering
 // =====================================================================
 export default function ReminderModal({ group, initialChannel = 'whatsapp', onClose, onSent }) {
   const [channel, setChannel] = useState(initialChannel);
-  const [message, setMessage] = useState('');
+  const [tone, setTone] = useState('none');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [includePaymentLink, setIncludePaymentLink] = useState(true);
+  const smsWithLink = channel === 'sms' && includePaymentLink;
+  const selectedTone = TONES.find((option) => option.key === tone);
+  const message = smsWithLink ? selectedTone.sms : selectedTone.text;
 
   const send = async () => {
     setLoading(true); setError('');
     try {
-      await api.post(`/tenants/${group.tenant_id}/reminder`, { channel, message });
+      await api.post(`/tenants/${group.tenant_id}/reminder`, {
+        channel, message,
+        ...(channel === 'sms' ? { include_payment_link: includePaymentLink } : {}),
+      });
       onSent(channel);
     } catch (e) { setError(formatError(e)); }
     finally { setLoading(false); }
@@ -59,25 +79,34 @@ export default function ReminderModal({ group, initialChannel = 'whatsapp', onCl
           </div>
         </div>
 
+        {channel === 'sms' && <div className="mb-4 rounded-xl border border-orange-200 bg-orange-50 p-3">
+          <label className="flex items-start gap-3 text-sm font-bold text-slate-900">
+            <input type="checkbox" checked={includePaymentLink} disabled={loading}
+              onChange={(event) => setIncludePaymentLink(event.target.checked)}
+              className="mt-1" data-testid="reminder-payment-link" />
+            Persoonlijke betaallink toevoegen
+          </label>
+          <p className="mt-2 text-xs text-slate-600">
+            De huurder kan direct online betalen met uw geactiveerde betaalmethoden.
+            De link is zeven dagen geldig. Het bericht mag maximaal twee SMS-delen zijn.
+          </p>
+        </div>}
+
         <div className="space-y-2">
           <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Toon (optioneel)</label>
           <p className="text-[11px] text-slate-500">Kies een voorbeeldbericht — geen typen nodig.</p>
           <div className="grid grid-cols-1 gap-2">
-            {[
-              { key: 'friendly', label: 'Vriendelijk', text: 'Vriendelijke herinnering — u heeft nog openstaande huur. Kunnen we deze week de betaling verwachten?' },
-              { key: 'reminder', label: 'Herinnering', text: 'Wij zien dat de huur nog niet is voldaan. Graag zo snel mogelijk overmaken zodat we geen extra kosten in rekening hoeven te brengen.' },
-              { key: 'urgent', label: 'Dringend', text: 'LAATSTE HERINNERING: de huur is meerdere maanden achterstallig. Neem direct contact op om verdere stappen te voorkomen.' },
-              { key: 'none', label: 'Geen extra bericht', text: '' },
-            ].map((opt) => {
-              const sel = message === opt.text;
+            {TONES.map((opt) => {
+              const text = smsWithLink ? opt.sms : opt.text;
+              const sel = tone === opt.key;
               return (
-                <button key={opt.key} type="button" onClick={() => setMessage(opt.text)}
+                <button key={opt.key} type="button" onClick={() => setTone(opt.key)}
                   data-testid={`reminder-tone-${opt.key}`}
                   className={`text-left p-3 rounded-xl border-2 transition ${
                     sel ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 bg-white hover:border-orange-300'
                   }`}>
                   <p className={`text-xs font-black uppercase tracking-wider mb-0.5 ${sel ? 'text-[#FF5C00]' : 'text-slate-700'}`}>{opt.label}</p>
-                  {opt.text && <p className="text-[11px] text-slate-600 leading-snug">{opt.text}</p>}
+                  {text && <p className="text-[11px] text-slate-600 leading-snug">{text}</p>}
                 </button>
               );
             })}

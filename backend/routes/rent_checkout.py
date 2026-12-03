@@ -54,7 +54,7 @@ async def _invoices(ids: list[str], company_id: str, tenant_id: str | None = Non
     query = {"id": {"$in": ids}, "company_id": company_id}
     if tenant_id:
         query["tenant_id"] = tenant_id
-    rows = await _deps.db.invoices.find(query, {"_id": 0}).to_list(48)
+    rows = await _deps.db.invoices.find(query, {"_id": 0}).to_list(60)
     if len(rows) != len(ids) or any(
         row.get("status") in {"archived", "cancelled", "void"} or row.get("archived") for row in rows
     ):
@@ -118,7 +118,16 @@ async def send_checkout(body: CheckoutIn, user: dict = Depends(_deps.get_current
     cid = _deps.company_id_of(user)
     if not cid or user.get("role") not in {"admin", "owner", "superadmin"}:
         raise HTTPException(403, "Alleen de beheerder kan een huur-betaallink versturen.")
-    ids = list(dict.fromkeys(body.invoice_ids))
+    return await _send_checkout(body.invoice_ids, cid)
+
+
+async def _send_checkout(
+    invoice_ids: list[str], cid: str, *, message_prefix: str = "",
+    max_segments: int = 1, purpose: str = "Huur-betaallink",
+):
+    ids = list(dict.fromkeys(invoice_ids))
+    if not ids or len(ids) > 60:
+        raise HTTPException(400, "Selecteer tussen 1 en 60 huurfacturen.")
     invoices = await _invoices(ids, cid)
     cents = _total(invoices)
     if not cents:
@@ -136,10 +145,10 @@ async def send_checkout(body: CheckoutIn, user: dict = Depends(_deps.get_current
     from messente_service import MessenteError, _validate_number, validate_sms_body
     token = secrets.token_urlsafe(24)
     url = f"{_origin()}/huur/{token}"
-    message = f"Huurbetaling {currency} {Decimal(cents) / 100:.2f}. Betaal veilig: {url}"
+    message = f"{message_prefix}Huurbetaling {currency} {Decimal(cents) / 100:.2f}. Betaal veilig: {url}"
     try:
         phone = _validate_number(tenant["phone"])
-        validate_sms_body(message, max_segments=1)
+        validate_sms_body(message, max_segments=max_segments)
     except MessenteError as exc:
         raise HTTPException(400, str(exc)) from exc
     now = _now()
@@ -151,7 +160,7 @@ async def send_checkout(body: CheckoutIn, user: dict = Depends(_deps.get_current
     }
     await _deps.db.rent_checkouts.insert_one(link)
     try:
-        await _deps.send_company_sms(cid, cfg, phone, message, "Huur-betaallink")
+        await _deps.send_company_sms(cid, cfg, phone, message, purpose, max_segments=max_segments)
     except Exception:
         await _deps.db.rent_checkouts.update_one(
             {"id": link["id"]}, {"$set": {"sms_status": "unconfirmed"}},

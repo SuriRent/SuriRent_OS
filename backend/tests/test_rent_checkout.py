@@ -8,7 +8,7 @@ from typing import List, Optional
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import Body, Depends, HTTPException, Response
 from pydantic import ValidationError
 
 from routes import _deps
@@ -395,6 +395,89 @@ def server_function(name, namespace):
     fn.decorator_list = []
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "server.py", "exec"), namespace)
     return namespace[name]
+
+
+def reminder_function(store):
+    store.company_settings = Collection()
+    send_plain = AsyncMock()
+    namespace = {
+        "db": store, "HTTPException": HTTPException, "Body": Body, "Depends": Depends,
+        "get_current_user": lambda: USER, "scope": lambda user: {"company_id": user["company_id"]},
+        "company_id_of": _deps.company_id_of, "now_utc": checkout._now,
+        "_classify_invoice_bucket": lambda month, year, *args, **kwargs: "future" if year == 2027 else "current",
+        "_messente_or_400": AsyncMock(return_value={}), "_brand_name_of": AsyncMock(return_value="Landlord A"),
+        "_tenant_sms_identity": AsyncMock(return_value="Private tenant"),
+        "_messente_send": send_plain, "whatsapp_variables": lambda *args: {}, "_public_url": lambda path: path,
+    }
+    return server_function("tenant_payment_reminder", namespace), send_plain
+
+
+def test_sms_reminder_adds_one_scoped_checkout_for_only_due_open_invoices(store):
+    first = store.invoices.rows[0]
+    store.invoices.rows.extend([
+        {**first, "id": "future", "period_year": 2027},
+        {**first, "id": "paid", "status": "paid", "paid_amount": 100},
+        {**first, "id": "foreign", "company_id": "company-b"},
+    ])
+    reminder, plain = reminder_function(store)
+    result = asyncio.run(reminder("tenant-a", {
+        "channel": "sms", "include_payment_link": True, "message": "Graag betalen.",
+    }, USER))
+    assert result["sent"] is True and result["count"] == 1
+    assert store.rent_checkouts.rows[0]["invoice_ids"] == ["invoice-a"]
+    _deps.send_company_sms.assert_awaited_once()
+    sent = _deps.send_company_sms.await_args
+    assert sent.args[2] == "+5978123456"
+    assert sent.args[3].startswith("Graag betalen.\nHuurbetaling SRD 100.00.")
+    assert f"/huur/{TOKEN}" in sent.args[3]
+    assert sent.args[4] == "Betalingsherinnering" and sent.kwargs["max_segments"] == 2
+    plain.assert_not_awaited()
+    checkout.mope._create_request.assert_not_awaited()
+
+
+@pytest.mark.parametrize("include_link", [None, False])
+def test_plain_or_legacy_reminder_keeps_existing_sms_behavior(store, include_link):
+    reminder, plain = reminder_function(store)
+    body = {"channel": "sms"}
+    if include_link is not None:
+        body["include_payment_link"] = include_link
+    result = asyncio.run(reminder("tenant-a", body, USER))
+    assert result["sent"] is True
+    plain.assert_awaited_once()
+    assert plain.await_args.args[3] == "Herinnering voor Private tenant: 1 openstaande factuur, totaal SRD 100.00."
+    _deps.send_company_sms.assert_not_awaited()
+    assert store.rent_checkouts.rows == []
+
+
+def test_reminder_without_online_methods_does_not_send_a_linkless_success(store):
+    reminder, plain = reminder_function(store)
+    checkout._methods.return_value = []
+    with pytest.raises(HTTPException, match="online betaalmethode"):
+        asyncio.run(reminder("tenant-a", {"channel": "sms", "include_payment_link": True}, USER))
+    plain.assert_not_awaited()
+    _deps.send_company_sms.assert_not_awaited()
+
+
+def test_reminder_link_covers_all_sixty_invoices_without_truncation(store):
+    template = store.invoices.rows[0]
+    store.invoices.rows = [{**template, "id": f"invoice-{index}"} for index in range(60)]
+    reminder, _ = reminder_function(store)
+    result = asyncio.run(reminder("tenant-a", {"channel": "sms", "include_payment_link": True}, USER))
+    assert result["count"] == 60
+    link = store.rent_checkouts.rows[0]
+    assert len(link["invoice_ids"]) == len(link["invoice_snapshot"]) == 60
+    assert len(asyncio.run(checkout._invoices(link["invoice_ids"], "company-a", "tenant-a"))) == 60
+
+
+def test_overlong_reminder_text_fails_before_sending_or_storing_checkout(store):
+    reminder, _ = reminder_function(store)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(reminder("tenant-a", {
+            "channel": "sms", "include_payment_link": True, "message": "x" * 300,
+        }, USER))
+    assert error.value.status_code == 400
+    _deps.send_company_sms.assert_not_awaited()
+    assert store.rent_checkouts.rows == []
 
 
 @pytest.mark.parametrize("remaining,allocated,credit", [(100, 100, 0), (20, 20, 80), (0, 0, 100)])

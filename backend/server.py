@@ -21704,12 +21704,14 @@ async def tenant_payment_reminder(
     """Stuur een herinnering naar een huurder met een overzicht van ALLE
     openstaande facturen (één bericht met opsomming van maanden + totaal).
 
-    body = {channel: 'whatsapp' | 'sms' | 'email', message?: str}
+    body = {channel: 'whatsapp' | 'sms' | 'email', message?: str, include_payment_link?: bool}
     """
     channel = (body.get("channel") or "whatsapp").lower()
     custom_msg = (body.get("message") or "").strip()
     if channel not in ("whatsapp", "sms", "email"):
         raise HTTPException(status_code=400, detail="Onbekend kanaal")
+    if not isinstance(body.get("include_payment_link", False), bool):
+        raise HTTPException(status_code=400, detail="Ongeldige keuze voor de betaallink")
 
     sc = scope(user)
     tenant = await db.tenants.find_one({"id": tenant_id, **sc}, {"_id": 0})
@@ -21761,6 +21763,19 @@ async def tenant_payment_reminder(
     invs = reminder_invoices
     if not invs:
         raise HTTPException(status_code=400, detail="Deze huurder heeft geen openstaande facturen")
+
+    if channel == "sms" and body.get("include_payment_link", False):
+        from routes.rent_checkout import _send_checkout
+
+        result = await _send_checkout(
+            [invoice["id"] for invoice in invs], company_id_of(user),
+            message_prefix=f"{custom_msg}\n" if custom_msg else "",
+            max_segments=2, purpose="Betalingsherinnering",
+        )
+        return {
+            "sent": True, "channel": "sms", "to": tenant["phone"], "count": len(invs),
+            "expires_at": result["expires_at"], "message": result["message"],
+        }
 
     cur = invs[0].get("currency", "SRD")
     total = round(sum(i["_reminder_outstanding"] for i in invs), 2)
