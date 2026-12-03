@@ -85,7 +85,12 @@ class Collection:
         cursor = self.find(query)
         if kwargs.get("sort"):
             cursor.sort(kwargs["sort"])
-        return next(iter(cursor.rows), None)
+        row = next(iter(cursor.rows), None)
+        projection = args[0] if args else {}
+        included = [key for key, value in projection.items() if value == 1 and key != "_id"]
+        if row is not None and included:
+            return {key: row[key] for key in included if key in row}
+        return row
 
     async def insert_one(self, row):
         self.rows.append(copy.deepcopy(row))
@@ -221,6 +226,30 @@ def test_public_scope_expiry_and_input_restrictions(store):
     with pytest.raises(HTTPException) as expired:
         asyncio.run(checkout._load(TOKEN))
     assert expired.value.status_code == 410
+
+
+def test_fresh_link_opens_for_existing_tenant_without_optional_status(store):
+    assert "status" not in store.tenants.rows[0]
+    asyncio.run(send())
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert result["status"] == "open"
+    assert result["amount"] == 100
+    assert result["invoices"][0]["id"] == "invoice-a"
+
+
+@pytest.mark.parametrize("change", ["missing", "archived", "other-company"])
+def test_link_still_rejects_missing_archived_or_cross_company_tenant(store, change):
+    asyncio.run(send())
+    if change == "missing":
+        store.tenants.rows.clear()
+    elif change == "archived":
+        store.tenants.rows[0]["status"] = "archived"
+    else:
+        store.tenants.rows[0]["company_id"] = "company-b"
+    with pytest.raises(HTTPException) as unavailable:
+        asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert unavailable.value.status_code == 410
+    checkout.mope._create_request.assert_not_awaited()
 
 
 def test_public_summary_has_no_tenant_pii_or_completed_payment_secrets(store):

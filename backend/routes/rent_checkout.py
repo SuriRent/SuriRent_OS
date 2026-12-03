@@ -106,7 +106,7 @@ async def _load(token: str):
     if expiry.replace(tzinfo=timezone.utc) <= _now():
         raise HTTPException(410, "Deze betaallink is verlopen. Vraag uw verhuurder om een nieuwe link.")
     tenant = await _deps.db.tenants.find_one(
-        {"id": link["tenant_id"], "company_id": link["company_id"]}, {"_id": 0, "status": 1},
+        {"id": link["tenant_id"], "company_id": link["company_id"]}, {"_id": 0, "id": 1, "status": 1},
     )
     if not tenant or tenant.get("status") == "archived":
         raise HTTPException(410, "Deze betaallink is niet meer beschikbaar.")
