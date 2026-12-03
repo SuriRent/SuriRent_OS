@@ -10,6 +10,7 @@ import Notifications from './Notifications';
 import SettingsPage from './Settings';
 import StripeCompanySettings from './StripeCompanySettings';
 import MopeCompanySettings from './MopeCompanySettings';
+import Uni5PayCompanySettings from './Uni5PayCompanySettings';
 import PowerSettings from './PowerSettings';
 import KioskDevices from './KioskDevices';
 import BonPrinter from './BonPrinter';
@@ -37,6 +38,12 @@ function PaymentMethodsSettings() {
   const limits = activeCompany?.limits || {};
   return (
     <div className="space-y-8" data-testid="payment-methods-settings">
+      {limits.allow_uni5pay === true && (
+        <section className="space-y-3">
+          <h2 className="text-lg font-black text-slate-900">Uni5Pay+ (QR &amp; betaallink)</h2>
+          <Uni5PayCompanySettings />
+        </section>
+      )}
       {limits.allow_stripe === true && (
         <section className="space-y-3">
           <h2 className="text-lg font-black text-slate-900">Stripe betalingen</h2>
@@ -95,7 +102,7 @@ export default function InstellingenHub({ embedded = false, section = null }) {
       let s = ev?.detail?.section;
       const sub = ev?.detail?.integrationsSection;
       if (s === 'integraties') s = sub || 'smtp';
-      if (s === 'stripe' || s === 'mope') s = 'betaalmethoden';
+      if (s === 'stripe' || s === 'mope' || s === 'uni5pay') s = 'betaalmethoden';
       if (!sections.some((item) => item.id === s)) return;
       if (embedded) window.dispatchEvent(new CustomEvent('kiosk-nav', { detail: `admin:inst-${s}` }));
       else navigate(`/admin/instellingen#${s}`, { replace: true });

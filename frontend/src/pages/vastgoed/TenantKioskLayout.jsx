@@ -12,6 +12,7 @@ import {
   Landmark, FileUp, ChevronLeft, MapPin,
 } from 'lucide-react';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
+import KioskUni5PayPanel from '../../components/KioskUni5PayPanel';
 import TenantPushToggle from '../../components/TenantPushToggle';
 import { KioskReceiptImageButton } from '../../components/KioskReceiptImageButton';
 import { playSuccessPing, playErrorBuzz, playSwoosh } from '../../lib/tap-sounds';
@@ -1290,19 +1291,24 @@ function TenantPayMethod({ payload, onConfirm }) {
   const [methods, setMethods] = useState([PIN_METHOD]);
   const [qrOpen, setQrOpen] = useState(false);
   const [mopeOpen, setMopeOpen] = useState(false);
+  const [uni5payMethod, setUni5PayMethod] = useState(null);
+  const [methodsError, setMethodsError] = useState('');
   useEffect(() => {
     api.get('/tenant-portal/payment-methods')
       .then(({ data }) => {
         const list = (data?.methods || [])
-          .filter((m) => m.id === 'pin' || m.id === 'creditcard' || m.id === 'mope')
+          .filter((m) => ['pin', 'creditcard', 'mope'].includes(m.id)
+            || (cur === 'SRD' && ['uni5pay_qr', 'uni5pay_link'].includes(m.id)))
           .map((m) => {
-            const base = m.id === 'creditcard' ? CARD_METHOD : m.id === 'mope' ? MOPE_METHOD : PIN_METHOD;
+            const base = m.id.startsWith('uni5pay_')
+              ? { v: m.id, l: m.label, sub: m.sub, icon: m.id === 'uni5pay_qr' ? QrCode : Smartphone }
+              : m.id === 'creditcard' ? CARD_METHOD : m.id === 'mope' ? MOPE_METHOD : PIN_METHOD;
             return { ...base, l: m.label || base.l, sub: m.sub || base.sub };
           });
         if (list.length) setMethods(list);
       })
-      .catch(() => {});
-  }, []);
+      .catch((error) => setMethodsError(formatError(error, 'Betaalmethoden konden niet worden geladen.')));
+  }, [cur]);
   return (
     <div className="h-full flex flex-col" style={{ padding: '1.5vh 1.5vw 0' }} data-testid="tk-pay-method">
       <div className="flex items-center justify-between flex-wrap gap-2 px-1 sm:px-2 py-3">
@@ -1316,7 +1322,8 @@ function TenantPayMethod({ payload, onConfirm }) {
           {methods.map((m) => {
             const Icon = m.icon;
             return (
-              <button key={m.v} onClick={() => (m.v === 'creditcard' ? setQrOpen(true) : m.v === 'mope' ? setMopeOpen(true) : onConfirm({ ...payload, method: m.v }))}
+              <button key={m.v} onClick={() => (m.v.startsWith('uni5pay_') ? setUni5PayMethod(m.v.slice('uni5pay_'.length))
+                : m.v === 'creditcard' ? setQrOpen(true) : m.v === 'mope' ? setMopeOpen(true) : onConfirm({ ...payload, method: m.v }))}
                 data-testid={`tk-method-${m.v}`}
                 className="bg-white rounded-3xl p-5 sm:p-8 flex items-center gap-5 text-left hover:scale-[1.02] active:scale-[0.98] transition shadow-lg">
                 <div className="w-16 h-16 sm:w-24 sm:h-24 shrink-0 rounded-3xl flex items-center justify-center bg-[#FFF1E8] text-[#F26A12]">
@@ -1331,6 +1338,13 @@ function TenantPayMethod({ payload, onConfirm }) {
           })}
         </div>
       </div>
+      {methodsError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{methodsError}</p>}
+      {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod} tenantPortal
+        onClose={() => setUni5PayMethod(null)}
+        onPaid={(id) => {
+          setUni5PayMethod(null);
+          onConfirm({ ...payload, method: `uni5pay_${uni5payMethod}`, uni5pay_transaction_id: id, uni5pay_paid: true });
+        }} />}
       {qrOpen && (
         <TenantStripeQr payload={payload} onClose={() => setQrOpen(false)}
           onPaid={(pi) => { setQrOpen(false); onConfirm({ ...payload, method: 'creditcard', stripe_payment_intent_id: pi, stripe_paid: true }); }} />
@@ -1538,6 +1552,8 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
         ? { stripe_payment_intent_id: payload.stripe_payment_intent_id } : {};
       const mopeExtras = payload.method === 'mope'
         ? { mope_payment_request_id: payload.mope_payment_request_id } : {};
+      const uni5payExtras = payload.method.startsWith('uni5pay_')
+        ? { uni5pay_transaction_id: payload.uni5pay_transaction_id } : {};
       const planItems = payload.plan_items || [];
       const plainItems = payload.plain_items || [];
       for (const pi of planItems) {
@@ -1545,6 +1561,7 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
           method: payload.method,
           ...stripeExtras,
           ...mopeExtras,
+          ...uni5payExtras,
           amount: pi.amount,
           note: `Huurder Kiosk — termijn ${pi.seq}`,
           ...bankExtras,
@@ -1563,6 +1580,7 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
             ...bankExtras,
             ...stripeExtras,
             ...mopeExtras,
+            ...uni5payExtras,
           });
         }
       } else if (planItems.length === 0) {
@@ -1578,6 +1596,7 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
           ...bankExtras,
           ...stripeExtras,
           ...mopeExtras,
+          ...uni5payExtras,
         });
       }
       playSuccessPing();
@@ -1591,7 +1610,7 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
   // Al betaald op de telefoon: direct boeken, geen extra bevestiging nodig.
   const autoSubmitted = useRef(false);
   useEffect(() => {
-    if ((payload.stripe_paid || payload.mope_paid) && !autoSubmitted.current) {
+    if ((payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid) && !autoSubmitted.current) {
       autoSubmitted.current = true;
       submit();
     }
@@ -1603,6 +1622,8 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
     creditcard: 'Creditcard',
     bank: 'Bankoverschrijving',
     mope: 'Mopé',
+    uni5pay_qr: 'Uni5Pay+ QR',
+    uni5pay_link: 'Uni5Pay+',
   }[payload.method] || payload.method;
 
   return (

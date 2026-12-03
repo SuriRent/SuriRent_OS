@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, QrCode, RefreshCw, Wallet } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { CheckoutBrandHeader } from '../components/CheckoutBrandHeader';
+import Uni5PayQrCard from '../components/Uni5PayQrCard';
 import RegistrationShell from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
@@ -172,25 +172,14 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   const isQr = payment.method === 'qr';
   const qrOnly = isQr && registration;
   const qrCard = isQr ? (
-    <div className="mx-auto w-full max-w-sm overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#FF1522] via-[#EE0012] to-[#C90010] p-3 pb-5 text-center shadow-[0_16px_40px_-20px_rgba(190,0,10,0.65)]" data-testid="uni5pay-qr-card">
-      <div className={`rounded-[1.4rem] bg-white px-4 pb-3 ${qrOnly ? 'pt-10' : 'pt-4'}`}>
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <p className="text-xl font-black tracking-tight text-slate-900">Wij accepteren</p>
-          {payment.mode === 'test' && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-amber-800">Testmodus</span>}
-        </div>
-        <img src="/payment-logos/uni5pay.webp" alt="Uni5Pay+" className="mx-auto mt-2 h-auto w-full max-w-64 object-contain" />
-        {payment.qr_image && <img src={payment.qr_image} alt="Uni5Pay QR-code" className="mx-auto mt-3 aspect-square w-full max-w-60 object-contain" data-testid="uni5pay-qr" />}
-        <div className="mt-3 flex justify-center border-t border-slate-100 pt-3 [&>div]:mb-0">
-          <CheckoutBrandHeader light testid="uni5pay-qr-merchant" />
-        </div>
-      </div>
+    <Uni5PayQrCard qrImage={payment.qr_image} mode={payment.mode} compact={qrOnly}>
       {qrOnly && finished ? (
         <button type="button" onClick={checkStatus} disabled={checking} aria-busy={checking}
           className="mt-3 min-h-11 w-full rounded-xl px-2 text-lg font-black text-white underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-wait">
           Opnieuw controleren
         </button>
       ) : <p className="mt-4 text-xl font-black tracking-tight text-white sm:text-2xl">Scan om te betalen</p>}
-    </div>
+    </Uni5PayQrCard>
   ) : null;
   if (qrOnly) {
     return (

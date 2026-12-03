@@ -1,0 +1,138 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { Loader2, X } from 'lucide-react';
+import { api, formatError, fmtMoney } from '../lib/api';
+import Modal from './Modal';
+import Uni5PayQrCard from './Uni5PayQrCard';
+
+export default function KioskUni5PayPanel({ payload, method, tenantPortal = false, onClose, onPaid }) {
+  const [payment, setPayment] = useState(null);
+  const [error, setError] = useState('');
+  const [finished, setFinished] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const requestRef = useRef(null);
+  const checkRef = useRef(null);
+  const closeRef = useRef(null);
+  const dialogRef = useRef(null);
+  const callbacks = useRef({ onClose, onPaid });
+  callbacks.current = { onClose, onPaid };
+  const titleId = useId();
+  const prefix = tenantPortal ? '/tenant-portal' : '/kiosk';
+
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    closeRef.current?.focus();
+    const keydown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        callbacks.current.onClose();
+      }
+      if (event.key !== 'Tab') return;
+      const buttons = [...dialogRef.current.querySelectorAll('button:not(:disabled), a[href]')];
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if ((event.shiftKey && document.activeElement === first)
+          || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    };
+    document.addEventListener('keydown', keydown);
+    return () => {
+      document.removeEventListener('keydown', keydown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let completed = false;
+    let timer;
+    let attempts = 0;
+    const check = async (id) => {
+      setChecking(true);
+      setError('');
+      try {
+        const { data } = await api.get(`${prefix}/uni5pay/status/${encodeURIComponent(id)}`);
+        if (!active || completed) return;
+        if (data.status === 'paid') {
+          completed = true;
+          callbacks.current.onPaid(id);
+          return;
+        }
+        if (data.status !== 'pending') {
+          throw new Error('De Uni5Pay-betaling is mislukt of geannuleerd. Sluit dit venster en probeer opnieuw.');
+        }
+        attempts += 1;
+        if (attempts < 60) timer = setTimeout(() => check(id), 3000);
+        else setFinished(true);
+      } catch (err) {
+        if (active) {
+          setError(formatError(err, 'De betaalstatus kon niet worden gecontroleerd.'));
+          setFinished(true);
+        }
+      } finally { if (active) setChecking(false); }
+    };
+    if (!requestRef.current) {
+      requestRef.current = api.post(`${prefix}/uni5pay/request`, {
+        amount: payload.amount, currency: payload.currency || 'SRD', method,
+        ...(!tenantPortal ? { tenant_id: payload.tenant_id } : {}),
+      });
+    }
+    requestRef.current.then(({ data }) => {
+      if (!active) return;
+      if (!data.id || data.method !== method
+          || (method === 'qr' ? !data.qr_image : !data.payment_link)) {
+        throw new Error('Uni5Pay gaf geen geldige betaalgegevens terug.');
+      }
+      setPayment(data);
+      checkRef.current = () => check(data.id);
+      check(data.id);
+    }).catch((err) => {
+      if (active) setError(formatError(err, 'De Uni5Pay-betaling kon niet worden gestart.'));
+    });
+    return () => { active = false; clearTimeout(timer); };
+  }, [method, payload.amount, payload.currency, payload.tenant_id, prefix, tenantPortal]);
+
+  const qrOnly = method === 'qr' && payment;
+  const status = <>
+    {error && <p role="alert" className={`mt-3 text-sm ${qrOnly ? 'text-white' : 'text-red-700'}`}>{error}</p>}
+    {finished && <button type="button" disabled={checking} onClick={() => checkRef.current?.()}
+      className={`mt-3 min-h-11 rounded-xl px-3 text-sm font-bold underline disabled:opacity-50 ${qrOnly ? 'text-white' : 'text-[#D94B00]'}`}>
+      Opnieuw controleren
+    </button>}
+  </>;
+  return (
+    <Modal>
+      <div className="fixed inset-0 z-[9999] isolate flex items-center justify-center p-2 sm:p-6">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
+        <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="kiosk-uni5pay-panel"
+          className={`relative max-h-[calc(100dvh-16px)] w-full max-w-sm overflow-y-auto overscroll-contain bg-white shadow-2xl ${qrOnly ? 'rounded-[2rem]' : 'rounded-3xl p-6 pt-14'}`}>
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
+            className="absolute right-2 top-2 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00]">
+            <X className="h-5 w-5" />
+          </button>
+          <h2 id={titleId} className={qrOnly ? 'sr-only' : 'text-xl font-black text-slate-900'}>
+            {method === 'qr' ? 'Uni5Pay+ QR-code' : 'Uni5Pay+ betaallink'}
+          </h2>
+          {qrOnly ? (
+            <Uni5PayQrCard qrImage={payment.qr_image} mode={payment.mode} compact>
+              {error || finished ? status : null}
+            </Uni5PayQrCard>
+          ) : <>
+            <p className="mt-2 text-xl font-black text-[#FF5C00]">{fmtMoney(payload.amount, payload.currency || 'SRD')}</p>
+            {!payment && !error && <p className="flex items-center gap-2 py-6 text-sm text-slate-500">
+              <Loader2 className="h-5 w-5 animate-spin" /> Betaling starten...
+            </p>}
+            {payment?.payment_link && <a href={payment.payment_link} target="_blank" rel="noopener noreferrer"
+              className="mt-5 flex min-h-12 items-center justify-center rounded-xl bg-[#FF5C00] px-3 font-bold text-white">
+              Open Uni5Pay+ betaalpagina
+            </a>}
+            {payment?.mode === 'test' && <p className="mt-3 text-xs font-bold uppercase text-amber-700">Testmodus</p>}
+            {payment && <p className="mt-3 text-sm text-slate-500">De betaalstatus wordt automatisch gecontroleerd.</p>}
+            {status}
+          </>}
+        </section>
+      </div>
+    </Modal>
+  );
+}

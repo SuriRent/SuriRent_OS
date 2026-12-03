@@ -38,6 +38,8 @@ const METHOD_LABELS = {
   bank: 'Bankoverschrijving',
   creditcard: 'Creditcard',
   ideal: 'iDEAL',
+  uni5pay_qr: 'Uni5Pay+ QR',
+  uni5pay_link: 'Uni5Pay+',
 };
 
 const CATEGORY_LABELS = {

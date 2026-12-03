@@ -245,12 +245,7 @@ def _qr_image_data(qr_content: Optional[str]) -> Optional[str]:
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-async def _verify_and_mark_paid(tx: dict) -> str:
-    config = await _config()
-    api_key = config.get("live_api_key" if tx.get("mode") == "live" else "test_api_key") or ""
-    if not api_key:
-        raise HTTPException(502, "De Uni5Pay API-key voor deze betaling is niet meer beschikbaar.")
-
+async def _verified_provider_status(tx: dict, api_key: str) -> str:
     if tx.get("method") == "link":
         result = await _provider_post("transaction_verify_link", api_key, {"id": tx["payment_link_id"]})
         valid_reference = str(result.get("id", "")) == str(tx.get("payment_link_id", ""))
@@ -273,11 +268,22 @@ async def _verify_and_mark_paid(tx: dict) -> str:
         raise HTTPException(502, "Uni5Pay bevestigde de verwachte transactiegegevens niet.")
 
     status = str(result.get("status", "")).upper()
-    if status == "PAID":
+    if status in {"PAID", "PENDING", "FAILED", "CANCELLED", "CANCELED"}:
+        return "cancelled" if status in {"CANCELLED", "CANCELED"} else status.lower()
+    return tx.get("status") or "pending"
+
+
+async def _verify_and_mark_paid(tx: dict) -> str:
+    config = await _config()
+    api_key = config.get("live_api_key" if tx.get("mode") == "live" else "test_api_key") or ""
+    if not api_key:
+        raise HTTPException(502, "De Uni5Pay API-key voor deze betaling is niet meer beschikbaar.")
+    status = await _verified_provider_status(tx, api_key)
+    if status == "paid":
         await _mark_paid(tx["mcht_order_no"], provider="uni5pay")
         return "paid"
-    if status in {"FAILED", "CANCELLED", "CANCELED"}:
-        final_status = "cancelled" if status in {"CANCELLED", "CANCELED"} else "failed"
+    if status in {"failed", "cancelled"}:
+        final_status = status
         await _deps.db.saas_uni5pay_transactions.update_one(
             {"mcht_order_no": tx["mcht_order_no"], "status": "pending"},
             {"$set": {"status": final_status, "updated_at": _deps.iso(_deps.now_utc())}},

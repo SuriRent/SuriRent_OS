@@ -23,6 +23,7 @@ import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
 import { resolveLogoUrl } from '../../lib/branding';
 import { idOcrProviderLabel, postIdOcr } from '../../lib/idOcr';
 import { StripePayElements } from '../../components/StripePayElements';
+import KioskUni5PayPanel from '../../components/KioskUni5PayPanel';
 import { QRCodeSVG } from 'qrcode.react';
 import { playSuccessPing, playErrorBuzz } from '../../lib/tap-sounds';
 import {
@@ -3365,22 +3366,34 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
   const [stripeCfg, setStripeCfg] = useState(null);
   const [stripeMethod, setStripeMethod] = useState(null);
   const [mopeOpen, setMopeOpen] = useState(false);
+  const [uni5payMethod, setUni5PayMethod] = useState(null);
+  const [uni5payConfig, setUni5PayConfig] = useState(null);
+  const [uni5payError, setUni5PayError] = useState('');
   const [bankOpen, setBankOpen] = useState(false);
   const pick = (m) => {
     if (m.stripe) setStripeMethod(m.stripe);
     else if (m.v === 'mope') setMopeOpen(true);
+    else if (m.uni5pay) setUni5PayMethod(m.uni5pay);
     else if (m.v === 'bank') setBankOpen(true);
     else onConfirm({ ...payload, method: m.v });
   };
   useEffect(() => { api.get('/kiosk/stripe/config').then(({ data }) => setStripeCfg(data)).catch(() => {}); }, []);
   const [mopeEnabled, setMopeEnabled] = useState(false);
   useEffect(() => { api.get('/kiosk/mope/config').then(({ data }) => setMopeEnabled(!!data.enabled)).catch(() => {}); }, []);
+  useEffect(() => {
+    api.get('/kiosk/uni5pay/config').then(({ data }) => setUni5PayConfig(data))
+      .catch((error) => setUni5PayError(formatError(error, 'Uni5Pay-betaalmethoden konden niet worden geladen.')));
+  }, []);
   const methods = [
     { v: 'contant', l: 'Contant', sub: 'Betaal met contant geld', icon: Banknote, accent: 'emerald' },
     { v: 'bank', l: 'Bankoverschrijving', sub: 'Overboeking naar bankrekening', icon: CreditCard, accent: 'blue' },
     ...(stripeCfg?.enabled && stripeCfg.methods.includes('card') ? [{ v: 'creditcard', l: 'Creditcard', sub: 'Direct betalen op dit scherm', icon: CreditCard, accent: 'orange', stripe: 'card' }] : []),
     ...(stripeCfg?.enabled && stripeCfg.methods.includes('ideal') ? [{ v: 'ideal', l: 'iDEAL', sub: 'Direct naar uw bank', icon: LandmarkIcon, accent: 'pink', stripe: 'ideal' }] : []),
     ...(mopeEnabled ? [{ v: 'mope', l: 'Mopé', sub: 'Scan de QR-code en betaal met Mopé', icon: Wallet, accent: 'orange' }] : []),
+    ...(uni5payConfig?.enabled && cur === 'SRD' ? [
+      { v: 'uni5pay_qr', l: 'Uni5Pay+ QR', sub: 'Scan met uw banking app', icon: ScanLine, accent: 'red', uni5pay: 'qr' },
+      { v: 'uni5pay_link', l: 'Uni5Pay+', sub: 'Direct online betalen', icon: Smartphone, accent: 'red', uni5pay: 'link' },
+    ] : []),
   ];
   const methodCards = methods.map((m) => {
     const Icon = m.icon;
@@ -3443,6 +3456,10 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
           </div>
         )}
       </div>
+      {uni5payError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{uni5payError}</p>}
+      {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod}
+        onClose={() => setUni5PayMethod(null)}
+        onPaid={(id) => onConfirm({ ...payload, method: `uni5pay_${uni5payMethod}`, uni5pay_transaction_id: id, uni5pay_paid: true })} />}
       {bankOpen && (
         <KioskBankTransferModal amount={payload.amount} currency={cur}
           description={[`Appt. ${apt.number}`, tenant.name, payload.note].filter(Boolean).join(' – ')}
@@ -3593,7 +3610,7 @@ function KioskStripePanel({ payload, method, tenantName, onClose, onPaid }) {
 // Confirm + Receipt
 // =====================================================================
 // APK print-bridge: alleen binnen de Android-APK (ReactNativeWebView) actief.
-const METHOD_LABELS = { contant: 'Contant', bank: 'Bankoverschrijving', creditcard: 'Creditcard', ideal: 'iDEAL', mope: 'Mopé' };
+const METHOD_LABELS = { contant: 'Contant', bank: 'Bankoverschrijving', creditcard: 'Creditcard', ideal: 'iDEAL', mope: 'Mopé', uni5pay_qr: 'Uni5Pay+ QR', uni5pay_link: 'Uni5Pay+' };
 const fmtPrintDate = (d) => {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -3626,7 +3643,7 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
   const canEditAmount = canChangeConfirmAmount(payload);
   const confirmPayload = buildConfirmPayment(payload, amount);
 
-  useEffect(() => { if (payload.stripe_paid || payload.mope_paid) submit(); }, []);
+  useEffect(() => { if (payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid) submit(); }, []);
   const submit = async () => {
     setLoading(true); setErr('');
     try {
@@ -3638,6 +3655,7 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
           method: confirmPayload.method,
           amount: pi.amount,
           mope_payment_request_id: confirmPayload.mope_payment_request_id,
+          uni5pay_transaction_id: confirmPayload.uni5pay_transaction_id,
           note: `Operator Kiosk — termijn ${pi.seq}`,
         });
         planReceipt = planReceipt || pr?.data?.receipt_number || pr?.data?.payment?.receipt_number || '';
@@ -7408,7 +7426,7 @@ export default function KioskLayout() {
       }
       else if (typeof e.detail === 'string' && e.detail.startsWith('admin:inst-') && window.innerWidth >= 768) {
         const requestedSection = e.detail.slice(11);
-        const sectionId = requestedSection === 'stripe' || requestedSection === 'mope'
+        const sectionId = requestedSection === 'stripe' || requestedSection === 'mope' || requestedSection === 'uni5pay'
           ? 'betaalmethoden' : requestedSection;
         if (availableInstellingenSections(activeCompany?.limits).some((s) => s.id === sectionId)) {
           setAdminPopup(null);

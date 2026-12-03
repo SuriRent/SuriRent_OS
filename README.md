@@ -157,6 +157,19 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 - De Nginx-configuratie staat in `frontend/nginx.conf`; de multi-stage Docker-build staat in `Dockerfile`.
 - Voer voor backendtests vanuit `backend/` `pytest` uit. Sommige integratie- en regressietests vereisen een bereikbare testdatabase en aanvullende omgevingsvariabelen.
 
+### Uni5Pay+ voor kiosks
+
+Onder **Instellingen > Betaalmethoden > Uni5Pay+ (QR & betaallink)** koppelt elk
+bedrijf zijn eigen test- en live-API-key. Begin in testmodus; lege sleutelvelden
+behouden de opgeslagen, versleutelde sleutels. De SaaS-koppeling van de
+superadmin blijft hiervan gescheiden.
+
+De pakketlimiet `allow_uni5pay` bepaalt de beschikbaarheid, standaard bij
+Professional en Lifetime. Na activering verschijnen QR en betaallink in beide
+kiosks bij SRD-betalingen. De server verifieert bedrag, valuta en transactie
+bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
+HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.
+
 ## Mappenstructuur
 
 ```text

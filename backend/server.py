@@ -425,7 +425,10 @@ def _kiosk_billing_request_is_allowed(request: Request) -> bool:
     path = request.url.path
     if path == "/api/kiosk/nfc-lookup":
         return True
-    if path in {"/api/kiosk/payments", "/api/kiosk/stripe/intent", "/api/kiosk/bank-details/share"}:
+    if path in {
+        "/api/kiosk/payments", "/api/kiosk/stripe/intent", "/api/kiosk/uni5pay/request",
+        "/api/kiosk/bank-details/share",
+    }:
         return True
     if re.fullmatch(r"/api/kiosk/payment-plans/[^/]+/installments/[^/]+/pay", path):
         return True
@@ -476,7 +479,7 @@ BACKUP_EXTRA_COLLECTIONS = {
     "tenant_notes": "id", "fines": "id", "power_devices": "id", "power_log": "id",
     "kiosk_pins": "company_id", "kiosk_printers": "id", "kiosk_id_owners": "kiosk_id",
     "kiosk_emp_state": "emp_key", "kiosk_stripe_payments": "id", "kiosk_mope_payments": "id",
-    "kiosk_print_log": "id",
+    "kiosk_print_log": "id", "kiosk_uni5pay_payments": "id",
     "bank_statements": "id", "landing_assets": "id", "audit_log": "id",
     "notifications": "id", "fcm_tokens": "id", "sent_invoice_reminders": "invoice_id",
     "kiosk_devices_seen": "key",
@@ -577,6 +580,9 @@ async def lifespan(app: FastAPI):
     await db.subscription_payments.create_index("company_id")
     await db.subscription_payments.create_index([("company_id", 1), ("paid_at", -1)])
     await db.saas_uni5pay_transactions.create_index("mcht_order_no", unique=True)
+    await db.kiosk_uni5pay_payments.create_index("id", unique=True)
+    await db.kiosk_uni5pay_payments.create_index("mcht_order_no", unique=True)
+    await db.kiosk_uni5pay_payments.create_index([("company_id", 1), ("tenant_id", 1)])
     await db.saas_mope_transactions.create_index("payment_request_id", unique=True)
     await db.landing_assets.create_index("id", unique=True)
     await db.saas_payment_plans.create_index([("company_id", 1), ("created_at", -1)])
@@ -2553,17 +2559,17 @@ PLAN_PRICES = {
                 "features": ["Kiosk terminal", "WhatsApp & E-mail"],
                 "limits": {
                     "max_apartments": 100, "max_tenants": 100, "max_locations": 2, "max_employees": 5,
-                    "allow_kiosk": True, "allow_ocr": True, "allow_power": False, "allow_stripe": False, "allow_mope": False,
+                    "allow_kiosk": True, "allow_ocr": True, "allow_power": False, "allow_stripe": False, "allow_mope": False, "allow_uni5pay": False,
                     "allow_branding": False, "allow_custom_domain": False,
                     "allow_marketing_site": False, "allow_backup": True,
                 }},
     "professional": {"name": "Professional", "amount": 5000, "currency": "SRD", "interval": "month",
                      "description": "Voor grotere vastgoedbeheerders met Stripe- en Mopé-betalingen, stroombeheer en een eigen website en domein.",
-                     "features": ["Alles uit Starter", "Stripe betalingen", "Mopé betalingen", "Stroombeheer", "White-label branding",
+                     "features": ["Alles uit Starter", "Stripe betalingen", "Mopé betalingen", "Uni5Pay+ betalingen", "Stroombeheer", "White-label branding",
                                   "Eigen domein", "Marketing website", "Prioriteit support"],
                      "limits": {
                          "max_apartments": 500, "max_tenants": 500, "max_locations": 10, "max_employees": 25,
-                         "allow_kiosk": True, "allow_ocr": True, "allow_power": True, "allow_stripe": True, "allow_mope": True,
+                         "allow_kiosk": True, "allow_ocr": True, "allow_power": True, "allow_stripe": True, "allow_mope": True, "allow_uni5pay": True,
                          "allow_branding": True, "allow_custom_domain": True,
                          "allow_marketing_site": True, "allow_backup": True,
                      }},
@@ -2573,7 +2579,7 @@ PLAN_PRICES = {
 # Default limits voor plans die nog geen "limits" veld hebben (legacy DB rows).
 DEFAULT_PLAN_LIMITS = {
     "max_apartments": 50, "max_tenants": 50, "max_locations": 1, "max_employees": 3,
-    "allow_kiosk": False, "allow_ocr": False, "allow_power": False, "allow_stripe": False, "allow_mope": False,
+    "allow_kiosk": False, "allow_ocr": False, "allow_power": False, "allow_stripe": False, "allow_mope": False, "allow_uni5pay": False,
     "allow_branding": False, "allow_custom_domain": False,
     "allow_marketing_site": False, "allow_backup": False,
 }
@@ -2605,6 +2611,8 @@ async def _resolve_company_limits(company_id: str) -> dict:
         )
     if "allow_mope" not in plan_limits:
         limits["allow_mope"] = plan_id in ("professional", "lifetime")
+    if "allow_uni5pay" not in plan_limits:
+        limits["allow_uni5pay"] = plan_id in ("professional", "lifetime")
     if "allow_stripe" not in plan_limits:
         limits["allow_stripe"] = plan_id in ("professional", "lifetime")
     for feature in ("allow_custom_domain", "allow_marketing_site"):
@@ -2701,6 +2709,8 @@ async def _seed_plan_catalog():
                         )
                     if "allow_mope" not in existing_limits:
                         updates["limits.allow_mope"] = pdata.get("limits", {}).get("allow_mope", False)
+                    if "allow_uni5pay" not in existing_limits:
+                        updates["limits.allow_uni5pay"] = pdata.get("limits", {}).get("allow_uni5pay", False)
                     if "allow_stripe" not in existing_limits:
                         updates["limits.allow_stripe"] = pdata.get("limits", {}).get("allow_stripe", False)
                     for feature in ("allow_custom_domain", "allow_marketing_site"):
@@ -2727,6 +2737,8 @@ async def _seed_plan_catalog():
                     migrated_features.append("Mopé betalingen")
                 if pid == "professional" and "Stripe betalingen" not in migrated_features:
                     migrated_features.append("Stripe betalingen")
+                if pid == "professional" and "Uni5Pay+ betalingen" not in migrated_features:
+                    migrated_features.append("Uni5Pay+ betalingen")
                 if migrated_features != existing_features:
                     updates["features"] = migrated_features
                 if pid == "professional" and existing.get("description") in (
@@ -2762,6 +2774,7 @@ async def _seed_plan_catalog():
                 {"limits.allow_custom_domain": {"$exists": False}},
                 {"limits.allow_marketing_site": {"$exists": False}},
                 {"limits.allow_mope": {"$exists": False}},
+                {"limits.allow_uni5pay": {"$exists": False}},
                 {"limits.allow_stripe": {"$exists": False}},
             ]},
             {"_id": 0, "id": 1, "limits": 1},
@@ -2775,6 +2788,8 @@ async def _seed_plan_catalog():
                 )
             if "allow_mope" not in legacy_limits:
                 feature_updates["limits.allow_mope"] = legacy_id in ("professional", "lifetime")
+            if "allow_uni5pay" not in legacy_limits:
+                feature_updates["limits.allow_uni5pay"] = legacy_id in ("professional", "lifetime")
             if "allow_stripe" not in legacy_limits:
                 feature_updates["limits.allow_stripe"] = legacy_id in ("professional", "lifetime")
             for feature in ("allow_custom_domain", "allow_marketing_site"):
@@ -8032,6 +8047,13 @@ async def tenant_portal_payment_methods(tenant=Depends(get_tenant_session)):
                 methods.append({"id": "mope", "label": "Mopé", "sub": "Scan de QR-code en betaal met Mopé"})
         except Exception as e:  # noqa: BLE001
             print(f"[tenant-portal] mope config lezen mislukt: {e}")
+    if await _company_has_plan_feature(company_id, "allow_uni5pay"):
+        config = _company_uni5pay_routes._active(await _company_uni5pay_routes._config(company_id))
+        if config["enabled"]:
+            methods.extend([
+                {"id": "uni5pay_qr", "label": "Uni5Pay+ QR", "sub": "Scan de QR-code met uw banking app"},
+                {"id": "uni5pay_link", "label": "Uni5Pay+", "sub": "Direct online betalen via Uni5Pay"},
+            ])
     return {"methods": methods}
 
 
@@ -8385,7 +8407,7 @@ class TenantMaintenanceIn(BaseModel):
 class TenantPaymentIn(BaseModel):
     amount: float
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
-    method: Literal["contant", "bank", "pin", "creditcard", "mope"] = "contant"
+    method: Literal["contant", "bank", "pin", "creditcard", "mope", "uni5pay_qr", "uni5pay_link"] = "contant"
     category: Literal["huur", "servicekosten", "borg", "boete", "internet", "overig", "vooruitbetaling"] = "huur"
     period_month: Optional[int] = None
     period_year: Optional[int] = None
@@ -8393,6 +8415,7 @@ class TenantPaymentIn(BaseModel):
     invoice_id: Optional[str] = None
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
     # Bankoverschrijving-velden (alleen relevant als method == "bank")
     bank_country: Optional[Literal["SR", "NL"]] = None
     bank_statement_id: Optional[str] = None  # asset-id van geüpload afschrift
@@ -8845,6 +8868,10 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
         )
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=tenant["company_id"],
+        tenant_id=tenant["id"], amount=body.amount, currency=body.currency,
+    )
     pin = PaymentIn(
         tenant_id=tenant["id"],
         apartment_id=tenant.get("apartment_id"),
@@ -8858,6 +8885,7 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
         received_by=tenant.get("name") or "Huurder Kiosk",
         stripe_payment_intent_id=body.stripe_payment_intent_id,
         mope_payment_request_id=body.mope_payment_request_id,
+        uni5pay_transaction_id=body.uni5pay_transaction_id,
     )
     payment_status = "pending_approval" if (needs_proof or body.method == "pin") else "approved"
     doc = await _create_payment_doc(
@@ -11015,6 +11043,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         "method": body.method,
         "stripe_payment_intent_id": getattr(body, "stripe_payment_intent_id", None),
         "mope_payment_request_id": getattr(body, "mope_payment_request_id", None),
+        "uni5pay_transaction_id": getattr(body, "uni5pay_transaction_id", None),
         "category": body.category,
         "period_month": body.period_month or (matched_invoice or {}).get("period_month"),
         "period_year": body.period_year or (matched_invoice or {}).get("period_year"),
@@ -11588,6 +11617,10 @@ async def create_payment(body: PaymentIn, user=Depends(get_current_user)):
         )
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=cid,
+        tenant_id=body.tenant_id, amount=body.amount, currency=body.currency,
+    )
     doc = await _create_payment_doc(body, cid, approved_by=user.get("name") or user.get("email"))
     enriched = await _enrich_payment(doc)
     await _kiosk_overview_invalidate(cid, doc.get("tenant_id"))
@@ -13322,6 +13355,12 @@ async def kiosk_create_payment(
         employee_id = None
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=cid,
+        tenant_id=body.tenant_id, amount=body.amount, currency=body.currency,
+    )
+    if body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        employee_id = None
     # Als een kiosk-medewerker is opgegeven → betaling gaat in pending_approval.
     # Beheerder ziet het en moet handtekening zetten om te bevestigen.
     # Zonder employee_id → klassieke directe boeking (legacy gedrag).
@@ -14536,7 +14575,7 @@ def _receipt_fonts(rcfg: dict) -> tuple:
 
 _PRINT_METHOD_LABELS = {"cash": "Contant", "contant": "Contant", "bank": "Bankoverschrijving",
                         "card": "PIN", "creditcard": "Creditcard", "ideal": "iDEAL",
-                        "mope": "Mopé", "other": "Anders"}
+                        "mope": "Mopé", "uni5pay_qr": "Uni5Pay+ QR", "uni5pay_link": "Uni5Pay+", "other": "Anders"}
 
 
 async def _financial_receipt_data(tenant_id: str, session: dict, force_ktp: bool = False, opts: Optional[dict] = None) -> dict:
@@ -15311,6 +15350,7 @@ def _render_receipt_html_thermal(*, h, cb_paid, receipt_number, paid_at,
     method_label = {
         "cash": "CONTANT", "contant": "CONTANT", "bank": "OVERSCHRIJVING",
         "card": "PIN", "creditcard": "CREDITCARD", "ideal": "IDEAL", "mope": "MOPÉ",
+        "uni5pay_qr": "UNI5PAY+ QR", "uni5pay_link": "UNI5PAY+",
         "other": "ANDERS",
     }.get(method, (method or "").upper() or "—")
     outstanding_txt = (
@@ -22178,6 +22218,8 @@ from routes import company_stripe as _company_stripe_routes  # noqa: E402
 app.include_router(_company_stripe_routes.router, prefix="/api")
 from routes import company_mope as _company_mope_routes  # noqa: E402
 app.include_router(_company_mope_routes.router, prefix="/api")
+from routes import company_uni5pay as _company_uni5pay_routes  # noqa: E402
+app.include_router(_company_uni5pay_routes.router, prefix="/api")
 from routes import power as _power_routes  # noqa: E402
 app.include_router(_power_routes.router, prefix="/api")
 
@@ -22612,7 +22654,7 @@ async def pwa_manifest(request: Request, role: str = "beheer", slug: str | None 
 _plan_core = _build_plan_pay_core(db, _pp_helpers)
 
 
-async def _mope_installment_amount(plan: dict, seq: int, requested_amount: Optional[float]) -> float:
+async def _online_installment_amount(plan: dict, seq: int, requested_amount: Optional[float]) -> float:
     if plan.get("status") != "active":
         raise HTTPException(status_code=400, detail="Regeling is niet actief")
     installment = await db.payment_plan_installments.find_one(
@@ -22651,11 +22693,12 @@ async def tenant_portal_payment_plans(tenant=Depends(get_tenant_session)):
 
 
 class _TenantPayInstallmentIn(BaseModel):
-    method: Literal["contant", "bank", "pin", "creditcard", "mope"] = "contant"
+    method: Literal["contant", "bank", "pin", "creditcard", "mope", "uni5pay_qr", "uni5pay_link"] = "contant"
     note: Optional[str] = ""
     amount: Optional[float] = None
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
 
 
 @app.post("/api/tenant-portal/payment-plans/{plan_id}/installments/{seq}/pay")
@@ -22677,7 +22720,7 @@ async def tenant_portal_pay_installment(
     if body.method == "mope":
         if not body.mope_payment_request_id:
             raise HTTPException(status_code=400, detail="Mopé vereist een voltooid betaalverzoek")
-        amount = await _mope_installment_amount(plan, seq, body.amount)
+        amount = await _online_installment_amount(plan, seq, body.amount)
         from routes.company_mope import consume_mope_payment
         await consume_mope_payment(
             body.mope_payment_request_id, company_id=tenant["company_id"], tenant_id=tenant["id"],
@@ -22686,10 +22729,17 @@ async def tenant_portal_pay_installment(
         body.amount = amount
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    if body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        body.amount = await _online_installment_amount(plan, seq, body.amount)
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=tenant["company_id"],
+        tenant_id=tenant["id"], amount=body.amount or 0, currency=plan.get("currency") or "SRD",
+    )
     out = await _plan_core["pay_installment_for"](
         plan, seq,
         method=body.method, amount=body.amount, note=body.note or "",
         mope_payment_request_id=body.mope_payment_request_id,
+        uni5pay_transaction_id=body.uni5pay_transaction_id,
         received_by=tenant.get("name") or "Huurder Kiosk",
         approved_by_label=tenant.get("name") or "Huurder Kiosk",
         status="pending_approval" if body.method == "pin" else "approved",
@@ -22717,12 +22767,13 @@ async def kiosk_tenant_payment_plans(tenant_id: str, _session=Depends(get_kiosk_
 
 
 class _KioskPayInstallmentIn(BaseModel):
-    method: Literal["contant", "bank", "creditcard", "ideal", "mope"] = "contant"
+    method: Literal["contant", "bank", "creditcard", "ideal", "mope", "uni5pay_qr", "uni5pay_link"] = "contant"
     note: Optional[str] = ""
     amount: Optional[float] = None
     employee_id: Optional[str] = None
     employee_pin: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
 
 
 @app.post("/api/kiosk/payment-plans/{plan_id}/installments/{seq}/pay")
@@ -22743,7 +22794,7 @@ async def kiosk_pay_installment(
     if body.method == "mope":
         if not body.mope_payment_request_id:
             raise HTTPException(status_code=400, detail="Mopé vereist een voltooid betaalverzoek")
-        amount = await _mope_installment_amount(plan, seq, body.amount)
+        amount = await _online_installment_amount(plan, seq, body.amount)
         from routes.company_mope import consume_mope_payment
         await consume_mope_payment(
             body.mope_payment_request_id, company_id=cid, tenant_id=plan["tenant_id"],
@@ -22753,6 +22804,12 @@ async def kiosk_pay_installment(
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
 
+    if body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        body.amount = await _online_installment_amount(plan, seq, body.amount)
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=cid,
+        tenant_id=plan["tenant_id"], amount=body.amount or 0, currency=plan.get("currency") or "SRD",
+    )
     kiosk_emp_id, kiosk_emp_name, status = None, None, "approved"
     if body.employee_id:
         emp = await db.employees.find_one(
@@ -22771,6 +22828,7 @@ async def kiosk_pay_installment(
         plan, seq,
         method=body.method, amount=body.amount, note=body.note or "",
         mope_payment_request_id=body.mope_payment_request_id,
+        uni5pay_transaction_id=body.uni5pay_transaction_id,
         received_by=kiosk_emp_name or "Operator Kiosk",
         approved_by_label=kiosk_emp_name or "Operator Kiosk",
         status=status,
