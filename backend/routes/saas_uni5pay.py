@@ -261,6 +261,11 @@ async def _verify_and_mark_paid(tx: dict) -> str:
             "amount": f'{Decimal(str(tx["original_amount"])):.2f}',
             "currency": CURRENCY_CODE,
         })
+        # Pending QR responses may omit all transaction details.
+        if str(result.get("status", "")).upper() == "PENDING" and not any(
+            field in result for field in ("extOrderNo", "amount", "currency")
+        ):
+            return "pending"
         valid_reference = _verify_amount(result, tx, "extOrderNo")
         valid_amount = valid_reference
 

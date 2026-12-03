@@ -108,8 +108,16 @@ def test_saas_uni5pay_api_keys_are_encrypted_at_rest():
     assert reveal_section("saas_uni5pay", stored)["test_api_key"] == "test-key-value"
 
 
-@pytest.mark.parametrize("method", ["link", "qr"])
-def test_paid_status_requires_matching_server_verified_transaction(monkeypatch, method):
+@pytest.mark.parametrize("method,provider_status,include_details", [
+    ("link", "PAID", True),
+    ("qr", "PAID", True),
+    ("link", "PENDING", True),
+    ("qr", "PENDING", True),
+    ("qr", "PENDING", False),
+])
+def test_verified_payment_status_handles_paid_and_pending_responses(
+    monkeypatch, method, provider_status, include_details
+):
     tx = {
         "method": method,
         "mode": "test",
@@ -123,8 +131,10 @@ def test_paid_status_requires_matching_server_verified_transaction(monkeypatch, 
         "extOrderNo": "WEB-123",
         "amount": "10.00",
         "currency": "968",
-        "status": "PAID",
+        "status": provider_status,
     }
+    if not include_details:
+        verified = {"rspCode": "00", "rspMsg": "SUCCESS", "status": provider_status}
     marked = []
 
     async def config():
@@ -146,11 +156,17 @@ def test_paid_status_requires_matching_server_verified_transaction(monkeypatch, 
     monkeypatch.setattr(saas_uni5pay, "_provider_post", provider_post)
     monkeypatch.setattr(saas_uni5pay, "_mark_paid", mark_paid)
 
-    assert asyncio.run(saas_uni5pay._verify_and_mark_paid(tx)) == "paid"
-    assert marked == [(tx["mcht_order_no"], "uni5pay")]
+    assert asyncio.run(saas_uni5pay._verify_and_mark_paid(tx)) == provider_status.lower()
+    assert marked == ([(tx["mcht_order_no"], "uni5pay")] if provider_status == "PAID" else [])
 
 
-def test_paid_status_rejects_mismatched_amount(monkeypatch):
+@pytest.mark.parametrize("provider_status,details", [
+    ("PAID", {"extOrderNo": "WEB-123", "amount": "9.99", "currency": "968"}),
+    ("PAID", {}),
+    ("PENDING", {"extOrderNo": "WEB-123"}),
+    ("PENDING", {"extOrderNo": "WEB-123", "amount": "9.99", "currency": "968"}),
+])
+def test_status_rejects_incomplete_or_mismatched_transaction_details(monkeypatch, provider_status, details):
     tx = {
         "method": "qr",
         "mode": "test",
@@ -163,10 +179,10 @@ def test_paid_status_rejects_mismatched_amount(monkeypatch):
         return {"test_api_key": "test-api-key"}
 
     async def provider_post(path, api_key, payload):
-        return {"extOrderNo": "WEB-123", "amount": "9.99", "currency": "968", "status": "PAID"}
+        return {"rspCode": "00", "status": provider_status, **details}
 
     async def mark_paid(*args, **kwargs):
-        pytest.fail("A mismatched provider amount must never be recorded as paid.")
+        pytest.fail("Incomplete or mismatched transaction details must never be recorded as paid.")
 
     monkeypatch.setattr(saas_uni5pay, "_config", config)
     monkeypatch.setattr(saas_uni5pay, "_provider_post", provider_post)
