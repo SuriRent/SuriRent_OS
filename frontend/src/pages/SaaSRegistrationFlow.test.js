@@ -84,6 +84,8 @@ test('iDEAL is completed inside registration with a registration return URL', as
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-ideal"]').click());
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(host.querySelector('[data-testid="stripe-element"]')).not.toBeNull();
     expect(mockNavigate).not.toHaveBeenCalled();
     await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
@@ -101,6 +103,7 @@ test('a failed card payment opens the matching retry page', async () => {
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(mockNavigate).toHaveBeenCalledWith('/saas/checkout/invoice-123?retry=1', { replace: true });
     expect(host.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
@@ -111,6 +114,7 @@ test('card checkout defaults to Suriname without the optional Link signup', asyn
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(mockPaymentElementOptions).toHaveBeenLastCalledWith(expect.objectContaining({
       defaultValues: { billingDetails: { address: { country: 'SR' } } },
       wallets: { link: 'never' },
@@ -123,6 +127,7 @@ test('invalid card details stay on the form instead of starting another payment'
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(host.querySelector('[data-testid="checkout-err"]').textContent).toContain('Controleer je kaartgegevens');
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -134,23 +139,26 @@ test('bank transfer details open without leaving registration', async () => {
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-bank-bank"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="bank-checkout-details"]').textContent).toContain('Testbank');
   } finally { await cleanup(); }
 });
 
-test('Uni5Pay link starts on method click without another confirmation or duplicate request', async () => {
+test('Uni5Pay link starts only after Pay without another confirmation or popup', async () => {
   api.post.mockImplementation(() => new Promise(() => {}));
   const { host, cleanup } = await setup();
   try {
     expect(api.post).not.toHaveBeenCalled();
     await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-link"]').click());
-    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
-    expect(dialog.textContent).not.toContain('Verder naar Uni5Pay+');
+    expect(api.post).not.toHaveBeenCalled();
+    const submit = host.querySelector('[data-testid="registration-payment-submit"]');
+    await act(async () => { submit.click(); submit.click(); });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).not.toContain('Verder naar Uni5Pay+');
     expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
       method: 'link', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
     });
-    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(api.post).toHaveBeenCalledTimes(1);
   } finally { await cleanup(); }
 });
@@ -177,6 +185,8 @@ test('Uni5Pay QR stays in registration and uses the registration return path', a
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-qr"]').click());
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
       method: 'qr', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
     });
@@ -190,6 +200,7 @@ test('a Uni5Pay startup error is shown immediately without marking the invoice p
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-link"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(host.querySelector('[role="alert"]').textContent).toContain('Kon Uni5Pay-betaling niet starten.');
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(downloadRegistrationCredentialsPdf).not.toHaveBeenCalled();
@@ -224,16 +235,22 @@ test('Mopé return completes registration only for the confirmed invoice', async
   const { host, cleanup } = await setup();
   try {
     expect(host.textContent).toContain('Mopé heeft je betaling bevestigd.');
+    expect(host.querySelectorAll('[data-testid="registration-shell"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
     expect(downloadRegistrationCredentialsPdf).toHaveBeenCalledWith('invoice-123');
+    await act(async () => host.querySelector('[data-testid="registration-payment-back"]').click());
+    expect(mockNavigate).toHaveBeenCalledWith('/admin/mijn_abonnement');
     expect(api.post).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });
 
-test('Mopé starts automatically on method click and shows provider errors', async () => {
+test('Mopé starts only after Pay and shows provider errors', async () => {
   api.post.mockRejectedValue(new Error('Mopé is tijdelijk niet bereikbaar'));
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-mope-link"]').click());
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(host.textContent).toContain('Betalen met Mopé');
     expect(api.post).toHaveBeenCalledWith('/saas-mope/create-payment', { invoice_id: 'invoice-123' });
     expect(api.post).toHaveBeenCalledTimes(1);

@@ -74,7 +74,7 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
   }, [autoStart, start, transactionId]);
 
   return (
-    <RegistrationShell phase="payment" step={status === 'paid' ? 6 : 5} onBack={onBack}>
+    <RegistrationShell phase="payment" step={status === 'paid' ? 6 : 5} onBack={status === 'paid' ? () => navigate('/admin/mijn_abonnement') : onBack}>
       <div className="mx-auto max-w-xl rounded-2xl bg-white p-5 text-center sm:border sm:border-slate-100 sm:p-6">
         {status === 'paid' ? <>
           <CheckCircle className="mx-auto mb-4 h-16 w-16 text-emerald-500" />

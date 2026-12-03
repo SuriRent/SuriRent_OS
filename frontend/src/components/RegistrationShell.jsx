@@ -1,16 +1,7 @@
-import { createContext, useContext, useEffect } from 'react';
 import { ArrowLeft, Check } from 'lucide-react';
 import { CheckoutBrandHeader } from './CheckoutBrandHeader';
 
-export const EmbeddedRegistrationCheckout = createContext(null);
-
 export default function RegistrationShell({ phase, step, onBack, backLabel = 'Terug', lang = 'nl', fillHeight = false, children }) {
-  const embedded = useContext(EmbeddedRegistrationCheckout);
-  useEffect(() => {
-    if (embedded && step === 6) embedded.onPaid();
-  }, [embedded, step]);
-  if (embedded) return children;
-
   const en = lang === 'en';
   const stages = en
     ? ['Company', 'Person', 'Account', 'Plan', 'Payment', 'Activation']

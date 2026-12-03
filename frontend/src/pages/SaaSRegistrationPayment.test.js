@@ -149,7 +149,7 @@ test('payment button shows the logo of the selected method', async () => {
     ]) {
       await act(async () => host.querySelector(`[data-testid="registration-payment-${method}"]`).click());
       expect(submit.querySelector(selector)).not.toBeNull();
-      await act(async () => document.body.querySelector('[aria-label="Betaalvenster sluiten"]').click());
+      expect(host.querySelector('[data-testid^="inline-"]')).toBeNull();
     }
     await act(async () => host.querySelector('[data-testid="registration-payment-dsb-epay"]').click());
     expect(submit.querySelector('img').getAttribute('src')).toBe('/payment-logos/mope-orange.png');
@@ -169,6 +169,7 @@ test('opens the selected payment method within registration and routes failed pa
   try {
     await act(async () => root.render(<SaaSRegistrationPayment />));
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(document.body.querySelector('[data-testid="inline-stripe"]').textContent).toContain('card');
     expect(navigate).not.toHaveBeenCalled();
     await act(async () => document.body.querySelector('[data-testid="inline-stripe"] button:last-child').click());
@@ -180,7 +181,14 @@ test('opens the selected payment method within registration and routes failed pa
   }
 });
 
-test('opens checkout in a closable dialog without leaving the payment methods', async () => {
+test.each([
+  ['uni5pay-link', 'inline-uni5pay'],
+  ['uni5pay-qr', 'inline-uni5pay'],
+  ['stripe-card', 'inline-stripe'],
+  ['stripe-ideal', 'inline-stripe'],
+  ['bank-bank', 'inline-bank'],
+  ['mope-link', 'inline-mope'],
+])('selecting %s only opens checkout after pressing Pay, without a popup', async (method, checkoutId) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -188,19 +196,20 @@ test('opens checkout in a closable dialog without leaving the payment methods', 
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => root.render(<SaaSRegistrationPayment />));
-    const method = host.querySelector('[data-testid="registration-payment-stripe-card"]');
-    method.focus();
-    await act(async () => method.click());
-    const dialog = document.body.querySelector('[data-testid="registration-payment-modal"]');
-    expect(dialog.getAttribute('role')).toBe('dialog');
-    expect(dialog.getAttribute('aria-modal')).toBe('true');
-    expect(dialog.querySelector('[data-testid="inline-stripe"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="registration-payment-stripe-card"]').getAttribute('aria-pressed')).toBe('true');
-    expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
-    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-    expect(document.body.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
-    expect(document.activeElement).toBe(method);
+    expect(host.querySelector('[data-testid^="inline-"]')).toBeNull();
+    await act(async () => host.querySelector(`[data-testid="registration-payment-${method}"]`).click());
+    expect(host.querySelector(`[data-testid="registration-payment-${method}"]`).getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('[data-testid^="inline-"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(host.querySelector(`[data-testid="${checkoutId}"]`)).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-payment"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
+    if (method === 'stripe-card') {
+      await act(async () => host.querySelector('[data-testid="inline-stripe"] button').click());
+      expect(host.querySelector('[data-testid="inline-stripe"]')).toBeNull();
+      expect(host.querySelector(`[data-testid="registration-payment-${method}"]`).getAttribute('aria-pressed')).toBe('true');
+    }
   } finally {
     await act(async () => root.unmount());
     host.remove();
