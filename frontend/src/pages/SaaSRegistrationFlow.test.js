@@ -72,7 +72,7 @@ async function setup() {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   await act(async () => root.render(<SaaSRegistrationPayment invoiceId="invoice-123" />));
-  return { host, cleanup: async () => {
+  return { host: document.body, cleanup: async () => {
     await act(async () => root.unmount());
     host.remove();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
@@ -141,6 +141,21 @@ test('bank transfer details open without leaving registration', async () => {
     await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="bank-checkout-details"]').textContent).toContain('Testbank');
+  } finally { await cleanup(); }
+});
+
+test('Uni5Pay link shows a dialog before creating the external payment', async () => {
+  api.post.mockImplementation(() => new Promise(() => {}));
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.textContent).toContain('Verder naar Uni5Pay+');
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent.includes('Verder naar Uni5Pay+')).click());
+    expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
+      method: 'link', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
+    });
   } finally { await cleanup(); }
 });
 
