@@ -412,18 +412,18 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
               <Loader2 className="h-5 w-5 animate-spin text-[#FF5C00]" /> Betaalgegevens laden…
             </div>
           ) : !error && (
-            <div className="grid gap-4 sm:gap-5 lg:flex-1 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4">
-              <aside className="sm:space-y-4 sm:rounded-2xl sm:bg-[#FFF9F5] sm:p-5 lg:space-y-3 lg:p-4 2xl:[@media(min-height:1080px)]:space-y-5 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment-subscription">
+            <div className={`grid gap-4 sm:gap-5 lg:flex-1 lg:gap-4 ${embedded ? 'grid-cols-1' : 'lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)]'}`}>
+              {!embedded && <aside className="sm:space-y-4 sm:rounded-2xl sm:bg-[#FFF9F5] sm:p-5 lg:space-y-3 lg:p-4 2xl:[@media(min-height:1080px)]:space-y-5 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment-subscription">
                 <h1 className="hidden text-lg font-black text-slate-900 sm:block sm:text-xl">Jouw abonnement</h1>
                 <SubscriptionSummary billing={billing} invoice={invoice} />
-                {!embedded && <div className="hidden rounded-2xl border border-orange-100 bg-orange-50 p-4 sm:flex sm:items-start sm:gap-3 lg:p-3">
+                <div className="hidden rounded-2xl border border-orange-100 bg-orange-50 p-4 sm:flex sm:items-start sm:gap-3 lg:p-3">
                   <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#FF5C00]" />
                   <div>
                     <p className="text-sm font-extrabold text-[#D94B00]">Je account is aangemaakt!</p>
                     <p className="mt-1 text-xs leading-relaxed text-orange-900">Rond de betaling af om je abonnement te activeren.</p>
                   </div>
-                </div>}
-              </aside>
+                </div>
+              </aside>}
 
               <section className="registration-payment-methods min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:flex lg:flex-col lg:p-4 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment">
                 <h2 className="text-xl font-black text-slate-900 sm:text-2xl">Kies je betaalmethode</h2>

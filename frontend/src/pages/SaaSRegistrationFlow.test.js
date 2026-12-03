@@ -438,6 +438,10 @@ test('embedded card checkout completes locally and refreshes the kiosk only afte
   );
   try {
     expect(host.querySelector('[data-testid="registration-shell"]')).toBeNull();
+    expect(host.querySelector('[data-testid="registration-payment-subscription"]')).toBeNull();
+    expect(host.querySelector('[data-testid="registration-payment-summary"]')).toBeNull();
+    expect(host.querySelector('[data-testid="registration-payment"]').parentElement.children).toHaveLength(1);
+    expect(host.querySelector('[data-testid="registration-payment-submit"]').textContent).toContain('SRD 3.000,00');
     expect(host.textContent).not.toContain('Je account is aangemaakt');
     expect(host.querySelector('a[href="/algemene-voorwaarden"]').target).toBe('_blank');
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
