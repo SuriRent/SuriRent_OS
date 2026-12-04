@@ -56,6 +56,19 @@ test('opening a personal checkout never starts a payment automatically', async (
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test.each([
+  ['open', 'Uw restschuld betalen'],
+  ['paid', 'Restschuldbetaling ontvangen'],
+  ['settled', 'Deze restschuld staat niet meer open'],
+])('residual debt checkout displays the right context for %s without active rent invoices', async (status, text) => {
+  api.get.mockResolvedValue({ data: { ...open, kind: 'restschuld', status, invoices: [], receipt_number: 'B002' } });
+  await render();
+  expect(host.textContent).toContain(text);
+  expect(host.textContent).toContain('Restschuld na vertrek');
+  expect(host.textContent).not.toContain('Deze huurfacturen zijn inmiddels voldaan');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
 test('only the backend can confirm payment and polling never creates another request', async () => {
   await render();
   await click(button('Creditcard'));

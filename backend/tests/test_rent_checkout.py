@@ -2,14 +2,16 @@ import ast
 import asyncio
 import copy
 import hashlib
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import List, Optional
+from typing import List, Literal, Optional
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import Body, Depends, HTTPException, Response
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from routes import _deps
 
@@ -50,6 +52,9 @@ def matches(row, query):
                     return False
                 if op == "$lte" and (actual is None or actual > expected):
                     return False
+        elif isinstance(row.get(key), list):
+            if value not in row[key]:
+                return False
         elif row.get(key) != value:
             return False
     return True
@@ -100,6 +105,15 @@ class Collection:
     async def insert_one(self, row):
         self.rows.append(copy.deepcopy(row))
 
+    async def insert_many(self, rows):
+        self.rows.extend(copy.deepcopy(rows))
+
+    async def delete_many(self, query):
+        self.rows[:] = [row for row in self.rows if not matches(row, query)]
+
+    async def count_documents(self, query):
+        return sum(matches(row, query) for row in self.rows)
+
     async def find_one_and_update(self, query, update):
         for row in self.rows:
             if matches(row, query):
@@ -149,6 +163,7 @@ def store(monkeypatch):
     monkeypatch.setattr(_deps, "get_company_section", AsyncMock(return_value={"enabled": True, "sms_from": "Rental"}))
     monkeypatch.setattr(_deps, "send_company_sms", AsyncMock())
     monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(return_value={"id": "payment-a", "receipt_number": "B001"}))
+    monkeypatch.setattr(_deps, "book_debt_checkout", AsyncMock(return_value={"id": "payment-debt", "receipt_number": "B002"}))
     monkeypatch.setattr(_deps, "broadcast_company_event", AsyncMock())
     monkeypatch.setattr(checkout, "_origin", lambda: "https://app.example.test")
     monkeypatch.setattr(checkout, "_methods", AsyncMock(return_value=[{"id": "mope", "label": "Mope"}]))
@@ -512,10 +527,243 @@ def test_stripe_verifies_original_mode_company_tenant_amount_and_currency(store,
 
 def server_function(name, namespace):
     tree = ast.parse((Path(__file__).parents[1] / "server.py").read_text(encoding="utf-8-sig"))
-    fn = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == name)
+    fn = next(node for node in tree.body
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name)
     fn.decorator_list = []
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "server.py", "exec"), namespace)
     return namespace[name]
+
+
+@pytest.fixture
+def debt_store(store):
+    store.tenants.rows[0].update({
+        "status": "archived", "move_out_deposit_id": "departure-a",
+        "outstanding_after_move_out": 100, "currency_at_move_out": "SRD",
+    })
+    store.invoices.rows[0].update({"status": "archived", "archived": True})
+    return store
+
+
+def send_debt():
+    return asyncio.run(checkout.send_debt_checkout("tenant-a", USER))
+
+
+def test_debt_sms_is_bound_to_departure_and_sending_does_not_collect_or_charge(debt_store):
+    before = copy.deepcopy(debt_store.tenants.rows)
+    result = send_debt()
+    link = debt_store.rent_checkouts.rows[0]
+    assert link["kind"] == "restschuld" and link["move_out_deposit_id"] == "departure-a"
+    assert link["amount_cents"] == 10000 and link["invoice_ids"] == []
+    assert result["ok"] and link["sms_status"] == "accepted"
+    assert TOKEN not in str(link) and TOKEN not in str(result)
+    assert _deps.send_company_sms.await_args.args[3].startswith("Restschuld SRD 100.00.")
+    assert debt_store.tenants.rows == before and not debt_store.payments.rows
+    checkout.mope._create_request.assert_not_awaited()
+    _deps.book_debt_checkout.assert_not_awaited()
+    summary = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert summary["kind"] == "restschuld" and summary["amount"] == 100
+    assert summary["invoices"] == [] and summary["methods"]
+
+
+@pytest.mark.parametrize("change", [
+    {"company_id": "another-company"}, {"status": "active"}, {"outstanding_after_move_out": 0},
+    {"phone": None}, {"move_out_deposit_id": None}, {"debt_checkout_reservation": "existing-payment"},
+])
+def test_unavailable_debt_cannot_send_sms(debt_store, change):
+    debt_store.tenants.rows[0].update(change)
+    with pytest.raises(HTTPException):
+        send_debt()
+    _deps.send_company_sms.assert_not_awaited()
+    assert not debt_store.rent_checkouts.rows
+
+
+@pytest.mark.parametrize("user", [
+    {"role": "admin", "company_id": "company-a", "staff": True},
+    {"role": "tenant", "company_id": "company-a"}, {"role": "superadmin"},
+])
+def test_debt_sms_requires_authorized_nonstaff_company_user(debt_store, user):
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(checkout.send_debt_checkout("tenant-a", user))
+    assert error.value.status_code == 403
+    _deps.send_company_sms.assert_not_awaited()
+
+
+def test_debt_sms_requires_online_method_and_company_sms_configuration(debt_store):
+    checkout._methods.return_value = []
+    with pytest.raises(HTTPException, match="online betaalmethode"):
+        send_debt()
+    checkout._methods.return_value = [{"id": "mope"}]
+    _deps.get_company_section.return_value = {"enabled": False}
+    with pytest.raises(HTTPException, match="SMS-verzending"):
+        send_debt()
+    _deps.send_company_sms.assert_not_awaited()
+
+
+def test_debt_sms_uncertain_delivery_is_not_reported_as_success(debt_store):
+    _deps.send_company_sms.side_effect = TimeoutError()
+    with pytest.raises(HTTPException, match="niet bevestigd"):
+        send_debt()
+    assert debt_store.rent_checkouts.rows[0]["sms_status"] == "unconfirmed"
+    assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 100
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "active"}, {"move_out_deposit_id": "another-departure"}, {"currency_at_move_out": "USD"},
+    {"company_id": "another-company"},
+])
+def test_debt_link_cannot_be_reused_after_reactivation_or_new_departure(debt_store, change):
+    send_debt()
+    debt_store.tenants.rows[0].update(change)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(start())
+    assert error.value.status_code == 410
+    checkout.mope._create_request.assert_not_awaited()
+
+
+def test_paid_or_written_off_debt_link_cannot_start_a_payment(debt_store):
+    send_debt()
+    debt_store.tenants.rows[0]["outstanding_after_move_out"] = 0
+    summary = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert summary["status"] == "settled" and summary["amount"] == 0
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(start())
+    assert error.value.status_code == 409
+    checkout.mope._create_request.assert_not_awaited()
+
+
+def test_multiple_debt_links_reserve_one_balance_and_only_book_once(debt_store, monkeypatch):
+    send_debt()
+    monkeypatch.setattr(checkout.secrets, "token_urlsafe", lambda size: "b" * 32)
+    send_debt()
+    assert asyncio.run(start())["status"] == "pending"
+    assert debt_store.tenants.rows[0]["debt_checkout_reservation"] == "checkout-0"
+    with pytest.raises(HTTPException) as duplicate:
+        asyncio.run(checkout.start_payment("b" * 32, checkout.StartIn(method="mope"), Response()))
+    assert duplicate.value.status_code == 409
+    checkout.mope._create_request.assert_awaited_once()
+    checkout._provider_tx.return_value["status"] = "paid"
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert result["status"] == "paid" and result["receipt_number"] == "B002"
+    asyncio.run(checkout.checkout(TOKEN, Response()))
+    _deps.book_debt_checkout.assert_awaited_once()
+    _deps.book_rent_checkout.assert_not_awaited()
+    # Debt booking verifies/consumes internally; the rent checkout must not consume again.
+    checkout.mope.consume_mope_payment.assert_not_awaited()
+    assert "debt_checkout_reservation" not in debt_store.tenants.rows[0]
+
+
+def test_sms_payment_confirmation_clears_archived_debt_and_invoice_with_one_verified_payment(debt_store, monkeypatch):
+    namespace = {
+        "__name__": __name__, "db": debt_store, "BaseModel": BaseModel, "Literal": Literal, "Optional": Optional,
+        "HTTPException": HTTPException, "new_id": lambda: "payment-debt",
+        "now_utc": checkout._now, "iso": lambda value: value.isoformat(),
+        "_next_receipt_number": AsyncMock(return_value="B002"),
+        "_company_mope_routes": checkout.mope, "_company_uni5pay_routes": checkout.uni5pay,
+        "_company_stripe_routes": checkout.cards,
+    }
+    for name in ("SettleDebtIn", "_consume_archived_debt_payment", "_settle_archived_debt", "_book_debt_checkout"):
+        server_function(name, namespace)
+    monkeypatch.setattr(_deps, "book_debt_checkout", namespace["_book_debt_checkout"])
+    send_debt()
+    asyncio.run(start())
+    assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 100
+    assert not debt_store.payments.rows
+    checkout._provider_tx.return_value["status"] = "paid"
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert result["status"] == "paid" and result["receipt_number"] == "B002"
+    assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 0
+    assert "debt_checkout_reservation" not in debt_store.tenants.rows[0]
+    invoice = debt_store.invoices.rows[0]
+    assert invoice["archived"] and invoice["status"] == "paid" and invoice["paid_amount"] == 100
+    assert len(debt_store.payments.rows) == 1
+    payment = debt_store.payments.rows[0]
+    assert payment["kind"] == "restschuld" and payment["amount"] == 100 and payment["method"] == "mope"
+    assert payment["rent_checkout_id"] == debt_store.rent_checkouts.rows[0]["id"]
+    asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert len(debt_store.payments.rows) == 1
+    checkout.mope.consume_mope_payment.assert_awaited_once()
+    _deps.book_rent_checkout.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", ["cancelled", "expired", "failed"])
+def test_failed_debt_provider_payment_releases_balance_without_booking(debt_store, status):
+    send_debt()
+    asyncio.run(start())
+    checkout._provider_tx.return_value["status"] = status
+    assert asyncio.run(checkout.checkout(TOKEN, Response()))["status"] == "failed"
+    assert "debt_checkout_reservation" not in debt_store.tenants.rows[0]
+    assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 100
+    _deps.book_debt_checkout.assert_not_awaited()
+
+
+def test_uncertain_debt_booking_keeps_reservation_for_review_without_second_charge(debt_store):
+    send_debt()
+    asyncio.run(start())
+    checkout._provider_tx.return_value["status"] = "paid"
+    _deps.book_debt_checkout.side_effect = RuntimeError("booking unavailable")
+    with pytest.raises(HTTPException, match="Betaal niet opnieuw"):
+        asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert debt_store.rent_checkouts.rows[0]["status"] == "review"
+    assert debt_store.tenants.rows[0]["debt_checkout_reservation"] == "checkout-0"
+    assert asyncio.run(start())["status"] == "review"
+    checkout.mope._create_request.assert_awaited_once()
+
+
+@pytest.mark.parametrize("month", [1, 12])
+def test_demo_seed_and_every_reset_restore_both_departures_without_sms_or_cash_refund(month):
+    class SeedDB(dict):
+        def __missing__(self, key):
+            self[key] = Collection()
+            return self[key]
+
+        def __getattr__(self, key):
+            return self[key]
+
+    db = SeedDB()
+    now = datetime(2026, month, 4, tzinfo=timezone.utc)
+    namespace = {
+        "db": db, "uuid": uuid, "new_id": lambda: str(uuid.uuid4()),
+        "now_utc": lambda: now, "iso": lambda value: value.isoformat(),
+        "timedelta": timedelta, "hash_password": lambda value: "fixture-hash",
+        "_MONTHS_NL": ["", "jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"],
+        "_UNPAID_STATUSES": {"open", "partial", "pending_payment"},
+        "List": List, "Optional": Optional,
+    }
+    for name in (
+        "_settle_deposit", "_seed_demo_data", "_seed_demo_departures", "_allocate_payment_to_invoices",
+        "_apply_payment_to_invoice", "_sync_plan_installments_with_invoice", "_demo_reset_tick",
+    ):
+        server_function(name, namespace)
+    cid = "demo-company-fixed-uuid-00000000000"
+    db.tenants.rows.append({"id": "foreign", "company_id": "foreign-company"})
+    asyncio.run(namespace["_seed_demo_data"](cid))
+    for iteration in range(3):
+        archived = [t for t in db.tenants.rows if t.get("status") == "archived"]
+        assert {t["name"]: t["outstanding_after_move_out"] for t in archived} == {
+            "Roy van der Berg": 1000, "Dennis Linger": 9000,
+        }
+        for tenant in archived:
+            apartment = next(a for a in db.apartments.rows if a["id"] == tenant["archived_apartment_id"])
+            assert apartment["status"] == "vacant" and apartment["tenant_id"] is None
+            contract = next(c for c in db.contracts.rows if c["tenant_id"] == tenant["id"])
+            assert contract["status"] == "ended" and not contract["active"]
+            deposit = next(d for d in db.deposits.rows if d["id"] == tenant["move_out_deposit_id"])
+            assert deposit["status"] == "partial" and deposit["amount_due"] == tenant["outstanding_after_move_out"]
+            assert deposit["refund_amount"] == 0
+            rows = [i for i in db.invoices.rows if i["tenant_id"] == tenant["id"]]
+            assert all(i["archived"] and i["status"] in {"paid", "archived"} for i in rows)
+            remaining_rent = sum(i["amount"] - i["paid_amount"] for i in rows)
+            assert remaining_rent == (0 if tenant["name"] == "Roy van der Berg" else 9000)
+        assert len(db.tenants.rows) == 21
+        assert all(i.get("company_id") == cid for i in db.payment_plan_installments.rows)
+        roy = next(t for t in archived if t["name"] == "Roy van der Berg")
+        plan = next(p for p in db.payment_plans.rows if p["tenant_id"] == roy["id"])
+        assert plan["status"] == "completed" and plan["paid_installments"] == 2
+        assert not [k for k in db.kasgeld.rows if k.get("category") == "borg"]
+        if iteration < 2:
+            db.rent_checkouts.rows.append({"id": "old-link", "company_id": cid})
+            asyncio.run(namespace["_demo_reset_tick"]())
+            assert not db.rent_checkouts.rows
 
 
 def reminder_function(store):

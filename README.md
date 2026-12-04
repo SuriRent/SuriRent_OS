@@ -152,6 +152,30 @@ In de kiosk staan alle beheeronderdelen onder **Snel toevoegen → Beheer**; de 
 
 De mobiele onderbalk is compact, met knoppen van minimaal 44 px hoog en behoud van de veilige ruimte voor de thuisknop. De mobiele kiosk volgt de actuele schermhoogte, ook als de Safari-werkbalk na terugkeer van een betaalprovider verandert, zodat er geen lege strook boven de onderbalk ontstaat. De desktopbalk blijft ongewijzigd.
 
+Het financiële overzicht gebruikt op mobiel korte labels, zoals **Achterst. (2 mnd.)** en **Maandhuur · dec 2026**, met het bedrag ernaast. Op desktop blijven de volledige omschrijvingen staan.
+
+Vanuit het financiële overzicht kan een beheerder of boekhouder met **Verhuizing starten** de bestaande vertrekprocedure openen voor de geselecteerde huurder. Vertrekdatum, openstaande facturen, borg en schade worden eerst getoond; afrekenen vereist een afzonderlijke definitieve bevestiging. Na afronden keert de kiosk terug naar de vernieuwde appartementenselectie.
+
+Blijft na de verhuizing een restschuld over, dan opent **Restschuld innen** direct vanaf de borgafrekening de bestaande betaalprocedure, zonder omweg via het archief. Openen registreert nog geen betaling; **Betaling ontvangen** bevestigt de gekozen betaalmethode. Annuleren keert terug naar de borgafrekening en de restschuld blijft openstaan. Borgverrekening verlaagt de huurschuld maar verandert het kasgeldsaldo niet: het betreft al ontvangen borg, geen nieuwe kasbeweging. Alleen een daadwerkelijke borgterugbetaling wordt als kasuitgave geboekt.
+
+Voor betalingen op een later moment staat **Restschulden** rechtstreeks op het kiosk-startscherm (bij zowel locaties als appartementen), zichtbaar voor beheerders en boekhouders. Dit overzicht toont alleen vertrokken huurders met een openstaande restschuld. Zoek op naam of vorig appartement en kies **Innen**; na het afronden van de betaling wordt de lijst vernieuwd.
+
+Beheerders en boekhouders kunnen daar ook **Afboeken als oninbaar** kiezen. Een reden en een afzonderlijke definitieve bevestiging zijn verplicht. De backend controleert het getoonde bedrag en legt de volledige afboeking samen met bedrag, valuta, datum en verantwoordelijke atomair bij de huurder vast; gelijktijdig innen of nogmaals afboeken kan niet dezelfde restschuld verwerken. Er ontstaat geen betaling of kasuitgave en facturen worden niet als betaald gemarkeerd. De huurder verdwijnt uit de actieve restschuldenlijst; de afboeking blijft zichtbaar bij de facturen/historie in het huurdersarchief. Huurders met afboekingen kunnen niet permanent worden verwijderd. Afboeken is geen juridische kwijtschelding. Deze actie vereist de bijbehorende backendroute `POST /api/tenants/{tenant_id}/write-off-debt`.
+
+**Restschuld innen** gebruikt dezelfde betaalmethodeconfiguratie en online betaalvensters als gewone kioskbetalingen: contant en bankoverschrijving zijn standaard; Stripe, Mopé en Uni5Pay+ verschijnen alleen wanneer ingeschakeld en toegestaan voor het bedrijf. Uni5Pay+ is alleen beschikbaar voor SRD. Een losse optie Pinnen wordt niet meer aangeboden. Online betalingen worden pas na providerverificatie geboekt, gekoppeld aan huurder, bedrag, valuta en betaalreferentie. Bij een mislukte boeking kan dezelfde bevestigde betaling opnieuw worden verwerkt zonder een nieuwe betaling te starten. Een ontbrekende nieuwe backend (`GET /api/kiosk/debt-payment-options`) blokkeert het starten van online restschuldbetalingen, zodat de frontend nooit eerst geld laat betalen dat een oude backend niet kan verwerken.
+
+Met **SMS-betaallink** in **Restschuld innen** kan een beheerder of boekhouder na bevestiging een persoonlijke betaallink sturen naar het opgeslagen telefoonnummer. Hiervoor zijn bedrijfs-SMS en een online betaalmethode nodig. Verzenden registreert geen betaling; de link blijft zeven dagen geldig en gebruikt alleen de ingestelde online providers. De link hoort bij dit specifieke vertrek en wordt onbruikbaar na heractivering, verwijderen of een ander vertrek. Betaalde of afgeboekte restschuld kan niet nogmaals via de link worden betaald. Zodra een link een online betaling start, blokkeert een reservering gelijktijdige linkbetalingen, handmatige inning, afboeking, heractivering en verwijderen. Een onzekere betaalstatus blijft ter controle geblokkeerd; betaal niet opnieuw. Bij onzekere SMS-verzending moet eerst de SMS-geschiedenis worden gecontroleerd. De backendroute `POST /api/tenants/{tenant_id}/debt-checkout/sms` en de bijbehorende checkoutverwerking moeten zijn uitgerold.
+
+Elke nieuwe demo en demo-reset bevat dezelfde twee restschulden: **Roy van der Berg, HUIS 2C: SRD 1.000** (SRD 3.000 huurachterstand + SRD 4.000 schade - SRD 6.000 borg) en **Dennis Linger, HUIS 3A: SRD 9.000** (SRD 15.000 huurachterstand - SRD 6.000 borg). Hun woningen zijn vrij, contracten beëindigd en facturen gearchiveerd; borgverrekening is geen kasuitgave. Roys oude betalingsregeling is via de borgverrekening afgerond. Demo-betaallinks worden bij een reset verwijderd; er worden geen SMS-berichten verstuurd tijdens het seeden.
+
+Onder **Snel toevoegen → Weergave** kiest u **White modus** of **Orange modus**. Orange combineert de lichte basis van White met oranje accenten: een witte of lichtgrijze achtergrond, een boven- en onderbalk in `#F6F7FB`, een oranje logo-icoon en donkerblauwe tekst. Het geselecteerde navigatietabblad is feloranje. Betaalknoppen zijn feloranje met witte tekst; achterstallige huur wordt rood weergegeven. Dit palet geldt ook voor het snelmenu en de beheerpagina's; popupkoppen, kaarten en invoervelden blijven wit. De keuze wordt op dit apparaat bewaard en geldt op mobiel en desktop; White blijft de standaard.
+
+De demotimer is verborgen; automatisch herladen na een demo-reset blijft actief. De mobiele onderbalk bij het financiële overzicht toont geen **Meer**-knop. **Snel toevoegen** blijft bereikbaar vanuit het appartementenselectiescherm.
+
+De mobiele bovenbalk en zoek-/filterbediening gebruiken geen glaseffecten of zachte slagschaduwen, ook niet via Safari's `-webkit-backdrop-filter`. Filter-, bonprinter- en krooniconen zijn 20 px met een vaste lijndikte van 2 px. De statuskleuren van de bonprinter blijven behouden.
+
+Op iPhone gebruikt de geïnstalleerde kiosk-PWA een ondoorzichtige, sticky bovenbalk aan de bovenrand van het scherm. Dit is een compatibiliteitsmaatregel tegen de native iOS-scrollrandvervaging, die ook zonder CSS-blur kan verschijnen ([WebKit 329103](https://bugs.webkit.org/show_bug.cgi?id=329103)). De bestaande posities en safe-area-afstanden blijven behouden; gewone browsertabs en desktop gebruiken hun bestaande indeling.
+
 De beheerpagina's binnen de kiosk tonen geen bovenste statistiekkaarten, op mobiel en desktop. Kasgeld is de uitzondering: daar blijven de saldokaarten voor SRD, USD en EUR zichtbaar. Zoekvelden, filters, lijsten en aanmaakknoppen blijven beschikbaar. Statistieken op het gewone beheerdersdashboard blijven ongewijzigd.
 
 In kioskbeheer opent het abonnementsicoon het abonnementsoverzicht, op mobiel schermvullend. **Pakket upgraden of downgraden** opent de bestaande pakketkeuze binnen de kiosk; een wijziging vereist nog steeds bevestiging. **Betalen** bij een abonnementsfactuur opent alleen de bestaande SaaS-betaalmethoden en betaalknop als popup, zonder het abonnementsoverzicht links. Ook deze popup is op mobiel schermvullend. Betaalkeuze, foutmeldingen en bevestiging blijven binnen de kiosk. Voor een externe betaalpagina of bankautorisatie kan de provider tijdelijk overnemen. Hetzelfde tabblad bewaart de kioskcontext in sessieopslag en heropent bij terugkeer de popup met de bestaande transactie, zonder een nieuwe betaling te starten. Alleen de serverbevestiging bepaalt of de factuur betaald is; na bevestiging of sluiten worden de abonnementsmeldingen vernieuwd.
@@ -231,9 +255,9 @@ behouden de opgeslagen, versleutelde sleutels. De SaaS-koppeling van de
 superadmin blijft hiervan gescheiden.
 
 De pakketlimiet `allow_uni5pay` bepaalt de beschikbaarheid, standaard bij
-Professional en Lifetime. Na activering verschijnt de betaallink in beide
-kiosks bij SRD-betalingen. Nieuwe Uni5Pay QR-betalingen zijn uitgeschakeld in de
-operator-kiosk en SaaS-checkout; bestaande QR-transacties blijven controleerbaar.
+Professional en Lifetime. Na activering verschijnen QR en betaallink in beide
+kiosks bij SRD-betalingen. Nieuwe Uni5Pay QR-betalingen blijven uitgeschakeld in de
+SaaS-checkout; bestaande QR-transacties blijven controleerbaar.
 De server verifieert bedrag, valuta en transactie
 bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
 HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.

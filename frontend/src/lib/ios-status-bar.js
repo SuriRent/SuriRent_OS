@@ -39,5 +39,5 @@ export function useWhitePageBehindModal(maxWidth = 767, active = true) {
         savedWhite = null;
       }
     };
-  }, [maxWidth]);
+  }, [maxWidth, active]);
 }

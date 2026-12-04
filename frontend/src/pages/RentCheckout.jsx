@@ -87,6 +87,7 @@ export default function RentCheckout() {
   };
 
   const paid = data?.status === 'paid';
+  const debt = data?.kind === 'restschuld';
   const inactive = ['failed', 'review', 'settled'].includes(data?.status);
   const paymentUrl = data?.payment?.url || data?.payment?.redirect_url;
 
@@ -101,7 +102,9 @@ export default function RentCheckout() {
             <p className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-orange-700">
               <Lock className="h-4 w-4" /> Veilig online betalen
             </p>
-            <h1 className="text-2xl font-black text-slate-900">{paid ? 'Huurbetaling ontvangen' : 'Uw huur betalen'}</h1>
+            <h1 className="text-2xl font-black text-slate-900">{debt
+              ? paid ? 'Restschuldbetaling ontvangen' : 'Uw restschuld betalen'
+              : paid ? 'Huurbetaling ontvangen' : 'Uw huur betalen'}</h1>
             {data && <p className="mt-1 text-sm text-slate-600">U betaalt aan {data.company_name}.</p>}
           </header>
           <div className="space-y-5 p-5 sm:p-7">
@@ -120,6 +123,7 @@ export default function RentCheckout() {
                 <strong className="text-3xl font-black text-slate-900">{fmtMoney(data.amount, data.currency)}</strong>
               </div>
               <div className="divide-y divide-slate-100">
+                {debt && <p className="py-3 text-sm text-slate-600">Restschuld na vertrek, inclusief de borgverrekening.</p>}
                 {data.invoices.map((invoice) => <div key={invoice.id} className="flex items-center justify-between gap-3 py-3 text-sm">
                   <div>
                     <p className="font-bold text-slate-900">{invoice.invoice_number}</p>
@@ -139,7 +143,8 @@ export default function RentCheckout() {
                 </button>
               </div>}
               {data.status === 'settled' && <p role="status" className="rounded-2xl bg-emerald-50 p-4 text-emerald-900">
-                Deze huurfacturen zijn inmiddels voldaan. U hoeft niet opnieuw te betalen.
+                {debt ? 'Deze restschuld staat niet meer open. U hoeft via deze link niet opnieuw te betalen.'
+                  : 'Deze huurfacturen zijn inmiddels voldaan. U hoeft niet opnieuw te betalen.'}
               </p>}
               {data.status === 'review' && <p role="alert" className="rounded-2xl bg-amber-50 p-4 text-amber-900">
                 De betaalstatus vereist controle door uw verhuurder. Betaal niet opnieuw en neem contact op.
@@ -186,7 +191,7 @@ export default function RentCheckout() {
             </>}
           </div>
         </section>
-        <p className="mt-5 text-center text-xs text-slate-500 print:hidden">Beveiligde huurbetaling via SuriRent. Deel uw persoonlijke betaallink niet.</p>
+        <p className="mt-5 text-center text-xs text-slate-500 print:hidden">Beveiligde betaling via SuriRent. Deel uw persoonlijke betaallink niet.</p>
       </div>
     </main>
   );

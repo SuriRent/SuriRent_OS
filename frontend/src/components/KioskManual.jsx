@@ -98,8 +98,8 @@ const SECTIONS = [
   },
 ];
 
-export default function KioskManual({ onClose }) {
-  useWhitePageBehindModal(767);
+export default function KioskManual({ onClose, whiteBackground = true }) {
+  useWhitePageBehindModal(767, whiteBackground);
   useEffect(() => {
     const onKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
@@ -112,12 +112,12 @@ export default function KioskManual({ onClose }) {
     <div className="fixed inset-0 z-[150] flex items-stretch justify-center bg-[#F7F8FA] md:items-center md:p-6 md:bg-[#0B1B3F]/60 md:backdrop-blur-sm"
       data-testid="kiosk-manual-overlay" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section role="dialog" aria-modal="true" aria-labelledby="kiosk-manual-title"
-        className="flex h-full w-full max-w-5xl flex-col overflow-hidden bg-[#F7F8FA] md:h-auto md:max-h-[96dvh] md:rounded-3xl md:shadow-2xl">
-        <div className="md:hidden bg-[#F4F6FB] shrink-0 pb-2" data-testid="kiosk-manual-ui-head">
+        className="kiosk-theme-page flex h-full w-full max-w-5xl flex-col overflow-hidden bg-[#F7F8FA] md:h-auto md:max-h-[96dvh] md:rounded-3xl md:shadow-2xl">
+        <div className="kiosk-theme-page md:hidden bg-[#F4F6FB] shrink-0 pb-2" data-testid="kiosk-manual-ui-head">
           <UiBar title="Handleiding" onBack={onClose} testId="kiosk-manual-close-ui" />
           <UiHero icon={<BookOpen className="w-7 h-7" strokeWidth={2} />} title="Handleiding A tot Z" sub="Voor kioskmedewerkers en beheerders" />
         </div>
-        <header className="hidden md:flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 pb-3 sm:px-6"
+        <header className="kiosk-theme-header hidden md:flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 pb-3 sm:px-6"
           style={{ paddingTop: 'max(var(--kiosk-sat), 12px)' }}>
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-100 text-[#FF5C00]">
@@ -140,7 +140,7 @@ export default function KioskManual({ onClose }) {
           <nav aria-label="Inhoud handleiding" className="flex gap-2 overflow-x-auto pb-1">
             {SECTIONS.map((section) => (
               <a key={section.id} href={`#kiosk-manual-${section.id}`}
-                className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:border-orange-300 hover:text-[#C74600]">
+                className="kiosk-theme-control shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:border-orange-300 hover:text-[#C74600]">
                 {section.title}
               </a>
             ))}

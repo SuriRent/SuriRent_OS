@@ -1,0 +1,144 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Loader2, X } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { api, formatError, fmtMoney } from '../lib/api';
+import { playSuccessPing } from '../lib/tap-sounds';
+import { StripePayElements } from './StripePayElements';
+
+export function KioskMopePanel({ payload, tenantName, onClose, onPaid, zIndex = 80 }) {
+  const [request, setRequest] = useState(null);
+  const [error, setError] = useState('');
+  const currency = payload.currency || 'SRD';
+
+  useEffect(() => {
+    let stopped = false;
+    let timer;
+    const poll = async (paymentId) => {
+      try {
+        const { data } = await api.get(`/kiosk/mope/status/${paymentId}`);
+        if (stopped) return;
+        if (data.status === 'paid') {
+          stopped = true;
+          playSuccessPing();
+          onPaid(paymentId);
+          return;
+        }
+        if (data.status === 'expired') {
+          setError('Dit Mopé-betaalverzoek is verlopen. Sluit dit venster en probeer opnieuw.');
+          return;
+        }
+      } catch (e) {
+        if (stopped) return;
+        setError(formatError(e, 'De Mopé-betaalstatus kon niet worden gecontroleerd.'));
+        return;
+      }
+      if (!stopped) timer = setTimeout(() => poll(paymentId), 2500);
+    };
+    api.post('/kiosk/mope/request', {
+      tenant_id: payload.tenant_id, amount: payload.amount, currency,
+    }).then(({ data }) => {
+      if (stopped) return;
+      setRequest(data);
+      poll(data.payment_id);
+    }).catch((e) => {
+      if (!stopped) setError(formatError(e, 'Kon het Mopé-betaalverzoek niet starten'));
+    });
+    return () => { stopped = true; if (timer) clearTimeout(timer); };
+  }, []);
+
+  return createPortal(
+    <div style={{ zIndex }} className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" data-testid="kiosk-mope-panel">
+      <div className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] overflow-auto shadow-2xl p-6 text-center">
+        <div className="flex items-start justify-between gap-3 mb-4 text-left">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Mopé · {tenantName}</p>
+            <p className="text-2xl font-black text-slate-900">{fmtMoney(payload.amount, currency)}</p>
+          </div>
+          <button onClick={onClose} data-testid="kiosk-mope-close" className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X className="w-5 h-5 text-slate-600" /></button>
+        </div>
+        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl p-3 mb-3" data-testid="kiosk-mope-error">{error}</p>}
+        {!request && !error && <div className="py-12 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>}
+        {request && !error && (
+          <>
+            <div className="inline-block p-4 bg-white rounded-2xl border-2 border-slate-200">
+              <QRCodeSVG value={request.url} size={240} />
+            </div>
+            <p className="text-sm font-bold text-slate-900 mt-4">Scan de QR-code met de Mopé-app</p>
+            <p className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Wachten op bevestiging van Mopé…</p>
+            <a href={request.url} target="_blank" rel="noreferrer" className="mt-4 block text-sm font-bold text-[#FF5C00] underline">Open Mopé-betaallink</a>
+            <p className="text-[11px] text-slate-400 mt-3">Het verzoek blijft maximaal 24 uur actief. Sluiten annuleert het niet; betaal niet nadat u dit venster hebt gesloten.</p>
+          </>
+        )}
+        <button onClick={onClose} data-testid="kiosk-mope-cancel" className="mt-6 w-full h-12 rounded-2xl bg-slate-100 text-slate-700 font-bold">Sluiten</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function KioskStripePanel({ payload, method, tenantName, onClose, onPaid, zIndex = 80 }) {
+  const [intent, setIntent] = useState(null);
+  const [err, setErr] = useState('');
+  const cur = payload.currency || 'SRD';
+  const openBank = (u) => { const w = window.open(u, '_blank'); if (!w) window.location.assign(u); };
+  useEffect(() => {
+    let active = true;
+    api.post('/kiosk/stripe/intent', { tenant_id: payload.tenant_id, amount: payload.amount, currency: cur, method, origin: window.location.origin })
+      .then(({ data }) => { if (active) { setIntent(data); if (data.redirect_url) openBank(data.redirect_url); } })
+      .catch((e) => { if (active) setErr(formatError(e)); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!intent) return undefined;
+    let stop = false;
+    let timer;
+    const tick = async () => {
+      try {
+        const { data } = await api.get(`/kiosk/stripe/status/${intent.payment_intent_id}`);
+        if (stop) return;
+        if (data.status === 'paid') { stop = true; playSuccessPing(); onPaid(intent.payment_intent_id); return; }
+        if (data.status === 'failed' || data.status === 'canceled') {
+          setErr('Betaling mislukt of geannuleerd — probeer opnieuw.');
+          return;
+        }
+      } catch (e) {
+        if (!stop) setErr(formatError(e, 'De Stripe-betaalstatus kon niet worden gecontroleerd.'));
+        return;
+      }
+      if (!stop) timer = setTimeout(tick, 2000);
+    };
+    tick();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [intent]);
+  const eur = intent ? `€${(intent.amount_eur_cents / 100).toFixed(2)}` : '';
+  return createPortal(
+    <div style={{ zIndex }} className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" data-testid="kiosk-stripe-panel">
+      <div className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] overflow-auto shadow-2xl p-6">
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">{method === 'ideal' ? 'iDEAL' : 'Creditcard'} · {tenantName}</p>
+            <p className="text-2xl font-black text-slate-900">{fmtMoney(payload.amount, cur)} {eur && <span className="text-base font-bold text-[#FF5C00]">({eur})</span>}</p>
+          </div>
+          <button onClick={onClose} data-testid="kiosk-stripe-close" className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X className="w-5 h-5 text-slate-600" /></button>
+        </div>
+        {err && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl p-3 mb-3" data-testid="kiosk-stripe-error">{err}</p>}
+        {!err && !intent && <div className="py-12 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>}
+        {intent && intent.redirect_url && (
+          <div className="text-center py-4" data-testid="kiosk-stripe-ideal">
+            <p className="text-sm font-bold text-slate-900">Rond de betaling af op de iDEAL-pagina</p>
+            <p className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Wacht op betaling…</p>
+            <button onClick={() => openBank(intent.redirect_url)} data-testid="kiosk-stripe-ideal-open"
+              className="mt-4 w-full h-14 rounded-2xl bg-[#CC0066] hover:bg-[#B3005A] text-white font-black">Open iDEAL-betaalpagina</button>
+          </div>
+        )}
+        {intent && !intent.redirect_url && (
+          <StripePayElements publishableKey={intent.publishable_key} clientSecret={intent.client_secret} amountLabel={eur}
+            returnUrl={`${window.location.origin}/betalen/${intent.token}`} onPaid={() => {}} />
+        )}
+        {intent?.mode === 'test' && <p className="text-[10px] text-center font-bold uppercase tracking-widest text-amber-600 mt-4">Testmodus</p>}
+      </div>
+    </div>,
+    document.body,
+  );
+}

@@ -17,14 +17,14 @@ export function uiTone(g) {
 
 export function UiBar({ title, onBack, testId }) {
   return (
-    <div className="flex items-center gap-3 px-3 pb-2" style={{ paddingTop: 'max(var(--kiosk-sat), 14px)' }}>
+    <div className="kiosk-theme-header flex items-center gap-3 px-3 pb-2" style={{ paddingTop: 'max(var(--kiosk-sat), 14px)' }}>
       {onBack && (
         <button type="button" onClick={onBack} data-testid={testId} aria-label="Terug"
           className="w-11 h-11 rounded-2xl bg-white shadow-[0_6px_14px_-8px_rgba(15,23,42,0.45)] flex items-center justify-center text-[#FF5C00]">
           <ArrowLeft className="w-5 h-5" strokeWidth={2.6} />
         </button>
       )}
-      <span className={`text-xl font-extrabold ${NAVY} truncate`}>{title}</span>
+      <span className={`kiosk-theme-title text-xl font-extrabold ${NAVY} truncate`}>{title}</span>
     </div>
   );
 }

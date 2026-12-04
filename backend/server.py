@@ -17268,9 +17268,7 @@ async def _seed_demo_data(cid: str):
         {"id": loc_a_id, "company_id": cid, "name": "Hoofdvestiging — Paramaribo",
          "address": "Henck Arronstraat 1, Paramaribo", "is_demo": True, "created_at": iso_now},
     ])
-    # 5 appartementen — ALLE zijn bezet (Studio 1 + Penthouse zijn later
-    # in deze seed gekoppeld aan Kevin resp. Anisha; hun `tenant_id`
-    # wordt hieronder bijgewerkt na huurders-insert).
+    # Twintig appartementen; Roy en Dennis worden hieronder als vertrokken geseed.
     apts = []
     for i, (nr, rent, loc) in enumerate([
         ("HUIS 1A", 6000, loc_a_id), ("HUIS 1B", 5500, loc_a_id),
@@ -17293,8 +17291,7 @@ async def _seed_demo_data(cid: str):
             "is_demo": True, "created_at": iso(now_utc()),
         })
     await db.apartments.insert_many(apts)
-    # 5 huurders met contract — één per appartement zodat er geen
-    # "beschikbaar" appartement meer zichtbaar is in de demo.
+    # Een huurder en contract per appartement, inclusief twee vertrekvoorbeelden.
     tenants_data = [
         ("Jan Pieterse", "+597 8801001", "jan@demo.sr", apts[0], 1234, "male"),
         ("Marlies Sewdien", "+597 8801002", "marlies@demo.sr", apts[1], 5678, "female"),
@@ -17556,7 +17553,7 @@ async def _seed_demo_data(cid: str):
         "created_at": iso_now, "is_demo": True,
     })
     await db.payment_plan_installments.insert_many([
-        {"id": str(uuid.uuid4()), "plan_id": plan_id, "sequence": i + 1,
+        {"id": str(uuid.uuid4()), "company_id": cid, "plan_id": plan_id, "sequence": i + 1,
          "amount": 1500, "due_date": (now + timedelta(days=15 * (i + 1))).date().isoformat(),
          "status": "pending", "is_demo": True}
         for i in range(2)
@@ -17576,7 +17573,7 @@ async def _seed_demo_data(cid: str):
         })
         inst_amt = round(prent * 3 / 4)
         await db.payment_plan_installments.insert_many([
-            {"id": str(uuid.uuid4()), "plan_id": plan2_id, "sequence": i + 1,
+            {"id": str(uuid.uuid4()), "company_id": cid, "plan_id": plan2_id, "sequence": i + 1,
              "amount": inst_amt,
              "due_date": (now + timedelta(days=30 * (i - 1))).date().isoformat(),
              "status": "paid" if i == 0 else "pending", "is_demo": True}
@@ -17694,6 +17691,59 @@ async def _seed_demo_data(cid: str):
          "created_at": iso_now, "is_demo": True}
         for (t, apt, title, desc, status, priority) in maintenance_seeds
     ])
+    await _seed_demo_departures(cid, tenants, apts, deposits, invoices_to_insert, iso_now)
+
+
+async def _seed_demo_departures(cid, tenants, apartments, deposits, invoices, at):
+    """Bewaar de demo-vertrekken, zonder SMS, pushberichten of kasuitgave."""
+    for index, damage in ((2, 4000), (7, 0)):
+        tenant, apartment, deposit = tenants[index], apartments[index], deposits[index]
+        rows = sorted(
+            [inv for inv in invoices if inv["tenant_id"] == tenant["id"]],
+            key=lambda inv: (inv["period_year"], inv["period_month"]),
+        )
+        arrears_items = [{
+            "invoice_id": inv["id"],
+            "label": f"Huur {_MONTHS_NL[inv['period_month']]} {inv['period_year']}",
+            "amount": round(max(inv["amount_due"] - inv["paid_amount"], 0), 2),
+        } for inv in rows if inv["amount_due"] > inv["paid_amount"]]
+        arrears = sum(item["amount"] for item in arrears_items)
+        calc = _settle_deposit(deposit["amount"], damage, arrears)
+        amount = min(deposit["amount"], arrears)
+        pid, receipt = new_id(), f"D-BORG-{index + 1:02d}"
+        await db.payments.insert_one({
+            "id": pid, "company_id": cid, "tenant_id": tenant["id"], "apartment_id": apartment["id"],
+            "amount": amount, "currency": "SRD", "method": "borgverrekening", "category": "huur",
+            "note": "Verrekend met borg bij vertrek", "approved_by": "Demo Beheerder",
+            "settled_labels": [item["label"] for item in arrears_items],
+            "receipt_number": receipt, "paid_at": at, "created_at": at, "status": "approved", "is_demo": True,
+        })
+        await _allocate_payment_to_invoices(
+            [item["invoice_id"] for item in arrears_items], amount, pid,
+            paid_at=at, method="borgverrekening", receipt_number=receipt,
+        )
+        await db.deposits.update_one({"id": deposit["id"], "company_id": cid}, {"$set": {
+            "status": "partial", **calc, "deduction_damage": damage, "deduction_arrears": arrears,
+            "damage_items": [{"description": "schade", "amount": damage}] if damage else [],
+            "arrears_items": arrears_items, "refund_note": "", "refunded_at": at, "move_out": True,
+        }})
+        await db.contracts.update_many({"tenant_id": tenant["id"], "company_id": cid}, {"$set": {
+            "active": False, "status": "ended", "end_date": at[:10],
+        }})
+        await db.apartments.update_one({"id": apartment["id"], "company_id": cid}, {"$set": {
+            "status": "vacant", "tenant_id": None,
+        }})
+        async for inv in db.invoices.find({"tenant_id": tenant["id"], "company_id": cid}, {"_id": 0}):
+            fields = {"archived": True, "archived_at": at}
+            if inv["status"] in _UNPAID_STATUSES:
+                fields.update({"status": "archived", "status_before_archive": inv["status"]})
+            await db.invoices.update_one({"id": inv["id"], "company_id": cid}, {"$set": fields})
+        await db.tenants.update_one({"id": tenant["id"], "company_id": cid}, {"$set": {
+            "status": "archived", "archived_at": at, "move_out_date": at[:10],
+            "archived_apartment_id": apartment["id"], "archived_apartment_number": apartment["number"],
+            "apartment_id": None, "outstanding_after_move_out": calc["amount_due"],
+            "currency_at_move_out": "SRD", "move_out_deposit_id": deposit["id"],
+        }})
 
 
 async def _demo_reset_tick():
@@ -17705,7 +17755,7 @@ async def _demo_reset_tick():
         "tenants", "apartments", "locations", "contracts", "invoices",
         "payments", "payment_plans", "payment_plan_installments", "deposits",
         "employees", "cash_book", "maintenance", "kasgeld", "kasgeld_entries",
-        "fines", "notifications", "kiosk_sessions", "power_devices", "power_log",
+        "fines", "notifications", "kiosk_sessions", "power_devices", "power_log", "rent_checkouts",
     ]
     for coll in collections:
         try:
@@ -18453,36 +18503,177 @@ async def tenant_move_out(tenant_id: str, body: MoveOutIn, user=Depends(require_
 
 @api.get("/tenants/archived")
 async def list_archived_tenants(user=Depends(get_current_user)):
-    return await db.tenants.find({**scope(user), "status": "archived"},
+    return await db.tenants.find({**scope(user), "status": {"$in": ["archived", "deleting"]}},
                                  {"_id": 0, "pin_hash": 0}).sort("archived_at", -1).to_list(1000)
 
 
 class SettleDebtIn(BaseModel):
-    method: Literal["contant", "pin", "bank"]
+    method: Literal["contant", "bank", "creditcard", "ideal", "mope", "uni5pay_qr", "uni5pay_link"]
     operator_name: Optional[str] = None
+    stripe_payment_intent_id: Optional[str] = None
+    mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
+
+
+class WriteOffDebtIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+    expected_amount: float = Field(gt=0, allow_inf_nan=False)
+
+
+@api.get("/kiosk/debt-payment-options")
+async def archived_debt_payment_options(_session=Depends(get_kiosk_session)):
+    return {"online_supported": True}
+
+
+@api.post("/tenants/{tenant_id}/write-off-debt")
+async def write_off_archived_debt(tenant_id: str, body: WriteOffDebtIn,
+                                  user=Depends(require_role("admin", "superadmin", "boekhouder"))):
+    if user.get("staff"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder of boekhouder mag restschuld afboeken")
+    if not user.get("active_company_id"):
+        raise HTTPException(status_code=400, detail="Selecteer eerst een bedrijf")
+    reason = body.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="Een reden voor de afboeking is verplicht")
+    query = {"id": tenant_id, **scope(user), "status": "archived"}
+    t = await db.tenants.find_one(query, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Gearchiveerde huurder niet gevonden")
+    if t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze restschuld loopt een online betaling. Wacht op de betaalstatus.")
+    due = round(float(t.get("outstanding_after_move_out") or 0), 2)
+    if due <= 0 or due != round(body.expected_amount, 2):
+        raise HTTPException(status_code=409, detail="De restschuld is gewijzigd, betaald of al afgeboekt. Vernieuw het overzicht.")
+    entry = {
+        "id": new_id(), "amount": due, "currency": t.get("currency_at_move_out") or "SRD",
+        "reason": reason, "created_at": iso(now_utc()), "created_by": user["id"],
+        "created_by_name": user.get("name") or user.get("email") or "Beheerder",
+        "apartment_number": t.get("archived_apartment_number"), "move_out_date": t.get("move_out_date"),
+    }
+    # Het auditspoor en de resterende vordering wijzigen samen, zonder kas- of betaalboeking.
+    result = await db.tenants.update_one({
+        **query, "outstanding_after_move_out": t.get("outstanding_after_move_out"),
+        "move_out_deposit_id": t.get("move_out_deposit_id"),
+        "currency_at_move_out": t.get("currency_at_move_out"),
+        "debt_checkout_reservation": {"$exists": False},
+    }, {
+        "$set": {"outstanding_after_move_out": 0},
+        "$push": {"debt_write_offs": entry},
+    })
+    if not result.modified_count:
+        raise HTTPException(status_code=409, detail="De restschuld is ondertussen gewijzigd. Vernieuw het overzicht.")
+    return {"ok": True, "write_off": entry}
+
+
+async def _consume_archived_debt_payment(body: SettleDebtIn, tenant: dict, amount: float, currency: str):
+    stripe_method = body.method in ("creditcard", "ideal")
+    if body.stripe_payment_intent_id and not stripe_method:
+        raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Stripe-betaling")
+    if body.mope_payment_request_id and body.method != "mope":
+        raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    if body.uni5pay_transaction_id and body.method not in _company_uni5pay_routes.PAYMENT_METHODS:
+        raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Uni5Pay-betaling")
+    cid = tenant["company_id"]
+    if stripe_method:
+        if not body.stripe_payment_intent_id:
+            raise HTTPException(status_code=400, detail="Creditcard/iDEAL vereist een voltooide Stripe-betaling")
+        tx = await db.kiosk_stripe_payments.find_one({
+            "payment_intent_id": body.stripe_payment_intent_id, "company_id": cid,
+            "tenant_id": tenant["id"],
+        }, {"_id": 0})
+        if (not tx or tx.get("currency") != currency or round(float(tx.get("amount") or 0), 2) != amount
+                or tx.get("method") != ("card" if body.method == "creditcard" else "ideal")):
+            raise HTTPException(status_code=400, detail="De Stripe-betaling komt niet overeen met deze restschuld")
+        await _company_stripe_routes.consume_kiosk_stripe_payment(cid, body.stripe_payment_intent_id)
+    elif body.method == "mope":
+        if not body.mope_payment_request_id:
+            raise HTTPException(status_code=400, detail="Mopé vereist een voltooid betaalverzoek")
+        await _company_mope_routes.consume_mope_payment(
+            body.mope_payment_request_id, company_id=cid, tenant_id=tenant["id"], amount=amount, currency=currency,
+        )
+    elif body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        if not body.uni5pay_transaction_id:
+            raise HTTPException(status_code=400, detail="Uni5Pay vereist een voltooide betaling")
+        await _company_uni5pay_routes.consume_uni5pay_payment(
+            body.uni5pay_transaction_id, method=body.method, company_id=cid,
+            tenant_id=tenant["id"], amount=amount, currency=currency,
+        )
 
 
 @api.post("/kiosk/tenants/{tenant_id}/settle-debt")
 async def kiosk_settle_archived_debt(tenant_id: str, body: SettleDebtIn, _session=Depends(get_kiosk_session)):
-    cid = _session["company_id"]
+    return await _settle_archived_debt(tenant_id, body, _session["company_id"])
+
+
+async def _book_debt_checkout(checkout: dict) -> dict:
+    proof_field = {
+        "creditcard": "stripe_payment_intent_id", "ideal": "stripe_payment_intent_id",
+        "mope": "mope_payment_request_id", "uni5pay_link": "uni5pay_transaction_id",
+    }[checkout["method"]]
+    result = await _settle_archived_debt(
+        checkout["tenant_id"],
+        SettleDebtIn(method=checkout["method"], **{proof_field: checkout["provider_id"]}),
+        checkout["company_id"], checkout=checkout,
+    )
+    return {"id": result["payment_id"], "receipt_number": result["receipt_number"]}
+
+
+async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *, checkout: Optional[dict] = None):
+    proof_field = {
+        "creditcard": "stripe_payment_intent_id", "ideal": "stripe_payment_intent_id",
+        "mope": "mope_payment_request_id", "uni5pay_qr": "uni5pay_transaction_id", "uni5pay_link": "uni5pay_transaction_id",
+    }.get(body.method)
+    if proof_field and getattr(body, proof_field):
+        previous = await db.payments.find_one({
+            "company_id": cid, "tenant_id": tenant_id, "kind": "restschuld", "status": "approved",
+            "method": body.method, proof_field: getattr(body, proof_field),
+        }, {"_id": 0})
+        if previous:
+            return {"ok": True, "payment_id": previous["id"], "receipt_number": previous["receipt_number"],
+                    "amount": previous["amount"], "currency": previous["currency"]}
     t = await db.tenants.find_one({"id": tenant_id, "company_id": cid, "status": "archived"}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Gearchiveerde huurder niet gevonden")
     due = round(float(t.get("outstanding_after_move_out") or 0), 2)
     if due <= 0:
         raise HTTPException(status_code=400, detail="Geen restschuld openstaand")
-    claim = await db.tenants.update_one({"id": tenant_id, "outstanding_after_move_out": t.get("outstanding_after_move_out")},
-                                        {"$set": {"outstanding_after_move_out": 0, "debt_settled_at": iso(now_utc())}})
-    if not claim.modified_count:
-        raise HTTPException(status_code=409, detail="Restschuld is al betaald")
     cur = t.get("currency_at_move_out") or "SRD"
-    pid, rno, paid_at = new_id(), await _next_receipt_number(), iso(now_utc())
+    reservation = checkout["id"] if checkout else {"$exists": False}
+    if checkout:
+        if (t.get("move_out_deposit_id") != checkout.get("move_out_deposit_id")
+                or cur != checkout["currency"] or round(due * 100) != checkout["amount_cents"]):
+            raise HTTPException(status_code=409, detail="Deze betaling hoort niet bij de huidige restschuld.")
+    elif t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze restschuld loopt een online betaling. Wacht op de betaalstatus.")
+    pid, paid_at = new_id(), iso(now_utc())
+    claim = await db.tenants.update_one({"id": tenant_id, "company_id": cid, "status": "archived",
+                                        "outstanding_after_move_out": t.get("outstanding_after_move_out"),
+                                        "move_out_deposit_id": t.get("move_out_deposit_id"),
+                                        "debt_checkout_reservation": reservation},
+                                        {"$set": {"outstanding_after_move_out": 0, "debt_settled_at": paid_at,
+                                                  "debt_collection_id": pid}})
+    if not claim.modified_count:
+        raise HTTPException(status_code=409, detail="Restschuld is gewijzigd, betaald of afgeboekt")
+    try:
+        await _consume_archived_debt_payment(body, t, due, cur)
+    except Exception:
+        await db.tenants.update_one({
+            "id": tenant_id, "company_id": cid, "status": "archived", "debt_collection_id": pid,
+            "move_out_deposit_id": t.get("move_out_deposit_id"), "outstanding_after_move_out": 0,
+        }, {"$set": {"outstanding_after_move_out": due}, "$unset": {"debt_settled_at": "", "debt_collection_id": ""}})
+        raise
+    rno = await _next_receipt_number()
     await db.payments.insert_one({
         "id": pid, "company_id": cid, "tenant_id": tenant_id, "apartment_id": t.get("archived_apartment_id"),
         "amount": due, "currency": cur, "method": body.method, "category": "huur",
         "note": "Restschuld na vertrek", "receipt_number": rno, "paid_at": paid_at, "created_at": paid_at,
         "status": "approved", "kind": "restschuld",
-        "kiosk_employee_name": (body.operator_name or "").strip()[:80] or None, "approved_by": "Kiosk",
+        "rent_checkout_id": checkout["id"] if checkout else None,
+        "stripe_payment_intent_id": body.stripe_payment_intent_id,
+        "mope_payment_request_id": body.mope_payment_request_id,
+        "uni5pay_transaction_id": body.uni5pay_transaction_id,
+        "kiosk_employee_name": (body.operator_name or "").strip()[:80] or None,
+        "approved_by": "Online betaallink" if checkout else "Kiosk",
     })
     # Restanten van gearchiveerde facturen afboeken (oudste eerst).
     left = due
@@ -18515,10 +18706,21 @@ async def archived_tenant_invoices(tenant_id: str, user=Depends(get_current_user
 
 @api.delete("/tenants/{tenant_id}/permanent")
 async def delete_archived_tenant(tenant_id: str, user=Depends(require_role("admin", "superadmin"))):
-    t = await db.tenants.find_one({"id": tenant_id, **scope(user), "status": "archived"}, {"_id": 0})
+    t = await db.tenants.find_one({"id": tenant_id, **scope(user), "status": {"$in": ["archived", "deleting"]}}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Alleen gearchiveerde huurders kunnen permanent verwijderd worden")
+    if t.get("debt_write_offs"):
+        raise HTTPException(status_code=409, detail="Deze huurder heeft afboekingen. De boekhoudhistorie moet behouden blijven.")
+    if t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze huurder loopt een online betaling. Wacht op de betaalstatus.")
     cid = t["company_id"]
+    claim = await db.tenants.update_one({
+        "id": tenant_id, "company_id": cid, "status": {"$in": ["archived", "deleting"]},
+        "debt_write_offs.0": {"$exists": False},
+        "debt_checkout_reservation": {"$exists": False},
+    }, {"$set": {"status": "deleting"}})
+    if not claim.matched_count:
+        raise HTTPException(status_code=409, detail="De huurder is ondertussen gewijzigd. Vernieuw het archief.")
     q = {"company_id": cid, "tenant_id": tenant_id}
     asset_ids = [u.rsplit("/", 1)[-1] for u in (t.get("id_photo_url"), t.get("avatar_url"))
                  if isinstance(u, str) and "/landing/asset/" in u]
@@ -18542,6 +18744,8 @@ async def tenant_reactivate(tenant_id: str, body: ReactivateIn, user=Depends(req
     t = await db.tenants.find_one({"id": tenant_id, **scope(user), "status": "archived"}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Gearchiveerde huurder niet gevonden")
+    if t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze huurder loopt een online betaling. Wacht op de betaalstatus.")
     aid = body.apartment_id if "apartment_id" in body.model_fields_set else t.get("archived_apartment_id")
     if aid:
         res = await db.apartments.update_one(
@@ -18550,9 +18754,19 @@ async def tenant_reactivate(tenant_id: str, body: ReactivateIn, user=Depends(req
             {"$set": {"tenant_id": tenant_id, "status": "occupied"}})
         if not res.modified_count:
             raise HTTPException(status_code=409, detail="Appartement is niet meer beschikbaar")
-    await db.tenants.update_one({"id": tenant_id}, {"$set": {
+    result = await db.tenants.update_one({
+        "id": tenant_id, "company_id": t["company_id"], "status": "archived",
+        "debt_checkout_reservation": {"$exists": False},
+    }, {"$set": {
         "status": "active", "apartment_id": aid, "deposit_required": True, "deposit_status": "pending",
         "reactivated_at": iso(now_utc())}, "$unset": {"deposit_id": ""}})
+    if not result.modified_count:
+        if aid:
+            await db.apartments.update_one(
+                {"id": aid, "company_id": t["company_id"], "tenant_id": tenant_id},
+                {"$set": {"tenant_id": None, "status": "vacant"}},
+            )
+        raise HTTPException(status_code=409, detail="De huurder is gewijzigd of er loopt een online betaling. Vernieuw het overzicht.")
     return await _enrich_tenant(await db.tenants.find_one({"id": tenant_id}, {"_id": 0}))
 
 
@@ -22349,6 +22563,7 @@ _route_deps.require_plan_feature = _require_plan_feature
 _route_deps.company_has_plan_feature = _company_has_plan_feature
 _route_deps.enrich_rent_invoices = _enrich_invoices_batch
 _route_deps.book_rent_checkout = _book_rent_checkout
+_route_deps.book_debt_checkout = _book_debt_checkout
 _route_deps.broadcast_company_event = _sse_broadcast
 _route_deps.send_company_sms = _send_company_sms
 _route_deps.get_company_section = get_company_section

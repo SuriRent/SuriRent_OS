@@ -149,21 +149,24 @@ def test_create_uses_only_company_key_and_retains_test_mode(store, cid, method):
     assert store.transactions[0]["company_id"] == cid
 
 
-def test_operator_kiosk_offers_only_link_and_still_creates_link_payments(store):
+@pytest.mark.parametrize("method,endpoint", [("qr", "qrcode_get"), ("link", "qrcode_online")])
+def test_operator_kiosk_offers_and_creates_qr_and_link_payments(store, method, endpoint):
     config = asyncio.run(payments.kiosk_config({"company_id": "company-a"}))
-    assert config["methods"] == ["link"]
+    assert config["methods"] == ["qr", "link"]
     result = asyncio.run(payments.kiosk_request(
-        payments.PaymentRequestIn(amount=10, method="link", tenant_id="company-a-tenant"),
+        payments.PaymentRequestIn(amount=10, method=method, tenant_id="company-a-tenant"),
         {"company_id": "company-a"},
     ))
-    assert result["method"] == "link"
-    assert store.provider.call_args.args[0] == "qrcode_online"
+    assert result["method"] == method
+    assert result["qr_image"] if method == "qr" else result["payment_link"]
+    assert store.provider.call_args.args[0] == endpoint
 
 
-def test_operator_kiosk_rejects_new_qr_without_creating_a_provider_payment(store):
-    with pytest.raises(HTTPException, match="QR is uitgeschakeld") as raised:
+@pytest.mark.parametrize("method", ["qr", "link"])
+def test_operator_kiosk_requires_a_tenant_before_creating_a_provider_payment(store, method):
+    with pytest.raises(HTTPException, match="Huurder ontbreekt") as raised:
         asyncio.run(payments.kiosk_request(
-            payments.PaymentRequestIn(amount=10, method="qr", tenant_id="company-a-tenant"),
+            payments.PaymentRequestIn(amount=10, method=method),
             {"company_id": "company-a"},
         ))
     assert raised.value.status_code == 400

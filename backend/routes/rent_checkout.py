@@ -105,12 +105,59 @@ async def _load(token: str):
     expiry = link["expires_at"]
     if expiry.replace(tzinfo=timezone.utc) <= _now():
         raise HTTPException(410, "Deze betaallink is verlopen. Vraag uw verhuurder om een nieuwe link.")
-    tenant = await _deps.db.tenants.find_one(
-        {"id": link["tenant_id"], "company_id": link["company_id"]}, {"_id": 0, "id": 1, "status": 1},
-    )
-    if not tenant or tenant.get("status") == "archived":
-        raise HTTPException(410, "Deze betaallink is niet meer beschikbaar.")
+    if link.get("kind") == "restschuld":
+        await _debt_tenant(link)
+    else:
+        tenant = await _deps.db.tenants.find_one(
+            {"id": link["tenant_id"], "company_id": link["company_id"]}, {"_id": 0, "id": 1, "status": 1},
+        )
+        if not tenant or tenant.get("status") == "archived":
+            raise HTTPException(410, "Deze betaallink is niet meer beschikbaar.")
     return link
+
+
+async def _debt_tenant(link: dict):
+    tenant = await _deps.db.tenants.find_one({
+        "id": link["tenant_id"], "company_id": link["company_id"], "status": "archived",
+        "move_out_deposit_id": link.get("move_out_deposit_id"),
+    }, {"_id": 0})
+    if not tenant or (tenant.get("currency_at_move_out") or "SRD") != link["currency"]:
+        raise HTTPException(410, "Deze restschuld-betaallink is niet meer beschikbaar.")
+    return tenant
+
+
+def _debt_cents(tenant: dict) -> int:
+    amount = float(tenant.get("outstanding_after_move_out") or 0)
+    return mope._amount_to_cents(amount) if amount > 0 else 0
+
+
+@router.post("/tenants/{tenant_id}/debt-checkout/sms")
+async def send_debt_checkout(tenant_id: str, user: dict = Depends(_deps.get_current_user)):
+    cid = _deps.company_id_of(user)
+    if not cid or user.get("staff") or user.get("role") not in {"admin", "superadmin", "boekhouder"}:
+        raise HTTPException(403, "Alleen een beheerder of boekhouder kan een restschuld-betaallink versturen.")
+    tenant = await _deps.db.tenants.find_one(
+        {"id": tenant_id, "company_id": cid, "status": "archived"}, {"_id": 0},
+    )
+    if not tenant:
+        raise HTTPException(404, "Gearchiveerde huurder niet gevonden.")
+    amount = float(tenant.get("outstanding_after_move_out") or 0)
+    if amount <= 0:
+        raise HTTPException(409, "Geen restschuld openstaand.")
+    if not tenant.get("move_out_deposit_id"):
+        raise HTTPException(409, "De vertrekreferentie voor deze restschuld ontbreekt. Controleer eerst de borgafrekening.")
+    if tenant.get("debt_checkout_reservation"):
+        raise HTTPException(409, "Voor deze restschuld loopt al een online betaling. Verstuur geen tweede betaallink.")
+    currency = tenant.get("currency_at_move_out") or "SRD"
+    if not tenant.get("phone"):
+        raise HTTPException(400, "De huurder heeft geen beschikbaar telefoonnummer.")
+    if not await _methods(cid, currency):
+        raise HTTPException(400, "Activeer eerst een online betaalmethode onder Betaalmethoden.")
+    return await _deliver_checkout_sms({
+        "company_id": cid, "tenant_id": tenant_id, "kind": "restschuld",
+        "move_out_deposit_id": tenant.get("move_out_deposit_id"), "currency": currency,
+        "amount_cents": mope._amount_to_cents(amount), "invoice_ids": [], "invoice_snapshot": [],
+    }, tenant, label="Restschuld", purpose="Restschuld-betaallink")
 
 
 @router.post("/rent-checkouts")
@@ -139,13 +186,22 @@ async def _send_checkout(
     currency = invoices[0].get("currency") or "SRD"
     if not await _methods(cid, currency):
         raise HTTPException(400, "Activeer eerst een online betaalmethode onder Betaalmethoden.")
+    return await _deliver_checkout_sms({
+        "company_id": cid, "tenant_id": tenant_id, "invoice_ids": ids,
+        "currency": currency, "amount_cents": cents, "invoice_snapshot": _invoice_summary(invoices),
+    }, tenant, message_prefix=message_prefix, purpose=purpose, max_segments=max_segments)
+
+
+async def _deliver_checkout_sms(link: dict, tenant: dict, *, label: str = "Huurbetaling",
+                                message_prefix: str = "", purpose: str = "Huur-betaallink", max_segments: int = 1):
+    cid = link["company_id"]
     cfg = await _deps.get_company_section(cid, "messente")
     if not cfg.get("enabled") or not cfg.get("sms_from"):
         raise HTTPException(400, "Configureer eerst de SMS-verzending van dit bedrijf.")
     from messente_service import MessenteError, _validate_number, validate_sms_body
     token = secrets.token_urlsafe(24)
     url = f"{_origin()}/huur/{token}"
-    message = f"{message_prefix}Huurbetaling {currency} {Decimal(cents) / 100:.2f}. Betaal veilig: {url}"
+    message = f"{message_prefix}{label} {link['currency']} {Decimal(link['amount_cents']) / 100:.2f}. Betaal veilig: {url}"
     try:
         phone = _validate_number(tenant["phone"])
         validate_sms_body(message, max_segments=max_segments)
@@ -153,9 +209,7 @@ async def _send_checkout(
         raise HTTPException(400, str(exc)) from exc
     now = _now()
     link = {
-        "id": _deps.new_id(), "token_hash": _hash(token), "company_id": cid, "tenant_id": tenant_id,
-        "invoice_ids": ids, "currency": currency, "amount_cents": cents, "status": "open",
-        "invoice_snapshot": _invoice_summary(invoices),
+        **link, "id": _deps.new_id(), "token_hash": _hash(token), "status": "open",
         "created_at": now, "expires_at": now + timedelta(days=7), "sms_status": "sending",
     }
     await _deps.db.rent_checkouts.insert_one(link)
@@ -202,6 +256,12 @@ async def _provider_tx(link: dict):
 
 
 async def _release_invoices(link: dict):
+    if link.get("kind") == "restschuld":
+        await _deps.db.tenants.update_one(
+            {"id": link["tenant_id"], "company_id": link["company_id"], "debt_checkout_reservation": link["id"]},
+            {"$unset": {"debt_checkout_reservation": ""}},
+        )
+        return
     await _deps.db.invoices.update_many(
         {"company_id": link["company_id"], "rent_checkout_reservation": link["id"]},
         {"$unset": {"rent_checkout_reservation": ""}},
@@ -257,7 +317,9 @@ async def _sync(link: dict):
         return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
     try:
         amount = float(Decimal(expected) / 100)
-        if link["method"] == "mope":
+        if link.get("kind") == "restschuld":
+            payment = await _deps.book_debt_checkout(link)
+        elif link["method"] == "mope":
             await mope.consume_mope_payment(
                 link["provider_id"], company_id=link["company_id"], tenant_id=link["tenant_id"],
                 amount=amount, currency=link["currency"],
@@ -275,7 +337,8 @@ async def _sync(link: dict):
             )
             if not consumed:
                 raise HTTPException(409, "Deze betaling is al verwerkt.")
-        payment = await _deps.book_rent_checkout(link)
+        if link.get("kind") != "restschuld":
+            payment = await _deps.book_rent_checkout(link)
         await _release_invoices(link)
         result = {"status": "paid", "payment_id": payment["id"], "receipt_number": payment["receipt_number"],
                   "paid_at": _now(), "live_update_sent": False}
@@ -299,8 +362,9 @@ async def _summary(link: dict):
     company = await _deps.db.companies.find_one(
         {"id": link["company_id"]}, {"_id": 0, "name": 1, "logo_url": 1},
     ) or {}
+    debt = link.get("kind") == "restschuld"
     rows = (await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
-            if link["status"] == "open" else link["invoice_snapshot"])
+            if link["status"] == "open" and not debt else link["invoice_snapshot"])
     result = {
         "status": link["status"], "company_name": company.get("name") or "Uw verhuurder",
         "logo_url": company.get("logo_url"), "currency": link["currency"],
@@ -308,11 +372,13 @@ async def _summary(link: dict):
         "expires_at": link["expires_at"], "receipt_number": link.get("receipt_number"),
         "paid_at": link.get("paid_at"),
         "invoices": _invoice_summary(rows),
+        "kind": link.get("kind") or "huur",
         "methods": await _methods(link["company_id"], link["currency"]) if link["status"] == "open" else [],
     }
     if link["status"] == "open":
-        result["amount"] = float(Decimal(_total(rows)) / 100)
-        if not _total(rows):
+        cents = _debt_cents(await _debt_tenant(link)) if debt else _total(rows)
+        result["amount"] = float(Decimal(cents) / 100)
+        if not cents:
             result["status"] = "settled"
     if link["status"] == "pending" and link.get("payment"):
         result["payment"] = link["payment"]
@@ -333,10 +399,12 @@ async def start_payment(token: str, body: StartIn, response: Response):
         return await _summary(await _sync(link))
     if body.method not in {method["id"] for method in await _methods(link["company_id"], link["currency"])}:
         raise HTTPException(400, "Deze betaalmethode is niet beschikbaar.")
-    rows = await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
-    cents = _total(rows)
+    debt = link.get("kind") == "restschuld"
+    tenant = await _debt_tenant(link) if debt else None
+    rows = [] if debt else await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
+    cents = _debt_cents(tenant) if debt else _total(rows)
     if not cents:
-        raise HTTPException(409, "Deze huurfacturen zijn inmiddels voldaan.")
+        raise HTTPException(409, "Deze restschuld staat niet meer open." if debt else "Deze huurfacturen zijn inmiddels voldaan.")
     claimed = await _deps.db.rent_checkouts.update_one(
         {"id": link["id"], "status": "open"},
         {"$set": {"status": "creating", "method": body.method, "amount_cents": cents,
@@ -345,6 +413,19 @@ async def start_payment(token: str, body: StartIn, response: Response):
     if not claimed.modified_count:
         current = await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
         return await _summary(current)
+    if debt:
+        reserved = await _deps.db.tenants.find_one_and_update({
+            "id": link["tenant_id"], "company_id": link["company_id"], "status": "archived",
+            "move_out_deposit_id": link.get("move_out_deposit_id"),
+            "outstanding_after_move_out": tenant.get("outstanding_after_move_out"),
+            "currency_at_move_out": tenant.get("currency_at_move_out"),
+            "$or": [{"debt_checkout_reservation": {"$exists": False}}, {"debt_checkout_reservation": link["id"]}],
+        }, {"$set": {"debt_checkout_reservation": link["id"]}})
+        if not reserved:
+            await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "status": "creating"}, {"$set": {"status": "open"}},
+            )
+            raise HTTPException(409, "De restschuld is gewijzigd of er loopt al een betaling. Betaal niet opnieuw.")
     for row in rows:
         if row["remaining_amount"] <= 0:
             continue

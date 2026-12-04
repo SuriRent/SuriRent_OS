@@ -207,13 +207,11 @@ async def kiosk_config(session: dict = Depends(_deps.get_kiosk_session)):
         return {"enabled": False, "methods": []}
     config = _active(await _config(cid))
     return {"enabled": config["enabled"], "mode": config["mode"],
-            "methods": ["link"] if config["enabled"] else []}
+            "methods": ["qr", "link"] if config["enabled"] else []}
 
 
 @router.post("/kiosk/uni5pay/request")
 async def kiosk_request(body: PaymentRequestIn, session: dict = Depends(_deps.get_kiosk_session)):
-    if body.method == "qr":
-        raise HTTPException(400, "Uni5Pay QR is uitgeschakeld. Kies de Uni5Pay-betaallink.")
     if not body.tenant_id:
         raise HTTPException(400, "Huurder ontbreekt")
     return await _create_request(body, session["company_id"], body.tenant_id)

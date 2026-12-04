@@ -60,7 +60,7 @@ function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid, returnPath 
   const embedded = useMemo(() => ({ onPaid, footerHost, returnPath }), [onPaid, footerHost, returnPath]);
   return (
     <SubscriptionDialog testId="subscription-checkout" titleId="subscription-checkout-title" onClose={onClose} wide>
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+      <header className="kiosk-theme-header flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
         <h2 id="subscription-checkout-title" className="text-xl font-black text-slate-900">Abonnement betalen</h2>
         <button type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200">
@@ -272,7 +272,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
 
       {open && (
         <SubscriptionPanel kiosk={checkoutInPopup} panelRef={panelRef} id={panelId} onClose={closePanel}>
-            <div className={`shrink-0 border-b flex items-center justify-between gap-3 ${checkoutInPopup ? 'border-slate-100 bg-white px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]' : 'border-orange-100 bg-gradient-to-br from-[#FFF4EC] to-[#FFE6D3] px-4 py-3'}`}>
+            <div className={`${checkoutInPopup ? 'kiosk-theme-header ' : ''}shrink-0 border-b flex items-center justify-between gap-3 ${checkoutInPopup ? 'border-slate-100 bg-white px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]' : 'border-orange-100 bg-gradient-to-br from-[#FFF4EC] to-[#FFE6D3] px-4 py-3'}`}>
               <div className="flex min-w-0 items-center gap-3">
                 {checkoutInPopup && <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-100"><Crown className="h-7 w-7 text-orange-600" strokeWidth={2.5} /></span>}
                 <div className="min-w-0">
@@ -424,7 +424,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
       )}
       {plansOpen && (
         <SubscriptionDialog testId="subscription-plans" titleId="subscription-plans-title" onClose={closePlans} wide>
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+          <header className="kiosk-theme-header flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
             <div className="flex min-w-0 items-center gap-3">
               <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-100"><ArrowUpDown className="h-7 w-7 text-orange-600" strokeWidth={2.5} /></span>
               <div>

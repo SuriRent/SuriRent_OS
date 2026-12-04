@@ -58,7 +58,7 @@ export default function KioskUiAdminPage({ title, label, subtitle = 'Beheer deze
     <div className={newItemFixed ? 'flex h-full flex-col overflow-hidden' : 'pb-8 overflow-x-hidden'} data-testid={testId}>
       <div className={newItemFixed ? 'shrink-0' : undefined}>
         {!bare && (onClose ? (
-          <div className="flex items-center justify-between gap-3 px-5 pb-4 bg-white border-b border-slate-100"
+          <div className="kiosk-theme-header flex items-center justify-between gap-3 px-5 pb-4 bg-white border-b border-slate-100"
             style={{ paddingTop: 'max(var(--kiosk-sat), 16px)' }}>
             <div className="flex min-w-0 items-center gap-3">
               <div className="w-14 h-14 shrink-0 rounded-2xl bg-orange-100 flex items-center justify-center">
