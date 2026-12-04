@@ -16,7 +16,7 @@ import {
   MessageCircle, StickyNote, Trash2, Pencil, Plus, Mic, ChevronLeft, ChevronRight,
   UserPlus, Wrench, Nfc, Camera, Upload, ArrowUpRight, ArrowDownLeft, ChevronDown,
   Landmark as LandmarkIcon, Users, Database, FileSignature,   Sparkles, Zap,
-  BookOpen, SlidersHorizontal, LayoutGrid,
+  BookOpen, SlidersHorizontal, LayoutGrid, Monitor,
 } from 'lucide-react';
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
@@ -24,6 +24,8 @@ import { resolveLogoUrl } from '../../lib/branding';
 import { idOcrProviderLabel, postIdOcr } from '../../lib/idOcr';
 import { KioskMopePanel, KioskStripePanel } from '../../components/KioskOnlinePaymentPanels';
 import { useKioskPaymentMethods } from '../../lib/kiosk-payment-methods';
+import { customerDisplayState, useCashierDisplay } from '../../lib/customer-display';
+import CustomerDisplayControls from '../../components/CustomerDisplayControls';
 import KioskUni5PayPanel from '../../components/KioskUni5PayPanel';
 import { QRCodeSVG } from 'qrcode.react';
 import { playSuccessPing, playErrorBuzz } from '../../lib/tap-sounds';
@@ -1579,7 +1581,7 @@ function OverviewTenantPhoto({ src, name, testid = 'overview-tenant-photo', vari
   );
 }
 
-function TenantOverview({ apartment, onBack, onPay, onMoveOut }) {
+function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview }) {
   const { isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(isAdmin);
   const canMoveOut = isAdmin && ['admin', 'superadmin', 'boekhouder'].includes(role);
@@ -1588,6 +1590,7 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut }) {
   const [err, setErr] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [dueReminder, setDueReminder] = useState(null);
+  useEffect(() => { onDisplayOverview?.(data ? buildPaymentOverview(data) : null); }, [data, onDisplayOverview]);
 
   const reload = useCallback((fresh = false) => {
     if (!apartment?.tenant_id) return;
@@ -2272,7 +2275,7 @@ const PAY_ITEMS_TEMPLATE = [
   { id: 'boete', label: 'Boetes', icon: AlertCircle, desc: 'Openstaande boetes' },
 ];
 
-function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
+function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout = false }) {
   const { tenant, apartment: apt, balance, total_due, isAdvance = false,
     prefill_advance_amount: prefillAdvance = 0,
     open_invoices: openInvoices = [], open_invoices_total: openInvoicesTotal = 0,
@@ -2422,6 +2425,20 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
         amount: Number(amounts[key] || 0),
       })),
     ];
+  const displaySelection = JSON.stringify({
+    tenant_id: tenant.id, amount: Number(activeAmount || 0),
+    lines: hasCustom ? posSummaryItems.map((item) => ({ ...item, selected: true })) : [
+      ...allInvoicesLookup.map((invoice) => ({
+        key: invItemKey(invoice), label: invoice.description || `Huur ${invoice.period_month || ''} ${invoice.period_year || ''}`.trim(),
+        amount: Number(invoice.outstanding || 0), selected: selected.has(invItemKey(invoice)),
+      })),
+      ...planInstallments.map((item) => ({
+        key: planItemKey(item), label: `Regeling · termijn ${item.seq}`, amount: item.amount,
+        selected: selected.has(planItemKey(item)),
+      })),
+    ],
+  });
+  useEffect(() => { onDisplaySelection?.(JSON.parse(displaySelection)); }, [displaySelection, onDisplaySelection]);
 
   const buildDescription = () => {
     const labels = [];
@@ -3225,23 +3242,42 @@ function PlanArrangedReceipt({ plan, currency, tenant, onClose }) {
 // =====================================================================
 // Method select
 // =====================================================================
-function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false }) {
+function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentView, customerCommand, posLayout = false }) {
   const { tenant, apartment: apt } = overview;
   const cur = payload.currency || 'SRD';
   const [stripeMethod, setStripeMethod] = useState(null);
   const [mopeOpen, setMopeOpen] = useState(false);
   const [uni5payMethod, setUni5PayMethod] = useState(null);
+  const [customerInitiated, setCustomerInitiated] = useState(false);
+  const handledCommand = useRef(null);
   const { methods, loading: methodsLoading, error: methodsError } = useKioskPaymentMethods(cur);
   const pick = (m) => {
+    if (m.v !== 'contant') onPaymentView?.({ kind: 'loading', method: m.v });
     if (m.stripe) setStripeMethod(m.stripe);
     else if (m.v === 'mope') setMopeOpen(true);
     else if (m.uni5pay) setUni5PayMethod(m.uni5pay);
     else onConfirm({ ...payload, method: m.v });
   };
+  useEffect(() => {
+    if (!customerCommand || handledCommand.current === customerCommand.id || methodsLoading) return;
+    const method = methods.find((item) => item.v === customerCommand.method && item.v !== 'bank');
+    if (!method || stripeMethod || mopeOpen || uni5payMethod) return;
+    handledCommand.current = customerCommand.id;
+    setCustomerInitiated(true);
+    pick(method);
+  }, [customerCommand, methodsLoading, methods, stripeMethod, mopeOpen, uni5payMethod]);
+  const closePayment = (close) => {
+    onPaymentView?.({
+      kind: 'error', method: uni5payMethod ? `uni5pay_${uni5payMethod}` : mopeOpen ? 'mope' : stripeMethod === 'ideal' ? 'ideal' : 'creditcard',
+      message: 'De medewerker heeft het betaalvenster gesloten. Heeft u al betaald? Betaal niet opnieuw en meld dit aan de medewerker.',
+    });
+    setCustomerInitiated(false);
+    close();
+  };
   const methodCards = methods.filter((m) => m.v !== 'bank').map((m) => {
     const Icon = { contant: Banknote, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
     return (
-      <button key={m.v} onClick={() => pick(m)} data-testid={`method-${m.v}`}
+      <button key={m.v} onClick={() => { setCustomerInitiated(false); pick(m); }} data-testid={`method-${m.v}`}
         className={posLayout ? 'kiosk-pos-method-card' : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 hover:scale-[1.02] sm:hover:scale-[1.03] active:scale-[0.98] transition sm:aspect-[3/4] shadow-2xl'}>
         <div className={`w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 ${
           m.accent === 'red' ? 'bg-red-50 text-red-500' : m.accent === 'orange' ? 'bg-orange-50 text-[#FF5C00]' : m.accent === 'pink' ? 'bg-pink-50 text-[#CC0066]' : 'bg-emerald-50 text-emerald-500'
@@ -3301,17 +3337,17 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
       </div>
       {methodsLoading && <p className="p-3 text-sm text-slate-500">Betaalmethoden laden...</p>}
       {methodsError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{formatError(methodsError, 'Betaalmethoden konden niet worden geladen.')}</p>}
-      {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod} autoOpen
-        onClose={() => setUni5PayMethod(null)}
+      {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod} autoOpen={!customerInitiated} onPaymentView={onPaymentView}
+        onClose={() => closePayment(() => setUni5PayMethod(null))}
         onPaid={(id) => onConfirm({ ...payload, method: `uni5pay_${uni5payMethod}`, uni5pay_transaction_id: id, uni5pay_paid: true })} />}
       {stripeMethod && (
-        <KioskStripePanel payload={payload} method={stripeMethod} tenantName={tenant.name}
-          onClose={() => setStripeMethod(null)}
+        <KioskStripePanel payload={payload} method={stripeMethod} tenantName={tenant.name} autoOpen={!customerInitiated} customerCheckout={customerInitiated} onPaymentView={onPaymentView}
+          onClose={() => closePayment(() => setStripeMethod(null))}
           onPaid={(pi) => onConfirm({ ...payload, method: stripeMethod === 'ideal' ? 'ideal' : 'creditcard', stripe_payment_intent_id: pi, stripe_paid: true })} />
       )}
       {mopeOpen && (
-        <KioskMopePanel payload={payload} tenantName={tenant.name} autoOpen
-          onClose={() => setMopeOpen(false)}
+        <KioskMopePanel payload={payload} tenantName={tenant.name} autoOpen={!customerInitiated} onPaymentView={onPaymentView}
+          onClose={() => closePayment(() => setMopeOpen(false))}
           onPaid={(paymentId) => onConfirm({ ...payload, method: 'mope', mope_payment_request_id: paymentId, mope_paid: true })} />
       )}
     </div>
@@ -3347,6 +3383,7 @@ async function sendApkPrint(data, paymentId) {
 function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = false }) {
   const { tenant, apartment: apt } = overview;
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
   const [err, setErr] = useState('');
   const [amount, setAmount] = useState(Number(payload.amount || 0));
   const [showAmountEditor, setShowAmountEditor] = useState(false);
@@ -3357,6 +3394,8 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
 
   useEffect(() => { if (payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid) submit(); }, []);
   const submit = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true); setErr('');
     try {
       const planItems = confirmPayload.plan_items || [];
@@ -3397,7 +3436,7 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
       // Overige toestellen: KT-V520 via WebSocket + Bluetooth print de succespagina automatisch.
       onSuccess(data);
     } catch (e) { setErr(formatError(e)); playErrorBuzz(); }
-    finally { setLoading(false); }
+    finally { submitting.current = false; setLoading(false); }
   };
   const confirmPeriod = confirmPayload.period_month && confirmPayload.period_year
     ? `${MONTHS_NL[confirmPayload.period_month - 1]} ${confirmPayload.period_year}` : '';
@@ -6363,6 +6402,7 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
   const { colorMode, setColorMode, colorModeError } = useContext(KioskThemeCtx);
   const tiles = [
     { key: 'manual',       label: 'Handleiding',       Icon: BookOpen },
+    { key: 'customer-display', label: 'Klantenscherm', Icon: Monitor },
     { key: 'tenant',      label: 'Nieuwe huurder',    Icon: UserPlus },
     { key: 'apartment',   label: 'Nieuw appartement', Icon: Home },
     { key: 'location',    label: 'Nieuwe locatie',    Icon: MapPin },
@@ -6558,6 +6598,12 @@ export default function KioskLayout() {
   const [paymentPayload, setPaymentPayload] = useState(null);
   const [paymentResult, setPaymentResult] = useState(null);
   const [company, setCompany] = useState(getKioskCompany());
+  const [displayControlsOpen, setDisplayControlsOpen] = useState(false);
+  const [displayOverview, setDisplayOverview] = useState(null);
+  const [displaySelection, setDisplaySelection] = useState(null);
+  const [displayPayment, setDisplayPayment] = useState(null);
+  const displayMethods = useKioskPaymentMethods(paymentPayload?.currency || 'SRD');
+  useEffect(() => { if (step !== 'method') setDisplayPayment(null); }, [step]);
   const [colorMode, setColorModeState] = useState(() => {
     try {
       return localStorage.getItem('kiosk_color_mode') === 'orange' ? 'orange' : 'white';
@@ -6726,6 +6772,7 @@ export default function KioskLayout() {
     // Kleine delay zodat de sheet-close animatie niet clashet met modal-open
     setTimeout(() => {
       if (key === 'tenant') setShowAddTenant(true);
+      else if (key === 'customer-display') setDisplayControlsOpen(true);
       else if (key === 'apartment') setShowAddApartment(true);
       else if (key === 'location') setShowAddLocation(true);
       else if (key === 'contract') setShowAddContract(true);
@@ -7316,6 +7363,17 @@ export default function KioskLayout() {
     }
   }, [step, apartment]);
 
+  const displayBlocked = showAddSheet || adminPopup || showAddTenant || showAddApartment
+    || showAddLocation || showAddContract || showAddInvoice || showPaymentsViewer || showAddMaintenance
+    || moveOutTenant || outstandingDebtsOpen || showInvoicesModal || searchOpen || depositFor
+    || contractFor || nfcLink || phoneScanOpen || manualOpen || displayControlsOpen;
+  const customerDisplay = useCashierDisplay(customerDisplayState({
+    step: displayBlocked ? 'select' : step, apartment,
+    overview: step === 'overview' ? displayOverview : overview,
+    selection: displaySelection, payload: paymentPayload, payment: displayPayment,
+    result: paymentResult, methods: displayMethods.loading || displayMethods.error ? [] : displayMethods.methods,
+  }));
+
   return (
     <KioskThemeCtx.Provider value={themeCtx}>
     <ImpersonationBanner />
@@ -7481,15 +7539,17 @@ export default function KioskLayout() {
           )}
           {step === 'overview' && apartment && (
             <TenantOverview key={apartment.id} apartment={apartment} onBack={reset}
+              onDisplayOverview={setDisplayOverview}
               onMoveOut={setMoveOutTenant}
               onPay={(d) => { setOverview(d); setStep('pay'); }} />
           )}
           {step === 'pay' && overview && (
-            <PaySelect overview={overview} onBack={() => setStep('overview')}
+            <PaySelect overview={overview} onBack={() => setStep('overview')} onDisplaySelection={setDisplaySelection}
               onConfirm={(p) => { setPaymentPayload(p); setStep('method'); }} />
           )}
           {step === 'method' && paymentPayload && overview && (
             <MethodSelect payload={paymentPayload} overview={overview} onBack={() => setStep('pay')}
+              customerCommand={customerDisplay.command} onPaymentView={setDisplayPayment}
               onConfirm={(p) => { setPaymentPayload(p); setStep('confirm'); }} />
           )}
           {step === 'confirm' && paymentPayload && overview && (
@@ -7511,6 +7571,7 @@ export default function KioskLayout() {
       {/* Snelle aanmaak modals — beschikbaar vanaf de Kiosk desktop-bar.
           De mobile "+" FAB + Snel Toevoegen sheet zijn verwijderd (user
           request 2026-02-22 — werkten niet naar behoren op iOS PWA). */}
+      {displayControlsOpen && <CustomerDisplayControls display={customerDisplay} onClose={() => setDisplayControlsOpen(false)} />}
       {searchOpen && (
         <KioskTenantSearch onClose={() => setSearchOpen(false)} onPick={pickSearched} />
       )}

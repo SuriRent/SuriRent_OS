@@ -153,3 +153,39 @@ test.each(['mope', 'stripe'])('%s waits in the kiosk until the actual provider U
   expect(openKioskPaymentPage).toHaveBeenCalledWith(url);
   expect(api.post).toHaveBeenCalledTimes(1);
 });
+
+test('customer-screen card checkout shares one intent and keeps card entry off the cashier screen', async () => {
+  const onPaymentView = jest.fn();
+  const onPaid = jest.fn();
+  api.post.mockResolvedValue({ data: {
+    payment_intent_id: 'pi-1', client_secret: 'pi-1-secret', publishable_key: 'pk_test_fixture', amount_eur_cents: 1000,
+  } });
+  api.get.mockResolvedValue({ data: { status: 'pending' } });
+  await act(async () => root.render(<KioskStripePanel payload={payload} method="card" tenantName="Testhuurder"
+    autoOpen={false} customerCheckout onPaymentView={onPaymentView} onClose={jest.fn()} onPaid={onPaid} />));
+  expect(onPaymentView).toHaveBeenCalledWith({
+    kind: 'card', method: 'creditcard', client_secret: 'pi-1-secret', publishable_key: 'pk_test_fixture', amount_label: '€10.00',
+  });
+  expect(host.textContent).not.toContain('Kaartbetaling');
+  expect(document.querySelector('[data-testid="kiosk-stripe-panel"]').textContent).toContain('klantenscherm');
+  expect(openKioskPaymentPage).not.toHaveBeenCalled();
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(onPaid).not.toHaveBeenCalled();
+});
+
+test.each(['mope', 'stripe'])('%s shares its existing provider URL with the customer without opening the cashier browser', async (provider) => {
+  const onPaymentView = jest.fn();
+  api.post.mockResolvedValue({ data: {
+    payment_id: 'mope-1', url: 'https://payments.example.test/pay', payment_intent_id: 'pi-1',
+    redirect_url: 'https://payments.example.test/pay', amount_eur_cents: 1000,
+  } });
+  api.get.mockResolvedValue({ data: { status: 'pending' } });
+  const Panel = provider === 'mope' ? KioskMopePanel : KioskStripePanel;
+  await act(async () => root.render(<Panel payload={payload} method="ideal" tenantName="Testhuurder"
+    autoOpen={false} onPaymentView={onPaymentView} onClose={jest.fn()} onPaid={jest.fn()} />));
+  expect(onPaymentView).toHaveBeenCalledWith({
+    kind: 'link', method: provider === 'mope' ? 'mope' : 'ideal', url: 'https://payments.example.test/pay',
+  });
+  expect(openKioskPaymentPage).not.toHaveBeenCalled();
+  expect(api.post).toHaveBeenCalledTimes(1);
+});

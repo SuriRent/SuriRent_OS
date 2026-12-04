@@ -56,6 +56,7 @@ const LoginPage = lazyWithRetry(() => import('./pages/vastgoed/LoginPage'));
 const SuperadminLogin = lazyWithRetry(() => import('./pages/vastgoed/SuperadminLogin'));
 const AdminDashboard = lazyWithRetry(() => import('./pages/vastgoed/AdminDashboard'));
 const KioskLayout = lazyWithRetry(() => import('./pages/vastgoed/KioskLayout'));
+const CustomerDisplay = lazyWithRetry(() => import('./pages/vastgoed/CustomerDisplay'));
 const TenantKioskLayout = lazyWithRetry(() => import('./pages/vastgoed/TenantKioskLayout'));
 const ContractSignPage = lazyWithRetry(() => import('./pages/vastgoed/ContractSignPage'));
 const KioskBankDetailsPage = lazyWithRetry(() => import('./pages/vastgoed/KioskBankDetailsPage'));
@@ -150,6 +151,7 @@ function BrandedRouteTree() {
         <Route path="deel-ontvangst" element={<Protected><SharedReceivePage /></Protected>} />
         <Route path="kiosk" element={<KioskLayout />} />
         <Route path="kiosk/huurder" element={<TenantKioskLayout />} />
+        <Route path="kiosk/klant" element={<CustomerDisplay />} />
         {/* Legacy /huurder paths → redirect naar Huurder Kiosk (PIN-only via QR). */}
         <Route path="huurder" element={<Navigate to="../kiosk/huurder" replace />} />
         <Route path="huurder/portaal" element={<Navigate to="../kiosk/huurder" replace />} />
@@ -410,6 +412,7 @@ function AppRoutes() {
       <Route path="/betalen/:token" element={<KioskStripePay />} />
       <Route path="/kiosk" element={<KioskLayout />} />
       <Route path="/kiosk/huurder" element={<TenantKioskLayout />} />
+      <Route path="/kiosk/klant" element={<CustomerDisplay />} />
       <Route path="/c/:slug/*" element={<BrandedRouteTree />} />
       <Route path="/onderteken/:token" element={<ContractSignPage />} />
       <Route path="/onderteken-huurder/:token" element={<TenantSignaturePage />} />
@@ -466,6 +469,7 @@ function HybridRoutes() {
       <Route path="/saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
       <Route path="/kiosk" element={<KioskLayout />} />
       <Route path="/kiosk/huurder" element={<TenantKioskLayout />} />
+      <Route path="/kiosk/klant" element={<CustomerDisplay />} />
       <Route path="/assistent" element={<AssistantPage />} />
       <Route path="/c/:slug/*" element={<BrandedRouteTree />} />
       <Route path="/onderteken/:token" element={<ContractSignPage />} />
@@ -577,7 +581,7 @@ export default function App() {
             <Route path="/admin/*" element={<Navigate to={`/${slug}/admin`} replace />} />
             <Route path="/kiosk" element={<Navigate to={`/${slug}/kiosk`} replace />} />
             <Route path="/kiosk/huurder" element={<Navigate to={`/${slug}/kiosk/huurder`} replace />} />
-            <Route path="/kiosk/klant" element={<Navigate to={`/${slug}/kiosk/klant`} replace />} />
+            <Route path="/kiosk/klant" element={<CustomerDisplay />} />
             <Route path="/huurder" element={<Navigate to={`/${slug}/kiosk/huurder`} replace />} />
             <Route path="/onderteken/:token" element={<ContractSignPage />} />
             <Route path="/onderteken-huurder/:token" element={<TenantSignaturePage />} />

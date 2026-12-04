@@ -51,7 +51,8 @@ async function setup(props = {}) {
 }
 
 test('operator QR uses one request in StrictMode and waits for verified status', async () => {
-  const { onPaid, onClose, cleanup } = await setup();
+  const onPaymentView = jest.fn();
+  const { onPaid, onClose, cleanup } = await setup({ onPaymentView });
   try {
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(api.post).toHaveBeenCalledWith('/kiosk/uni5pay/request', { ...payload, method: 'qr' });
@@ -61,6 +62,8 @@ test('operator QR uses one request in StrictMode and waits for verified status',
     expect(dialog.querySelectorAll('button')).toHaveLength(1);
     expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
     expect(onPaid).not.toHaveBeenCalled();
+    expect(onPaymentView).toHaveBeenCalledTimes(1);
+    expect(onPaymentView).toHaveBeenCalledWith({ kind: 'qr', method: 'uni5pay_qr', qr_image: pending.qr_image, mode: 'test' });
     api.get.mockResolvedValue({ data: { ...pending, status: 'paid' } });
     await act(async () => jest.advanceTimersByTime(3000));
     expect(onPaid).toHaveBeenCalledTimes(1);

@@ -255,6 +255,37 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 - De Nginx-configuratie staat in `frontend/nginx.conf`; de multi-stage Docker-build staat in `Dockerfile`.
 - Voer voor backendtests vanuit `backend/` `pytest` uit. Sommige integratie- en regressietests vereisen een bereikbare testdatabase en aanvullende omgevingsvariabelen.
 
+### Gekoppeld klantenscherm
+
+Open in de medewerkerkiosk **Snel toevoegen > Klantenscherm** en maak een koppeling
+met een herkenbare kassanaam. Open de link in een apart venster op een tweede
+Windows-monitor, of scan de koppel-QR met de eigen klanttablet. Iedere kassa krijgt
+een aparte, beperkte koppeling; deel deze niet met huurders. De koppeling is twaalf
+uur geldig en kan vanuit dezelfde kassa worden ingetrokken. Gebruik HTTPS buiten
+de lokale ontwikkelomgeving.
+
+Het scherm toont eerst **Welkom bij [bedrijfsnaam]**, daarna het financiële
+overzicht, de live factuurselectie en het gekozen bedrag. Bij de betaalkeuze kan
+de huurder zelf een beschikbare betaalmethode kiezen. De medewerkerkiosk maakt
+het betaalverzoek aan en deelt alleen het bijbehorende QR-/betaalscherm; de
+klanttablet ontvangt geen kiosk-login, PIN, beheergegevens of algemene API-toegang.
+Kaartgegevens worden op het klantenscherm via Stripe ingevoerd, niet bij de kassa.
+De schermen synchroniseren via de backend, ook tussen verschillende apparaten.
+
+Alleen de medewerker bevestigt ontvangen contant geld. Online betaling wordt
+door de bestaande providercontrole geverifieerd en door de kiosk geboekt; pas
+daarna verschijnt op beide schermen de ontvangstbevestiging. Een klantkeuze is
+geen betaalbevestiging. Een gesloten of verlopen scherm annuleert geen al
+aangemaakt betaalverzoek. Bij verbindingsverlies verdwijnen klantgegevens van het
+klantenscherm; betaal niet opnieuw wanneer een betaling mogelijk al is uitgevoerd.
+De bestaande beperking bij onvolledige Uni5Pay-QR-verificatie blijft van kracht.
+
+Hiervoor moeten **zowel frontend als backend** worden uitgerold. De nieuwe routes
+staan in `backend/routes/customer_displays.py`; de backend bewaart koppelgeheimen
+alleen gehasht, begrenst klantcommando's tot de actuele betaalkeuze en verwijdert
+verlopen koppelingen via een MongoDB TTL-index. Schermstatus veroorzaakt geen
+administratieve live-refresh/broadcast.
+
 ### Uni5Pay+ voor kiosks
 
 Onder **Instellingen > Betaalmethoden > Uni5Pay+ (QR & betaallink)** koppelt elk

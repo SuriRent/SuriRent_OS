@@ -723,7 +723,7 @@ async def lifespan(app: FastAPI):
     # Gedeelde kiosk-PIN is afgeschaft: alleen persoonlijke medewerker-PINs.
     await db.kiosk_pins.delete_many({})
     await db.settings.delete_one({"_id": "kiosk"})
-    # Klantenscherm is verwijderd — opgeslagen schermstatus opruimen.
+    # Verouderde, niet-gekoppelde klantenschermstatus opruimen.
     await db.customer_display.drop()
 
     # --- Idempotent re-seed of demo tenant Jan de Vries PIN (avoid drift) ---
@@ -1199,6 +1199,7 @@ async def _live_sync_broadcast(request: Request, call_next):
             "/api/tenants/ocr-id-card",
             # Kiosk high-frequency / auth endpoints — GEEN broadcast:
             "/api/kiosk/employee-verify",         # PIN check, geen data-mutatie
+            "/api/kiosk/customer-displays",       # schermstatus, geen administratie-mutatie
         )
         if any(path.startswith(s) for s in skip):
             return response
@@ -2958,7 +2959,7 @@ async def superadmin_wipe_all_companies(
     # 2) Scoped collections — alles verwijderen waar company_id NIET in demo_ids
     scoped_collections = [
         "ai_sessions", "apartments", "audit_log", "bank_statements",
-        "cash_book", "company_settings", "contracts", "customer_display",
+        "cash_book", "company_settings", "contracts", "customer_display", "customer_displays",
         "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld",
         "kiosk_pins", "landing_leads", "locations", "maintenance",
         "payment_plan_installments", "payment_plans", "payments", "push_subs",
@@ -17755,7 +17756,7 @@ async def _demo_reset_tick():
         "tenants", "apartments", "locations", "contracts", "invoices",
         "payments", "payment_plans", "payment_plan_installments", "deposits",
         "employees", "cash_book", "maintenance", "kasgeld", "kasgeld_entries",
-        "fines", "notifications", "kiosk_sessions", "power_devices", "power_log", "rent_checkouts",
+        "fines", "notifications", "kiosk_sessions", "power_devices", "power_log", "rent_checkouts", "customer_displays",
     ]
     for coll in collections:
         try:
@@ -22584,6 +22585,8 @@ from routes import company_mope as _company_mope_routes  # noqa: E402
 app.include_router(_company_mope_routes.router, prefix="/api")
 from routes import company_uni5pay as _company_uni5pay_routes  # noqa: E402
 app.include_router(_company_uni5pay_routes.router, prefix="/api")
+from routes import customer_displays as _customer_display_routes  # noqa: E402
+app.include_router(_customer_display_routes.router, prefix="/api")
 from routes import rent_checkout as _rent_checkout_routes  # noqa: E402
 app.include_router(_rent_checkout_routes.router, prefix="/api")
 from routes import power as _power_routes  # noqa: E402

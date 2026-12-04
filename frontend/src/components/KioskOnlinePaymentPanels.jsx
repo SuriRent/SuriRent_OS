@@ -7,7 +7,7 @@ import { playSuccessPing } from '../lib/tap-sounds';
 import { StripePayElements } from './StripePayElements';
 import { openKioskPaymentPage } from '../lib/kiosk-payment-window';
 
-export function KioskMopePanel({ payload, tenantName, autoOpen = false, onClose, onPaid, zIndex = 80 }) {
+export function KioskMopePanel({ payload, tenantName, autoOpen = false, onPaymentView, onClose, onPaid, zIndex = 80 }) {
   const [request, setRequest] = useState(null);
   const [error, setError] = useState('');
   const [launchError, setLaunchError] = useState('');
@@ -29,11 +29,13 @@ export function KioskMopePanel({ payload, tenantName, autoOpen = false, onClose,
         }
         if (data.status === 'expired') {
           setError('Dit Mopé-betaalverzoek is verlopen. Sluit dit venster en probeer opnieuw.');
+          onPaymentView?.({ kind: 'error', method: 'mope', message: 'Dit Mopé-betaalverzoek is verlopen.' });
           return;
         }
       } catch (e) {
         if (stopped) return;
         setError(formatError(e, 'De Mopé-betaalstatus kon niet worden gecontroleerd.'));
+        onPaymentView?.({ kind: 'error', method: 'mope', message: formatError(e, 'De betaalstatus kon niet worden gecontroleerd. Betaal niet opnieuw.') });
         return;
       }
       if (!stopped) timer = setTimeout(() => poll(paymentId), 2500);
@@ -50,10 +52,12 @@ export function KioskMopePanel({ payload, tenantName, autoOpen = false, onClose,
         setLaunchError('De betaalpagina kon niet automatisch worden geopend. Sta pop-ups toe of gebruik de betaallink hieronder.');
       }
       setRequest(data);
+      onPaymentView?.({ kind: 'link', method: 'mope', url: data.url, ...(data.mode ? { mode: data.mode } : {}) });
       poll(data.payment_id);
     }).catch((e) => {
       if (!stopped) {
         setError(formatError(e, 'Kon het Mopé-betaalverzoek niet starten'));
+        onPaymentView?.({ kind: 'error', method: 'mope', message: formatError(e, 'Kon het Mopé-betaalverzoek niet starten') });
       }
     });
     return () => { stopped = true; if (timer) clearTimeout(timer); };
@@ -90,7 +94,7 @@ export function KioskMopePanel({ payload, tenantName, autoOpen = false, onClose,
   );
 }
 
-export function KioskStripePanel({ payload, method, tenantName, onClose, onPaid, zIndex = 80 }) {
+export function KioskStripePanel({ payload, method, tenantName, autoOpen = true, customerCheckout = false, onPaymentView, onClose, onPaid, zIndex = 80 }) {
   const [intent, setIntent] = useState(null);
   const [err, setErr] = useState('');
   const [launchError, setLaunchError] = useState('');
@@ -107,11 +111,20 @@ export function KioskStripePanel({ payload, method, tenantName, onClose, onPaid,
     requestRef.current.then(({ data }) => {
       if (!active) return;
       if (!data.payment_intent_id) throw new Error('Stripe gaf geen geldige betaalgegevens terug.');
-      if (data.redirect_url) openBank(data.redirect_url);
+      if (data.redirect_url && autoOpen) openBank(data.redirect_url);
       setIntent(data);
+      onPaymentView?.({
+        method: method === 'ideal' ? 'ideal' : 'creditcard', kind: data.redirect_url ? 'link' : 'card',
+        ...(data.mode ? { mode: data.mode } : {}),
+        ...(data.redirect_url ? { url: data.redirect_url } : {
+          publishable_key: data.publishable_key, client_secret: data.client_secret,
+          amount_label: `€${(data.amount_eur_cents / 100).toFixed(2)}`,
+        }),
+      });
     }).catch((e) => {
       if (active) {
         setErr(formatError(e));
+        onPaymentView?.({ kind: 'error', method: method === 'ideal' ? 'ideal' : 'creditcard', message: formatError(e) });
       }
     });
     return () => { active = false; };
@@ -127,10 +140,14 @@ export function KioskStripePanel({ payload, method, tenantName, onClose, onPaid,
         if (data.status === 'paid') { stop = true; playSuccessPing(); onPaid(intent.payment_intent_id); return; }
         if (data.status === 'failed' || data.status === 'canceled') {
           setErr('Betaling mislukt of geannuleerd — probeer opnieuw.');
+          onPaymentView?.({ kind: 'error', method: method === 'ideal' ? 'ideal' : 'creditcard', message: 'Betaling mislukt of geannuleerd.' });
           return;
         }
       } catch (e) {
-        if (!stop) setErr(formatError(e, 'De Stripe-betaalstatus kon niet worden gecontroleerd.'));
+        if (!stop) {
+          setErr(formatError(e, 'De Stripe-betaalstatus kon niet worden gecontroleerd.'));
+          onPaymentView?.({ kind: 'error', method: method === 'ideal' ? 'ideal' : 'creditcard', message: formatError(e, 'De betaalstatus kon niet worden gecontroleerd. Betaal niet opnieuw.') });
+        }
         return;
       }
       if (!stop) timer = setTimeout(tick, 2000);
@@ -160,10 +177,11 @@ export function KioskStripePanel({ payload, method, tenantName, onClose, onPaid,
               className="mt-4 w-full h-14 rounded-2xl bg-[#CC0066] hover:bg-[#B3005A] text-white font-black">Open iDEAL-betaalpagina</button>
           </div>
         )}
-        {intent && !intent.redirect_url && (
+        {intent && !intent.redirect_url && !customerCheckout && (
           <StripePayElements publishableKey={intent.publishable_key} clientSecret={intent.client_secret} amountLabel={eur}
             returnUrl={`${window.location.origin}/betalen/${intent.token}`} onPaid={() => {}} />
         )}
+        {intent && !intent.redirect_url && customerCheckout && <p role="status" className="py-6 text-center font-bold">De huurder vult de kaartgegevens in op het klantenscherm. Wachten op betaalbevestiging...</p>}
         {intent?.mode === 'test' && <p className="text-[10px] text-center font-bold uppercase tracking-widest text-amber-600 mt-4">Testmodus</p>}
       </div>
     </div>,

@@ -6,7 +6,7 @@ import Uni5PayQrCard from './Uni5PayQrCard';
 import useVisualViewportPosition from '../lib/use-visual-viewport-position';
 import { openKioskPaymentPage } from '../lib/kiosk-payment-window';
 
-export default function KioskUni5PayPanel({ payload, method, tenantPortal = false, autoOpen = false, onClose, onPaid }) {
+export default function KioskUni5PayPanel({ payload, method, tenantPortal = false, autoOpen = false, onPaymentView, onClose, onPaid }) {
   const [payment, setPayment] = useState(null);
   const [error, setError] = useState('');
   const [finished, setFinished] = useState(false);
@@ -72,7 +72,9 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
         else setFinished(true);
       } catch (err) {
         if (active) {
-          setError(formatError(err, 'De betaalstatus kon niet worden gecontroleerd.'));
+          const message = formatError(err, 'De betaalstatus kon niet worden gecontroleerd.');
+          setError(message);
+          onPaymentView?.({ kind: 'error', method: `uni5pay_${method}`, message });
           setFinished(true);
         }
       } finally { if (active) setChecking(false); }
@@ -93,11 +95,18 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
         setLaunchError('De betaalpagina kon niet automatisch worden geopend. Sta pop-ups toe of gebruik de knop hieronder.');
       }
       setPayment(data);
+      onPaymentView?.({
+        kind: method === 'qr' ? 'qr' : 'link', method: `uni5pay_${method}`,
+        ...(data.mode ? { mode: data.mode } : {}),
+        ...(method === 'qr' ? { qr_image: data.qr_image } : { url: data.payment_link }),
+      });
       checkRef.current = () => check(data.id);
       check(data.id);
     }).catch((err) => {
       if (active) {
-        setError(formatError(err, 'De Uni5Pay-betaling kon niet worden gestart.'));
+        const message = formatError(err, 'De Uni5Pay-betaling kon niet worden gestart.');
+        setError(message);
+        onPaymentView?.({ kind: 'error', method: `uni5pay_${method}`, message });
       }
     });
     return () => { active = false; clearTimeout(timer); };
