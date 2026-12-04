@@ -139,6 +139,34 @@ test('kiosk separates the next invoice date from the existing invoice payment de
   } finally { await cleanup(); }
 });
 
+test('demo shows January invoicing separately from the January downgrade and existing December debt', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      status: 'active', currency: 'SRD', plan: { name: 'Professional', interval: 'month' },
+      monthly_amount: 150, renews_at: '2026-12-28', pending_plan_id: 'starter',
+      pending_plan: { name: 'Starter' }, pending_plan_effective_at: '2027-01-01',
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [{
+      id: 'december', invoice_schema: 'period', kind: 'subscription', charge_key: 'subscription:2026-12',
+      amount: 135.48, balance_due: 135.48, status: 'open', currency: 'SRD',
+      period_start: '2026-12-04', period_end: '2026-12-31', due_date: '2026-12-10',
+    }] });
+    return get(path);
+  });
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    const schedule = find('subscription-next-invoice').textContent;
+    expect(schedule).toContain('Volgende factuurdatum: 28 jan 2027');
+    expect(schedule).toContain('Uw huidige periode is al gefactureerd.');
+    expect(schedule).not.toContain('28 dec 2026');
+    expect(find('subscription-pending-change').textContent).toContain('Gaat in op 1 jan 2027');
+    expect(find('subscription-open-total').textContent).toContain('SRD 135,48');
+    expect(find('subscription-alert-december').textContent).toContain('10 dec 2026');
+  } finally { await cleanup(); }
+});
+
 test('kiosk shows the pending target without presenting it as active and totals both open invoices', async () => {
   const get = api.get.getMockImplementation();
   api.get.mockImplementation((path) => {

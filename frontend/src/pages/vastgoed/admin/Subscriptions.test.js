@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import Subscriptions from './Subscriptions';
 import { api } from '../../../lib/api';
 
-jest.mock('../../../lib/api', () => ({ api: { get: jest.fn(), delete: jest.fn() }, formatError: String }));
+jest.mock('../../../lib/api', () => ({ api: { get: jest.fn(), post: jest.fn(), delete: jest.fn() }, formatError: String }));
 jest.mock('../../../lib/auth', () => ({ useAuth: () => ({ activeCompanyId: 'company-1' }) }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => jest.fn() }));
 
@@ -100,6 +100,43 @@ test('invoice topbar filters scoped invoices and opens the create dialog', async
     desktop.remove();
     mobile.remove();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test.each([
+  ['2026-12-04', '2026-11-01', '2026-11-30', '10 dec 2026'],
+  ['2026-12-28', '2026-12-01', '2026-12-31', '10 jan 2027'],
+])('manual monthly SaaS invoices on %s default to the last 28th cycle and its correct deadline', async (today, start, end, due) => {
+  jest.useFakeTimers().setSystemTime(new Date(`${today}T12:00:00Z`));
+  api.get.mockImplementation((url) => Promise.resolve({ data:
+    url === '/superadmin/overview' ? {} : url === '/companies'
+      ? [{ id: 'company-1', name: 'Testbedrijf', plan: 'professional', plan_interval: 'month', monthly_amount: 150, currency: 'SRD' }]
+      : [],
+  }));
+  api.post.mockResolvedValue({ data: {} });
+  const host = document.createElement('div');
+  const topbar = document.createElement('div');
+  document.body.append(host, topbar);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<Subscriptions viewMode="invoices" invoiceTopbar={topbar} invoiceTopbarActive />));
+    await act(async () => topbar.querySelector('[data-testid="new-invoice-btn"]').click());
+    const dates = host.querySelectorAll('[data-testid="new-invoice-modal"] input[type="date"]');
+    expect(dates[0].value).toBe(start);
+    expect(dates[1].value).toBe(end);
+    expect(host.querySelector('[data-testid="new-inv-due-date"]').textContent).toContain(due);
+    await act(async () => host.querySelector('[data-testid="new-inv-submit"]').click());
+    expect(api.post).toHaveBeenCalledWith('/superadmin/subscription-invoices', expect.objectContaining({
+      amount: 150, period_start: `${start}T00:00:00.000Z`, period_end: `${end}T00:00:00.000Z`,
+    }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    topbar.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+    jest.useRealTimers();
   }
 });
 

@@ -2,6 +2,21 @@ import { billingInvoiceBalance } from './registration-payment';
 
 const CLOSED = ['paid', 'superseded', 'cancelled', 'void', 'merged', 'archived'];
 
+export function billingNextInvoiceDate(billing, invoices) {
+  const value = billing?.renews_at;
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime()) || date.getUTCDate() !== 28
+      || (billing.plan?.interval || 'month') !== 'month') return value;
+  const billedMonths = new Set(invoices
+    .filter((invoice) => invoice.invoice_schema === 'period'
+      && (invoice.kind || 'subscription') === 'subscription')
+    .map((invoice) => invoice.charge_key));
+  while (billedMonths.has(`subscription:${date.toISOString().slice(0, 7)}`)) {
+    date.setUTCMonth(date.getUTCMonth() + 1, 28);
+  }
+  return date.toISOString();
+}
+
 export function billingInvoiceDate(value) {
   const date = value ? new Date(value) : null;
   return date && !Number.isNaN(date.getTime())

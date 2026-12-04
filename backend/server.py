@@ -3291,7 +3291,10 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         "price_difference": price_difference if monthly_change else None,
         "period_start": iso(period_start),
         "period_end": iso(period_end) if period_end else None,
-        "due_date": _saas_invoice_due_date(now),
+        "due_date": _saas_invoice_due_date(
+            period_end + timedelta(days=1)
+            if str(target_doc.get("interval") or "month").lower() == "month" else now
+        ),
         "created_at": iso(now),
         "created_by": user.get("email"),
         **_saas_invoice_cycle_fields(target_doc),
@@ -17242,9 +17245,6 @@ async def _ensure_demo_company() -> dict:
     has_tenants = await db.tenants.count_documents({"company_id": cid})
     if not has_tenants:
         await _seed_demo_data(cid)
-    if c.get("plan") != "professional":
-        c["plan"] = "professional"
-        await db.companies.update_one({"id": cid}, {"$set": {"plan": "professional"}})
     if (c.get("branding") or {}).get("tagline") == "Demo-omgeving — reset elke 30 min":
         c["branding"]["tagline"] = "Demo-omgeving — reset elke 24 uur"
         await db.companies.update_one(

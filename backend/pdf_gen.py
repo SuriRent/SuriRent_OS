@@ -2141,7 +2141,7 @@ def saas_invoice_pdf(invoice: dict, company: dict, saas_provider: dict | None = 
 
     el.append(Spacer(1, 16))
     el.append(Paragraph(
-        "Gelieve dit bedrag binnen 14 dagen te voldoen via bankoverschrijving of "
+        f"Gelieve dit bedrag uiterlijk op {_fmt_date_nl(invoice.get('due_date')) or 'de vermelde betaaldeadline'} te voldoen via bankoverschrijving of "
         "Uni5Pay. Vermeld de factuurreferentie bij uw betaling.",
         s["Small"]
     ))

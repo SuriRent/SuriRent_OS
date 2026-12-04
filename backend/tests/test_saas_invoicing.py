@@ -23,7 +23,7 @@ from saas_invoicing import (
     update_invoice_paid_amount,
 )
 from saas_billing_calendar import (
-    fixed_monthly_billing_period, fixed_monthly_invoice_date,
+    monthly_billing_period, fixed_monthly_billing_period, fixed_monthly_invoice_date,
     saas_invoice_cycle_fields, saas_invoice_due_date,
     plan_period_start, plan_period_end, saas_invoice_amount,
 )
@@ -252,6 +252,7 @@ class SaaSPlanChangeTests(unittest.TestCase):
                 repeat = await handler(SimpleNamespace(plan="professional"), {"company_id": "company-a"})
             self.assertEqual(result["effective"], "after_payment")
             self.assertEqual(result["invoice"]["amount"], 45.16)
+            self.assertEqual(result["invoice"]["due_date"], "2027-01-10")
             self.assertEqual(repeat["invoice"]["id"], result["invoice"]["id"])
             self.assertEqual(await db.subscription_invoices.find_one({"id": "base"}), before)
             self.assertEqual(len(db.subscription_invoices.documents), 2)
@@ -338,6 +339,11 @@ class SaaSPlanChangeTests(unittest.TestCase):
                 "subscription_renews_at": "2026-12-28",
                 "pending_plan": "starter", "pending_plan_effective_at": "2027-01-01T00:00:00+00:00",
             })
+            november, _ = await append_company_invoice_charge(db, {
+                "id": "november", "company_id": "company-a", "kind": "subscription",
+                "plan": "professional", "amount": 150, "currency": "SRD", "status": "open",
+                "period_start": "2026-11-01", "period_end": "2026-11-30", "due_date": "2026-12-10",
+            }, "manual:2026-11-01")
             clock = [datetime(2027, 1, 1, 9, tzinfo=timezone.utc)]
             prices = {"professional": 150, "starter": 100}
 
@@ -362,8 +368,171 @@ class SaaSPlanChangeTests(unittest.TestCase):
             january = await db.subscription_invoices.find_one({"id": "january"})
             self.assertEqual((december["plan"], december["amount"]), ("professional", 150))
             self.assertEqual((january["plan"], january["amount"]), ("starter", 100))
+            self.assertEqual(december["due_date"], "2027-01-10")
+            self.assertEqual(january["due_date"], "2027-02-10")
+            self.assertEqual(await db.subscription_invoices.find_one({"id": "november"}), november)
             self.assertEqual(db.companies.documents[0]["plan"], "starter")
         asyncio.run(scenario())
+
+
+class SaaSManualInvoiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _initialize_saas_payment_routes()
+
+    def test_manual_default_uses_latest_billing_month_and_its_next_tenth(self):
+        from routes import _deps, superadmin
+
+        async def scenario(now, expected_start, expected_due, requested_start=None, interval="month"):
+            db = _Database()
+            db.companies.documents.append({"id": "company-a", "plan": "professional"})
+            with patch.multiple(
+                _deps, create=True, db=db, now_utc=lambda: now,
+                get_plan=AsyncMock(return_value={"interval": interval}),
+                monthly_billing_period=monthly_billing_period,
+                fixed_monthly_billing_period=fixed_monthly_billing_period,
+                plan_period_start=plan_period_start, plan_period_end=plan_period_end,
+                saas_invoice_amount=saas_invoice_amount, saas_due_date=saas_invoice_due_date,
+                saas_invoice_cycle_fields=saas_invoice_cycle_fields,
+                iso=lambda value: value.isoformat(), new_id=lambda: "manual",
+            ), patch.dict(sys.modules, {"routes.saas_stripe": SimpleNamespace(on_new_saas_invoice=AsyncMock())}):
+                result = await superadmin.create_subscription_invoice(
+                    superadmin.NewInvoiceIn(company_id="company-a", amount=150, period_start=requested_start),
+                    {"email": "operator@example.test"},
+                )
+            self.assertEqual(result["period_start"][:10], expected_start)
+            self.assertEqual(result["due_date"], expected_due)
+            self.assertEqual(result["amount"], 150)
+
+        for day, start, due in [(4, "2026-11-01", "2026-12-10"), (28, "2026-12-01", "2027-01-10")]:
+            with self.subTest(day=day):
+                asyncio.run(scenario(datetime(2026, 12, day, tzinfo=timezone.utc), start, due))
+        asyncio.run(scenario(datetime(2027, 1, 20, tzinfo=timezone.utc), "2026-11-01", "2026-12-10", "2026-11-01"))
+        asyncio.run(scenario(datetime(2026, 12, 4, tzinfo=timezone.utc), "2026-12-04", "2026-12-10", interval="quarter"))
+
+    def test_unpaid_demo_correction_preserves_provider_attempts_and_company_plan(self):
+        from routes import _deps, superadmin
+
+        async def scenario():
+            db = _Database()
+            db.companies.documents.append({
+                "id": "company-a", "plan": "professional", "pending_plan": "starter",
+                "pending_plan_effective_at": "2027-01-01", "subscription_renews_at": "2026-12-28",
+            })
+            await append_company_invoice_charge(db, {
+                "id": "demo", "company_id": "company-a", "manual": True, "kind": "subscription",
+                "plan": "professional", "amount": 135.48, "status": "open",
+                "period_start": "2026-12-04", "period_end": "2026-12-31", "due_date": "2026-12-10",
+            }, "manual:2026-12-04")
+            attempt = {"id": "tx", "invoice_id": "demo", "original_amount": "135.48",
+                       "invoice_amounts": {"demo": "135.48"}, "status": "pending"}
+            db.saas_uni5pay_transactions.documents.append(copy.deepcopy(attempt))
+            company = copy.deepcopy(db.companies.documents[0])
+            with patch.multiple(
+                _deps, create=True, db=db, now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                get_plan=AsyncMock(return_value={"interval": "month"}),
+                plan_period_start=plan_period_start, plan_period_end=plan_period_end,
+                saas_due_date=saas_invoice_due_date, iso=lambda value: value.isoformat(), new_id=lambda: "audit",
+            ):
+                result = await superadmin.correct_subscription_invoice("demo", superadmin.CorrectInvoiceIn(
+                    expected_amount=135.48, amount=150, period_start="2026-11-01",
+                    reason="Correctie demo: november in plaats van december",
+                ), {"email": "operator@example.test"})
+            self.assertEqual((result["amount"], result["balance_due"]), (150, 150))
+            self.assertEqual(result["period_start"][:10], "2026-11-01")
+            self.assertEqual(result["period_end"][:10], "2026-11-30")
+            self.assertEqual(result["due_date"], "2026-12-10")
+            self.assertEqual(result["charge_key"], "subscription:2026-11")
+            self.assertEqual(result["charge_history"][0]["amount"], 150)
+            self.assertEqual(result["correction_history"][0]["before"]["amount"], 135.48)
+            self.assertEqual(db.saas_uni5pay_transactions.documents[0], attempt)
+            self.assertEqual(db.companies.documents[0], company)
+            partial = await update_invoice_paid_amount(db, "demo", 135.48)
+            self.assertEqual(round(partial["balance_due"], 2), 14.52)
+            self.assertEqual(partial["status"], "open")
+        asyncio.run(scenario())
+
+    def test_correction_rejects_paid_or_duplicate_month_invoices(self):
+        from fastapi import HTTPException
+        from routes import _deps, superadmin
+
+        async def scenario(blocker):
+            db = _Database()
+            invoice, _ = await append_company_invoice_charge(db, {
+                "id": "demo", "company_id": "company-a", "manual": True, "kind": "subscription",
+                "plan": "professional", "amount": 135.48, "status": "open",
+                "period_start": "2026-12-04", "period_end": "2026-12-31",
+            }, "manual:2026-12-04")
+            if blocker == "paid":
+                db.subscription_invoices.documents[0]["paid_amount"] = 10
+            elif blocker == "payment":
+                db.subscription_payments.documents.append({"id": "pay", "invoice_id": "demo", "amount": 10})
+            elif blocker == "duplicate":
+                await append_company_invoice_charge(db, {
+                    **invoice, "id": "november", "period_start": "2026-11-01", "period_end": "2026-11-30",
+                }, "manual:2026-11-01")
+            before = copy.deepcopy(db.subscription_invoices.documents)
+            with patch.multiple(
+                _deps, create=True, db=db, now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                get_plan=AsyncMock(return_value={"interval": "month"}),
+                plan_period_start=plan_period_start, plan_period_end=plan_period_end,
+                saas_due_date=saas_invoice_due_date, iso=lambda value: value.isoformat(), new_id=lambda: "audit",
+            ):
+                with self.assertRaises(HTTPException) as raised:
+                    await superadmin.correct_subscription_invoice("demo", superadmin.CorrectInvoiceIn(
+                        expected_amount=135.48 if blocker != "stale" else 100,
+                        amount=150, period_start="2026-11-01", reason="Correctie november",
+                    ), {"email": "operator@example.test"})
+                self.assertEqual(raised.exception.status_code, 409)
+            self.assertEqual(db.subscription_invoices.documents, before)
+        for blocker in ["paid", "payment", "duplicate", "stale"]:
+            with self.subTest(blocker=blocker):
+                asyncio.run(scenario(blocker))
+
+    def test_saas_pdf_and_email_use_the_invoice_deadline_not_fourteen_days(self):
+        import pdf_gen
+        from routes import _deps, superadmin
+
+        invoice = {"id": "demo", "company_id": "company-a", "plan": "professional", "amount": 150,
+                   "currency": "SRD", "due_date": "2026-12-10", "status": "open"}
+        with patch.multiple(pdf_gen, _build=lambda elements: elements,
+                            _brand_header=lambda *args: None, _verification_footer=lambda *args: None):
+            elements = pdf_gen.saas_invoice_pdf(invoice, {"name": "Testbedrijf"})
+        text = " ".join(element.getPlainText() for element in elements if hasattr(element, "getPlainText"))
+        self.assertIn("uiterlijk op 10 december 2026", text)
+        self.assertNotIn("binnen 14 dagen", text)
+
+        async def scenario():
+            db = _Database()
+            db.subscription_invoices.documents.append(invoice)
+            db.companies.documents.append({"id": "company-a", "owner_email": "owner@example.test"})
+            email = AsyncMock(return_value=True)
+            with patch.multiple(_deps, create=True, db=db, saas_email=email,
+                                now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                                iso=lambda value: value.isoformat()), patch.object(pdf_gen, "saas_invoice_pdf", return_value=b"pdf"):
+                await superadmin.email_invoice("demo", superadmin.EmailInvoiceIn(), {"email": "operator@example.test"})
+            self.assertIn("uiterlijk op 2026-12-10", email.await_args.kwargs["body_html"])
+            self.assertNotIn("binnen 14 dagen", email.await_args.kwargs["body_html"])
+        asyncio.run(scenario())
+
+    def test_only_superadmin_can_correct_subscription_invoices(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from routes import _deps, superadmin
+
+        for user in [None, {"role": "admin"}]:
+            with self.subTest(user=user):
+                db = _Database()
+                app = FastAPI()
+                app.include_router(superadmin.router, prefix="/api")
+                with patch.multiple(_deps, db=db, get_current_user=AsyncMock(return_value=user)), TestClient(app) as client:
+                    result = client.patch("/api/superadmin/subscription-invoices/demo", json={
+                        "expected_amount": 135.48, "amount": 150, "period_start": "2026-11-01",
+                        "reason": "Correctie november",
+                    })
+                self.assertEqual(result.status_code, 403)
+                self.assertEqual(db.subscription_invoices.documents, [])
+                self.assertEqual(db.audit_log.documents, [])
 
 
 class SaaSInvoicingTests(unittest.TestCase):

@@ -64,6 +64,27 @@ Tijdens de proefperiode verandert een maandpakket direct, zonder wijzigingsfactu
 De dagelijkse factuurtaak en het abonnementsoverzicht verwerken ingegane downgrades.
 Andere factuurintervallen behouden hun bestaande betaalgestuurde wijzigingsproces.
 
+Reguliere maandfacturen worden op de 28e opgesteld voor die kalendermaand, met de
+10e van de volgende maand als betaaldeadline. Een handmatige maandfactuur kiest
+standaard de laatst verstreken 28e-cyclus: op 4 december dus november, op
+28 december december. De deadline volgt altijd de factuurperiode, ook bij late
+aanmaak en maandelijkse pakketwijzigingen; e-mails en PDFs vermelden diezelfde datum.
+Eerste registratie- en pakketwijzigingsfacturen kunnen direct worden aangemaakt
+volgens het bestaande activeringsproces. Kwartaal- en jaarfacturatie zijn ongewijzigd.
+
+Superadmins kunnen een afzonderlijke onbetaalde handmatige maandfactuur corrigeren
+via `PATCH /superadmin/subscription-invoices/{id}`, met `expected_amount`, het
+gecorrigeerde totaal `amount`, `period_start` en `reason`. Betalingsregistraties en
+dubbele maandfacturen blokkeren de correctie. Het factuur-ID en bestaande
+betaalpogingen blijven behouden; de wijziging wordt op de factuur en in de auditlog
+vastgelegd. Een eventueel nog lopende betaling telt alleen voor het oorspronkelijke
+providerbedrag mee, niet automatisch voor het nieuwe factuurtotaal.
+
+Het kioskoverzicht toont de volgende nieuwe factuurdatum: kalendermaanden met een
+bestaande maandfactuur worden in de weergave overgeslagen, ook als die factuur nog
+openstaat. De ingangsdatum van een pakketwijziging en de betaaldeadline van bestaande
+facturen blijven afzonderlijk zichtbaar; de facturatieplanning zelf wordt niet gewijzigd.
+
 Betalen vanuit de kiosk gebruikt een schermvullende popup met ruime keuzekaarten
 voor de betaalmethoden en een vaste betaalactie onderaan.
 De vier informatieblokken blijven op de gewone registratiepagina staan,

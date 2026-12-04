@@ -14,6 +14,12 @@ import { billingInvoiceDate, billingInvoiceTitle, billingInvoiceReference, isBil
 const fmt = (n, c = 'SRD') => `${c} ${Number(n || 0).toLocaleString('nl-NL')}`;
 const fmtDate = (s) => s ? new Date(s).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const intervalLabel = (interval) => ({ month: 'maand', quarter: 'kwartaal', year: 'jaar', lifetime: 'eenmalig' }[interval] || interval || 'maand');
+const invoicePeriodStart = (interval, now = new Date()) => {
+  if ((interval || 'month') !== 'month') return now.toISOString().slice(0, 10);
+  return new Date(Date.UTC(
+    now.getUTCFullYear(), now.getUTCMonth() - (now.getUTCDate() < 28 ? 1 : 0), 1,
+  )).toISOString().slice(0, 10);
+};
 const invoicePeriodEnd = (startDate, interval) => {
   const start = new Date(`${startDate}T00:00:00.000Z`);
   if ((interval || 'month') === 'month') {
@@ -109,9 +115,13 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
   const [currency, setCurrency] = useState(selected?.currency || 'SRD');
   const [plan, setPlan] = useState(selected?.plan || 'starter');
   const monthlyPlan = (selected?.plan_interval || 'month') === 'month';
-  const today = new Date().toISOString().slice(0, 10);
-  const [periodStart, setPeriodStart] = useState(today);
-  const [periodEnd, setPeriodEnd] = useState(invoicePeriodEnd(today, selected?.plan_interval));
+  const startDate = invoicePeriodStart(selected?.plan_interval);
+  const [periodStart, setPeriodStart] = useState(startDate);
+  const [periodEnd, setPeriodEnd] = useState(invoicePeriodEnd(startDate, selected?.plan_interval));
+  const periodDate = periodStart ? new Date(`${periodStart}T00:00:00.000Z`) : null;
+  const monthlyDueDate = monthlyPlan && periodDate && !Number.isNaN(periodDate.getTime())
+    ? new Date(Date.UTC(periodDate.getUTCFullYear(), periodDate.getUTCMonth() + 1, 10)).toISOString()
+    : null;
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -121,7 +131,7 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
       setAmount(selected.monthly_amount || 0);
       setCurrency(selected.currency || 'SRD');
       setPlan(selected.plan || 'starter');
-      const start = new Date().toISOString().slice(0, 10);
+      const start = invoicePeriodStart(selected.plan_interval);
       setPeriodStart(start);
       setPeriodEnd(invoicePeriodEnd(start, selected.plan_interval));
     }
@@ -203,9 +213,12 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
                 className="w-full h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-orange-500 outline-none disabled:bg-slate-100 disabled:text-slate-500" />
             </div>
           </div>
+          {monthlyDueDate && <p className="text-sm font-bold text-slate-700" data-testid="new-inv-due-date">
+            Uiterlijk betalen: {billingInvoiceDate(monthlyDueDate)}
+          </p>}
           <p className="text-xs text-slate-500">
             {monthlyPlan
-              ? 'Maandplannen volgen kalendermaanden; de eerste periode wordt naar rato berekend en de volgende start op de 1e.'
+              ? 'Maandfacturen worden op de 28e opgesteld voor die kalendermaand en zijn uiterlijk de 10e van de volgende maand betaalbaar. Standaard is de laatst te factureren maand geselecteerd; een deelmaand wordt naar rato berekend.'
               : 'De factuurperiode volgt het gekozen abonnementsinterval.'}
           </p>
           <div>

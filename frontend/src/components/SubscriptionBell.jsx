@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { useBrandedSlug } from '../lib/branded-nav';
 import { useAdminEvents } from '../lib/admin-events';
 import { billingInvoiceBalance } from '../lib/registration-payment';
-import { billingInvoiceDate, billingInvoiceTitle, billingInvoiceReference, billingInvoiceOverdue, billingOpenInvoiceTotals, isBillingInvoiceOpen } from '../lib/billing-invoices';
+import { billingInvoiceDate, billingNextInvoiceDate, billingInvoiceTitle, billingInvoiceReference, billingInvoiceOverdue, billingOpenInvoiceTotals, isBillingInvoiceOpen } from '../lib/billing-invoices';
 import useVisualViewportPosition from '../lib/use-visual-viewport-position';
 import Modal from './Modal';
 import { EmbeddedRegistrationCheckout } from './RegistrationShell';
@@ -108,12 +108,13 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
   const out = [];
   if (!me) return out;
   const now = Date.now();
+  const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
   if (me.status === 'expired') {
     out.push({ id: 'expired', tone: 'red', icon: AlertTriangle, title: 'Abonnement verlopen', text: 'Betaal de openstaande factuur om uw abonnement direct te heractiveren.' });
   } else if (me.status === 'trial' && me.days_left != null && me.days_left <= 7) {
     out.push({ id: 'trial', tone: 'amber', icon: Clock, title: `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}`, text: `Op ${fmtDate(me.trial_ends_at)}. Rond de eerste betaling af om door te gaan.` });
-  } else if (me.status === 'active' && me.renews_at && new Date(me.renews_at) - now < 7 * DAY) {
-    out.push({ id: 'renew', tone: 'amber', icon: Clock, title: 'Abonnement verloopt binnenkort', text: `Vernieuwing op ${fmtDate(me.renews_at)}.` });
+  } else if (me.status === 'active' && nextInvoiceAt && new Date(nextInvoiceAt) - now < 7 * DAY) {
+    out.push({ id: 'renew', tone: 'amber', icon: Clock, title: 'Volgende factuur binnenkort', text: `Factuurdatum: ${billingInvoiceDate(nextInvoiceAt)}.` });
   }
   const open = invoices.filter(isBillingInvoiceOpen)
     .sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)));
@@ -199,6 +200,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const urgent = alerts.some((a) => a.tone === 'red');
   const invoiceTotals = billingOpenInvoiceTotals(invoices);
   const paidInvoices = invoices.filter((invoice) => invoice.status === 'paid');
+  const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
   const TriggerIcon = checkoutInPopup ? Crown : Bell;
   const closePanel = useCallback(() => {
     setOpen(false);
@@ -294,9 +296,9 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                     </div>
                     <p className="text-xl font-black tabular-nums text-slate-900">{fmt(me.monthly_amount, me.currency)}<span className="ml-1 text-xs font-medium text-slate-500">/ maand</span></p>
                   </div>
-                  {me.renews_at && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-next-invoice">
-                    <p className="flex flex-wrap items-center gap-1.5"><Clock className="h-4 w-4 shrink-0 text-orange-600" /> Volgende factuurdatum: <span className="font-bold text-slate-900">{fmtDate(me.renews_at)}</span></p>
-                    <p className="mt-1 text-[11px] text-slate-500">Dit is niet de betaaldeadline van uw openstaande factuur.</p>
+                  {nextInvoiceAt && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-next-invoice">
+                    <p className="flex flex-wrap items-center gap-1.5"><Clock className="h-4 w-4 shrink-0 text-orange-600" /> Volgende factuurdatum: <span className="font-bold text-slate-900">{billingInvoiceDate(nextInvoiceAt)}</span></p>
+                    <p className="mt-1 text-[11px] text-slate-500">{Date.parse(nextInvoiceAt) > Date.parse(me.renews_at) && 'Uw huidige periode is al gefactureerd. '}Dit is niet de betaaldeadline van uw openstaande factuur.</p>
                   </div>}
                   {me.pending_plan_id && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-pending-change">
                     <p className="font-bold text-slate-900">Pakketwijziging naar {me.pending_plan?.name || me.pending_plan_id}</p>

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 import io
 import logging
 from contextlib import AsyncExitStack
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from . import _deps
 from saas_invoicing import (
@@ -521,7 +521,7 @@ class NewInvoiceIn(BaseModel):
     amount: float = Field(..., gt=0)
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
     plan: Optional[str] = None                     # bv "starter", "pro"
-    period_start: Optional[str] = None             # ISO; default = now
+    period_start: Optional[str] = None             # ISO; monthly default = latest 28th cycle
     period_end: Optional[str] = None               # ISO; default based on plan interval
     note: Optional[str] = ""
 
@@ -538,10 +538,15 @@ async def create_subscription_invoice(body: NewInvoiceIn,
     plan = await _deps.get_plan(plan_id)
     if not plan:
         raise HTTPException(status_code=400, detail=f"Onbekend pakket '{plan_id}'")
+    monthly = str(plan.get("interval") or "month").lower() == "month"
+    default_start = now
+    if monthly:
+        period = _deps.monthly_billing_period(now) if now.day < 28 else _deps.fixed_monthly_billing_period(now)
+        default_start = period[0]
     try:
         requested_start = (
             datetime.fromisoformat(body.period_start.replace("Z", "+00:00"))
-            if body.period_start else now
+            if body.period_start else default_start
         )
     except ValueError:
         raise HTTPException(status_code=400, detail="Ongeldige startdatum voor de factuurperiode")
@@ -572,7 +577,7 @@ async def create_subscription_invoice(body: NewInvoiceIn,
         "kind": "subscription",
         "period_start": period_start,
         "period_end": period_end,
-        "due_date": _deps.saas_due_date(now),
+        "due_date": _deps.saas_due_date(period_end_dt + timedelta(days=1) if monthly else now),
         "created_at": _deps.iso(now),
         "created_by": user.get("email", "superadmin"),
         "note": body.note or "",
@@ -591,6 +596,86 @@ async def create_subscription_invoice(body: NewInvoiceIn,
     from .saas_stripe import on_new_saas_invoice
     inv["autopay_result"] = await on_new_saas_invoice(inv)
     return inv
+
+
+class CorrectInvoiceIn(BaseModel):
+    expected_amount: float = Field(..., gt=0, allow_inf_nan=False)
+    amount: float = Field(..., ge=0.01, allow_inf_nan=False)
+    period_start: str
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+@router.patch("/superadmin/subscription-invoices/{inv_id}")
+async def correct_subscription_invoice(
+    inv_id: str, body: CorrectInvoiceIn, user: dict = Depends(_superadmin),
+):
+    db = _deps.db
+    invoice = await db.subscription_invoices.find_one({"id": inv_id}, {"_id": 0})
+    if not invoice:
+        raise HTTPException(404, "Factuur niet gevonden")
+    if (invoice.get("invoice_schema") != "period" or not invoice.get("manual")
+            or invoice.get("kind") != "subscription"
+            or invoice.get("status") not in {"open", "overdue"}
+            or float(invoice.get("paid_amount") or 0) != 0
+            or len(invoice.get("charge_history") or []) > 1):
+        raise HTTPException(409, "Alleen een onbetaalde, afzonderlijke handmatige abonnementsfactuur kan worden gecorrigeerd.")
+    if invoice["amount"] != body.expected_amount:
+        raise HTTPException(409, "De factuur is ondertussen gewijzigd. Vernieuw het overzicht.")
+    if not body.reason.strip():
+        raise HTTPException(400, "Geef een reden voor de factuurcorrectie.")
+    plan = await _deps.get_plan(invoice.get("plan"))
+    if not plan or str(plan.get("interval") or "month").lower() != "month":
+        raise HTTPException(400, "Deze correctie is alleen beschikbaar voor maandfacturen.")
+    try:
+        start = _deps.plan_period_start(plan, datetime.fromisoformat(body.period_start.replace("Z", "+00:00")))
+    except ValueError:
+        raise HTTPException(400, "Ongeldige startdatum voor de factuurperiode")
+    end = _deps.plan_period_end(plan, start)
+    now = _deps.now_utc()
+    due_date = _deps.saas_due_date(end + timedelta(days=1))
+    key = f"subscription:{start:%Y-%m}"
+    if await db.subscription_invoices.find_one({
+        "company_id": invoice["company_id"], "invoice_schema": "period",
+        "charge_key": key, "id": {"$ne": inv_id},
+    }):
+        raise HTTPException(409, "Deze abonnementsmaand is al gefactureerd.")
+    charge_key = f"manual:{start.date().isoformat()}"
+    corrected = {
+        "amount": round(body.amount, 2), "balance_due": round(body.amount, 2),
+        "period_start": _deps.iso(start), "period_end": _deps.iso(end),
+        "due_date": due_date, "charge_key": key, "charge_keys": [charge_key],
+        "status": "overdue" if saas_invoice_overdue_at({"due_date": due_date}) <= now else "open",
+    }
+    entry = (invoice.get("charge_history") or [invoice])[0]
+    corrected["charge_history"] = [{
+        **entry, **{field: corrected[field] for field in ("amount", "period_start", "period_end", "due_date")},
+        "charge_key": charge_key,
+    }]
+    correction = {
+        "at": _deps.iso(now), "by": user.get("email"), "reason": body.reason,
+        "before": {field: invoice.get(field) for field in corrected},
+        "after": corrected,
+    }
+    try:
+        async with invoice_financial_operation(db, [inv_id]):
+            if await db.subscription_payments.find_one({
+                "$or": [{"invoice_id": inv_id}, {"invoice_ids": inv_id}],
+            }):
+                raise HTTPException(409, "Voor deze factuur bestaat al een betalingsregistratie. Er is niets gecorrigeerd.")
+            result = await db.subscription_invoices.update_one({
+                "id": inv_id, "amount": body.expected_amount,
+                "paid_amount": invoice.get("paid_amount", {"$exists": False}),
+                "status": invoice["status"], "period_start": invoice.get("period_start"),
+            }, {"$set": corrected, "$push": {"correction_history": correction}})
+            if result.matched_count != 1:
+                raise HTTPException(409, "De factuur is ondertussen gewijzigd of betaald. Er is niets gecorrigeerd.")
+            await db.audit_log.insert_one({
+                "id": _deps.new_id(), "type": "subscription_invoice_corrected",
+                "invoice_id": inv_id, "company_id": invoice["company_id"], **correction,
+            })
+    except (InvoiceOperationConflict, DuplicateKeyError) as exc:
+        raise HTTPException(409, "De factuur of abonnementsmaand wordt momenteel verwerkt. Vernieuw het overzicht.") from exc
+    return await db.subscription_invoices.find_one({"id": inv_id}, {"_id": 0})
 
 
 # =====================================================================
@@ -1103,7 +1188,7 @@ async def email_invoice(inv_id: str, body: EmailInvoiceIn,
         f"<p>Bijgevoegd vindt u de factuur voor uw abonnement "
         f"<strong>{inv.get('plan', '')}</strong> ({inv.get('currency', 'SRD')} "
         f"{float(inv.get('amount') or 0):.2f}).</p>"
-        f"<p>Gelieve dit bedrag binnen 14 dagen te voldoen.</p>"
+        f"<p>Gelieve dit bedrag uiterlijk op {inv.get('due_date') or 'de vermelde betaaldeadline'} te voldoen.</p>"
         f"<p>Met vriendelijke groet,<br/>Het SuriRent team</p>"
     )
 
