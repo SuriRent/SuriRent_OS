@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from . import _deps
 from .company_mope import _amount_to_cents, _provider_error, _request_api, _response_payload
-from .saas_stripe import CLOSED_STATUSES, _inv_summary, _mark_paid, _protect_invoices, _resolve_invoice
+from .saas_stripe import CLOSED_STATUSES, _inv_summary, _invoice_operation, _mark_paid, _protect_invoices, _resolve_invoice
 from .saas_uni5pay import _invoice_balance, _public_origin
 from settings_service import merge_section, reveal_section
 
@@ -103,6 +103,11 @@ def _payment_url(value: object) -> str:
 @router.post("/saas-mope/create-payment")
 async def create_payment(body: MopeCreateIn, user: dict = Depends(_deps.get_current_user)):
     invoice = await _resolve_invoice(body.invoice_id, user)
+    async with _invoice_operation([invoice]):
+        return await _create_invoice_payment(body, user, invoice)
+
+
+async def _create_invoice_payment(body: MopeCreateIn, user: dict, invoice: dict):
     if invoice.get("status") in CLOSED_STATUSES:
         raise HTTPException(400, "Deze factuur is al betaald of vervallen.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", invoice["id"]):
@@ -176,6 +181,9 @@ async def payment_status(transaction_id: str, user: dict = Depends(_deps.get_cur
     status = tx.get("status")
     if status != "paid":
         status = await _verify(tx)
+    tx = await _deps.db.saas_mope_transactions.find_one({"id": transaction_id}, {"_id": 0})
+    if not tx:
+        raise HTTPException(404, "Betaling niet gevonden.")
     if status == "paid":
         invoice = await _deps.db.subscription_invoices.find_one(
             {"id": tx["invoice_id"], "company_id": tx["company_id"]}, {"_id": 0, "status": 1},

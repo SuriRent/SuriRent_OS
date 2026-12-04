@@ -130,6 +130,8 @@ class _Collection:
             if _matches(document, query):
                 for key, value in update.get("$set", {}).items():
                     document[key] = copy.deepcopy(value)
+                for key in update.get("$unset", {}):
+                    document.pop(key, None)
                 count += 1
         return type("UpdateResult", (), {"modified_count": count})()
 
@@ -138,6 +140,15 @@ class _Collection:
             if _matches(document, query):
                 return self.documents.pop(index)
         return None
+
+    async def delete_many(self, query):
+        removed = [document for document in self.documents if _matches(document, query)]
+        self.documents = [document for document in self.documents if not _matches(document, query)]
+        return SimpleNamespace(deleted_count=len(removed))
+
+    async def delete_one(self, query):
+        deleted = await self.find_one_and_delete(query)
+        return SimpleNamespace(deleted_count=1 if deleted is not None else 0)
 
     async def find_one_and_update(self, query, pipeline, projection=None, return_document=None):
         for document in self.documents:
@@ -163,6 +174,276 @@ class _Database:
 
 
 class SaaSInvoicingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from routes import _deps
+
+        with patch.multiple(
+            _deps, require_role=lambda role: lambda: None,
+            get_current_user=AsyncMock(return_value=None),
+            get_kiosk_session=AsyncMock(return_value=None), get_tenant_session=AsyncMock(return_value=None),
+        ):
+            from routes import saas_mope, saas_stripe, saas_uni5pay
+
+    def test_explicit_cascade_removes_linked_records_but_preserves_other_invoices_and_subscription(self):
+        from routes import _deps, saas_stripe, superadmin
+
+        for status in ("open", "paid"):
+            with self.subTest(status=status):
+                async def scenario():
+                    db = _Database()
+                    invoice = {"id": "target", "company_id": "company-a", "status": status, "amount": 100,
+                               "paid_amount": 100 if status == "paid" else 0, "financial_activity": True}
+                    other = {"id": "other", "company_id": "company-a", "status": "open", "amount": 200}
+                    db.subscription_invoices.documents.extend([
+                        invoice, copy.deepcopy(other),
+                        {"id": "alias", "company_id": "company-a", "merged_into_invoice_id": "target", "status": "merged"},
+                    ])
+                    company = {"id": "company-a", "plan": "starter", "billing_status": "active",
+                               "subscription_renews_at": "2027-02-01", "pending_invoice_id": "target", "pending_plan": "pro"}
+                    db.companies.documents.append(copy.deepcopy(company))
+                    linked = {
+                        "subscription_payments": {"id": "pay", "invoice_id": "alias", "bank_statement_id": "bank"},
+                        "saas_payment_requests": {"id": "request", "invoice_id": "target", "bank_statement_id": "bank"},
+                        "saas_payment_plans": {"id": "plan", "source_invoice_id": "alias", "invoice_id": "target"},
+                        "saas_stripe_transactions": {"id": "stripe", "payment_intent_id": "stripe-target", "invoice_ids": ["target", "alias"], "status": "pending"},
+                        "saas_uni5pay_transactions": {"id": "uni", "mcht_order_no": "uni-target", "invoice_id": "target", "status": "paid"},
+                        "saas_mope_transactions": {"id": "mope", "payment_request_id": "mope-target", "invoice_id": "target", "status": "failed"},
+                        "bank_statements": {"id": "bank", "data_b64": "test"},
+                    }
+                    for collection, record in linked.items():
+                        getattr(db, collection).documents.extend([
+                            record, {"id": f"keep-{collection}", "invoice_id": "other"},
+                        ])
+                    activation = AsyncMock()
+                    with patch.multiple(
+                        _deps, db=db, new_id=lambda: "audit-cascade", now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                        iso=lambda value: value.isoformat(), activate_company_after_payment=activation,
+                    ):
+                        result = await superadmin.delete_subscription_invoice("target", {"email": "operator@example.test"}, delete_payments=True)
+                        for provider, reference in (("stripe", "stripe-target"), ("uni5pay", "uni-target"), ("mope", "mope-target")):
+                            await saas_stripe._mark_paid(reference, provider)
+                    self.assertTrue(result["ok"])
+                    self.assertEqual(result["deleted_counts"]["subscription_invoices"], 2)
+                    self.assertEqual(db.subscription_invoices.documents, [other])
+                    for collection in linked:
+                        self.assertEqual(result["deleted_counts"][collection], 1)
+                        self.assertEqual(getattr(db, collection).documents, [{"id": f"keep-{collection}", "invoice_id": "other"}])
+                    self.assertEqual(db.companies.documents, [{key: value for key, value in company.items() if key not in {"pending_plan", "pending_invoice_id"}}])
+                    self.assertEqual(db.audit_log.documents[0]["type"], "subscription_invoice_deleted")
+                    self.assertEqual(db.audit_log.documents[0]["deleted_counts"], result["deleted_counts"])
+                    activation.assert_not_awaited()
+                asyncio.run(scenario())
+
+    def test_cascade_requires_explicit_permission_for_shared_financial_data(self):
+        from fastapi import HTTPException
+        from routes import _deps, superadmin
+
+        for collection, shared in [
+            ("saas_stripe_transactions", {"id": "shared", "invoice_ids": ["target", "other"]}),
+            ("saas_payment_plans", {"id": "shared", "source_invoice_id": "target", "invoice_id": "other"}),
+            ("payments", {"id": "rental", "invoice_id": "rental-invoice", "bank_statement_id": "bank"}),
+        ]:
+            with self.subTest(collection=collection):
+                async def scenario():
+                    db = _Database()
+                    invoice = {"id": "target", "status": "paid", "amount": 100}
+                    db.subscription_invoices.documents.append(copy.deepcopy(invoice))
+                    db.bank_statements.documents.append({"id": "bank", "invoice_id": "target"})
+                    getattr(db, collection).documents.append(copy.deepcopy(shared))
+                    with patch.object(_deps, "db", db), self.assertRaises(HTTPException) as raised:
+                        await superadmin.delete_subscription_invoice("target", {}, delete_payments=True)
+                    self.assertEqual(raised.exception.status_code, 409)
+                    self.assertIn("niets verwijderd", raised.exception.detail)
+                    self.assertEqual(db.subscription_invoices.documents, [invoice])
+                    self.assertEqual(getattr(db, collection).documents, [shared])
+                    self.assertEqual(db.bank_statements.documents, [{"id": "bank", "invoice_id": "target"}])
+                    self.assertEqual(db.audit_log.documents, [])
+                asyncio.run(scenario())
+
+    def test_shared_cascade_removes_connected_saas_records_without_deleting_other_invoices(self):
+        from routes import _deps, superadmin
+
+        async def scenario():
+            db = _Database()
+            others = [
+                {"id": "other", "company_id": "company-a", "status": "paid", "amount": 200, "paid_amount": 200, "saas_plan_id": "shared-plan"},
+                {"id": "third", "company_id": "company-a", "status": "open", "amount": 300, "saas_plan_id": "shared-plan"},
+            ]
+            db.subscription_invoices.documents.extend([
+                {"id": "target", "company_id": "company-a", "status": "paid", "amount": 100, "financial_activity": True},
+                *copy.deepcopy(others),
+            ])
+            db.saas_payment_plans.documents.extend([
+                {"id": "shared-plan", "source_invoice_id": "target", "invoice_id": "other"},
+                {"id": "independent-plan", "invoice_id": "other"},
+            ])
+            db.bank_statements.documents.append({"id": "shared-bank", "invoice_id": "target"})
+            db.saas_stripe_transactions.documents.extend([
+                {"id": "shared", "payment_intent_id": "pi-shared", "invoice_ids": ["target", "other"]},
+                {"id": "independent", "payment_intent_id": "pi-independent", "invoice_id": "other"},
+            ])
+            db.saas_uni5pay_transactions.documents.append({"id": "connected", "invoice_id": "other", "mcht_order_no": "uni-connected"})
+            db.subscription_payments.documents.extend([
+                {"id": "target-pay", "invoice_id": "target", "stripe_payment_intent_id": "pi-shared", "reference": "stripe:"},
+                {"id": "other-pay", "invoice_id": "other", "reference": "stripe:pi-shared", "bank_statement_id": "shared-bank"},
+                {"id": "connected-pay", "invoice_id": "other", "bank_statement_id": "shared-bank", "uni5pay_order_no": "uni-connected"},
+                {"id": "third-pay", "invoice_id": "third", "uni5pay_order_no": "uni-connected"},
+                {"id": "independent-pay", "invoice_id": "other", "stripe_payment_intent_id": "pi-independent"},
+                {"id": "unrelated-empty-reference", "invoice_id": "other", "reference": "stripe:"},
+            ])
+            db.saas_payment_requests.documents.append({"id": "shared-request", "invoice_id": "other", "plan_id": "shared-plan"})
+            with patch.multiple(
+                _deps, db=db, new_id=lambda: "audit-shared", now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                iso=lambda value: value.isoformat(),
+            ):
+                result = await superadmin.delete_subscription_invoice(
+                    "target", {}, delete_payments=True, delete_shared_payments=True,
+                )
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["deleted_counts"]["subscription_invoices"], 1)
+            self.assertEqual(result["deleted_counts"]["subscription_payments"], 4)
+            self.assertEqual(db.subscription_invoices.documents, [
+                {key: value for key, value in other.items() if key != "saas_plan_id"} for other in others
+            ])
+            self.assertEqual(db.subscription_payments.documents, [
+                {"id": "independent-pay", "invoice_id": "other", "stripe_payment_intent_id": "pi-independent"},
+                {"id": "unrelated-empty-reference", "invoice_id": "other", "reference": "stripe:"},
+            ])
+            self.assertEqual(db.saas_stripe_transactions.documents, [{"id": "independent", "payment_intent_id": "pi-independent", "invoice_id": "other"}])
+            self.assertEqual(db.saas_payment_plans.documents, [{"id": "independent-plan", "invoice_id": "other"}])
+            self.assertEqual(db.saas_uni5pay_transactions.documents, [])
+            self.assertEqual(db.bank_statements.documents, [])
+            self.assertEqual(db.saas_payment_requests.documents, [])
+        asyncio.run(scenario())
+
+    def test_shared_saas_cleanup_preserves_rental_payment_and_its_bank_document(self):
+        from routes import _deps, superadmin
+
+        async def scenario():
+            db = _Database()
+            db.subscription_invoices.documents.append({"id": "target", "status": "paid", "amount": 100})
+            bank = {"id": "bank", "invoice_id": "target", "tenant_id": "tenant", "data_b64": "test"}
+            rental = {"id": "rental-payment", "invoice_id": "rental-invoice", "bank_statement_id": "bank", "amount": 50}
+            db.bank_statements.documents.append(copy.deepcopy(bank))
+            db.payments.documents.append(copy.deepcopy(rental))
+            db.subscription_payments.documents.append({"id": "saas-payment", "invoice_id": "target", "bank_statement_id": "bank"})
+            with patch.multiple(
+                _deps, db=db, new_id=lambda: "audit-rental", now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                iso=lambda value: value.isoformat(),
+            ):
+                result = await superadmin.delete_subscription_invoice("target", {}, delete_payments=True, delete_shared_payments=True)
+            self.assertTrue(result["ok"])
+            self.assertEqual(db.subscription_invoices.documents, [])
+            self.assertEqual(db.subscription_payments.documents, [])
+            self.assertEqual(db.payments.documents, [rental])
+            self.assertEqual(db.bank_statements.documents, [{key: value for key, value in bank.items() if key != "invoice_id"}])
+        asyncio.run(scenario())
+
+    def test_partial_shared_cleanup_retains_identifiers_and_blocks_other_payment_writes_until_retry(self):
+        from fastapi import HTTPException
+        from pymongo.errors import PyMongoError
+        from routes import _deps, saas_stripe, superadmin
+
+        async def scenario():
+            db = _Database()
+            db.subscription_invoices.documents.extend([
+                {"id": "target", "status": "open", "amount": 100},
+                {"id": "other", "status": "open", "amount": 200},
+            ])
+            db.bank_statements.documents.append({"id": "bank", "invoice_id": "target"})
+            db.subscription_payments.documents.extend([
+                {"id": "target-pay", "invoice_id": "target", "bank_statement_id": "bank"},
+                {"id": "other-pay", "invoice_id": "other", "bank_statement_id": "bank", "uni5pay_order_no": "shared-uni"},
+            ])
+            db.saas_uni5pay_transactions.documents.append({"id": "uni", "invoice_id": "other", "mcht_order_no": "shared-uni"})
+            audit_ids = iter(["audit-first", "audit-retry"])
+            with patch.multiple(
+                _deps, db=db, new_id=lambda: next(audit_ids), now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                iso=lambda value: value.isoformat(),
+            ):
+                with patch.object(
+                    db.saas_uni5pay_transactions, "delete_many", AsyncMock(side_effect=PyMongoError("simulated shared cleanup failure")),
+                ), self.assertLogs(superadmin.logger, level="ERROR"), self.assertRaises(HTTPException) as raised:
+                    await superadmin.delete_subscription_invoice("target", {}, delete_payments=True, delete_shared_payments=True)
+                self.assertEqual(raised.exception.status_code, 503)
+                other = await db.subscription_invoices.find_one({"id": "other"})
+                self.assertEqual(other["financial_cleanup_pending"], "target")
+                with self.assertRaises(HTTPException):
+                    async with saas_stripe._invoice_operation([other]):
+                        self.fail("Payments must remain paused until cleanup succeeds")
+                result = await superadmin.delete_subscription_invoice("target", {}, delete_payments=True, delete_shared_payments=True)
+                self.assertTrue(result["ok"])
+            self.assertEqual(db.subscription_invoices.documents, [{"id": "other", "status": "open", "amount": 200}])
+            self.assertEqual(db.saas_uni5pay_transactions.documents, [])
+            self.assertEqual(db.subscription_payments.documents, [])
+            self.assertEqual(db.bank_statements.documents, [])
+        asyncio.run(scenario())
+
+    def test_active_financial_operation_blocks_cascade_until_it_finishes(self):
+        from fastapi import HTTPException
+        from routes import _deps, saas_stripe, superadmin
+
+        async def scenario():
+            db = _Database()
+            invoice = {"id": "target", "status": "open", "amount": 100}
+            other = {"id": "other", "status": "open", "amount": 200}
+            db.subscription_invoices.documents.append(copy.deepcopy(invoice))
+            db.subscription_invoices.documents.append(copy.deepcopy(other))
+            db.saas_stripe_transactions.documents.append({"id": "shared", "invoice_ids": ["target", "other"]})
+            with patch.multiple(
+                _deps, db=db, new_id=lambda: "audit-lock", now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                iso=lambda value: value.isoformat(),
+            ):
+                async with saas_stripe._invoice_operation([invoice]):
+                    with self.assertRaises(HTTPException) as raised:
+                        await superadmin.delete_subscription_invoice("target", {}, delete_payments=True, delete_shared_payments=True)
+                    self.assertEqual(raised.exception.status_code, 409)
+                    self.assertIsNotNone(await db.subscription_invoices.find_one({"id": "target"}))
+                self.assertNotIn("financial_operation_id", db.subscription_invoices.documents[0])
+                async with saas_stripe._invoice_operation([other]):
+                    with self.assertRaises(HTTPException) as shared_busy:
+                        await superadmin.delete_subscription_invoice("target", {}, delete_payments=True, delete_shared_payments=True)
+                    self.assertEqual(shared_busy.exception.status_code, 409)
+                    self.assertIsNotNone(await db.subscription_invoices.find_one({"id": "target"}))
+                result = await superadmin.delete_subscription_invoice("target", {}, delete_payments=True, delete_shared_payments=True)
+                self.assertTrue(result["ok"])
+            self.assertEqual(db.subscription_invoices.documents, [other])
+        asyncio.run(scenario())
+
+    def test_partial_cascade_is_reported_and_can_be_retried_without_new_payment_writes(self):
+        from fastapi import HTTPException
+        from pymongo.errors import PyMongoError
+        from routes import _deps, superadmin
+
+        async def scenario():
+            db = _Database()
+            db.subscription_invoices.documents.append({"id": "target", "status": "open", "amount": 100})
+            db.saas_payment_plans.documents.append({"id": "plan", "invoice_id": "target"})
+            db.subscription_payments.documents.append({"id": "pay", "plan_id": "plan", "bank_statement_id": "bank"})
+            db.bank_statements.documents.append({"id": "bank"})
+            audit_ids = iter(["audit-first", "audit-retry"])
+            with patch.multiple(
+                _deps, db=db, new_id=lambda: next(audit_ids), now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                iso=lambda value: value.isoformat(),
+            ):
+                with patch.object(
+                    db.saas_uni5pay_transactions, "delete_many", AsyncMock(side_effect=PyMongoError("simulated cleanup failure")),
+                ), self.assertLogs(superadmin.logger, level="ERROR"), self.assertRaises(HTTPException) as raised:
+                    await superadmin.delete_subscription_invoice("target", {}, delete_payments=True)
+                self.assertEqual(raised.exception.status_code, 503)
+                self.assertTrue(db.subscription_invoices.documents[0]["deletion_pending"])
+                self.assertNotIn("financial_operation_id", db.subscription_invoices.documents[0])
+                with self.assertRaises(ValueError):
+                    await register_invoice_financial_activity(db, ["target"])
+                result = await superadmin.delete_subscription_invoice("target", {}, delete_payments=True)
+                self.assertTrue(result["ok"])
+            self.assertEqual(db.subscription_invoices.documents, [])
+            self.assertEqual(db.saas_payment_plans.documents, [])
+            self.assertEqual(db.subscription_payments.documents, [])
+            self.assertEqual(db.bank_statements.documents, [])
+        asyncio.run(scenario())
+
     def test_financial_registration_and_deletion_cannot_both_succeed(self):
         from fastapi import HTTPException
         from routes import _deps, superadmin
@@ -236,8 +517,12 @@ class SaaSInvoicingTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from routes import _deps, superadmin
 
-        for role, status in (("admin", "open"), (None, "paid"), ("superadmin", "open"), ("superadmin", "paid")):
-            with self.subTest(role=role, status=status):
+        for role, status, cascade, shared in [
+            (role, status, cascade, shared)
+            for role, status in (("admin", "open"), (None, "paid"), ("superadmin", "open"), ("superadmin", "paid"))
+            for cascade, shared in ((False, False), (True, False), (True, True))
+        ]:
+            with self.subTest(role=role, status=status, cascade=cascade, shared=shared):
                 db = _Database()
                 invoice = {
                     "id": "delete-me", "invoice_number": "INV-DELETE", "company_id": "company-a",
@@ -252,14 +537,17 @@ class SaaSInvoicingTests(unittest.TestCase):
                     new_id=lambda: "audit-delete", iso=lambda date: date.isoformat(),
                     now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
                 ), TestClient(app) as client:
-                    response = client.delete("/api/superadmin/subscription-invoices/delete-me")
+                    response = client.delete("/api/superadmin/subscription-invoices/delete-me", params={
+                        "delete_payments": cascade, "delete_shared_payments": shared,
+                    })
                 if role != "superadmin":
                     self.assertEqual(response.status_code, 403)
                     self.assertEqual(db.subscription_invoices.documents, [invoice])
                     self.assertEqual(db.audit_log.documents, [])
                 else:
                     self.assertEqual(response.status_code, 200, response.text)
-                    self.assertEqual(response.json(), {"ok": True, "invoice_id": "delete-me"})
+                    self.assertTrue(response.json()["ok"])
+                    self.assertEqual(response.json()["invoice_id"], "delete-me")
                     self.assertEqual(db.subscription_invoices.documents, [])
                     self.assertEqual(db.audit_log.documents[0]["type"], "subscription_invoice_deleted")
                     self.assertEqual(db.audit_log.documents[0]["invoice_id"], "delete-me")

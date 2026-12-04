@@ -1,6 +1,8 @@
 """Separate subscription invoices, preserving historical cumulative records."""
 
 from datetime import datetime, timezone
+from contextlib import asynccontextmanager
+from uuid import uuid4
 
 from pymongo.errors import DuplicateKeyError
 
@@ -11,11 +13,44 @@ from saas_billing_calendar import (
 MERGED_STATUSES = {"merged", "superseded", "cancelled", "void", "archived"}
 
 
+class InvoiceOperationConflict(ValueError):
+    pass
+
+
+@asynccontextmanager
+async def invoice_financial_operation(db, invoice_ids: list[str], *, deleting: bool = False):
+    """Serialize deletion and financial writes across workers without MongoDB transactions."""
+    operation_id = uuid4().hex
+    attempted = []
+    try:
+        for invoice_id in sorted(set(invoice_ids)):
+            query = {"id": invoice_id, "financial_operation_id": {"$exists": False}}
+            if not deleting:
+                query["deletion_pending"] = {"$ne": True}
+                query["financial_cleanup_pending"] = {"$exists": False}
+            attempted.append(invoice_id)
+            result = await db.subscription_invoices.update_one(
+                query, {"$set": {"financial_operation_id": operation_id}},
+            )
+            if result.matched_count != 1:
+                raise InvoiceOperationConflict(
+                    "De factuur is verwijderd of wordt momenteel verwerkt. Vernieuw het overzicht en probeer opnieuw."
+                )
+        yield
+    finally:
+        for invoice_id in attempted:
+            await db.subscription_invoices.update_one(
+                {"id": invoice_id, "financial_operation_id": operation_id},
+                {"$unset": {"financial_operation_id": ""}},
+            )
+
+
 async def register_invoice_financial_activity(db, invoice_ids: list[str]) -> None:
     """Reserve each invoice before creating any financial references or contacting a provider."""
     for invoice_id in dict.fromkeys(invoice_ids):
         result = await db.subscription_invoices.update_one(
-            {"id": invoice_id, "status": {"$nin": [*MERGED_STATUSES, "paid"]}},
+            {"id": invoice_id, "status": {"$nin": [*MERGED_STATUSES, "paid"]},
+             "deletion_pending": {"$ne": True}, "financial_cleanup_pending": {"$exists": False}},
             {"$set": {"financial_activity": True}},
         )
         if result.matched_count != 1:
@@ -174,22 +209,24 @@ async def remove_unpaid_invoice_charge(db, invoice_id: str, charge_key: str) -> 
     invoice = await db.subscription_invoices.find_one({"id": invoice_id}, {"_id": 0})
     if not invoice:
         return None
-    if invoice.get("invoice_schema") != "period":
-        raise ValueError(
-            "Deze pakketwijziging staat op een historische factuur. "
-            "Laat de beheerder deze eerst afhandelen; de historische factuur wordt niet aangepast."
+    async with invoice_financial_operation(db, [invoice_id]):
+        invoice = await db.subscription_invoices.find_one({"id": invoice_id}, {"_id": 0})
+        if invoice.get("invoice_schema") != "period":
+            raise ValueError(
+                "Deze pakketwijziging staat op een historische factuur. "
+                "Laat de beheerder deze eerst afhandelen; de historische factuur wordt niet aangepast."
+            )
+        if charge_key not in (invoice.get("charge_keys") or []):
+            raise ValueError("De factuurregel voor deze pakketwijziging is niet gevonden.")
+        paid_amount = float(invoice.get("paid_amount") or 0)
+        if paid_amount > 0:
+            raise ValueError("De pakketwijziging kan niet worden geannuleerd omdat er al op is betaald.")
+        result = await db.subscription_invoices.update_one(
+            {"id": invoice_id, "paid_amount": 0, "status": {"$in": ["open", "overdue"]}},
+            {"$set": {"status": "cancelled", "balance_due": 0}, "$unset": {"charge_key": ""}},
         )
-    if charge_key not in (invoice.get("charge_keys") or []):
-        raise ValueError("De factuurregel voor deze pakketwijziging is niet gevonden.")
-    paid_amount = float(invoice.get("paid_amount") or 0)
-    if paid_amount > 0:
-        raise ValueError("De pakketwijziging kan niet worden geannuleerd omdat er al op is betaald.")
-    result = await db.subscription_invoices.update_one(
-        {"id": invoice_id, "paid_amount": 0, "status": {"$in": ["open", "overdue"]}},
-        {"$set": {"status": "cancelled", "balance_due": 0}, "$unset": {"charge_key": ""}},
-    )
-    if result.modified_count != 1:
-        raise ValueError("De factuur is ondertussen gewijzigd. Vernieuw het overzicht voordat u annuleert.")
+        if result.modified_count != 1:
+            raise ValueError("De factuur is ondertussen gewijzigd. Vernieuw het overzicht voordat u annuleert.")
     return await db.subscription_invoices.find_one({"id": invoice_id}, {"_id": 0})
 
 

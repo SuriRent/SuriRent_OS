@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import _deps
-from .saas_stripe import _inv_summary, _mark_paid, _protect_invoices, _resolve_invoices
+from .saas_stripe import _inv_summary, _invoice_operation, _mark_paid, _protect_invoices, _resolve_invoices
 from settings_service import MASK, merge_section, reveal_section
 
 router = APIRouter()
@@ -303,6 +303,11 @@ async def create_payment(body: Uni5PayCreateIn, user: dict = Depends(_deps.get_c
     if body.method == "qr":
         raise HTTPException(400, "Uni5Pay QR is uitgeschakeld. Kies de Uni5Pay-betaallink.")
     invoices = await _resolve_invoices(body, user)
+    async with _invoice_operation(invoices):
+        return await _create_invoice_payment(body, user, invoices)
+
+
+async def _create_invoice_payment(body: Uni5PayCreateIn, user: dict, invoices: list[dict]):
     amount = _payment_amount(invoices)
     config = await _active_config()
     if not config["enabled"]:
@@ -409,6 +414,9 @@ async def payment_status(transaction_id: str, user: dict = Depends(_deps.get_cur
                 {"$set": {"last_verified_at": time.time()}},
             )
             status = await _verify_and_mark_paid(tx)
+    tx = await _deps.db.saas_uni5pay_transactions.find_one({"id": transaction_id}, {"_id": 0})
+    if not tx:
+        raise HTTPException(404, "Betaling niet gevonden.")
     invoices = await _deps.db.subscription_invoices.find(
         {"id": {"$in": tx.get("invoice_ids") or [tx["invoice_id"]]}}, {"_id": 0},
     ).to_list(100)

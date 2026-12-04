@@ -19,16 +19,22 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 import io
+import logging
+from contextlib import AsyncExitStack
+from pymongo.errors import PyMongoError
 
 from . import _deps
 from saas_invoicing import (
     append_company_invoice_charge,
     find_company_invoice_for_period,
     register_invoice_financial_activity,
+    InvoiceOperationConflict,
+    invoice_financial_operation,
 )
 from saas_billing_calendar import saas_invoice_overdue_at
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 async def _superadmin(request: Request) -> dict:
@@ -212,13 +218,21 @@ async def list_subscription_invoices(user: dict = Depends(_superadmin)):
 
 
 @router.delete("/superadmin/subscription-invoices/{inv_id}")
-async def delete_subscription_invoice(inv_id: str, user: dict = Depends(_superadmin)):
+async def delete_subscription_invoice(
+    inv_id: str, user: dict = Depends(_superadmin), delete_payments: bool = False,
+    delete_shared_payments: bool = False,
+):
     db = _deps.db
     invoice = await db.subscription_invoices.find_one({"id": inv_id}, {"_id": 0})
     if not invoice:
         raise HTTPException(status_code=404, detail="Factuur niet gevonden")
     if invoice.get("merged_into_invoice_id"):
         raise HTTPException(status_code=409, detail="Deze factuur is samengevoegd met een andere factuur en kan niet afzonderlijk worden verwijderd")
+    if delete_payments:
+        try:
+            return await _delete_invoice_with_payments(invoice, user, delete_shared_payments=delete_shared_payments)
+        except InvoiceOperationConflict as exc:
+            raise HTTPException(409, str(exc))
     if invoice.get("financial_activity"):
         raise HTTPException(status_code=409, detail="Verwijderen geblokkeerd: voor deze factuur is al een betaalpoging, pakketwijziging of betalingsregeling geregistreerd. Er is niets verwijderd.")
     references = {"$or": [{"invoice_id": inv_id}, {"invoice_ids": inv_id}]}
@@ -245,6 +259,7 @@ async def delete_subscription_invoice(inv_id: str, user: dict = Depends(_superad
         "id": inv_id, "status": invoice.get("status"), "amount": invoice.get("amount"),
         "paid_amount": invoice.get("paid_amount"), "charge_keys": invoice.get("charge_keys"),
         "financial_activity": {"$ne": True},
+        "financial_operation_id": {"$exists": False},
     })
     if not deleted:
         raise HTTPException(status_code=409, detail="De factuur is ondertussen gewijzigd. Vernieuw het overzicht en probeer opnieuw.")
@@ -256,6 +271,231 @@ async def delete_subscription_invoice(inv_id: str, user: dict = Depends(_superad
         "currency": invoice.get("currency"), "at": _deps.iso(_deps.now_utc()),
     })
     return {"ok": True, "invoice_id": inv_id}
+
+
+async def _shared_saas_cleanup(db, invoice_ids: set[str], saved: dict) -> dict:
+    provider_fields = [
+        ("stripe", "saas_stripe_transactions", "payment_intent_id", "stripe_payment_intent_id"),
+        ("uni5pay", "saas_uni5pay_transactions", "mcht_order_no", "uni5pay_order_no"),
+        ("mope", "saas_mope_transactions", "payment_request_id", "mope_payment_request_id"),
+    ]
+    provider_ids = {field: set((saved.get("provider_ids") or {}).get(field) or []) for _, _, _, field in provider_fields}
+    plan_ids = set(saved.get("plan_ids") or [])
+    statement_ids = set(saved.get("statement_ids") or [])
+    related_ids = set(saved.get("invoice_ids") or []) | invoice_ids
+    references = [{"invoice_id": {"$in": sorted(invoice_ids)}}, {"invoice_ids": {"$in": sorted(invoice_ids)}}]
+    collections = ["subscription_payments", "saas_payment_requests", "saas_payment_plans",
+                   "saas_stripe_transactions", "saas_uni5pay_transactions", "saas_mope_transactions", "bank_statements"]
+    while True:
+        before = len(plan_ids) + len(statement_ids) + len(related_ids) + sum(map(len, provider_ids.values()))
+        queries = {}
+        for collection in collections:
+            clauses = list(references)
+            if collection == "bank_statements":
+                clauses.append({"id": {"$in": sorted(statement_ids)}})
+            elif collection == "saas_payment_plans":
+                clauses.extend([{"source_invoice_id": {"$in": sorted(invoice_ids)}}, {"id": {"$in": sorted(plan_ids)}}])
+            else:
+                clauses.extend([{"plan_id": {"$in": sorted(plan_ids)}}, {"bank_statement_id": {"$in": sorted(statement_ids)}}])
+                for provider, transaction_collection, transaction_field, payment_field in provider_fields:
+                    values = sorted(provider_ids[payment_field])
+                    clauses.append({payment_field: {"$in": values}})
+                    if collection == transaction_collection:
+                        clauses.append({transaction_field: {"$in": values}})
+                    if collection == "subscription_payments":
+                        clauses.append({"reference": {"$in": [f"{provider}:{value}" for value in values]}})
+                    if collection == "saas_payment_requests":
+                        clauses.append({"provider": provider, "provider_id": {"$in": values}})
+            query = {"$or": clauses}
+            queries[collection] = query
+            records = await getattr(db, collection).find(query, {"_id": 0, "data_b64": 0}).to_list(None)
+            for record in records:
+                related_ids.update(record.get("invoice_ids") or [])
+                related_ids.update((record.get("invoice_amounts") or {}).keys())
+                related_ids.update(record[key] for key in ("invoice_id", "source_invoice_id") if record.get(key))
+                if record.get("plan_id"):
+                    plan_ids.add(record["plan_id"])
+                if record.get("bank_statement_id"):
+                    statement_ids.add(record["bank_statement_id"])
+                if collection == "saas_payment_plans":
+                    plan_ids.add(record["id"])
+                if collection == "bank_statements":
+                    statement_ids.add(record["id"])
+                for provider, transaction_collection, transaction_field, payment_field in provider_fields:
+                    if record.get(payment_field):
+                        provider_ids[payment_field].add(record[payment_field])
+                    if collection == transaction_collection and record.get(transaction_field):
+                        provider_ids[payment_field].add(record[transaction_field])
+                    if collection == "saas_payment_requests" and record.get("provider") == provider and record.get("provider_id"):
+                        provider_ids[payment_field].add(record["provider_id"])
+                    reference = str(record.get("reference") or "")
+                    if collection == "subscription_payments" and reference.startswith(f"{provider}:") and len(reference) > len(provider) + 1:
+                        provider_ids[payment_field].add(reference[len(provider) + 1:])
+        if before == len(plan_ids) + len(statement_ids) + len(related_ids) + sum(map(len, provider_ids.values())):
+            break
+    legacy_terms = await db.subscription_invoices.find(
+        {"saas_plan_id": {"$in": sorted(plan_ids)}}, {"_id": 0, "id": 1},
+    ).to_list(None)
+    related_ids.update(term["id"] for term in legacy_terms)
+    return {
+        "queries": queries,
+        "seed": {"provider_ids": {field: sorted(values) for field, values in provider_ids.items()},
+                 "plan_ids": sorted(plan_ids), "statement_ids": sorted(statement_ids), "invoice_ids": sorted(related_ids)},
+    }
+
+
+async def _delete_invoice_with_payments(invoice: dict, user: dict, *, delete_shared_payments: bool) -> dict:
+    db = _deps.db
+    invoice_ids = {invoice["id"]}
+    while True:
+        children = await db.subscription_invoices.find(
+            {"merged_into_invoice_id": {"$in": list(invoice_ids)}}, {"_id": 0},
+        ).to_list(None)
+        if any(child.get("company_id") != invoice.get("company_id") for child in children):
+            raise HTTPException(409, "De factuurhistorie verwijst naar een ander bedrijf. Er is niets verwijderd.")
+        new_ids = {child["id"] for child in children} - invoice_ids
+        if not new_ids:
+            break
+        invoice_ids.update(new_ids)
+
+    async with AsyncExitStack() as operations:
+        await operations.enter_async_context(invoice_financial_operation(db, list(invoice_ids), deleting=True))
+        invoice = await db.subscription_invoices.find_one({"id": invoice["id"]}, {"_id": 0})
+        ids = sorted(invoice_ids)
+        references = {"$or": [{"invoice_id": {"$in": ids}}, {"invoice_ids": {"$in": ids}}]}
+        plans_query = {"$or": [*references["$or"], {"source_invoice_id": {"$in": ids}}]}
+        plans = await db.saas_payment_plans.find(plans_query, {"_id": 0}).to_list(None)
+        plan_ids = [plan["id"] for plan in plans]
+        payments_query = {"$or": [*references["$or"], {"plan_id": {"$in": plan_ids}}]}
+        queries = {
+            "subscription_payments": payments_query,
+            "saas_payment_requests": payments_query,
+            "saas_payment_plans": plans_query,
+            "saas_stripe_transactions": references,
+            "saas_uni5pay_transactions": references,
+            "saas_mope_transactions": references,
+        }
+        statements = set()
+        for collection, query in queries.items():
+            records = await getattr(db, collection).find(query, {"_id": 0}).to_list(None)
+            for record in records:
+                linked = set(record.get("invoice_ids") or []) | set((record.get("invoice_amounts") or {}).keys())
+                linked.update(record[key] for key in ("invoice_id", "source_invoice_id") if record.get(key))
+                if linked - invoice_ids and not delete_shared_payments:
+                    raise HTTPException(
+                        409, "Deze betaling of regeling hoort ook bij andere facturen. "
+                        "Die betaalgegevens kunnen niet met alleen deze factuur worden verwijderd. Er is niets verwijderd.",
+                    )
+                if record.get("bank_statement_id"):
+                    statements.add(record["bank_statement_id"])
+        if not delete_shared_payments and plan_ids and await db.subscription_invoices.find_one(
+            {"saas_plan_id": {"$in": plan_ids}, "id": {"$nin": ids}}, {"_id": 0, "id": 1},
+        ):
+            raise HTTPException(409, "De betalingsregeling bevat ook andere facturen. Er is niets verwijderd.")
+        bank_query = {"$or": [{"invoice_id": {"$in": ids}}, {"id": {"$in": sorted(statements)}}]}
+        bank_records = await db.bank_statements.find(bank_query, {"_id": 0, "data_b64": 0}).to_list(None)
+        if not delete_shared_payments and any(record.get("invoice_id") and record["invoice_id"] not in invoice_ids for record in bank_records):
+            raise HTTPException(409, "Het bankafschrift hoort bij een andere factuur. Er is niets verwijderd.")
+        statement_ids = [record["id"] for record in bank_records]
+        for collection in ("subscription_payments", "saas_payment_requests", "payments"):
+            shared = await getattr(db, collection).find(
+                {"bank_statement_id": {"$in": statement_ids}}, {"_id": 0, "invoice_id": 1, "plan_id": 1},
+            ).to_list(None)
+            if not delete_shared_payments and any(record.get("invoice_id") not in invoice_ids and record.get("plan_id") not in plan_ids for record in shared):
+                raise HTTPException(409, "Het bankafschrift is ook aan een andere betaling gekoppeld. Er is niets verwijderd.")
+        shared_cleanup = None
+        rental_statement_ids = set()
+        if delete_shared_payments:
+            locked_ids = set(invoice_ids)
+            while True:
+                shared_cleanup = await _shared_saas_cleanup(db, invoice_ids, invoice.get("deletion_cleanup") or {})
+                related = await db.subscription_invoices.find(
+                    {"id": {"$in": sorted(set(shared_cleanup["seed"]["invoice_ids"]) - locked_ids)}},
+                    {"_id": 0, "id": 1},
+                ).to_list(None)
+                if not related:
+                    break
+                await operations.enter_async_context(invoice_financial_operation(db, [record["id"] for record in related], deleting=True))
+                locked_ids.update(record["id"] for record in related)
+            queries = dict(shared_cleanup["queries"])
+            plan_ids = shared_cleanup["seed"]["plan_ids"]
+            statement_ids = shared_cleanup["seed"]["statement_ids"]
+            rental_payments = await db.payments.find(
+                {"bank_statement_id": {"$in": statement_ids}}, {"_id": 0, "bank_statement_id": 1},
+            ).to_list(None)
+            rental_statement_ids.update(record["bank_statement_id"] for record in rental_payments)
+            rental_statements = await db.bank_statements.find(
+                {"id": {"$in": statement_ids}, "tenant_id": {"$exists": True}}, {"_id": 0, "id": 1},
+            ).to_list(None)
+            rental_statement_ids.update(record["id"] for record in rental_statements)
+            bank_query = {"id": {"$in": sorted(set(statement_ids) - rental_statement_ids)}}
+            queries.pop("bank_statements")
+        audit_id = _deps.new_id()
+        deleted_counts = {}
+        try:
+            await db.audit_log.insert_one({
+                "id": audit_id, "type": "subscription_invoice_deletion_started",
+                "actor": user.get("email"), "invoice_id": invoice["id"], "invoice_ids": ids,
+                "invoice_number": invoice.get("invoice_number"), "company_id": invoice.get("company_id"),
+                "status": invoice.get("status"), "amount": invoice.get("amount"),
+                "currency": invoice.get("currency"), "delete_payments": True,
+                "delete_shared_payments": delete_shared_payments,
+                "affected_invoice_ids": shared_cleanup["seed"]["invoice_ids"] if shared_cleanup else ids,
+                "at": _deps.iso(_deps.now_utc()),
+            })
+            await db.subscription_invoices.update_many(
+                {"id": {"$in": ids}}, {"$set": {"deletion_pending": True}},
+            )
+            if shared_cleanup:
+                await db.subscription_invoices.update_one(
+                    {"id": invoice["id"]}, {"$set": {"deletion_cleanup": shared_cleanup["seed"]}},
+                )
+                await db.subscription_invoices.update_many(
+                    {"id": {"$in": sorted(locked_ids - invoice_ids)}},
+                    {"$set": {"financial_cleanup_pending": invoice["id"]}},
+                )
+            # Keep source references until their dependants are removed, so a failed cleanup can be retried.
+            cleanup = {"bank_statements": bank_query, **queries}
+            cleanup["saas_payment_plans"] = cleanup.pop("saas_payment_plans")
+            for collection, query in cleanup.items():
+                result = await getattr(db, collection).delete_many(query)
+                deleted_counts[collection] = result.deleted_count
+            if shared_cleanup:
+                await db.subscription_invoices.update_many(
+                    {"saas_plan_id": {"$in": plan_ids}, "id": {"$nin": ids}},
+                    {"$unset": {"saas_plan_id": ""}},
+                )
+                await db.bank_statements.update_many(
+                    {"id": {"$in": sorted(rental_statement_ids)}, "invoice_id": {"$in": ids}},
+                    {"$unset": {"invoice_id": ""}},
+                )
+                await db.subscription_invoices.update_many(
+                    {"financial_cleanup_pending": invoice["id"]},
+                    {"$unset": {"financial_cleanup_pending": ""}},
+                )
+            await db.companies.update_many(
+                {"pending_invoice_id": {"$in": ids}},
+                {"$unset": {"pending_invoice_id": "", "pending_charge_key": "", "pending_plan": "",
+                            "plan_change_requested_at": ""}},
+            )
+            children_deleted = await db.subscription_invoices.delete_many(
+                {"id": {"$in": sorted(invoice_ids - {invoice["id"]})}},
+            )
+            result = await db.subscription_invoices.delete_one({"id": invoice["id"]})
+            if result.deleted_count != 1:
+                raise HTTPException(409, "De factuur is ondertussen gewijzigd. Vernieuw het overzicht.")
+            deleted_counts["subscription_invoices"] = children_deleted.deleted_count + result.deleted_count
+            await db.audit_log.update_one(
+                {"id": audit_id},
+                {"$set": {"type": "subscription_invoice_deleted", "deleted_counts": deleted_counts}},
+            )
+        except PyMongoError as exc:
+            logger.exception("SaaS-factuur verwijderen niet voltooid: %s", invoice["id"])
+            raise HTTPException(
+                503, "De verwijdering kon niet volledig worden afgerond. Er kunnen al betaalgegevens verwijderd zijn. "
+                "Vernieuw het overzicht en probeer opnieuw; een resterende factuur blijft geblokkeerd voor betaling.",
+            ) from exc
+        return {"ok": True, "invoice_id": invoice["id"], "deleted_counts": deleted_counts}
 
 
 # =====================================================================
@@ -710,10 +950,11 @@ async def create_saas_payment_plan(body: SaasPlanIn,
         "schedule": schedule,
     }
     try:
-        await register_invoice_financial_activity(db, [invoice["id"]])
+        async with invoice_financial_operation(db, [invoice["id"]]):
+            await register_invoice_financial_activity(db, [invoice["id"]])
+            await db.saas_payment_plans.insert_one(plan_doc)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    await db.saas_payment_plans.insert_one(plan_doc)
     plan_doc.pop("_id", None)
     return {"plan": plan_doc, "invoices": schedule}
 

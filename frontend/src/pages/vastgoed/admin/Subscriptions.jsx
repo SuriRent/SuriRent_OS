@@ -1230,12 +1230,17 @@ function SaasInvoiceList({ invoices, onDeleted }) {
       `${billingInvoiceReference(invoice)} van ${invoice.company_name || 'dit bedrijf'} definitief verwijderen?\n\n`
       + `${billingInvoiceTitle(invoice)}\nFactuurbedrag: ${fmt(invoice.amount, invoice.currency)}\n`
       + `Status: ${invoice.status === 'paid' ? 'Betaald' : 'Open/niet betaald'}\n\n`
-      + 'Dit kan niet ongedaan worden gemaakt. Geregistreerde betaalpogingen, betalingen, betaalverzoeken, pakketwijzigingen of regelingen blokkeren het verwijderen.',
+      + 'Ook alle gekoppelde betaalregistraties, Stripe/Uni5Pay/Mope-transacties, betaalverzoeken, bankafschriften en betalingsregelingen worden definitief verwijderd.\n\n'
+      + 'Dit geldt OOK voor gedeelde betaalregistraties van andere SaaS-facturen. Andere facturen zelf blijven staan.\n'
+      + 'Betalingen verdwijnen ook uit de betaalhistorie en kasoverzichten. Dit kan niet ongedaan worden gemaakt.\n'
+      + 'Dit doet GEEN terugbetaling en annuleert GEEN betaling bij de betaalprovider. Het abonnement wordt niet opgezegd.',
     )) return;
     setDeleting(invoice.id);
     setDeleteError('');
     try {
-      await api.delete(`/superadmin/subscription-invoices/${encodeURIComponent(invoice.id)}`);
+      await api.delete(`/superadmin/subscription-invoices/${encodeURIComponent(invoice.id)}`, {
+        params: { delete_payments: true, delete_shared_payments: true },
+      });
     } catch (error) {
       setDeleteError(formatError(error, 'Factuur verwijderen mislukt'));
       return;

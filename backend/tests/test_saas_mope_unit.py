@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -22,6 +23,32 @@ TX = {"id": "tx-1", "payment_request_id": PAYMENT_ID, "amount_cents": 1000,
       "original_currency": "SRD", "invoice_id": "inv-1", "invoice_ids": ["inv-1"], "company_id": "company-1"}
 
 
+@pytest.mark.parametrize("provider", ["stripe", "uni5pay", "mope"])
+def test_status_does_not_report_success_when_transaction_was_deleted_during_verification(monkeypatch, provider):
+    from routes import saas_uni5pay
+
+    module = {"stripe": saas_stripe, "uni5pay": saas_uni5pay, "mope": saas_mope}[provider]
+    transactions = SimpleNamespace(
+        find_one=AsyncMock(side_effect=[{**TX, "status": "pending"}, None]),
+        update_one=AsyncMock(),
+    )
+    db = SimpleNamespace()
+    setattr(db, f"saas_{provider}_transactions", transactions)
+    monkeypatch.setattr(_deps, "db", db)
+    if provider == "stripe":
+        monkeypatch.setattr(saas_stripe, "_stripe_doc", AsyncMock(return_value={}))
+        monkeypatch.setattr(saas_stripe, "_keys_for", lambda *args: {"secret_key": "fake"})
+        monkeypatch.setattr(saas_stripe.stripe.PaymentIntent, "retrieve", lambda *args, **kwargs: SimpleNamespace(status="succeeded"))
+        monkeypatch.setattr(saas_stripe, "_mark_paid", AsyncMock())
+        handler = saas_stripe.intent_status("removed")
+    else:
+        monkeypatch.setattr(module, "_verify_and_mark_paid" if provider == "uni5pay" else "_verify", AsyncMock(return_value="paid"))
+        handler = module.payment_status("removed", {"role": "superadmin"})
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(handler)
+    assert raised.value.status_code == 404
+
+
 def test_saas_mope_token_is_encrypted():
     stored = merge_section("saas_mope", {}, {"api_token": "live-secret", "enabled": True})
     assert stored["api_token"] != "live-secret"
@@ -38,10 +65,16 @@ def test_create_payment_uses_invoice_balance_and_registration_return(monkeypatch
 
     class Invoices:
         protected = False
+        operation_id = None
 
         async def update_one(self, query, update):
             assert query["id"] == "inv-1"
-            self.protected = update["$set"]["financial_activity"]
+            if "financial_activity" in update.get("$set", {}):
+                self.protected = update["$set"]["financial_activity"]
+            if "financial_operation_id" in update.get("$set", {}):
+                self.operation_id = update["$set"]["financial_operation_id"]
+            if "financial_operation_id" in update.get("$unset", {}):
+                self.operation_id = None
             return SimpleNamespace(matched_count=1)
 
     invoices = Invoices()
@@ -55,6 +88,7 @@ def test_create_payment_uses_invoice_balance_and_registration_return(monkeypatch
 
     async def request(method, path, token, payload):
         assert invoices.protected, "Invoice must be protected before contacting the payment provider"
+        assert invoices.operation_id, "Deletion must be locked until the transaction is recorded"
         sent.append((method, path, token, payload))
         return SimpleNamespace(is_success=True, json=lambda: {"id": PAYMENT_ID, "url": f"https://mope.sr/p/{PAYMENT_ID}"})
 
@@ -74,6 +108,7 @@ def test_create_payment_uses_invoice_balance_and_registration_return(monkeypatch
     assert stored[0]["company_id"] == "company-1"
     assert stored[0]["invoice_amounts"] == {"inv-1": 10.0}
     assert result["payment_url"] == f"https://mope.sr/p/{PAYMENT_ID}"
+    assert invoices.operation_id is None
 
 
 def test_test_token_cannot_enable_real_payments(monkeypatch):
@@ -253,14 +288,20 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
             return tx
 
     class Invoices:
+        operation_id = None
+
         def find(self, *args):
             return self
 
         async def to_list(self, *args):
             return [{"id": "inv-1", "currency": "SRD", "plan": "starter"}]
 
-        async def update_one(self, *args):
-            pass
+        async def update_one(self, query, update):
+            if "financial_operation_id" in update.get("$set", {}):
+                self.operation_id = update["$set"]["financial_operation_id"]
+            if "financial_operation_id" in update.get("$unset", {}):
+                self.operation_id = None
+            return SimpleNamespace(matched_count=1)
 
     class Companies:
         async def find_one(self, *args):
@@ -268,6 +309,7 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
 
     class Payments:
         async def insert_one(self, record):
+            assert db.subscription_invoices.operation_id, "Callback must remain protected until the receipt is recorded"
             records.append(record)
 
     async def paid(*args):
@@ -308,3 +350,4 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
     )]
     assert activated == ["company-1"]
     assert len(emails) == 1
+    assert db.subscription_invoices.operation_id is None

@@ -126,7 +126,7 @@ async function setupInvoiceDeletion(status = 'open') {
   } };
 }
 
-test.each(['open', 'paid'])('superadmin can confirm deleting an unlinked %s invoice and refresh the list', async (status) => {
+test.each(['open', 'paid'])('superadmin explicitly confirms deleting a %s invoice with its payment records', async (status) => {
   const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
   const { host, cleanup } = await setupInvoiceDeletion(status);
   try {
@@ -134,8 +134,15 @@ test.each(['open', 'paid'])('superadmin can confirm deleting an unlinked %s invo
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('INV-TARGET'));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Factuur januari 2027'));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('niet ongedaan'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('betaalregistraties'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('GEEN terugbetaling'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('kasoverzichten'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('OOK voor gedeelde betaalregistraties'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Andere facturen zelf blijven staan'));
     expect(api.delete).toHaveBeenCalledTimes(1);
-    expect(api.delete).toHaveBeenCalledWith('/superadmin/subscription-invoices/target');
+    expect(api.delete).toHaveBeenCalledWith('/superadmin/subscription-invoices/target', {
+      params: { delete_payments: true, delete_shared_payments: true },
+    });
     expect(host.querySelector('[data-testid="sub-invoice-target"]')).toBeNull();
     expect(host.textContent).toContain('Geen facturen');
   } finally { await cleanup(); }
@@ -151,13 +158,13 @@ test('cancelling invoice deletion never calls the API or removes the invoice', a
   } finally { await cleanup(); }
 });
 
-test('linked-payment rejection is visible and the invoice remains in the list', async () => {
+test('in-flight processing errors are visible and the invoice remains in the list', async () => {
   jest.spyOn(window, 'confirm').mockReturnValue(true);
   const { host, cleanup } = await setupInvoiceDeletion('paid');
-  api.delete.mockRejectedValue(new Error('Verwijderen geblokkeerd: gekoppelde betaalregistraties.'));
+  api.delete.mockRejectedValue(new Error('De factuur wordt momenteel verwerkt.'));
   try {
     await act(async () => host.querySelector('[data-testid="inv-delete-target"]').click());
-    expect(host.querySelector('[role="alert"]').textContent).toContain('gekoppelde betaalregistraties');
+    expect(host.querySelector('[role="alert"]').textContent).toContain('momenteel verwerkt');
     expect(host.querySelector('[data-testid="sub-invoice-target"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="inv-delete-target"]').disabled).toBe(false);
   } finally { await cleanup(); }

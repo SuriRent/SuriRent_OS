@@ -1476,19 +1476,21 @@ async def register(body: RegisterIn, request: Request, response: Response):
         await db.companies.insert_one(c)
         company_id = c["id"]
         self_serve_company = True
+        from routes.saas_stripe import _invoice_operation
         try:
             registration_invoice = await _ensure_open_invoice_for_company(c, email)
-            await register_invoice_financial_activity(db, [registration_invoice["id"]])
+            async with _invoice_operation([registration_invoice]):
+                await register_invoice_financial_activity(db, [registration_invoice["id"]])
+                await db.companies.update_one(
+                    {"id": company_id},
+                    {"$set": {"pending_invoice_id": registration_invoice["id"]}},
+                )
         except ValueError as exc:
             await db.companies.delete_one({"id": company_id})
             raise HTTPException(status_code=409, detail=str(exc))
         except Exception:
             await db.companies.delete_one({"id": company_id})
             raise
-        await db.companies.update_one(
-            {"id": company_id},
-            {"$set": {"pending_invoice_id": registration_invoice["id"]}},
-        )
         c["pending_invoice_id"] = registration_invoice["id"]
         company_payload = {
             k: c[k] for k in ("id", "slug", "name", "plan", "billing_status", "pending_invoice_id")
@@ -2324,19 +2326,21 @@ async def _create_google_pending_company(name: str, email: str, slug: str, plan_
         "created_at": iso(now_utc()),
     }
     await db.companies.insert_one(company)
+    from routes.saas_stripe import _invoice_operation
     try:
         invoice = await _ensure_open_invoice_for_company(company, email)
-        await register_invoice_financial_activity(db, [invoice["id"]])
+        async with _invoice_operation([invoice]):
+            await register_invoice_financial_activity(db, [invoice["id"]])
+            await db.companies.update_one(
+                {"id": company["id"]},
+                {"$set": {"pending_invoice_id": invoice["id"]}},
+            )
     except ValueError as exc:
         await db.companies.delete_one({"id": company["id"]})
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception:
         await db.companies.delete_one({"id": company["id"]})
         raise
-    await db.companies.update_one(
-        {"id": company["id"]},
-        {"$set": {"pending_invoice_id": invoice["id"]}},
-    )
     company["pending_invoice_id"] = invoice["id"]
     return company
 
@@ -3250,30 +3254,26 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
     charge_key = f"plan-change:{new_plan}:{now.date().isoformat()}"
     if c.get("pending_plan") and c.get("pending_invoice_id"):
         await _remove_pending_plan_charge(c)
+    from routes.saas_stripe import _invoice_operation
     try:
         inv, created = await append_company_invoice_charge(db, inv, charge_key)
-        await register_invoice_financial_activity(db, [inv["id"]])
+        async with _invoice_operation([inv]):
+            await register_invoice_financial_activity(db, [inv["id"]])
+            await db.companies.update_one({"id": cid}, {"$set": {
+                "pending_plan": new_plan,
+                "pending_invoice_id": inv["id"],
+                "pending_charge_key": charge_key,
+                "plan_change_requested_at": iso(now),
+            }})
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     if not created:
-        await db.companies.update_one({"id": cid}, {"$set": {
-            "pending_plan": new_plan,
-            "pending_invoice_id": inv["id"],
-            "pending_charge_key": charge_key,
-            "plan_change_requested_at": iso(now),
-        }})
         return {
             "ok": True, "plan": old, "pending_plan": new_plan,
             "invoice": inv, "effective": "after_payment",
             "message": "Deze pakketwijziging staat al op de factuur.",
         }
 
-    await db.companies.update_one({"id": cid}, {"$set": {
-        "pending_plan": new_plan,
-        "pending_invoice_id": inv["id"],
-        "pending_charge_key": charge_key,
-        "plan_change_requested_at": iso(now),
-    }})
     await db.audit_log.insert_one({
         "id": new_id(), "type": "plan_change_requested",
         "actor": user.get("email"), "company_id": cid,
@@ -3653,6 +3653,22 @@ async def _record_saas_payment_manual(
     `saas_payment_requests` + `subscription_payments` aan en activeert het
     bedrijf wanneer auto-goedgekeurd. Idempotent op invoice_id wanneer al
     betaald."""
+    from routes.saas_stripe import _invoice_operation
+    async with _invoice_operation([invoice]):
+        return await _create_saas_payment_records(
+            invoice=invoice, company=company, amount=amount, currency=currency,
+            method=method, reference=reference, statement_id=statement_id,
+            ocr_meta=ocr_meta, auto_approved=auto_approved, approved_by=approved_by,
+            plan_id=plan_id, installment_seq=installment_seq,
+        )
+
+
+async def _create_saas_payment_records(
+    *, invoice: dict, company: dict, amount: float, currency: str,
+    method: str, reference: str, statement_id: Optional[str],
+    ocr_meta: Optional[dict], auto_approved: bool, approved_by: str,
+    plan_id: Optional[str] = None, installment_seq: Optional[int] = None,
+) -> dict:
     if invoice.get("status") == "paid":
         return {"already_paid": True, "invoice_id": invoice["id"]}
     try:
@@ -3862,24 +3878,25 @@ async def billing_me_bank_confirm(
     installment_plan_id = installment_plan.get("id") if next_installment and installment_plan else None
     installment_seq = next_installment.get("seq") if next_installment else None
 
-    try:
-        await register_invoice_financial_activity(db, [inv["id"]])
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-    # Sla statement op
-    asset_id = new_id()
-    await db.bank_statements.insert_one({
-        "id": asset_id,
-        "filename": file.filename or f"saas-afschrift-{asset_id}",
-        "content_type": ctype,
-        "data_b64": base64.b64encode(raw).decode("ascii"),
-        "size": len(raw),
-        "company_id": cid,
-        "kind": "saas_billing",
-        "invoice_id": inv["id"],
-        "uploaded_at": iso(now_utc()),
-        "uploaded_by": user.get("email"),
-    })
+    from routes.saas_stripe import _invoice_operation
+    async with _invoice_operation([inv]):
+        try:
+            await register_invoice_financial_activity(db, [inv["id"]])
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        asset_id = new_id()
+        await db.bank_statements.insert_one({
+            "id": asset_id,
+            "filename": file.filename or f"saas-afschrift-{asset_id}",
+            "content_type": ctype,
+            "data_b64": base64.b64encode(raw).decode("ascii"),
+            "size": len(raw),
+            "company_id": cid,
+            "kind": "saas_billing",
+            "invoice_id": inv["id"],
+            "uploaded_at": iso(now_utc()),
+            "uploaded_by": user.get("email"),
+        })
 
     # OCR + match-check synchroon — gebruiker krijgt direct feedback.
     ocr_meta: dict = {}
