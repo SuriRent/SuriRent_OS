@@ -152,6 +152,24 @@ test('invoice cards show actual dates and status, sorted oldest first without cu
   expect(customerDisplayRequest.mock.calls.every((call) => call[2] === '')).toBe(true);
 });
 
+test('financial overview and amount card show the cashier total, without adding future invoices or portal actions', async () => {
+  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, stage: 'overview', total: 12000, lines: [
+    { key: 'old-1', label: 'Augustus 2026', amount: 6000, status: 'overdue' },
+    { key: 'old-2', label: 'September 2026', amount: 6000, status: 'overdue' },
+    { key: 'future', label: 'Januari 2027', amount: 6000, status: 'future' },
+  ] }));
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(host.querySelector('#cd-invoices-title').textContent).toBe('Financieel overzicht');
+  const total = host.querySelector('.cd-amount').textContent;
+  expect(total).toContain('12.000');
+  expect(host.querySelector('.cd-invoice-total strong').textContent).toBe(total);
+  expect(host.querySelector('.cd-tenant-heading').textContent).toContain('Appt. HUIS 1A');
+  expect(host.querySelector('.cd-amount-subtitle').textContent).toBe('2 openstaande posten');
+  expect(host.textContent).not.toContain('Betalingsgeschiedenis');
+  expect(host.textContent).not.toContain('Uitloggen');
+  expect(customerDisplayRequest.mock.calls.every((call) => call[2] === '')).toBe(true);
+});
+
 test('all invoice pages remain reachable and capacity follows available height without changing checkout', async () => {
   let height = 196;
   jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function () {

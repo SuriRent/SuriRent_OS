@@ -259,12 +259,26 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 
 Open in de medewerkerkiosk **Snel toevoegen > Klantenscherm** en maak een koppeling
 met een herkenbare kassanaam. Open de link in een apart venster op een tweede
-Windows-monitor, of scan de koppel-QR met de eigen klanttablet. Iedere kassa krijgt
-een aparte, beperkte vaste koppeling; deel deze niet met huurders. De koppeling
-blijft geldig totdat een medewerker deze vanuit dezelfde kassa intrekt. Het
+Windows-monitor, of scan de koppel-QR met de eigen klanttablet. De beperkte vaste
+koppeling hoort bij het ingelogde account en bedrijf, niet bij het apparaat of
+browsertabblad; deel deze niet met huurders. Dezelfde beheerder of kioskmedewerker
+krijgt op ieder apparaat automatisch dezelfde koppeling terug. De laatst geopende
+kiosk neemt het klantenscherm over; het vorige apparaat stopt met publiceren en
+ontvangt geen nieuwe betaalkeuzes. Andere accounts houden hun eigen klantenscherm.
+Bij overname wordt het vorige huurderscherm gewist en volgt het klantenscherm de
+nieuwe kiosk. Er wordt geen betaalverzoek gekopieerd of opnieuw gestart.
+De koppeling blijft geldig totdat het account deze vanuit de actieve kiosk intrekt. Het
 klantenscherm bewaart de toegang in de browser, ook na opnieuw openen. Houd het
 kassavenster open voor live synchronisatie. Gebruik HTTPS buiten de lokale
 ontwikkelomgeving.
+
+Bestaande, tabbladgebonden koppelingen worden eenmalig aan het account gekoppeld
+wanneer de oorspronkelijke kiosk met de update wordt geopend. De bestaande
+klanttabletlink blijft daarbij ongewijzigd. Een oude medewerkersessie zonder
+eenduidige accountidentiteit moet eerst opnieuw inloggen. Nieuwe koppelingen worden
+meteen op accountniveau opgeslagen; een unieke database-index voorkomt dubbele
+koppelingen bij gelijktijdig aanmaken. De klanttablet-token is versleuteld opgeslagen
+om dezelfde link op een ander apparaat te kunnen tonen, naast de verificatiehash.
 
 Het scherm toont eerst **Welkom bij [bedrijfsnaam]**, daarna het financiële
 overzicht, de live factuurselectie en het gekozen bedrag. Bij de betaalkeuze kan
@@ -274,16 +288,20 @@ klanttablet ontvangt geen kiosk-login, PIN, beheergegevens of algemene API-toega
 Kaartgegevens worden op het klantenscherm via Stripe ingevoerd, niet bij de kassa.
 De schermen synchroniseren via de backend, ook tussen verschillende apparaten.
 Het klantenscherm gebruikt overal de naam van het gekoppelde bedrijf. De
-schermvullende donkerblauwe kioskweergave houdt bedrag, betaalkeuze en
-navigatie op vaste plaatsen, zonder een scrollende hoofdpagina. Facturen tonen
+schermvullende kioskweergave sluit aan op de huurderskiosk: een oranje achtergrond,
+witte afgeronde kaarten, donkere tekst en dezelfde typografie. Financieel overzicht
+en te betalen bedrag staan op grote schermen naast elkaar, op kleinere schermen
+compact boven elkaar. Bedrag, betaalkeuze en navigatie blijven bereikbaar zonder
+een scrollende hoofdpagina. Het overzicht gebruikt het actuele kassabedrag en
+verzint geen maandhuur of servicekosten die niet zijn doorgegeven. Facturen tonen
 echte vervaldata, achterstand en komende termijnen; vorige/volgende-knoppen
 maken alle posten bereikbaar als ze niet tegelijk passen. Een factuur aantikken
 opent alleen de details, niet een nieuwe selectie of betaling. Tijdens betalen
 kan de klant facturen bekijken en terugkeren naar hetzelfde betaalverzoek.
 Kaartinvoer krijgt de volledige werkruimte; uitsluitend het beveiligde
 Stripe-invoerveld kan intern scrollen als de provider extra invoer vereist.
-Externe bankpagina's hebben hun eigen indeling. Alleen een ingestelde objectfoto wordt gedeeld;
-zonder foto verschijnt een neutrale woningillustratie, nooit een ID-foto.
+Externe bankpagina's hebben hun eigen indeling. De klant kan niet uitloggen uit
+de kassa of huurdersportaalfuncties zoals onderhoud en geschiedenis openen.
 
 Alleen de medewerker bevestigt ontvangen contant geld. Online betaling wordt
 door de bestaande providercontrole geverifieerd en door de kiosk geboekt; pas
@@ -294,8 +312,8 @@ klantenscherm; betaal niet opnieuw wanneer een betaling mogelijk al is uitgevoer
 De bestaande beperking bij onvolledige Uni5Pay-QR-verificatie blijft van kracht.
 
 Hiervoor moeten **zowel frontend als backend** worden uitgerold. De nieuwe routes
-staan in `backend/routes/customer_displays.py`; de backend bewaart koppelgeheimen
-alleen gehasht en begrenst klantcommando's tot de actuele betaalkeuze. Bij opstarten
+staan in `backend/routes/customer_displays.py`; de backend bewaart een verificatiehash
+en een versleutelde kopie van het koppelgeheim, en begrenst klantcommando's tot de actuele betaalkeuze. Bij opstarten
 verwijdert de backend de oude vervaldatum van bestaande koppelingen, zodat ook die
 niet meer automatisch verlopen. Al eerder verwijderde koppelingen moeten opnieuw
 worden aangemaakt. Schermstatus veroorzaakt geen administratieve live-refresh/broadcast.

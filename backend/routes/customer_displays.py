@@ -7,9 +7,14 @@ from datetime import date, datetime, timezone
 from typing import Literal, Optional
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+import jwt
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
+from auth_utils import decode_token
+from settings_service import decrypt, encrypt
 
 from . import _deps
 
@@ -81,8 +86,17 @@ class DisplayState(BaseModel):
         return value
 
 
+class ClaimDisplay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    controller_id: str = Field(min_length=16, max_length=200)
+    legacy_id: Optional[str] = Field(default=None, max_length=64)
+    legacy_token: Optional[str] = Field(default=None, max_length=200)
+
+
 class CreateDisplay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    controller_id: str = Field(min_length=16, max_length=200)
 
 
 class ChooseMethod(BaseModel):
@@ -104,12 +118,42 @@ def _private(response: Response):
     response.headers["Referrer-Policy"] = "no-referrer"
 
 
-async def _owner(display_id, session):
+async def display_session(request: Request, session=Depends(_deps.get_kiosk_session)):
+    if session.get("account_id"):
+        return session
+    # Older kiosk tokens identified only the company. Recover the signed login,
+    # never an employee ID supplied by the browser.
+    token = request.headers.get("X-Kiosk-Account-Token") or request.cookies.get("access_token")
+    try:
+        claims = decode_token(token, verify_exp=False) if token else {}
+        if claims.get("original_user_id"):
+            claims = decode_token(token)
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "Log opnieuw in om uw vaste klantenscherm te gebruiken.")
+    if (claims.get("type") != "access" or not claims.get("sub")
+            or claims.get("company_id") != session["company_id"]):
+        raise HTTPException(401, "Log opnieuw in om uw vaste klantenscherm te gebruiken.")
+    if claims.get("staff"):
+        account_id = claims.get("kiosk_account_id")
+        if not account_id:
+            raise HTTPException(401, "Log opnieuw in met uw eigen medewerkeraccount.")
+    else:
+        account_id = f"user:{claims['sub']}"
+    return {**session, "account_id": account_id}
+
+
+def _account_query(session):
+    return {"company_id": session["company_id"], "account_id": session["account_id"]}
+
+
+async def _owner(display_id, session, controller_id):
     doc = await _deps.db.customer_displays.find_one({
-        "id": display_id, "company_id": session["company_id"],
+        "id": display_id, **_account_query(session),
     }, {"_id": 0})
     if not doc:
         raise HTTPException(404, "Klantenscherm niet gevonden of ontkoppeld.")
+    if not controller_id or doc.get("controller_hash") != _hash(controller_id):
+        raise HTTPException(409, "Dit klantenscherm is overgenomen op een ander apparaat.")
     return doc
 
 
@@ -133,28 +177,83 @@ async def make_pairings_permanent():
     await _deps.db.customer_displays.update_many(
         {"expires_at": {"$exists": True}}, {"$unset": {"expires_at": ""}},
     )
+    await _deps.db.customer_displays.create_index(
+        [("company_id", 1), ("account_id", 1)], unique=True,
+        partialFilterExpression={"account_id": {"$type": "string"}},
+    )
+
+
+async def _activate(doc, controller_id, session):
+    token = decrypt(doc.get("token_encrypted"))
+    if not token or _hash(token) != doc["token_hash"]:
+        raise HTTPException(503, "De vaste koppeling kan niet worden gelezen. Neem contact op met uw beheerder.")
+    updates = {"controller_hash": _hash(controller_id)}
+    if doc.get("controller_hash") != updates["controller_hash"]:
+        updates.update(
+            state=DisplayState(revision=secrets.token_hex(16)).model_dump(),
+            command=None, heartbeat=0,
+        )
+    updated = await _deps.db.customer_displays.find_one_and_update(
+        {"id": doc["id"], **_account_query(session), "controller_hash": doc.get("controller_hash")},
+        {"$set": updates},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not updated:
+        updated = await _deps.db.customer_displays.find_one({"id": doc["id"], **_account_query(session)}, {"_id": 0})
+        if not updated:
+            raise HTTPException(404, "Klantenscherm niet gevonden of ontkoppeld.")
+        if updated.get("controller_hash") != updates["controller_hash"]:
+            raise HTTPException(409, "Dit klantenscherm is overgenomen op een ander apparaat.")
+    return {"id": updated["id"], "name": updated["name"], "token": token}
+
+
+@router.post("/kiosk/customer-displays/claim")
+async def claim_display(body: ClaimDisplay, response: Response, session=Depends(display_session)):
+    _private(response)
+    query = _account_query(session)
+    doc = await _deps.db.customer_displays.find_one(query, {"_id": 0})
+    if not doc and body.legacy_id and body.legacy_token:
+        try:
+            doc = await _deps.db.customer_displays.find_one_and_update(
+                {"id": body.legacy_id, "company_id": session["company_id"], "account_id": None,
+                 "token_hash": _hash(body.legacy_token)},
+                {"$set": {"account_id": session["account_id"], "token_encrypted": encrypt(body.legacy_token)}},
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            doc = await _deps.db.customer_displays.find_one(query, {"_id": 0})
+    return {"pair": await _activate(doc, body.controller_id, session) if doc else None}
 
 
 @router.post("/kiosk/customer-displays")
-async def create_display(body: CreateDisplay, response: Response, session=Depends(_deps.get_kiosk_session)):
+async def create_display(body: CreateDisplay, response: Response, session=Depends(display_session)):
     company = await _deps.db.companies.find_one({"id": session["company_id"]}, {"_id": 0, "name": 1})
     token = secrets.token_urlsafe(32)
     doc = {
-        "id": secrets.token_hex(16), "company_id": session["company_id"],
+        "id": secrets.token_hex(16), **_account_query(session),
         "name": body.name.strip(), "company_name": (company or {}).get("name") or "Uw verhuurbedrijf",
-        "token_hash": _hash(token),
+        "token_hash": _hash(token), "token_encrypted": encrypt(token),
         "heartbeat": _now().timestamp(), "customer_seen": 0,
         "state": DisplayState(revision=secrets.token_hex(16)).model_dump(), "command": None,
     }
-    await _deps.db.customer_displays.insert_one(doc)
+    try:
+        stored = await _deps.db.customer_displays.find_one_and_update(
+            _account_query(session), {"$setOnInsert": doc},
+            upsert=True, return_document=ReturnDocument.AFTER,
+        )
+    except DuplicateKeyError:
+        stored = await _deps.db.customer_displays.find_one(_account_query(session), {"_id": 0})
+    if not stored:
+        raise HTTPException(409, "De koppeling is gewijzigd. Open het klantenschermmenu opnieuw.")
     _private(response)
-    return {"id": doc["id"], "name": doc["name"], "token": token}
+    return await _activate(stored, body.controller_id, session)
 
 
 @router.put("/kiosk/customer-displays/{display_id}")
 async def publish_display(display_id: str, body: DisplayState, response: Response,
-                          session=Depends(_deps.get_kiosk_session)):
-    doc = await _owner(display_id, session)
+                          session=Depends(display_session),
+                          x_customer_display_controller: Optional[str] = Header(default=None)):
+    doc = await _owner(display_id, session, x_customer_display_controller)
     state = body.model_dump()
     if body.stage == "idle":
         state = DisplayState(revision=body.revision).model_dump()
@@ -162,7 +261,8 @@ async def publish_display(display_id: str, body: DisplayState, response: Respons
     if doc["state"]["revision"] != body.revision:
         update["command"] = None
     updated = await _deps.db.customer_displays.find_one_and_update(
-        {"id": display_id, "company_id": session["company_id"], "state.revision": doc["state"]["revision"]},
+        {"id": display_id, **_account_query(session), "controller_hash": _hash(x_customer_display_controller),
+         "state.revision": doc["state"]["revision"]},
         {"$set": update}, return_document=ReturnDocument.AFTER,
     )
     if not updated:
@@ -175,8 +275,14 @@ async def publish_display(display_id: str, body: DisplayState, response: Respons
 
 
 @router.delete("/kiosk/customer-displays/{display_id}")
-async def disconnect_display(display_id: str, session=Depends(_deps.get_kiosk_session)):
-    await _deps.db.customer_displays.delete_one({"id": display_id, "company_id": session["company_id"]})
+async def disconnect_display(display_id: str, session=Depends(display_session),
+                             x_customer_display_controller: Optional[str] = Header(default=None)):
+    await _owner(display_id, session, x_customer_display_controller)
+    deleted = await _deps.db.customer_displays.delete_one({
+        "id": display_id, **_account_query(session), "controller_hash": _hash(x_customer_display_controller),
+    })
+    if not deleted.deleted_count:
+        raise HTTPException(409, "Dit klantenscherm is overgenomen op een ander apparaat.")
     return {"ok": True}
 
 

@@ -316,6 +316,7 @@ async def get_current_user(request: Request) -> dict:
         user["name"] = (_co or {}).get("landlord_name") or (_co or {}).get("name") or user.get("name")
     if payload.get("staff"):
         user["staff"] = True
+        user["kiosk_account_id"] = payload.get("kiosk_account_id")
         if payload.get("act_name"):
             user["name"] = payload["act_name"]
     # Impersonation context carried via JWT payload
@@ -418,7 +419,8 @@ async def get_kiosk_session(request: Request) -> dict:
     access = await _company_billing_access(payload["company_id"])
     if access["access_restricted"] and not _kiosk_billing_request_is_allowed(request):
         raise HTTPException(status_code=402, detail=_billing_restriction_detail(access))
-    return {"company_id": payload.get("company_id"), "type": "kiosk"}
+    return {"company_id": payload.get("company_id"), "type": "kiosk",
+            "account_id": payload.get("account_id")}
 
 
 def _kiosk_billing_request_is_allowed(request: Request) -> bool:
@@ -2066,9 +2068,13 @@ async def personal_pin_login(body: _PinLoginIn, request: Request, response: Resp
         await _require_plan_feature(cid, "allow_kiosk", "Kiosk terminal")
         emp = await db.employees.find_one({"id": u.get("employee_id"), "company_id": cid}, {"_id": 0, "id": 1, "name": 1}) or {}
         c = await db.companies.find_one({"id": cid}, {"_id": 0, "id": 1, "slug": 1, "name": 1})
-        ktoken = create_token({"sub": "kiosk", "type": "kiosk", "company_id": cid}, KIOSK_TOKEN_MIN)
+        ktoken = create_token({"sub": "kiosk", "type": "kiosk", "company_id": cid,
+                               "account_id": f"employee:{emp['id']}" if emp else f"user:{u['id']}"}, KIOSK_TOKEN_MIN)
         _set_access_cookie(response, ktoken, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
-        staff = await _staff_admin_token(cid, response, emp.get("name") or u.get("name", "")) or {}
+        staff = await _staff_admin_token(
+            cid, response, emp.get("name") or u.get("name", ""),
+            f"employee:{emp['id']}" if emp else f"user:{u['id']}",
+        ) or {}
         return {"kiosk": True, "token": ktoken, "company": c, "admin_token": staff.get("admin_token"),
                 "employee": {"id": emp.get("id"), "name": emp.get("name") or u.get("name", ""), "pin": pin},
                 "user": {"email": u["email"], "name": u.get("name", ""), "role": "kiosk"}}
@@ -2127,6 +2133,7 @@ async def demo_login(response: Response):
     }, ACCESS_MIN)
     kiosk_token = create_token({
         "sub": "kiosk", "type": "kiosk", "company_id": company["id"],
+        "account_id": f"user:{user['id']}",
     }, KIOSK_TOKEN_MIN)
     _set_access_cookie(response, token)
     _set_access_cookie(response, kiosk_token, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
@@ -2294,6 +2301,7 @@ async def me(user=Depends(get_current_user)):
         }
         if user.get("staff"):
             token_payload["staff"] = True
+            token_payload["kiosk_account_id"] = user.get("kiosk_account_id")
             if user.get("name"):
                 token_payload["act_name"] = user["name"]
         result["access_token"] = create_token(token_payload, ACCESS_MIN)
@@ -7274,8 +7282,12 @@ async def admin_open_kiosk(
         allowed = {user.get("company_id"), user.get("active_company_id"), company_id_of(user), *(user.get("company_ids") or [])}
         if cid not in allowed and (c.get("contact_email") or "").lower() != (user.get("email") or "").lower():
             raise HTTPException(status_code=403, detail="Geen toegang tot dit bedrijf")
+    account_id = user.get("kiosk_account_id") if user.get("staff") else f"user:{user['id']}"
+    if not account_id:
+        raise HTTPException(401, "Log opnieuw in met uw eigen medewerkeraccount.")
     token = create_token({
         "sub": "kiosk", "type": "kiosk", "company_id": cid,
+        "account_id": account_id,
     }, KIOSK_TOKEN_MIN)
     _set_access_cookie(response, token, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
     return {
@@ -7284,7 +7296,7 @@ async def admin_open_kiosk(
     }
 
 
-async def _staff_admin_token(cid: str, response: Response, act_name: str = "") -> Optional[dict]:
+async def _staff_admin_token(cid: str, response: Response, act_name: str = "", account_id: str = "") -> Optional[dict]:
     """Beheer-token voor een kiosk-medewerker: werkt als de eigenaar van het bedrijf,
     gemarkeerd met staff=True zodat de kiosk de Instellingen verbergt."""
     u = await db.users.find_one(
@@ -7296,6 +7308,7 @@ async def _staff_admin_token(cid: str, response: Response, act_name: str = "") -
         return None
     atoken = create_token({
         "sub": u["id"], "email": u["email"], "type": "access", "staff": True, "act_name": (act_name or "")[:80],
+        "kiosk_account_id": account_id,
         "company_id": u.get("company_id"), "role": u.get("role", "admin"),
     }, ACCESS_MIN)
     _set_access_cookie(response, atoken)
@@ -7365,9 +7378,12 @@ async def kiosk_pin(body: PinIn, request: Request, response: Response):
         c = await db.companies.find_one({"id": cid}, {"_id": 0}) if cid else None
         token = create_token({
             "sub": "kiosk", "type": "kiosk", "company_id": cid,
+            "account_id": f"employee:{matched_emp['id']}",
         }, KIOSK_TOKEN_MIN)
         _set_access_cookie(response, token, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
-        staff = await _staff_admin_token(cid, response, matched_emp.get("name", "")) or {}
+        staff = await _staff_admin_token(
+            cid, response, matched_emp.get("name", ""), f"employee:{matched_emp['id']}",
+        ) or {}
         return {
             "token": token,
             "company": c and {k: c[k] for k in ("id", "slug", "name")},

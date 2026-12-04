@@ -77,11 +77,35 @@ function savedPair() {
   catch (error) { console.warn('[customer-display] Koppeling lezen mislukt:', error); return null; }
 }
 
-export function useCashierDisplay(state) {
-  const [pair, setPair] = useState(savedPair);
+function controllerKey() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16).padStart(8, '0')).join('');
+}
+
+function cashierHeaders(controllerId) {
+  const headers = { 'X-Customer-Display-Controller': controllerId };
+  const accountToken = localStorage.getItem('admin_token');
+  if (accountToken) headers['X-Kiosk-Account-Token'] = accountToken;
+  return headers;
+}
+
+function forgetLegacyPair() {
+  try { sessionStorage.removeItem(STORAGE_KEY); }
+  catch (failure) { console.warn('[customer-display] Oude koppeling verwijderen mislukt:', failure); }
+}
+
+export function useCashierDisplay(state, accountScope = 'current') {
+  const [connection, setConnection] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [resolved, setResolved] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [takenOver, setTakenOver] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const [command, setCommand] = useState(null);
+  const pair = connection?.scope === accountScope ? connection.pair : null;
+  const controllerId = useMemo(controllerKey, [accountScope, attempt]);
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
   const json = JSON.stringify(state);
   const snapshot = useMemo(() => ({
     ...JSON.parse(json),
@@ -91,14 +115,40 @@ export function useCashierDisplay(state) {
   latest.current = snapshot;
 
   useEffect(() => {
-    if (!pair) return undefined;
+    setConnection(null);
+    setConnected(false);
+    setCommand(null);
+    setTakenOver(false);
+    setResolved(false);
+    setError('');
+    if (!accountScope) return undefined;
+    let active = true;
+    const controller = new AbortController();
+    const legacy = savedPair();
+    setLoading(true);
+    api.post('/kiosk/customer-displays/claim', {
+      controller_id: controllerId,
+      ...(legacy?.id && legacy?.token ? { legacy_id: legacy.id, legacy_token: legacy.token } : {}),
+    }, { signal: controller.signal, timeout: 6000, headers: cashierHeaders(controllerId) }).then(({ data }) => {
+      if (!active) return;
+      forgetLegacyPair();
+      setConnection({ pair: data.pair, controllerId, scope: accountScope });
+      setResolved(true);
+    }).catch((failure) => {
+      if (active) setError(formatError(failure, 'Uw vaste klantenscherm ophalen is mislukt.'));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; controller.abort(); };
+  }, [accountScope, controllerId]);
+
+  useEffect(() => {
+    if (!pair || takenOver) return undefined;
     let active = true;
     let timer;
     const controller = new AbortController();
     const publish = async () => {
       try {
         const { data } = await api.put(`/kiosk/customer-displays/${pair.id}`, latest.current, {
-          signal: controller.signal, timeout: 6000,
+          signal: controller.signal, timeout: 6000, headers: cashierHeaders(connection.controllerId),
         });
         if (!active) return;
         setConnected(data.connected);
@@ -107,38 +157,52 @@ export function useCashierDisplay(state) {
       } catch (failure) {
         if (!active) return;
         setConnected(false);
+        setCommand(null);
+        if (failure.response?.status === 409) {
+          setTakenOver(true);
+          setError('Het klantenscherm wordt nu bestuurd op een ander apparaat. Dit apparaat stuurt geen updates meer.');
+          return;
+        }
+        if (failure.response?.status === 404 || failure.response?.status === 401) {
+          setConnection(null);
+          setResolved(false);
+          setError(formatError(failure, 'Open de kiosk opnieuw om uw klantenscherm op te halen.'));
+          return;
+        }
         setError(formatError(failure, 'Verbinding met klantenscherm onderbroken.'));
       }
       if (active) timer = setTimeout(publish, 500);
     };
     timer = setTimeout(publish, 0);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [pair]);
+  }, [pair, connection, takenOver]);
 
   const create = async (name) => {
+    if (!resolved || !connection || takenOver) throw new Error('Haal eerst uw vaste klantenscherm opnieuw op.');
     let data;
-    try { ({ data } = await api.post('/kiosk/customer-displays', { name })); }
+    try { ({ data } = await api.post('/kiosk/customer-displays', { name, controller_id: connection.controllerId }, {
+      headers: cashierHeaders(connection.controllerId), timeout: 6000,
+    })); }
     catch (failure) {
       if (failure.response?.status === 404) throw new Error('De klantenscherm-backend is nog niet beschikbaar. Rol eerst de backendupdate uit.');
       throw failure;
     }
-    try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
-    catch (failure) { console.warn('[customer-display] Koppeling opslaan mislukt:', failure); }
-    setPair(data);
+    if (connectionRef.current !== connection) return;
+    setConnection((current) => current === connection ? { ...current, pair: data } : current);
     setCommand(null);
     setError('');
   };
   const disconnect = async () => {
-    await api.delete(`/kiosk/customer-displays/${pair.id}`);
-    try { sessionStorage.removeItem(STORAGE_KEY); }
-    catch (failure) { console.warn('[customer-display] Koppeling verwijderen mislukt:', failure); }
-    setPair(null);
+    await api.delete(`/kiosk/customer-displays/${pair.id}`, { headers: cashierHeaders(connection.controllerId), timeout: 6000 });
+    if (connectionRef.current !== connection) return;
+    setConnection((current) => current === connection ? { ...current, pair: null } : current);
     setConnected(false);
     setCommand(null);
     setError('');
   };
   return {
-    pair, connected, error, create, disconnect,
-    command: command?.revision === snapshot.revision && state.stage === 'method' && !state.payment ? command : null,
+    pair, connected, error, create, disconnect, loading, resolved, takenOver,
+    retry: () => setAttempt((value) => value + 1),
+    command: !takenOver && command?.revision === snapshot.revision && state.stage === 'method' && !state.payment ? command : null,
   };
 }

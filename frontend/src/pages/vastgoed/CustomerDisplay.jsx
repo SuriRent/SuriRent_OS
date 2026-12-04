@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  Banknote, Building2, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight,
-  Clock3, CreditCard, FileText, House, Info, QrCode, ShieldCheck, Smartphone, Users, Zap,
+  Banknote, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight,
+  Clock3, CreditCard, FileText, House, Info, QrCode, ShieldCheck, Smartphone, Wallet,
 } from 'lucide-react';
 import { fmtMoney } from '../../lib/api';
 import { CUSTOMER_METHOD_LABELS, customerDisplayRequest } from '../../lib/customer-display';
@@ -34,19 +34,7 @@ function DisplayClock() {
   </div>;
 }
 
-function PropertyPhoto({ src, apartment }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
-  const url = src?.startsWith('/') ? `${process.env.REACT_APP_BACKEND_URL || ''}${src}` : src;
-  return <div className="cd-property-photo">
-    {url && !failed
-      ? <img src={url} alt={`Object ${apartment}`} onError={() => setFailed(true)} referrerPolicy="no-referrer" />
-      : <div className="cd-property-placeholder"><Building2 size={100} strokeWidth={1.2} aria-hidden="true" /><span>Uw woning, onze zorg</span></div>}
-    <span className="cd-property-label"><House size={17} aria-hidden="true" />{apartment}</span>
-  </div>;
-}
-
-function InvoicePages({ lines, currency }) {
+function InvoicePages({ lines, currency, total, overview }) {
   const list = useRef(null);
   const [pageSize, setPageSize] = useState(3);
   const [page, setPage] = useState(0);
@@ -67,8 +55,10 @@ function InvoicePages({ lines, currency }) {
   const detail = lines.find((line) => line.key === detailKey);
   const pages = Math.max(1, Math.ceil(lines.length / pageSize));
   const current = Math.min(page, pages - 1);
-  return <section className="cd-invoices" aria-labelledby="cd-invoices-title">
-    <div className="cd-section-heading"><h2 id="cd-invoices-title">{detail ? 'Factuurdetails' : 'Huurfacturen'}</h2><span>Oudste eerst · {lines.length} posten</span></div>
+  return <section className={`cd-invoices ${detail ? 'is-detail' : ''}`} aria-labelledby="cd-invoices-title">
+    <div className="cd-section-heading"><h2 id="cd-invoices-title">{detail ? 'Factuurdetails' : 'Financieel overzicht'}</h2><Wallet size={25} aria-hidden="true" /></div>
+    {!detail && <div className="cd-invoice-total"><span>{overview ? 'Totaal openstaand' : 'Geselecteerd bedrag'}</span><strong>{fmtMoney(total, currency)}</strong></div>}
+    <div className="cd-invoice-caption"><strong>Per factuur</strong><span>Oudste eerst · {lines.length} posten</span></div>
     <div ref={list} className={`cd-invoice-list ${detail ? 'has-detail' : ''}`} style={{ '--cd-page-size': pageSize }}>
       {(detail ? [detail] : lines.slice(current * pageSize, (current + 1) * pageSize)).map((line) => {
         const status = LINE_STATUS[line.status] || LINE_STATUS.due;
@@ -235,16 +225,14 @@ export default function CustomerDisplay() {
   return <main className={`customer-display ${cardView ? 'is-card-payment' : ''} ${payment?.kind === 'error' && !showInvoices ? 'is-error-payment' : ''}`} data-testid="customer-display">
     <header className="cd-header">
       <div className="cd-brand"><House className="cd-brand-icon" size={51} strokeWidth={2.8} aria-hidden="true" />
-        <div><h1>{company}</h1><span>Huren · Verhuren · Beheren</span></div>
-      </div>
-      <div className="cd-header-caption"><span>{idle ? 'Welkom' : 'Welkom bij uw verhuurbedrijf'}</span>
-        <strong>{idle ? 'Samen bouwen aan beter wonen.' : state.tenant_name}</strong>
-        {!idle && <span>Appartement {state.apartment}<b className="cd-card-amount">{fmtMoney(state.total, state.currency)}</b></span>}
+        <h1>{company}</h1>
       </div>
       <DisplayClock />
-      <House className="cd-header-watermark" aria-hidden="true" />
     </header>
     <section className="cd-content" aria-label="Klantenscherm">
+      {!idle && <div className="cd-tenant-heading"><div><strong>{state.tenant_name}</strong><span>Appt. {state.apartment}</span></div>
+        <b className="cd-card-amount">{fmtMoney(state.total, state.currency)}</b>
+      </div>}
       {idle ? <div className="cd-welcome">
         <div className="cd-welcome-icon"><House size={72} strokeWidth={1.5} aria-hidden="true" /></div>
         <span className="cd-eyebrow">Fijn dat u er bent</span>
@@ -252,15 +240,10 @@ export default function CustomerDisplay() {
         <p>{!access.pair ? 'Koppel dit scherm via Snel toevoegen → Klantenscherm op de kassa.' : 'De kassamedewerker helpt u zo verder.'}</p>
         <div className="cd-welcome-security"><ShieldCheck size={18} aria-hidden="true" />Persoonlijke service. Veilig geregeld.</div>
       </div> : <div className="cd-layout">
-        <aside className="cd-visual" aria-label={`Object ${state.apartment}`}>
-          <div className="cd-home-caption">Thuis<br />begint hier.<i /></div>
-            <PropertyPhoto src={state.apartment_photo} apartment={state.apartment} />
-          <div className="cd-trust"><span><ShieldCheck size={21} aria-hidden="true" />Veilig betalen</span>
-            <span><Zap size={21} aria-hidden="true" />Snel en eenvoudig</span><span><Users size={21} aria-hidden="true" />Persoonlijke service</span></div>
-        </aside>
-        <div className="cd-workspace">
+        <div className={`cd-workspace ${invoiceView ? 'is-invoice-view' : ''}`}>
           <section className={`cd-amount-card ${paid ? 'is-paid' : ''}`} aria-label={paid ? 'Betaald bedrag' : 'Te betalen bedrag'}>
-            <div className="cd-amount-heading"><h2>{paid ? 'Betaald' : state.stage === 'overview' ? 'Totaal openstaand' : 'Te betalen'}</h2>
+            <div className="cd-amount-icon">{paid ? <CheckCircle2 size={35} aria-hidden="true" /> : <Wallet size={35} aria-hidden="true" />}</div>
+            <div className="cd-amount-heading"><h2>{paid ? 'Betaald' : 'Te betalen'}</h2>
               <span className="cd-amount-status">{paid ? <CheckCircle2 size={19} aria-hidden="true" /> : <Clock3 size={19} aria-hidden="true" />}
                 {paid ? 'Ontvangen' : state.total > 0 ? 'Openstaand' : 'Geen saldo'}
               </span>
@@ -269,7 +252,8 @@ export default function CustomerDisplay() {
             <p className="cd-amount-subtitle">{paid ? 'Uw betaling is verwerkt' : itemCount
               ? `${itemCount} ${state.stage === 'overview' ? 'openstaande' : 'geselecteerde'} ${itemCount === 1 ? 'post' : 'posten'}`
               : 'Uw financieel overzicht'}</p>
-            <House className="cd-amount-watermark" aria-hidden="true" />
+            <p className="cd-amount-help">{paid ? 'Bedankt voor uw betaling.' : state.total > 0 ? 'U heeft een openstaand bedrag.' : 'Er staat geen bedrag open.'}</p>
+            <div className="cd-amount-security"><ShieldCheck size={18} aria-hidden="true" />Veilig betalen bij {company}</div>
           </section>
         <div className="cd-stage">
         {paid ? <div role="status" className="cd-receipt">
@@ -277,7 +261,7 @@ export default function CustomerDisplay() {
             {state.receipt_number && <p className="cd-receipt-number">Kwitantie {state.receipt_number}</p>}
           </div>
         </div> : <>
-          {invoiceView && <InvoicePages key={`${state.tenant_name}:${state.apartment}`} lines={lines} currency={state.currency} />}
+          {invoiceView && <InvoicePages key={`${state.tenant_name}:${state.apartment}`} lines={lines} currency={state.currency} total={state.total} overview={state.stage === 'overview'} />}
           {state.stage === 'method' && !payment && !showInvoices && <section className="cd-methods" aria-labelledby="cd-methods-title">
             <h2 id="cd-methods-title">Hoe wilt u betalen?</h2><p>Kies hieronder uw betaalmethode.</p>
             <div className="cd-method-grid">{state.methods.map((method) => {
@@ -292,14 +276,6 @@ export default function CustomerDisplay() {
           {payment && <div className="cd-payment-host" hidden={showInvoices}><DisplayPayment payment={payment} amount={state.total} currency={state.currency} /></div>}
         </>}
         </div>
-        {canToggleInvoices && <div className="cd-actions"><button type="button" onClick={() => setShowInvoices(!showInvoices)}>
-          {showInvoices ? <QrCode size={21} aria-hidden="true" /> : <FileText size={21} aria-hidden="true" />}
-          {showInvoices ? 'Terug naar betalen' : 'Facturen bekijken'}<ChevronRight size={20} aria-hidden="true" />
-        </button>
-          {payment?.kind === 'link' && payment.url && !showInvoices && <a className="cd-payment-link" href={payment.url} target="_blank" rel="noopener noreferrer">
-            Betaalpagina openen<ChevronRight size={19} aria-hidden="true" />
-          </a>}
-        </div>}
         </div>
         </div>}
           {!idle && !paid && <div role="status" className="cd-notice"><span className="cd-notice-icon"><Info size={20} aria-hidden="true" /></span>
@@ -314,6 +290,14 @@ export default function CustomerDisplay() {
     </section>
     <footer className="cd-footer"><div className="cd-connection"><span className={`cd-connection-dot ${data?.connected ? 'is-connected' : ''}`} aria-hidden="true" />
         <span><strong>{data?.name || 'Klantenscherm'}</strong> · {data?.connected ? 'Verbonden' : 'Wachten op kassa'}</span></div>
-      <span className="cd-footer-company">{company}</span><span>Samen bouwen aan beter wonen.</span></footer>
+      {canToggleInvoices && <nav className="cd-actions" aria-label="Klantenschermnavigatie"><button type="button" onClick={() => setShowInvoices(!showInvoices)}>
+        {showInvoices ? <QrCode size={21} aria-hidden="true" /> : <FileText size={21} aria-hidden="true" />}
+        {showInvoices ? 'Terug naar betalen' : 'Facturen bekijken'}<ChevronRight size={20} aria-hidden="true" />
+      </button>
+        {payment?.kind === 'link' && payment.url && !showInvoices && <a className="cd-payment-link" href={payment.url} target="_blank" rel="noopener noreferrer">
+          Betaalpagina openen<ChevronRight size={19} aria-hidden="true" />
+        </a>}
+      </nav>}
+      <span className="cd-footer-company">{company}</span></footer>
   </main>;
 }

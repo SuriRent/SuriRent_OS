@@ -7372,13 +7372,16 @@ export default function KioskLayout() {
     overview: step === 'overview' ? displayOverview : overview,
     selection: displaySelection, payload: paymentPayload, payment: displayPayment,
     result: paymentResult, methods: displayMethods.loading || displayMethods.error ? [] : displayMethods.methods,
-  }));
+  }), company?.id || '');
 
   return (
     <KioskThemeCtx.Provider value={themeCtx}>
     <ImpersonationBanner />
     <div className="kiosk-fullscreen kiosk-white bg-white kiosk-ui" data-testid="kiosk-root" data-theme="ui"
       data-color-mode={colorMode} style={{ '--kiosk-orange-primary': orangePrimary }}>
+      {customerDisplay.takenOver && <div role="status" className="pointer-events-none fixed left-1/2 top-3 z-[10000] w-max max-w-[90vw] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-3 text-center text-sm font-bold text-white shadow-lg">
+        Uw klantenscherm is overgenomen op een ander apparaat. Dit apparaat stuurt geen updates meer.
+      </div>}
       <KioskLiveStatus isAdmin={hasAdminAccess} onHome={step === 'select'} />
       {manualOpen && <KioskManual whiteBackground={colorMode === 'white'} onClose={() => setManualOpen(false)} />}
       {/* NFC SCAN TOAST — alleen op het apartement-picker scherm, en alleen

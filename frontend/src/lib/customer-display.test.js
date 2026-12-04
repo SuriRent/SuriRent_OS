@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from './api';
 import { customerDisplayRequest, customerDisplayState, customerDisplayUrl, useCashierDisplay } from './customer-display';
@@ -84,20 +84,58 @@ test('customer requests use only the limited token, without browser auth cookies
   } finally { global.fetch = original; }
 });
 
-test('cashier publishes only the current revision and ignores stale customer commands', async () => {
-  const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
-  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: require('crypto').webcrypto });
-  jest.useFakeTimers();
-  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  sessionStorage.setItem('surirent_customer_display_pair', JSON.stringify({ id: 'display-1', token: 'secret' }));
-  api.put.mockResolvedValue({ data: { connected: true, command: null } });
-  const host = document.createElement('div');
-  const root = createRoot(host);
+describe('account-bound cashier display', () => {
+  const pair = { id: 'display-1', token: 'secret', name: 'Mijn kassa' };
+  let cryptoDescriptor;
+  let previous;
+  let root;
   let hook;
-  function Probe({ state }) { hook = useCashierDisplay(state); return null; }
-  try {
-    await act(async () => root.render(<Probe state={{ stage: 'method', total: 6000 }} />));
+  function Probe({ state = { stage: 'method', total: 6000 }, scope = 'company-a' }) {
+    hook = useCashierDisplay(state, scope);
+    return null;
+  }
+  beforeEach(() => {
+    cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: require('crypto').webcrypto });
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+    localStorage.clear();
+    api.post.mockResolvedValue({ data: { pair } });
+    api.put.mockResolvedValue({ data: { connected: true, command: null } });
+    api.delete.mockResolvedValue({ data: { ok: true } });
+    root = createRoot(document.createElement('div'));
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    sessionStorage.clear();
+    localStorage.clear();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+    jest.useRealTimers();
+    if (cryptoDescriptor) Object.defineProperty(globalThis, 'crypto', cryptoDescriptor);
+    else delete globalThis.crypto;
+  });
+
+  test('restores the account link without local storage and sends the current controller on every update', async () => {
+    await act(async () => root.render(<Probe />));
+    expect(hook.pair).toEqual(pair);
+    const [, body, config] = api.post.mock.calls[0];
+    expect(api.post.mock.calls[0][0]).toBe('/kiosk/customer-displays/claim');
+    expect(body.controller_id).toHaveLength(32);
+    expect(body.legacy_token).toBeUndefined();
+    expect(config.headers['X-Customer-Display-Controller']).toBe(body.controller_id);
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(api.put.mock.calls[0][2].headers['X-Customer-Display-Controller']).toBe(body.controller_id);
+    expect(sessionStorage.getItem('surirent_customer_display_pair')).toBeNull();
+  });
+
+  test('migrates the old tab link once, publishes only the current revision and ignores stale commands', async () => {
+    sessionStorage.setItem('surirent_customer_display_pair', JSON.stringify(pair));
+    await act(async () => root.render(<Probe />));
+    expect(api.post.mock.calls[0][1]).toMatchObject({ legacy_id: pair.id, legacy_token: pair.token });
+    expect(sessionStorage.getItem('surirent_customer_display_pair')).toBeNull();
     await act(async () => jest.advanceTimersByTime(1));
     const revision = api.put.mock.calls[0][1].revision;
     api.put.mockResolvedValue({ data: { connected: true, command: { id: 'command-1', revision, method: 'contant' } } });
@@ -105,13 +143,73 @@ test('cashier publishes only the current revision and ignores stale customer com
     expect(hook.command.method).toBe('contant');
     await act(async () => root.render(<Probe state={{ stage: 'overview', total: 6000 }} />));
     expect(hook.command).toBeNull();
-    expect(api.post).not.toHaveBeenCalled();
-  } finally {
-    await act(async () => root.unmount());
-    sessionStorage.clear();
-    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
-    jest.useRealTimers();
-    if (cryptoDescriptor) Object.defineProperty(globalThis, 'crypto', cryptoDescriptor);
-    else delete globalThis.crypto;
-  }
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('permanently stops the old publisher and clears customer commands after another device takes over', async () => {
+    await act(async () => root.render(<Probe />));
+    await act(async () => jest.advanceTimersByTime(1));
+    const revision = api.put.mock.calls[0][1].revision;
+    api.put.mockResolvedValueOnce({ data: { connected: true, command: { id: 'choice', revision, method: 'contant' } } });
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(hook.command).not.toBeNull();
+    api.put.mockRejectedValueOnce({ response: { status: 409 }, message: 'Overgenomen' });
+    await act(async () => jest.advanceTimersByTime(500));
+    const count = api.put.mock.calls.length;
+    expect(hook.takenOver).toBe(true);
+    expect(hook.connected).toBe(false);
+    expect(hook.command).toBeNull();
+    await act(async () => jest.advanceTimersByTime(10000));
+    expect(api.put).toHaveBeenCalledTimes(count);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not silently create a replacement link when recovery fails', async () => {
+    api.post.mockRejectedValueOnce(new Error('Backend onbereikbaar'));
+    await act(async () => root.render(<Probe />));
+    expect(hook.error).toBe('Backend onbereikbaar');
+    expect(hook.resolved).toBe(false);
+    await expect(hook.create('Kassa')).rejects.toThrow('Haal eerst');
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await act(async () => hook.retry());
+    expect(hook.pair).toEqual(pair);
+    expect(hook.resolved).toBe(true);
+  });
+
+  test('creates and revokes an account link with the same controller, without saving a browser pairing', async () => {
+    api.post.mockResolvedValueOnce({ data: { pair: null } }).mockResolvedValueOnce({ data: pair });
+    await act(async () => root.render(<Probe />));
+    await act(async () => hook.create('Mijn kassa'));
+    expect(hook.pair).toEqual(pair);
+    const [, claimBody] = api.post.mock.calls[0];
+    expect(api.post.mock.calls[1][1]).toEqual({ name: 'Mijn kassa', controller_id: claimBody.controller_id });
+    await act(async () => hook.disconnect());
+    expect(api.delete.mock.calls[0]).toEqual([
+      `/kiosk/customer-displays/${pair.id}`,
+      expect.objectContaining({ headers: { 'X-Customer-Display-Controller': claimBody.controller_id } }),
+    ]);
+    expect(hook.pair).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  test('clears the previous company link before recovering the next scoped account', async () => {
+    await act(async () => root.render(<Probe />));
+    await act(async () => jest.advanceTimersByTime(1));
+    api.post.mockResolvedValueOnce({ data: { pair: { ...pair, id: 'display-b' } } });
+    await act(async () => root.render(<Probe scope="company-b" state={{ stage: 'idle' }} />));
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(hook.pair.id).toBe('display-b');
+    expect(api.put.mock.calls[1][0]).toBe('/kiosk/customer-displays/display-b');
+    expect(api.put.mock.calls[1][1].stage).toBe('idle');
+    expect(api.post.mock.calls[1][1].controller_id).not.toBe(api.post.mock.calls[0][1].controller_id);
+  });
+
+  test('StrictMode setup retries share a controller instead of taking themselves over', async () => {
+    await act(async () => root.render(<StrictMode><Probe /></StrictMode>));
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.post.mock.calls[0][1].controller_id).toBe(api.post.mock.calls[1][1].controller_id);
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(hook.pair).toEqual(pair);
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
 });
