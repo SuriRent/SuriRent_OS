@@ -3,9 +3,12 @@ import { createRoot } from 'react-dom/client';
 import Subscriptions from './Subscriptions';
 import { api } from '../../../lib/api';
 
-jest.mock('../../../lib/api', () => ({ api: { get: jest.fn() }, formatError: String }));
+jest.mock('../../../lib/api', () => ({ api: { get: jest.fn(), delete: jest.fn() }, formatError: String }));
 jest.mock('../../../lib/auth', () => ({ useAuth: () => ({ activeCompanyId: 'company-1' }) }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => jest.fn() }));
+
+beforeEach(() => jest.clearAllMocks());
+afterEach(() => jest.restoreAllMocks());
 
 test('payment topbar filters scoped payments on desktop and mobile', async () => {
   const payments = [
@@ -98,4 +101,80 @@ test('invoice topbar filters scoped invoices and opens the create dialog', async
     mobile.remove();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
+});
+
+async function setupInvoiceDeletion(status = 'open') {
+  let invoices = [{
+    id: 'target', invoice_number: 'INV-TARGET', company_id: 'company-1', company_name: 'Testbedrijf',
+    status, amount: 150, paid_amount: status === 'paid' ? 150 : 0,
+    period_start: '2027-01-01', period_end: '2027-01-31', due_date: '2027-02-10',
+  }];
+  api.get.mockImplementation((url) => Promise.resolve({
+    data: url === '/superadmin/overview' ? {} : url === '/superadmin/subscription-invoices' ? invoices : [],
+  }));
+  api.delete.mockImplementation(async () => { invoices = []; return { data: { ok: true, invoice_id: 'target' } }; });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  await act(async () => root.render(<Subscriptions viewMode="invoices" />));
+  return { host, cleanup: async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  } };
+}
+
+test.each(['open', 'paid'])('superadmin can confirm deleting an unlinked %s invoice and refresh the list', async (status) => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const { host, cleanup } = await setupInvoiceDeletion(status);
+  try {
+    await act(async () => host.querySelector('[data-testid="inv-delete-target"]').click());
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('INV-TARGET'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Factuur januari 2027'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('niet ongedaan'));
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    expect(api.delete).toHaveBeenCalledWith('/superadmin/subscription-invoices/target');
+    expect(host.querySelector('[data-testid="sub-invoice-target"]')).toBeNull();
+    expect(host.textContent).toContain('Geen facturen');
+  } finally { await cleanup(); }
+});
+
+test('cancelling invoice deletion never calls the API or removes the invoice', async () => {
+  jest.spyOn(window, 'confirm').mockReturnValue(false);
+  const { host, cleanup } = await setupInvoiceDeletion('paid');
+  try {
+    await act(async () => host.querySelector('[data-testid="inv-delete-target"]').click());
+    expect(api.delete).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="sub-invoice-target"]')).not.toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('linked-payment rejection is visible and the invoice remains in the list', async () => {
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const { host, cleanup } = await setupInvoiceDeletion('paid');
+  api.delete.mockRejectedValue(new Error('Verwijderen geblokkeerd: gekoppelde betaalregistraties.'));
+  try {
+    await act(async () => host.querySelector('[data-testid="inv-delete-target"]').click());
+    expect(host.querySelector('[role="alert"]').textContent).toContain('gekoppelde betaalregistraties');
+    expect(host.querySelector('[data-testid="sub-invoice-target"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="inv-delete-target"]').disabled).toBe(false);
+  } finally { await cleanup(); }
+});
+
+test('delete actions stay disabled while the delete request is in flight', async () => {
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const { host, cleanup } = await setupInvoiceDeletion();
+  let reject;
+  api.delete.mockImplementation(() => new Promise((resolve, fail) => { reject = fail; }));
+  try {
+    const button = host.querySelector('[data-testid="inv-delete-target"]');
+    await act(async () => button.click());
+    expect(button.disabled).toBe(true);
+    await act(async () => button.click());
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    await act(async () => reject(new Error('Verzoek mislukt')));
+    expect(button.disabled).toBe(false);
+  } finally { await cleanup(); }
 });

@@ -80,6 +80,7 @@ from saas_invoicing import (
     append_company_invoice_charge,
     apply_saas_plan_payment,
     find_open_company_invoice,
+    register_invoice_financial_activity,
     remove_unpaid_invoice_charge,
     update_invoice_paid_amount,
 )
@@ -1477,6 +1478,10 @@ async def register(body: RegisterIn, request: Request, response: Response):
         self_serve_company = True
         try:
             registration_invoice = await _ensure_open_invoice_for_company(c, email)
+            await register_invoice_financial_activity(db, [registration_invoice["id"]])
+        except ValueError as exc:
+            await db.companies.delete_one({"id": company_id})
+            raise HTTPException(status_code=409, detail=str(exc))
         except Exception:
             await db.companies.delete_one({"id": company_id})
             raise
@@ -2321,6 +2326,10 @@ async def _create_google_pending_company(name: str, email: str, slug: str, plan_
     await db.companies.insert_one(company)
     try:
         invoice = await _ensure_open_invoice_for_company(company, email)
+        await register_invoice_financial_activity(db, [invoice["id"]])
+    except ValueError as exc:
+        await db.companies.delete_one({"id": company["id"]})
+        raise HTTPException(status_code=409, detail=str(exc))
     except Exception:
         await db.companies.delete_one({"id": company["id"]})
         raise
@@ -3243,6 +3252,7 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         await _remove_pending_plan_charge(c)
     try:
         inv, created = await append_company_invoice_charge(db, inv, charge_key)
+        await register_invoice_financial_activity(db, [inv["id"]])
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     if not created:
@@ -3645,6 +3655,10 @@ async def _record_saas_payment_manual(
     betaald."""
     if invoice.get("status") == "paid":
         return {"already_paid": True, "invoice_id": invoice["id"]}
+    try:
+        await register_invoice_financial_activity(db, [invoice["id"]])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     now = now_utc()
     paid_at = iso(now)
     pr_id = new_id()
@@ -3848,6 +3862,10 @@ async def billing_me_bank_confirm(
     installment_plan_id = installment_plan.get("id") if next_installment and installment_plan else None
     installment_seq = next_installment.get("seq") if next_installment else None
 
+    try:
+        await register_invoice_financial_activity(db, [inv["id"]])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     # Sla statement op
     asset_id = new_id()
     await db.bank_statements.insert_one({

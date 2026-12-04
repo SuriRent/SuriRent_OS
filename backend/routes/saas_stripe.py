@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from . import _deps
 from saas_invoicing import apply_saas_plan_payment, find_open_company_invoice
-from saas_invoicing import update_invoice_paid_amount
+from saas_invoicing import register_invoice_financial_activity, update_invoice_paid_amount
 
 router = APIRouter()
 
@@ -262,6 +262,13 @@ async def _cents_for(invs: list[dict]) -> tuple[int, float]:
     return total, rate
 
 
+async def _protect_invoices(invoices: list[dict]) -> None:
+    try:
+        await register_invoice_financial_activity(_deps.db, [invoice["id"] for invoice in invoices])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
 @router.post("/saas-stripe/create-intent")
 async def create_intent(body: CreateIntentIn, user: dict = Depends(_deps.get_current_user)):
     """Superadmin: elke factuur. Klant-admin: eigen factuur/selectie/alle open,
@@ -276,6 +283,7 @@ async def create_intent(body: CreateIntentIn, user: dict = Depends(_deps.get_cur
     kwargs = {}
     if body.method == "card" and cid:
         kwargs["customer"] = await _ensure_customer(cid, cfg)
+    await _protect_invoices(invs)
     try:
         intent = stripe.PaymentIntent.create(
             api_key=cfg["secret_key"], amount=cents, currency="eur",
@@ -472,6 +480,7 @@ async def autopay_charge_invoice(inv: dict) -> str:
     if not (ap.get("enabled") and ap.get("payment_method_id") and cfg["enabled"] and ap.get("mode") == cfg["mode"]):
         return "skipped"
     cents, rate = await _cents_for([inv])
+    await _protect_invoices([inv])
     try:
         pi = stripe.PaymentIntent.create(
             api_key=cfg["secret_key"], amount=cents, currency="eur", customer=ap["customer_id"],

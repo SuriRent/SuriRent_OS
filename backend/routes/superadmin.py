@@ -24,6 +24,7 @@ from . import _deps
 from saas_invoicing import (
     append_company_invoice_charge,
     find_company_invoice_for_period,
+    register_invoice_financial_activity,
 )
 from saas_billing_calendar import saas_invoice_overdue_at
 
@@ -208,6 +209,53 @@ async def list_subscription_invoices(user: dict = Depends(_superadmin)):
     for invoice in docs:
         invoice["payment_plans"] = plans_by_invoice.get(invoice["id"], [])
     return docs
+
+
+@router.delete("/superadmin/subscription-invoices/{inv_id}")
+async def delete_subscription_invoice(inv_id: str, user: dict = Depends(_superadmin)):
+    db = _deps.db
+    invoice = await db.subscription_invoices.find_one({"id": inv_id}, {"_id": 0})
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Factuur niet gevonden")
+    if invoice.get("merged_into_invoice_id"):
+        raise HTTPException(status_code=409, detail="Deze factuur is samengevoegd met een andere factuur en kan niet afzonderlijk worden verwijderd")
+    if invoice.get("financial_activity"):
+        raise HTTPException(status_code=409, detail="Verwijderen geblokkeerd: voor deze factuur is al een betaalpoging, pakketwijziging of betalingsregeling geregistreerd. Er is niets verwijderd.")
+    references = {"$or": [{"invoice_id": inv_id}, {"invoice_ids": inv_id}]}
+    blockers = [
+        (db.subscription_payments, references, "gekoppelde betaalregistraties"),
+        (db.saas_payment_requests, references, "gekoppelde betaalverzoeken"),
+        (db.saas_payment_plans, {"$or": [
+            {"invoice_id": inv_id}, {"source_invoice_id": inv_id}, {"invoice_ids": inv_id},
+        ]}, "een gekoppelde betalingsregeling"),
+        (db.saas_stripe_transactions, references, "een gekoppelde Stripe-transactie"),
+        (db.saas_uni5pay_transactions, references, "een gekoppelde Uni5Pay-transactie"),
+        (db.saas_mope_transactions, references, "een gekoppelde Mope-transactie"),
+        (db.bank_statements, {"invoice_id": inv_id}, "een gekoppeld bankafschrift"),
+        (db.companies, {"pending_invoice_id": inv_id}, "een nog niet afgehandelde registratie of pakketwijziging"),
+        (db.subscription_invoices, {"merged_into_invoice_id": inv_id}, "gekoppelde samengevoegde facturen"),
+    ]
+    for collection, query, reason in blockers:
+        if await collection.find_one(query, {"_id": 0, "id": 1}):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Verwijderen geblokkeerd: deze factuur heeft {reason}. Er is niets verwijderd.",
+            )
+    deleted = await db.subscription_invoices.find_one_and_delete({
+        "id": inv_id, "status": invoice.get("status"), "amount": invoice.get("amount"),
+        "paid_amount": invoice.get("paid_amount"), "charge_keys": invoice.get("charge_keys"),
+        "financial_activity": {"$ne": True},
+    })
+    if not deleted:
+        raise HTTPException(status_code=409, detail="De factuur is ondertussen gewijzigd. Vernieuw het overzicht en probeer opnieuw.")
+    await db.audit_log.insert_one({
+        "id": _deps.new_id(), "type": "subscription_invoice_deleted",
+        "actor": user.get("email"), "invoice_id": inv_id,
+        "invoice_number": invoice.get("invoice_number"), "company_id": invoice.get("company_id"),
+        "status": invoice.get("status"), "amount": invoice.get("amount"),
+        "currency": invoice.get("currency"), "at": _deps.iso(_deps.now_utc()),
+    })
+    return {"ok": True, "invoice_id": inv_id}
 
 
 # =====================================================================
@@ -661,6 +709,10 @@ async def create_saas_payment_plan(body: SaasPlanIn,
         "invoice_id": invoice["id"],
         "schedule": schedule,
     }
+    try:
+        await register_invoice_financial_activity(db, [invoice["id"]])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     await db.saas_payment_plans.insert_one(plan_doc)
     plan_doc.pop("_id", None)
     return {"plan": plan_doc, "invoices": schedule}

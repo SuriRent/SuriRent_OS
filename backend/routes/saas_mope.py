@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from . import _deps
 from .company_mope import _amount_to_cents, _provider_error, _request_api, _response_payload
-from .saas_stripe import CLOSED_STATUSES, _inv_summary, _mark_paid, _resolve_invoice
+from .saas_stripe import CLOSED_STATUSES, _inv_summary, _mark_paid, _protect_invoices, _resolve_invoice
 from .saas_uni5pay import _invoice_balance, _public_origin
 from settings_service import merge_section, reveal_section
 
@@ -120,6 +120,7 @@ async def create_payment(body: MopeCreateIn, user: dict = Depends(_deps.get_curr
     redirect_url = f"{origin}/saas/registration-payment/{quote(invoice['id'], safe='')}?{urlencode({'provider': 'mope', 'transaction_id': transaction_id})}"
     if len(redirect_url) > 255:
         raise HTTPException(500, "De terugkeer-URL voor Mopé is te lang.")
+    await _protect_invoices([invoice])
     response = await _request_api("POST", "shop/payment_request", config["api_token"], {
         "amount": cents, "currency": currency, "order_id": transaction_id,
         "description": f"SuriRent abonnement {invoice.get('invoice_number') or invoice['id']}"[:120],

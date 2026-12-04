@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import _deps
-from .saas_stripe import _inv_summary, _mark_paid, _resolve_invoices
+from .saas_stripe import _inv_summary, _mark_paid, _protect_invoices, _resolve_invoices
 from settings_service import MASK, merge_section, reveal_section
 
 router = APIRouter()
@@ -333,6 +333,7 @@ async def create_payment(body: Uni5PayCreateIn, user: dict = Depends(_deps.get_c
     if body.method == "link":
         request_data["payment_desc"] = f"SuriRent abonnement {invoice_label}"[:1024]
 
+    await _protect_invoices(invoices)
     result = await _provider_post("qrcode_online" if body.method == "link" else "qrcode_get",
                                   config["api_key"], request_data)
     payment_link = result.get("paymentLink") if body.method == "link" else None

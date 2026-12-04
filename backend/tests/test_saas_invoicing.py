@@ -14,6 +14,7 @@ from saas_invoicing import (
     apply_saas_plan_payment,
     find_company_invoice_for_period,
     find_open_company_invoice,
+    register_invoice_financial_activity,
     remove_unpaid_invoice_charge,
     update_invoice_paid_amount,
 )
@@ -44,6 +45,9 @@ def _matches(document, query):
                             return False
                     elif value not in operand:
                         return False
+        elif isinstance(value, list) and not isinstance(expected, list):
+            if expected not in value:
+                return False
         elif value != expected:
             return False
     return True
@@ -117,8 +121,8 @@ class _Collection:
                             values_list.append(copy.deepcopy(value))
                     elif operator == "$pull":
                         document[key] = [item for item in document.get(key, []) if item != value]
-            return type("UpdateResult", (), {"modified_count": 1})()
-        return type("UpdateResult", (), {"modified_count": 0})()
+            return type("UpdateResult", (), {"modified_count": 1, "matched_count": 1})()
+        return type("UpdateResult", (), {"modified_count": 0, "matched_count": 0})()
 
     async def update_many(self, query, update):
         count = 0
@@ -128,6 +132,12 @@ class _Collection:
                     document[key] = copy.deepcopy(value)
                 count += 1
         return type("UpdateResult", (), {"modified_count": count})()
+
+    async def find_one_and_delete(self, query):
+        for index, document in enumerate(self.documents):
+            if _matches(document, query):
+                return self.documents.pop(index)
+        return None
 
     async def find_one_and_update(self, query, pipeline, projection=None, return_document=None):
         for document in self.documents:
@@ -153,6 +163,158 @@ class _Database:
 
 
 class SaaSInvoicingTests(unittest.TestCase):
+    def test_financial_registration_and_deletion_cannot_both_succeed(self):
+        from fastapi import HTTPException
+        from routes import _deps, superadmin
+
+        async def scenario():
+            db = _Database()
+            db.subscription_invoices.documents.append({
+                "id": "race", "status": "open", "amount": 100, "paid_amount": 0,
+            })
+            delete = db.subscription_invoices.find_one_and_delete
+
+            async def register_before_delete(query):
+                await register_invoice_financial_activity(db, ["race"])
+                return await delete(query)
+
+            with patch.object(_deps, "db", db), patch.object(
+                db.subscription_invoices, "find_one_and_delete", side_effect=register_before_delete,
+            ), self.assertRaises(HTTPException) as raised:
+                await superadmin.delete_subscription_invoice("race", {"email": "operator@example.test"})
+            self.assertEqual(raised.exception.status_code, 409)
+            self.assertTrue(db.subscription_invoices.documents[0]["financial_activity"])
+            self.assertEqual(db.audit_log.documents, [])
+
+            with patch.object(_deps, "db", db), self.assertRaises(HTTPException) as registered:
+                await superadmin.delete_subscription_invoice("race", {})
+            self.assertIn("betaalpoging", registered.exception.detail)
+
+            await delete({"id": "race"})
+            with self.assertRaisesRegex(ValueError, "verwijderd"):
+                await register_invoice_financial_activity(db, ["race"])
+            self.assertEqual(db.subscription_invoices.documents, [])
+
+        asyncio.run(scenario())
+
+    def test_deleted_invoices_never_reach_payment_providers(self):
+        from fastapi import HTTPException
+        from routes import _deps, saas_mope, saas_stripe, saas_uni5pay
+
+        invoice = {"id": "deleted", "company_id": "company-a", "status": "open", "amount": 100, "currency": "SRD"}
+        cases = [
+            (saas_mope, "_resolve_invoice", invoice, "_active_config", "_request_api",
+             saas_mope.MopeCreateIn(invoice_id="deleted")),
+            (saas_uni5pay, "_resolve_invoices", [invoice], "_active_config", "_provider_post",
+             saas_uni5pay.Uni5PayCreateIn(invoice_id="deleted", method="link")),
+            (saas_stripe, "_resolve_invoices", [invoice], "_active_cfg", None,
+             saas_stripe.CreateIntentIn(invoice_id="deleted", method="ideal")),
+        ]
+        for module, resolver, resolved, config, provider, body in cases:
+            with self.subTest(provider=module.__name__):
+                async def scenario():
+                    external = AsyncMock()
+                    target = module if provider else saas_stripe.stripe.PaymentIntent
+                    with patch.object(_deps, "db", _Database()), patch.object(_deps, "new_id", return_value="tx-1"), patch.object(
+                        module, resolver, AsyncMock(return_value=resolved),
+                    ), patch.object(
+                        module, config, AsyncMock(return_value={"enabled": True}),
+                    ), patch.object(
+                        target, provider or "create", external,
+                    ), patch.object(
+                        saas_stripe, "_cents_for", AsyncMock(return_value=(10000, 1)),
+                    ), patch.dict("os.environ", {"APP_PUBLIC_URL": "https://app.example.test"}):
+                        with self.assertRaises(HTTPException) as raised:
+                            handler = module.create_intent if module is saas_stripe else module.create_payment
+                            await handler(body, {"email": "operator@example.test"})
+                        self.assertEqual(raised.exception.status_code, 409)
+                        external.assert_not_called()
+                asyncio.run(scenario())
+
+    def test_only_superadmin_can_permanently_delete_unlinked_open_and_paid_invoices(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from routes import _deps, superadmin
+
+        for role, status in (("admin", "open"), (None, "paid"), ("superadmin", "open"), ("superadmin", "paid")):
+            with self.subTest(role=role, status=status):
+                db = _Database()
+                invoice = {
+                    "id": "delete-me", "invoice_number": "INV-DELETE", "company_id": "company-a",
+                    "status": status, "amount": 100, "paid_amount": 100 if status == "paid" else 0,
+                    "currency": "SRD",
+                }
+                db.subscription_invoices.documents.append(copy.deepcopy(invoice))
+                app = FastAPI()
+                app.include_router(superadmin.router, prefix="/api")
+                with patch.multiple(
+                    _deps, db=db, get_current_user=AsyncMock(return_value={"role": role, "email": "operator@example.test"} if role else None),
+                    new_id=lambda: "audit-delete", iso=lambda date: date.isoformat(),
+                    now_utc=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc),
+                ), TestClient(app) as client:
+                    response = client.delete("/api/superadmin/subscription-invoices/delete-me")
+                if role != "superadmin":
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(db.subscription_invoices.documents, [invoice])
+                    self.assertEqual(db.audit_log.documents, [])
+                else:
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json(), {"ok": True, "invoice_id": "delete-me"})
+                    self.assertEqual(db.subscription_invoices.documents, [])
+                    self.assertEqual(db.audit_log.documents[0]["type"], "subscription_invoice_deleted")
+                    self.assertEqual(db.audit_log.documents[0]["invoice_id"], "delete-me")
+
+    def test_deletion_blocks_all_linked_payment_records_plans_and_pending_references(self):
+        from fastapi import HTTPException
+        from routes import _deps, superadmin
+
+        cases = [
+            ("subscription_payments", {"invoice_id": "linked", "amount": 100}),
+            ("saas_payment_requests", {"invoice_id": "linked", "status": "pending_approval"}),
+            ("saas_payment_plans", {"source_invoice_id": "linked", "status": "completed"}),
+            ("saas_stripe_transactions", {"invoice_ids": ["other", "linked"], "status": "paid"}),
+            ("saas_uni5pay_transactions", {"invoice_ids": ["linked"], "status": "pending"}),
+            ("saas_mope_transactions", {"invoice_id": "linked", "status": "failed"}),
+            ("bank_statements", {"invoice_id": "linked"}),
+            ("companies", {"pending_invoice_id": "linked"}),
+            ("subscription_invoices", {"id": "merged-child", "merged_into_invoice_id": "linked"}),
+        ]
+        for collection, reference in cases:
+            with self.subTest(collection=collection):
+                async def scenario():
+                    db = _Database()
+                    invoice = {"id": "linked", "company_id": "company-a", "status": "paid", "amount": 100, "paid_amount": 100}
+                    db.subscription_invoices.documents.append(copy.deepcopy(invoice))
+                    getattr(db, collection).documents.append(copy.deepcopy(reference))
+                    before = copy.deepcopy(db.collections)
+                    with patch.object(_deps, "db", db), self.assertRaises(HTTPException) as raised:
+                        await superadmin.delete_subscription_invoice("linked", {"email": "operator@example.test"})
+                    self.assertEqual(raised.exception.status_code, 409)
+                    self.assertIn("geblokkeerd", raised.exception.detail)
+                    self.assertEqual(await db.subscription_invoices.find_one({"id": "linked"}), invoice)
+                    self.assertEqual(getattr(db, collection).documents, before[collection].documents)
+                    self.assertEqual(db.audit_log.documents, [])
+                asyncio.run(scenario())
+
+    def test_missing_or_concurrently_changed_invoice_is_not_reported_as_deleted(self):
+        from fastapi import HTTPException
+        from routes import _deps, superadmin
+
+        async def scenario():
+            db = _Database()
+            with patch.object(_deps, "db", db):
+                with self.assertRaises(HTTPException) as missing:
+                    await superadmin.delete_subscription_invoice("missing", {})
+                self.assertEqual(missing.exception.status_code, 404)
+                db.subscription_invoices.documents.append({"id": "changed", "status": "open", "amount": 100})
+                with patch.object(db.subscription_invoices, "find_one_and_delete", AsyncMock(return_value=None)):
+                    with self.assertRaises(HTTPException) as changed:
+                        await superadmin.delete_subscription_invoice("changed", {})
+                    self.assertEqual(changed.exception.status_code, 409)
+                self.assertIsNotNone(await db.subscription_invoices.find_one({"id": "changed"}))
+                self.assertEqual(db.audit_log.documents, [])
+        asyncio.run(scenario())
+
     def test_new_month_has_its_own_invoice_and_does_not_reopen_paid_month(self):
         async def scenario():
             db = _Database()
@@ -425,7 +587,9 @@ class SaaSInvoicingTests(unittest.TestCase):
                 )
             self.assertEqual(result["plan"]["invoice_id"], "january")
             self.assertEqual(sum(term["amount"] for term in result["invoices"]), 150)
-            self.assertEqual(db.subscription_invoices.documents, invoices)
+            self.assertEqual(db.subscription_invoices.documents, [
+                invoices[0], {**invoices[1], "financial_activity": True},
+            ])
             self.assertEqual(db.saas_payment_plans.documents[0]["invoice_id"], "december")
 
         asyncio.run(scenario())

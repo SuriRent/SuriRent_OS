@@ -11,6 +11,17 @@ from saas_billing_calendar import (
 MERGED_STATUSES = {"merged", "superseded", "cancelled", "void", "archived"}
 
 
+async def register_invoice_financial_activity(db, invoice_ids: list[str]) -> None:
+    """Reserve each invoice before creating any financial references or contacting a provider."""
+    for invoice_id in dict.fromkeys(invoice_ids):
+        result = await db.subscription_invoices.update_one(
+            {"id": invoice_id, "status": {"$nin": [*MERGED_STATUSES, "paid"]}},
+            {"$set": {"financial_activity": True}},
+        )
+        if result.matched_count != 1:
+            raise ValueError("De factuur is verwijderd of niet meer betaalbaar. Vernieuw het overzicht.")
+
+
 def _period_entry(invoice: dict, charge_key: str) -> dict:
     return {
         "charge_key": charge_key,

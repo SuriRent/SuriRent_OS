@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Building2, Users, Loader2, TrendingUp, Clock, AlertCircle, CheckCircle, XCircle,
   Banknote, Receipt, Search, Mail, Phone, Plus, X, Check, Calendar,
-  Pencil, ArrowRight, Crown, LogIn, CreditCard, ScanLine, FileImage, Download, RefreshCw,
+  Pencil, ArrowRight, Crown, LogIn, CreditCard, ScanLine, FileImage, Download, RefreshCw, Trash2,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
@@ -974,7 +974,8 @@ export default function Subscriptions({
             <InvoiceTopbar value={invFilter} onChange={setInvFilter} options={invoiceFilterOptions} onCreate={() => setShowNewInv(true)} mobile />,
             invoiceMobileTopbar,
           )}
-          <SaasInvoiceList invoices={filterInvoices(scopedInvoices, invFilter)} />
+          <SaasInvoiceList invoices={filterInvoices(scopedInvoices, invFilter)}
+            onDeleted={(id) => { setInvoices((rows) => rows.filter((invoice) => invoice.id !== id)); load(); }} />
         </div>
       )}
 
@@ -1219,8 +1220,28 @@ async function emailInvoicePdf(inv) {
   }
 }
 
-function SaasInvoiceList({ invoices }) {
+function SaasInvoiceList({ invoices, onDeleted }) {
   const navigate = useNavigate();
+  const [deleting, setDeleting] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const remove = async (invoice) => {
+    if (deleting) return;
+    if (!window.confirm(
+      `${billingInvoiceReference(invoice)} van ${invoice.company_name || 'dit bedrijf'} definitief verwijderen?\n\n`
+      + `${billingInvoiceTitle(invoice)}\nFactuurbedrag: ${fmt(invoice.amount, invoice.currency)}\n`
+      + `Status: ${invoice.status === 'paid' ? 'Betaald' : 'Open/niet betaald'}\n\n`
+      + 'Dit kan niet ongedaan worden gemaakt. Geregistreerde betaalpogingen, betalingen, betaalverzoeken, pakketwijzigingen of regelingen blokkeren het verwijderen.',
+    )) return;
+    setDeleting(invoice.id);
+    setDeleteError('');
+    try {
+      await api.delete(`/superadmin/subscription-invoices/${encodeURIComponent(invoice.id)}`);
+    } catch (error) {
+      setDeleteError(formatError(error, 'Factuur verwijderen mislukt'));
+      return;
+    } finally { setDeleting(''); }
+    onDeleted(invoice.id);
+  };
   if (invoices.length === 0) {
     return (
       <div className="bg-white rounded-2xl p-10 text-center shadow-sm">
@@ -1231,6 +1252,8 @@ function SaasInvoiceList({ invoices }) {
   }
   return (
     <div className="space-y-2">
+      {deleteError && <p role="alert" data-testid="invoice-delete-error"
+        className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{deleteError}</p>}
       {invoices.map((inv) => {
         const overdue = isOverdue(inv);
         const paid = inv.status === 'paid';
@@ -1239,7 +1262,7 @@ function SaasInvoiceList({ invoices }) {
         const balanceDue = billingInvoiceBalance(inv);
         return (
           <div key={inv.id} data-testid={`sub-invoice-${inv.id}`}
-            className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex items-center gap-3 border border-slate-100 transition">
+            className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex flex-wrap sm:flex-nowrap items-center gap-3 border border-slate-100 transition">
             <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
               paid ? 'bg-emerald-50 text-emerald-600'
                 : overdue ? 'bg-red-50 text-red-600'
@@ -1263,11 +1286,11 @@ function SaasInvoiceList({ invoices }) {
                 {billingInvoiceReference(inv)} · {inv.plan} · {billingInvoiceDate(inv.period_start)} t/m {billingInvoiceDate(inv.period_end)}{inv.due_date ? ` · Uiterlijk ${billingInvoiceDate(inv.due_date)}` : ''}
               </p>
             </div>
-            <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
+            <div className="w-full sm:w-auto text-right shrink-0 flex flex-col items-end gap-1.5">
               <p className="text-base font-black text-slate-900 whitespace-nowrap">{fmt(inv.amount, inv.currency)}</p>
               <p className="text-[11px] text-slate-500 whitespace-nowrap">Betaald: {fmt(inv.paid_amount ?? (paid ? inv.amount : Math.max(Number(inv.amount || 0) - balanceDue, 0)), inv.currency)}</p>
               {isBillingInvoiceOpen(inv) && <p className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Openstaand: {fmt(balanceDue, inv.currency)}</p>}
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap justify-end gap-1.5">
                 <button onClick={() => downloadInvoicePdf(inv)} data-testid={`inv-pdf-${inv.id}`}
                   title="Download PDF"
                   className="text-[10px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded inline-flex items-center gap-1">
@@ -1285,6 +1308,11 @@ function SaasInvoiceList({ invoices }) {
                     <CreditCard className="w-3 h-3" /> Kaart
                   </button>
                 )}
+                <button type="button" onClick={() => remove(inv)} disabled={!!deleting}
+                  data-testid={`inv-delete-${inv.id}`} aria-label={`Factuur ${billingInvoiceReference(inv)} definitief verwijderen`}
+                  className="text-[10px] font-bold text-red-700 bg-red-50 hover:bg-red-100 px-2 py-1 rounded inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed">
+                  {deleting === inv.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />} Verwijderen
+                </button>
               </div>
             </div>
           </div>

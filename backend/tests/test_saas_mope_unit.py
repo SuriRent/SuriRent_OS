@@ -36,6 +36,16 @@ def test_create_payment_uses_invoice_balance_and_registration_return(monkeypatch
         async def insert_one(self, tx):
             stored.append(tx)
 
+    class Invoices:
+        protected = False
+
+        async def update_one(self, query, update):
+            assert query["id"] == "inv-1"
+            self.protected = update["$set"]["financial_activity"]
+            return SimpleNamespace(matched_count=1)
+
+    invoices = Invoices()
+
     async def resolve(invoice_id, user):
         assert invoice_id == "inv-1"
         return {"id": invoice_id, "company_id": "company-1", "amount": 12, "paid_amount": 2, "currency": "SRD", "status": "open"}
@@ -44,10 +54,11 @@ def test_create_payment_uses_invoice_balance_and_registration_return(monkeypatch
         return {"enabled": True, "api_token": "live-token"}
 
     async def request(method, path, token, payload):
+        assert invoices.protected, "Invoice must be protected before contacting the payment provider"
         sent.append((method, path, token, payload))
         return SimpleNamespace(is_success=True, json=lambda: {"id": PAYMENT_ID, "url": f"https://mope.sr/p/{PAYMENT_ID}"})
 
-    monkeypatch.setattr(_deps, "db", SimpleNamespace(saas_mope_transactions=Transactions()), raising=False)
+    monkeypatch.setattr(_deps, "db", SimpleNamespace(saas_mope_transactions=Transactions(), subscription_invoices=invoices), raising=False)
     monkeypatch.setattr(_deps, "new_id", lambda: "tx-1", raising=False)
     monkeypatch.setattr(_deps, "now_utc", lambda: datetime.now(timezone.utc), raising=False)
     monkeypatch.setattr(_deps, "iso", lambda value: value.isoformat(), raising=False)
