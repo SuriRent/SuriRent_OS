@@ -474,8 +474,10 @@ test('embedded card checkout completes locally and refreshes the kiosk only afte
   mockConfirmPayment.mockResolvedValue({});
   const onPaid = jest.fn();
   const onClose = jest.fn();
+  const footerHost = document.createElement('footer');
+  document.body.appendChild(footerHost);
   const { host, cleanup } = await setup(
-    <EmbeddedRegistrationCheckout.Provider value={{ onPaid }}>
+    <EmbeddedRegistrationCheckout.Provider value={{ onPaid, footerHost }}>
       <SaaSRegistrationPayment invoiceId="invoice-123" embedded onBack={onClose} />
     </EmbeddedRegistrationCheckout.Provider>,
   );
@@ -486,6 +488,8 @@ test('embedded card checkout completes locally and refreshes the kiosk only afte
     expect(host.querySelector('[data-testid="registration-payment"]').parentElement.children).toHaveLength(1);
     expect(host.querySelector('[data-testid="registration-payment-submit"]').textContent).toContain('SRD 3.000,00');
     expect(host.textContent).not.toContain('Je account is aangemaakt');
+    expect(host.textContent).not.toMatch(/SSL Beveiligd|Je gegevens zijn veilig|Factuur direct|Direct beschikbaar|Directe activatie|Na succesvolle betaling/);
+    expect(footerHost.contains(host.querySelector('[data-testid="registration-payment-submit"]'))).toBe(true);
     expect(host.querySelector('a[href="/algemene-voorwaarden"]').target).toBe('_blank');
     await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
     expect(api.post).not.toHaveBeenCalled();
@@ -493,13 +497,33 @@ test('embedded card checkout completes locally and refreshes the kiosk only afte
     await act(async () => { pay.click(); pay.click(); });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(onPaid).not.toHaveBeenCalled();
-    await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    const cardPay = host.querySelector('[data-testid="checkout-pay-btn"]');
+    expect(footerHost.contains(cardPay)).toBe(true);
+    expect(cardPay.form).toBe(host.querySelector('[data-testid="checkout-form"]'));
+    await act(async () => cardPay.click());
     expect(onPaid).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => host.querySelector('[data-testid="checkout-done-btn"]').click());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(mockNavigate).not.toHaveBeenCalled();
+  } finally { await cleanup(); footerHost.remove(); }
+});
+
+test('a completed kiosk payment still returns to its kiosk after provider parameters are removed', async () => {
+  saveKioskCheckout(invoice.id, '/c/demo/kiosk?terminal=2#beheer');
+  mockSearchParams.set('retry', '1');
+  mockConfirmPayment.mockResolvedValue({});
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    await act(async () => host.querySelector('[data-testid="checkout-pay-btn"]').click());
+    const done = host.querySelector('[data-testid="checkout-done-btn"]');
+    expect(done.textContent).toBe('Terug naar kiosk');
+    await act(async () => done.click());
+    expect(mockNavigate).toHaveBeenCalledWith('/c/demo/kiosk?terminal=2#beheer');
+    expect(mockNavigate).not.toHaveBeenCalledWith('/admin/mijn_abonnement');
   } finally { await cleanup(); }
 });
 

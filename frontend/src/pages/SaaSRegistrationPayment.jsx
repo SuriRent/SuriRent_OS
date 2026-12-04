@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, ArrowRight, BadgeCheck, Check, CheckCircle2,
@@ -6,7 +7,7 @@ import {
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { REGISTRATION_PAYMENT_OPTIONS, billingInvoiceBalance, registrationPaymentEnabled } from '../lib/registration-payment';
-import { kioskCheckoutReturnPath } from '../lib/kiosk-subscription-checkout';
+import { kioskCheckoutReturnPath, kioskCheckoutSavedPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import SaaSStripeCheckout from './SaaSStripeCheckout';
@@ -97,7 +98,7 @@ function PaymentOption({ option, selected, onSelect, disabled = false }) {
         disabled ? 'cursor-not-allowed border-slate-200 bg-slate-50' : selected ? 'border-[#FF5C00] bg-orange-50/60 shadow-sm' : 'border-slate-200 bg-white hover:border-orange-300'
       }`}>
       {selected && key === 'uni5pay-link' && (
-        <span className="absolute -top-2 right-2 rounded-full bg-[#FF5C00] px-2 py-0.5 text-[8px] font-black text-white sm:-top-3 sm:right-6 sm:px-3 sm:py-1 sm:text-[10px]">Meest gekozen</span>
+        <span className="registration-payment-badge absolute -top-2 right-2 rounded-full bg-[#FF5C00] px-2 py-0.5 text-[8px] font-black text-white sm:-top-3 sm:right-6 sm:px-3 sm:py-1 sm:text-[10px]">Meest gekozen</span>
       )}
       <span className={`registration-payment-icon flex h-8 w-8 items-center justify-center rounded-lg sm:h-11 sm:w-11 sm:rounded-xl lg:h-9 lg:w-9 ${selected ? 'bg-orange-100' : 'bg-slate-50'}`}>
         <Icon className={`h-5 w-5 sm:h-6 sm:w-6 ${key.startsWith('uni5pay') || key === 'mope-link' ? 'text-[#FF5C00]' : 'text-slate-800'}`} aria-hidden="true" />
@@ -240,6 +241,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const returningMethod = params.get('method');
   const parentCheckout = useContext(EmbeddedRegistrationCheckout);
   const kioskReturnPath = embedded ? null : kioskCheckoutReturnPath(invoiceId, params);
+  const kioskBackPath = embedded ? null : kioskCheckoutSavedPath(invoiceId);
   const [config, setConfig] = useState(null);
   const [billing, setBilling] = useState(null);
   const [invoice, setInvoice] = useState(null);
@@ -258,11 +260,12 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   }, [embedded, parentCheckout]);
   const doneCheckout = useCallback(() => {
     if (embedded) onBack();
-    else navigate('/admin/mijn_abonnement');
-  }, [embedded, navigate, onBack]);
+    else navigate(kioskBackPath || '/admin/mijn_abonnement');
+  }, [embedded, kioskBackPath, navigate, onBack]);
   const embeddedCheckout = useMemo(() => ({
-    onPaid: markPaid, onDone: doneCheckout, doneLabel: embedded ? 'Terug naar kiosk' : undefined,
-  }), [doneCheckout, embedded, markPaid]);
+    onPaid: markPaid, onDone: doneCheckout, doneLabel: embedded || kioskBackPath ? 'Terug naar kiosk' : undefined,
+    footerHost: embedded ? parentCheckout?.footerHost : null,
+  }), [doneCheckout, embedded, kioskBackPath, markPaid, parentCheckout?.footerHost]);
   const [checkout, setCheckout] = useState(() => {
     if (returningProvider === 'stripe' && (params.get('pi') || params.get('payment_intent'))) {
       return { provider: 'stripe', method: returningMethod === 'ideal' ? 'ideal' : 'card' };
@@ -362,6 +365,24 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const amount = invoice ? billingInvoiceBalance(invoice) : billing?.plan?.amount ?? billing?.monthly_amount ?? 0;
   const currency = (invoice?.currency || billing?.plan?.currency || billing?.currency || 'SRD').toUpperCase();
   const selectedOption = availableOptions.find((option) => `${option.provider}-${option.method}` === selected);
+  const terms = <p className={embedded ? 'mb-3 text-center text-xs text-slate-500' : 'mt-2 text-center text-xs text-slate-500 sm:mt-3 lg:mt-2'}>
+    Door te betalen ga je akkoord met onze{' '}
+    <a className="font-semibold text-[#D94B00] underline" href="/algemene-voorwaarden"
+      target={embedded ? '_blank' : undefined} rel={embedded ? 'noopener noreferrer' : undefined}>algemene voorwaarden</a>.
+  </p>;
+  const paymentActions = availableOptions.length > 0 && (
+    <div data-testid="registration-payment-actions"
+      className={embedded ? 'px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]' : 'mt-3 border-t border-slate-200 pt-3 sm:mt-5 sm:border-slate-100 sm:pt-4 lg:mt-3 lg:pt-3 2xl:[@media(min-height:1080px)]:mt-5 2xl:[@media(min-height:1080px)]:pt-4'}>
+      {embedded && terms}
+      <button type="button" onClick={startPayment} disabled={!selected || !!checkout || paid}
+        data-testid="registration-payment-submit"
+        className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 2xl:[@media(min-height:1080px)]:h-14">
+        {selectedOption && <span className="flex max-w-[90px] shrink-0 items-center justify-center rounded-md bg-white px-1.5 py-1" aria-hidden="true"><PaymentBrand option={selectedOption} compact /></span>}
+        <span>Betaal {money(amount, currency)}</span> <ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" />
+      </button>
+      {!embedded && terms}
+    </div>
+  );
 
   let checkoutContent = null;
   if (checkout) {
@@ -425,7 +446,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                 </div>
               </aside>}
 
-              <section className="registration-payment-methods min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:flex lg:flex-col lg:p-4 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment">
+              <section className={embedded ? 'registration-payment-methods kiosk-payment-methods min-w-0' : 'registration-payment-methods min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:flex lg:flex-col lg:p-4 2xl:[@media(min-height:1080px)]:p-6'} data-testid="registration-payment">
                 <h2 className="text-xl font-black text-slate-900 sm:text-2xl">Kies je betaalmethode</h2>
                 <p className="mt-1 text-xs text-slate-600 sm:text-sm">Kies een betaalmethode. Start daarna met de betaalknop onderaan.</p>
 
@@ -441,7 +462,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                     return <PaymentOption key={key} option={option} disabled={disabled} selected={selected === key} onSelect={() => setSelected(key)} />;
                   })}
                 </div>
-                {availableOptions.length > 0 && (
+                {!embedded && availableOptions.length > 0 && (
                     <div className="mt-3 grid grid-cols-2 gap-2 min-[380px]:grid-cols-4 sm:mt-5 sm:gap-3 lg:mt-3 2xl:[@media(min-height:1080px)]:mt-5">
                       {[
                         { icon: ShieldCheck, title: 'SSL Beveiligd', subtitle: 'Je gegevens zijn veilig', color: 'text-emerald-600' },
@@ -460,21 +481,9 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
                     </div>
                 )}
 
-                {availableOptions.length > 0 && (
-                  <div className="mt-3 border-t border-slate-200 pt-3 sm:mt-5 sm:border-slate-100 sm:pt-4 lg:mt-3 lg:pt-3 2xl:[@media(min-height:1080px)]:mt-5 2xl:[@media(min-height:1080px)]:pt-4">
-                    <button type="button" onClick={startPayment} disabled={!selected || !!checkout || paid}
-                      data-testid="registration-payment-submit"
-                      className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 2xl:[@media(min-height:1080px)]:h-14">
-                      {selectedOption && <span className="flex max-w-[90px] shrink-0 items-center justify-center rounded-md bg-white px-1.5 py-1" aria-hidden="true"><PaymentBrand option={selectedOption} compact /></span>}
-                      <span>Betaal {money(amount, currency)}</span> <ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" />
-                    </button>
-                    <p className="mt-2 text-center text-xs text-slate-500 sm:mt-3 lg:mt-2">
-                      Door te betalen ga je akkoord met onze{' '}
-                      <a className="font-semibold text-[#D94B00] underline" href="/algemene-voorwaarden"
-                        target={embedded ? '_blank' : undefined} rel={embedded ? 'noopener noreferrer' : undefined}>algemene voorwaarden</a>.
-                    </p>
-                  </div>
-                )}
+                {embedded && parentCheckout?.footerHost
+                  ? createPortal(paymentActions, parentCheckout.footerHost)
+                  : paymentActions}
               </section>
             </div>
           )}

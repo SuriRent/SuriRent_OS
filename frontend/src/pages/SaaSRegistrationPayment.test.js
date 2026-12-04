@@ -78,6 +78,10 @@ test('shows the subscription, payment progression, and available methods', async
     expect(host.querySelector('[data-testid="registration-payment-summary"]').textContent).toContain('Professional');
     expect(host.textContent).toContain('Automatische facturatie');
     expect(host.textContent).toContain('Kies je betaalmethode');
+    expect(host.textContent).toContain('SSL Beveiligd');
+    expect(host.textContent).toContain('Veilige betaling');
+    expect(host.textContent).toContain('Factuur direct');
+    expect(host.textContent).toContain('Directe activatie');
     expect(host.querySelector('[data-testid="registration-payment-uni5pay-link"]').getAttribute('aria-pressed')).toBe('true');
     expect(host.querySelector('[data-testid="registration-payment-uni5pay-qr"]')).toBeNull();
     const card = host.querySelector('[data-testid="registration-payment-stripe-card"]');

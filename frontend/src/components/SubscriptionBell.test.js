@@ -113,6 +113,56 @@ test('kiosk shows separate month labels, historical balance, payment history and
   } finally { await cleanup(); }
 });
 
+test('kiosk separates the next invoice date from the existing invoice payment deadline', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      currency: 'SRD', plan: { name: 'Professional' }, monthly_amount: 150, renews_at: '2026-12-28',
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [{
+      id: 'december', amount: 135.48, status: 'open', currency: 'SRD',
+      period_start: '2026-12-04', period_end: '2026-12-31', due_date: '2026-12-10',
+    }] });
+    return get(path);
+  });
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    const schedule = find('subscription-next-invoice').textContent;
+    expect(schedule).toContain('Volgende factuurdatum: 28 dec 2026');
+    expect(schedule).toContain('Dit is niet de betaaldeadline');
+    expect(schedule).not.toContain('10 dec 2026');
+    const invoice = find('subscription-alert-december').textContent;
+    expect(invoice).toMatch(/(?:Uiterlijk betalen|Achterstallig sinds): 10 dec 2026/);
+    expect(invoice).toContain('Betaaltermijn voor deze factuur.');
+    expect(invoice).not.toContain('28 dec 2026');
+  } finally { await cleanup(); }
+});
+
+test('kiosk shows the pending target without presenting it as active and totals both open invoices', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      currency: 'SRD', plan_id: 'professional', plan: { name: 'Professional' }, monthly_amount: 150,
+      pending_plan_id: 'starter', pending_plan: { name: 'Starter' },
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [
+      { id: 'change', kind: 'plan_change', plan: 'starter', amount: 90.32, paid_amount: 0, status: 'open', currency: 'SRD' },
+      { id: 'existing', kind: 'subscription', amount: 135.48, paid_amount: 0, status: 'open', currency: 'SRD' },
+    ] });
+    return get(path);
+  });
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-current-plan').textContent).toContain('Professional');
+    expect(find('subscription-pending-change').textContent).toContain('Pakketwijziging naar StarterNog niet actief.');
+    expect(find('subscription-alert-change').textContent).toContain('Aangevraagd pakket: Starter');
+    expect(find('subscription-open-total').textContent).toContain('SRD 225,80');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
 test('kiosk invoices have one Pay button, isolated from header styling, without an abonnement link', async () => {
   const originalGet = api.get.getMockImplementation();
   api.get.mockImplementation((path) => path === '/saas-stripe/public-config'

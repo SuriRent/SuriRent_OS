@@ -104,6 +104,88 @@
   }
 }
 
+.kiosk-payment-methods .registration-payment-options {
+  margin-top: 24px;
+  gap: 16px;
+  grid-auto-rows: 1fr;
+}
+
+.kiosk-payment-methods .registration-payment-option {
+  grid-template-columns: 44px 104px minmax(0, 1fr) 20px;
+  gap: 12px;
+  min-height: 96px;
+  padding: 18px 16px;
+  border-radius: 16px;
+}
+
+.kiosk-payment-methods .registration-payment-icon {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.kiosk-payment-methods .registration-payment-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.kiosk-payment-methods .registration-payment-logo > img {
+  height: 32px;
+}
+
+.kiosk-payment-methods .registration-payment-title {
+  font-size: 18px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.kiosk-payment-methods .registration-payment-description {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.kiosk-payment-methods .registration-payment-badge {
+  top: -10px;
+  right: 16px;
+  padding: 4px 10px;
+  font-size: 10px;
+}
+
+@media (max-width: 479px) {
+  .kiosk-payment-methods .registration-payment-option {
+    grid-template-columns: 44px minmax(0, 1fr) 20px;
+    row-gap: 6px;
+  }
+  .kiosk-payment-methods .registration-payment-icon {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .kiosk-payment-methods .registration-payment-logo {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .kiosk-payment-methods .registration-payment-logo + span {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .kiosk-payment-methods .registration-payment-option > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
+
+@media (min-width: 1024px) {
+  .kiosk-payment-methods .registration-payment-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kiosk-payment-methods .registration-payment-option {
+    min-height: 120px;
+    padding-block: 24px;
+  }
+}
+
 /* Subtiele floating animatie voor zwevende notification-cards op landingspagina */
 @keyframes float {
   0%, 100% { transform: translateY(0); }

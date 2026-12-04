@@ -26,6 +26,8 @@ from pymongo.errors import PyMongoError
 from . import _deps
 from saas_invoicing import (
     append_company_invoice_charge,
+    apply_scheduled_plan_change,
+    company_plan_for_period,
     find_company_invoice_for_period,
     register_invoice_financial_activity,
     InvoiceOperationConflict,
@@ -605,6 +607,7 @@ async def saas_auto_invoice_tick() -> list[dict]:
         {"billing_status": {"$in": ["active", "expired"]}}, {"_id": 0},
     )
     async for c in cursor:
+        c = await apply_scheduled_plan_change(db, c, now)
         # Gebruik dezelfde plan-catalogus als pakkettenbeheer en registratie.
         plan_id = c.get("plan") or "starter"
         plan = await _deps.get_plan(plan_id)
@@ -617,8 +620,6 @@ async def saas_auto_invoice_tick() -> list[dict]:
         summary = await _deps.billing_summary(c)
         amount = float(summary.get("monthly_amount") or 0)
         currency = str(summary.get("currency") or (plan or {}).get("currency") or "SRD").upper()
-        if amount <= 0:
-            continue
         next_invoice_at = None
         if interval == "month" and is_trial_expiry:
             try:
@@ -673,6 +674,15 @@ async def saas_auto_invoice_tick() -> list[dict]:
             period_start = _deps.plan_period_start(plan, renews_at)
             period_end = _deps.plan_period_end(plan, period_start)
             due_date = _deps.saas_due_date(now)
+        billed_plan_id = company_plan_for_period(c, period_start)
+        if billed_plan_id != plan_id:
+            plan_id = billed_plan_id
+            plan = await _deps.get_plan(plan_id)
+            summary = await _deps.billing_summary({**c, "plan": plan_id})
+            amount = float(summary.get("monthly_amount") or 0)
+            currency = str(summary.get("currency") or plan.get("currency") or "SRD").upper()
+        if amount <= 0:
+            continue
         current_invoice = await find_company_invoice_for_period(
             db, c["id"], period_start, period_end, fully=interval == "month",
         )

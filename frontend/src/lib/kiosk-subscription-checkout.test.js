@@ -1,8 +1,16 @@
 import {
-  kioskCheckoutBasePath, kioskCheckoutReturnPath, saveKioskCheckout, clearKioskCheckout,
+  kioskCheckoutBasePath, kioskCheckoutReturnPath, kioskCheckoutSavedPath, saveKioskCheckout, clearKioskCheckout,
 } from './kiosk-subscription-checkout';
 
 beforeEach(() => sessionStorage.clear());
+
+test('the matching kiosk remains available without provider parameters, never for another invoice', () => {
+  saveKioskCheckout('invoice-123', '/c/bedrijf/kiosk?terminal=2#beheer');
+  expect(kioskCheckoutSavedPath('invoice-123')).toBe('/c/bedrijf/kiosk?terminal=2#beheer');
+  expect(kioskCheckoutSavedPath('another-invoice')).toBeNull();
+  clearKioskCheckout();
+  expect(kioskCheckoutSavedPath('invoice-123')).toBeNull();
+});
 
 test.each(['stripe', 'uni5pay', 'mope'])('%s resumes only the matching invoice at its original kiosk', (provider) => {
   saveKioskCheckout('invoice-123', '/c/bedrijf/kiosk?terminal=2#beheer');

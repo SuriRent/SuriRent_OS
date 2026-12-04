@@ -1,8 +1,8 @@
 ﻿import { useState, useEffect, useCallback, useRef } from 'react';
 import { readSeed, writeSeed } from '../../../lib/swr';
 import {
-  CheckCircle2, AlertCircle, ArrowUp, ArrowDown, Loader2, Landmark, Banknote, Copy, Check,
-  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown,
+  CheckCircle2, AlertCircle, Loader2, Landmark, Banknote, Copy, Check,
+  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown, Building2, ArrowRight,
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, formatError } from '../../../lib/api';
@@ -296,28 +296,51 @@ function PaymentsPanel({ payments }) {
   );
 }
 
-function PlanCard({ plan, currentPlanId, onSelect, busy }) {
+function PlanCard({ plan, currentPlanId, pendingPlanId, pendingEffectiveAt, onSelect, busy, kiosk = false }) {
   const isCurrent = plan.id === currentPlanId;
+  const isPending = plan.id === pendingPlanId;
   return (
-    <div className={`relative rounded-2xl p-5 flex flex-col border transition-[border-color,box-shadow] ${
-      isCurrent ? 'border-[#162B45] bg-white shadow-[0_10px_25px_-12px_rgba(22,43,69,0.22)]' : 'border-slate-200 bg-white hover:border-slate-400'}`}
+    <div className={`overflow-hidden rounded-xl flex flex-col border-2 bg-white transition-colors ${
+      isCurrent ? 'border-orange-300' : 'border-slate-200 hover:border-orange-300'}`}
       data-testid={`plan-card-${plan.id}`}>
-      {isCurrent && <span className="absolute top-4 right-4 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#162B45] text-white">Huidig</span>}
-      <p className="text-base font-black text-slate-900">{plan.name}</p>
-      <p className="text-xs text-slate-500 mt-0.5 pr-14">{plan.description}</p>
-      <p className="text-2xl font-black text-slate-900 mt-4 tracking-tight">{fmt(plan.amount, plan.currency)}<span className="text-xs font-semibold text-slate-400 ml-1">/ {intervalLabel(plan.interval)}</span></p>
-      <ul className="mt-3 space-y-1.5 flex-1">
+      <div className={`border-b p-4 text-slate-900 ${isCurrent ? 'border-orange-100 bg-orange-50/50' : 'border-slate-100'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-600">
+              {isCurrent ? <Crown className="h-5 w-5" /> : <Building2 className="h-5 w-5" />}
+            </span>
+            <div>
+              <p className="text-lg font-black">{plan.name}</p>
+              {isCurrent && <p className="mt-0.5 text-[11px] font-bold text-orange-600">Huidig pakket</p>}
+              {isPending && <p className="mt-0.5 text-[11px] font-bold text-orange-600">{pendingEffectiveAt ? `Vanaf ${billingInvoiceDate(pendingEffectiveAt)}` : 'Wacht op betaling'}</p>}
+            </div>
+          </div>
+          <div className="text-right">
+            <p className="text-xl font-black tabular-nums">{fmt(plan.amount, plan.currency)}</p>
+            <p className="mt-0.5 text-xs text-slate-500">per {intervalLabel(plan.interval)}</p>
+          </div>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">{plan.description}</p>
+      </div>
+      <div className="flex flex-1 flex-col p-4">
+      <p className="mb-3 text-[10px] font-bold uppercase tracking-wide text-slate-400">Inbegrepen</p>
+      <ul className={`grid flex-1 content-start gap-2 ${kiosk ? 'min-[480px]:grid-cols-2 md:grid-cols-1' : ''}`}>
         {(plan.features || []).map((f) => (
-          <li key={f} className="flex items-start gap-2 text-[13px] text-slate-600"><CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />{f}</li>
+          <li key={f} className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-600"><Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />{f}</li>
         ))}
       </ul>
-      {!isCurrent && (
+      {isCurrent || isPending ? (
+        <div className="mt-4 flex min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-500">
+          <CheckCircle2 className="h-4 w-4" /> {isPending ? pendingEffectiveAt ? 'Geplande pakketwijziging' : 'Aangevraagd - nog niet actief' : 'Uw huidige pakket'}
+        </div>
+      ) : (
         <button onClick={() => onSelect(plan)} disabled={busy} data-testid={`plan-select-${plan.id}`}
-          className="mt-4 w-full h-10 rounded-xl bg-[#162B45] hover:bg-[#213C5B] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors">
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : plan.amount > 0 ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />}
-          Kies {plan.name}
+          className="mt-4 w-full min-h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-black text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors">
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+          Kies {plan.name} {!busy && <ArrowRight className="h-4 w-4" />}
         </button>
       )}
+      </div>
     </div>
   );
 }
@@ -532,11 +555,30 @@ export default function MijnAbonnement({ plansOnly = false }) {
     setBusy(true); setErr(''); setMsg('');
     try {
       const { data } = await api.put('/billing/me/plan', { plan: plan.id });
-      setMsg(data.effective === 'immediately' ? `Pakket gewijzigd naar ${plan.name}.`
-        : `Pakketwijziging gepland â€” gaat in bij volgende vernieuwing op ${fmtDate(data.renews_at)}.`);
+      switch (data.effective) {
+        case 'immediate':
+        case 'immediately':
+          setMsg(`Pakket gewijzigd naar ${plan.name}.`);
+          break;
+        case 'after_payment':
+          setMsg(`Pakketwijziging naar ${plan.name} aangevraagd. Het nieuwe pakket wordt actief zodra de pakketwijzigingsfactuur volledig betaald is.`);
+          break;
+        case 'already_active':
+          setMsg(data.message || `${plan.name} is al uw huidige pakket.`);
+          break;
+        case 'next_renewal': {
+          const renewal = data.effective_at || data.renews_at;
+          setMsg(renewal
+            ? `Pakketwijziging naar ${plan.name} gepland. Gaat in op ${billingInvoiceDate(renewal)}.`
+            : 'Pakketwijziging gepland voor de volgende vernieuwing. De ingangsdatum is niet opgegeven.');
+          break;
+        }
+        default:
+          throw new Error('De pakketwijziging is verzonden, maar de activatiestatus is niet herkend. Vernieuw uw abonnementsoverzicht voordat u opnieuw een wijziging aanvraagt.');
+      }
       setTimeout(() => setMsg(''), 5000);
       await load();
-      if (data.effective === 'immediately') await refreshAuth();
+      if (['immediate', 'immediately'].includes(data.effective)) await refreshAuth();
     } catch (e) { setErr(formatError(e)); } finally { setBusy(false); }
   };
 
@@ -558,16 +600,32 @@ export default function MijnAbonnement({ plansOnly = false }) {
     {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl p-3 text-sm" data-testid="my-sub-msg">{msg}</div>}
   </>;
   const planOptions = (
-    <div className="p-5">
-      <div className={`grid grid-cols-1 md:grid-cols-2 gap-4 ${plansOnly ? '' : 'xl:grid-cols-3'}`}>
-        {plans.map((p) => <PlanCard key={p.id} plan={p} currentPlanId={me.plan_id} onSelect={changePlan} busy={busy} />)}
+    <div className={plansOnly ? '' : 'p-5'}>
+      <div className={`grid grid-cols-1 gap-4 ${plansOnly ? 'md:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'}`}>
+        {plans.map((p) => <PlanCard key={p.id} plan={p} currentPlanId={me.plan_id} pendingPlanId={me.pending_plan_id} pendingEffectiveAt={me.pending_plan_effective_at} onSelect={changePlan} busy={busy} kiosk={plansOnly} />)}
       </div>
-      <p className="text-xs text-slate-400 mt-4">Tijdens de proefperiode treedt de wijziging direct in werking. Bij een actief abonnement geldt de nieuwe prijs vanaf de volgende vernieuwing.</p>
+      <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-slate-50 p-4">
+        <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+        <p className="text-xs leading-relaxed text-slate-500">Bij maandpakketten betaalt u voor een upgrade alleen het prijsverschil voor de resterende dagen. Een downgrade gaat in vanaf de volgende maand, zonder extra factuur. Tijdens de proefperiode verandert het maandpakket direct.</p>
+      </div>
     </div>
   );
   if (plansOnly) return (
     <div className="space-y-4" data-testid="subscription-plan-picker">
       {notices}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Uw huidige abonnement</p>
+          <p className="mt-1 text-sm font-black text-slate-900">{plans.find((plan) => plan.id === me.plan_id)?.name || me.plan?.name}</p>
+        </div>
+        <p className="text-sm font-semibold tabular-nums text-slate-900">{fmt(me.monthly_amount, me.currency)}<span className="ml-1 text-xs font-normal text-slate-500">/ maand</span></p>
+      </div>
+      {me.pending_plan_id && <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-4 text-xs text-slate-600" data-testid="subscription-pending-plan">
+        <p className="font-bold text-slate-900">Aangevraagd: {me.pending_plan?.name || plans.find((plan) => plan.id === me.pending_plan_id)?.name || me.pending_plan_id}</p>
+        <p className="mt-1">{me.pending_plan_effective_at
+          ? `Gaat in op ${billingInvoiceDate(me.pending_plan_effective_at)}. Er wordt geen extra pakketwijzigingsfactuur aangemaakt.`
+          : 'Deze wijziging is nog niet actief. Betaal de pakketwijzigingsfactuur om over te stappen. Uw huidige pakket blijft tot die tijd actief.'}</p>
+      </div>}
       {planOptions}
     </div>
   );

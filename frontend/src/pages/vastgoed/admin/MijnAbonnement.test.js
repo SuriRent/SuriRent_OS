@@ -65,10 +65,13 @@ async function setup(plansOnly = true) {
 
 test.each([
   ['enterprise', 'immediately', 'opwaarderen', true],
+  ['enterprise', 'immediate', 'opwaarderen', true],
+  ['starter', 'after_payment', 'downgraden', false],
+  ['starter', 'already_active', 'downgraden', false],
   ['starter', 'next_renewal', 'downgraden', false],
 ])('package picker confirms and applies the existing %s plan flow', async (id, effective, word, refresh) => {
   const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
-  api.put.mockResolvedValue({ data: { effective, renews_at: '2027-01-01' } });
+  api.put.mockResolvedValue({ data: { effective, effective_at: '2027-01-01', renews_at: '2026-12-28' } });
   const { host, cleanup } = await setup();
   try {
     expect(host.querySelector('[data-testid="subscription-plan-picker"]')).not.toBeNull();
@@ -80,8 +83,80 @@ test.each([
     await act(async () => host.querySelector(`[data-testid="plan-select-${id}"]`).click());
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining(word));
     expect(api.put).toHaveBeenCalledWith('/billing/me/plan', { plan: id });
-    expect(host.querySelector('[data-testid="my-sub-msg"]')).not.toBeNull();
+    const message = host.querySelector('[data-testid="my-sub-msg"]').textContent;
+    if (effective === 'after_payment') {
+      expect(message).toContain('wordt actief zodra de pakketwijzigingsfactuur volledig betaald is');
+      expect(message).not.toContain('vernieuwing');
+    } else if (effective === 'next_renewal') {
+      expect(message).toContain('1 jan 2027');
+    } else if (effective === 'already_active') {
+      expect(message).toContain('is al uw huidige pakket');
+    } else {
+      expect(message).toContain('Pakket gewijzigd naar Enterprise.');
+    }
+    expect(message).not.toMatch(/â|Invalid Date/);
     expect(useAuth().refresh).toHaveBeenCalledTimes(refresh ? 1 : 0);
+  } finally { await cleanup(); }
+});
+
+test('after-payment response needs no renewal date and the pending package stays distinct from the active one', async () => {
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const get = api.get.getMockImplementation();
+  let requested = false;
+  api.put.mockImplementation(async () => {
+    requested = true;
+    return { data: { effective: 'after_payment', pending_plan: 'starter' } };
+  });
+  api.get.mockImplementation(async (path) => {
+    const response = await get(path);
+    if (path === '/billing/me' && requested) response.data = {
+      ...response.data, pending_plan_id: 'starter', pending_plan: { name: 'Starter' },
+    };
+    return response;
+  });
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="plan-select-starter"]').click());
+    expect(host.querySelector('[data-testid="my-sub-msg"]').textContent).toContain('Pakketwijziging naar Starter aangevraagd.');
+    expect(host.textContent).not.toMatch(/â|Invalid Date|vernieuwing op/);
+    expect(host.querySelector('[data-testid="subscription-pending-plan"]').textContent).toContain('Aangevraagd: Starter');
+    expect(host.querySelector('[data-testid="plan-card-starter"]').textContent).toContain('Aangevraagd - nog niet actief');
+    expect(host.querySelector('[data-testid="plan-select-starter"]')).toBeNull();
+    expect(host.querySelector('[data-testid="plan-card-pro"]').textContent).toContain('Uw huidige pakket');
+    expect(useAuth().refresh).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('scheduled change without a date explicitly reports the missing activation date', async () => {
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  api.put.mockResolvedValue({ data: { effective: 'next_renewal' } });
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="plan-select-starter"]').click());
+    expect(host.querySelector('[data-testid="my-sub-msg"]').textContent).toContain('De ingangsdatum is niet opgegeven.');
+    expect(host.textContent).not.toMatch(/â|Invalid Date/);
+  } finally { await cleanup(); }
+});
+
+test('scheduled downgrade shows its effective date instead of asking for payment', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation(async (path) => {
+    const response = await get(path);
+    if (path === '/billing/me') response.data = {
+      ...response.data, pending_plan_id: 'starter', pending_plan: { name: 'Starter' },
+      pending_plan_effective_at: '2027-01-01', renews_at: '2026-12-28',
+    };
+    return response;
+  });
+  const { host, cleanup } = await setup();
+  try {
+    const pending = host.querySelector('[data-testid="subscription-pending-plan"]');
+    expect(pending.textContent).toContain('Gaat in op 1 jan 2027.');
+    expect(pending.textContent).not.toContain('Betaal');
+    expect(host.querySelector('[data-testid="plan-card-starter"]').textContent).toContain('Geplande pakketwijziging');
+    expect(host.querySelector('[data-testid="plan-select-starter"]')).toBeNull();
+    expect(host.querySelector('[data-testid="plan-card-pro"]').textContent).toContain('Uw huidige pakket');
+    expect(api.put).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });
 

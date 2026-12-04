@@ -50,7 +50,26 @@ De backend draait bewust met één worker: achtergrondtaken en PIN-throttling ge
 - `SUPERADMIN_PIN` is optioneel en wordt alleen gebruikt om een ontbrekende superadmin-pincode eenmalig in te stellen. De PIN wordt gehasht opgeslagen; een bestaande PIN wordt nooit overschreven. Verwijder de variabele uit Coolify nadat de eerste start met succes is afgerond. Als de database al een PIN-hash bevat, wordt deze variabele genegeerd.
 - De standaard databasenaam is `vastgoed_kiosk`; die naam staat ook in `.env.example`.
 - De Compose-configuratie schakelt het opnieuw instellen van de demo-PIN en de periodieke demo-reset uit.
+- Als de demo-reset is ingeschakeld, wordt de demo elke 24 uur om 00:00 UTC teruggezet naar de standaard testgegevens. De timer toont uren, minuten en seconden.
 - Het gedeelde demo-account (`is_demo` of het ingestelde `DEMO_EMAIL`) krijgt geen persoonlijke-PIN-setup bij inloggen of in de PWA. Het opslaan van een persoonlijke PIN is voor dit account uitgeschakeld; gewone accounts behouden hun PIN-setup.
+
+### Maandelijkse pakketwijzigingen
+
+Bij een upgrade wordt alleen het prijsverschil voor de resterende kalenderdagen
+(inclusief de aanvraagdag) gefactureerd. Het hogere pakket wordt actief na volledige
+betaling van de wijzigingsfactuur; de oorspronkelijke abonnementsfactuur blijft staan.
+Een downgrade wordt ingepland op de eerste dag van de volgende maand en maakt geen
+extra factuur aan. Dit geldt ook voor een downgrade naar een gratis maandpakket.
+Tijdens de proefperiode verandert een maandpakket direct, zonder wijzigingsfactuur.
+De dagelijkse factuurtaak en het abonnementsoverzicht verwerken ingegane downgrades.
+Andere factuurintervallen behouden hun bestaande betaalgestuurde wijzigingsproces.
+
+Betalen vanuit de kiosk gebruikt een schermvullende popup met ruime keuzekaarten
+voor de betaalmethoden en een vaste betaalactie onderaan.
+De vier informatieblokken blijven op de gewone registratiepagina staan,
+maar worden in deze popup niet getoond. De oorspronkelijke kiosk-URL wordt per
+factuur in sessieopslag bewaard, zodat ook een betaling na opnieuw kiezen van een
+betaalmethode teruggaat naar de kiosk in plaats van naar het abonnementenbeheer.
 
 ### Omgevingsvariabelen
 

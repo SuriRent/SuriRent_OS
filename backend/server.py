@@ -78,6 +78,8 @@ from auth_utils import (  # noqa: E402
 from saas_invoicing import (
     activate_company_after_saas_payment,
     append_company_invoice_charge,
+    apply_scheduled_plan_change,
+    company_plan_for_period,
     apply_saas_plan_payment,
     find_open_company_invoice,
     register_invoice_financial_activity,
@@ -750,7 +752,7 @@ async def lifespan(app: FastAPI):
         import asyncio as _aio
         _auto_invoice_task_handle = _aio.create_task(_auto_invoice_loop())
 
-    # --- Start demo-omgeving reset loop (elke 30 minuten) ---
+    # --- Start demo-omgeving reset loop (elke 24 uur) ---
     _demo_reset_task_handle = None
     if os.environ.get("DISABLE_DEMO_RESET") != "1":
         import asyncio as _aio2
@@ -1718,7 +1720,7 @@ async def logout(request: Request, response: Response):
 
 
 # ============================================================
-# DEMO LOGIN — gedeelde demo-omgeving die elke 30 minuten wordt
+# DEMO LOGIN — gedeelde demo-omgeving die elke 24 uur wordt
 # ============================================================
 # gereset. Bedrijven kunnen hier inloggen om alle features te testen
 # zonder een eigen account aan te maken. Reset wordt uitgevoerd door
@@ -1730,6 +1732,7 @@ async def logout(request: Request, response: Response):
 DEMO_EMAIL = os.environ.get("DEMO_EMAIL", "demo@surirent.sr")
 DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "demo1234")  # noqa: S105 — publieke demo
 DEMO_COMPANY_SLUG = os.environ.get("DEMO_COMPANY_SLUG", "demo")
+DEMO_RESET_INTERVAL_SECONDS = 24 * 60 * 60
 
 
 def _is_demo_account(user: dict) -> bool:
@@ -2132,7 +2135,7 @@ async def demo_login(response: Response):
         "password": DEMO_PASSWORD,
         "company": {k: company.get(k) for k in ("id", "slug", "name")},
         "is_demo": True,
-        "message": "Demo-omgeving wordt elke 30 minuten gereset",
+        "message": "Demo-omgeving wordt elke 24 uur gereset",
     }
 
 
@@ -3084,6 +3087,7 @@ async def billing_me(user=Depends(get_current_user)):
     if not cid:
         return {"status": "none"}
     c = await db.companies.find_one({"id": cid}, {"_id": 0}) or {}
+    c = await apply_scheduled_plan_change(db, c, now_utc())
     plan_id = c.get("plan", "starter")
     plan = await _plan_for_company(plan_id, c)
     access = billing_access_state(c)
@@ -3124,6 +3128,7 @@ async def billing_me(user=Depends(get_current_user)):
         "company_name": c.get("name"),
         "pending_plan_id": pending_plan_id,
         "pending_plan": pending_plan,
+        "pending_plan_effective_at": c.get("pending_plan_effective_at"),
         "pending_invoice": pending_invoice,
         "renews_at": c.get("subscription_renews_at") or c.get("next_billing_date"),
         "next_billing_date": c.get("next_billing_date"),
@@ -3166,10 +3171,10 @@ async def _remove_pending_plan_charge(company: dict) -> None:
             await remove_unpaid_invoice_charge(db, invoice_id, charge_key)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
-    if invoice_id:
+    if invoice_id or company.get("pending_plan"):
         await db.companies.update_one(
             {"id": company["id"]},
-            {"$unset": {"pending_invoice_id": "", "pending_charge_key": "", "pending_plan": ""}},
+            {"$unset": {"pending_invoice_id": "", "pending_charge_key": "", "pending_plan": "", "pending_plan_effective_at": ""}},
         )
 
 
@@ -3177,16 +3182,15 @@ async def _remove_pending_plan_charge(company: dict) -> None:
 async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
     """Customer-driven plan upgrade/downgrade.
 
-    Creates an invoice for the new plan and sets pending_plan on the company.
-    The actual plan switch happens only after a superadmin registers payment
-    for that invoice. Uitzondering: als het nieuwe plan gratis is (bedrag = 0)
-    wordt de switch DIRECT effectief — geen factuur nodig."""
+    Monthly upgrades invoice the prorated price difference and activate after
+    payment. Monthly downgrades start next month without an additional charge."""
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf")
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    c = await apply_scheduled_plan_change(db, c, now_utc())
     old = c.get("plan", "starter")
     new_plan = body.plan
     # Valideer dat het gekozen plan bestaat en actief is in de catalog.
@@ -3195,6 +3199,11 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail=f"Onbekend pakket '{new_plan}'")
     if target_doc.get("active") is False:
         raise HTTPException(status_code=400, detail="Dit pakket is niet meer beschikbaar")
+    if new_plan == c.get("pending_plan") and c.get("pending_plan_effective_at"):
+        return {
+            "ok": True, "plan": old, "pending_plan": new_plan,
+            "effective": "next_renewal", "effective_at": c["pending_plan_effective_at"],
+        }
     if new_plan == c.get("pending_plan") and c.get("pending_invoice_id"):
         existing_pending = await db.subscription_invoices.find_one(
             {"id": c["pending_invoice_id"], "company_id": cid}, {"_id": 0},
@@ -3213,7 +3222,42 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
                 "message": "De openstaande pakketwijziging is geannuleerd."}
 
     new_price = await _plan_for_company(new_plan, c)
+    old_price = await _plan_for_company(old, c)
     now = now_utc()
+    monthly_change = (
+        str(new_price.get("interval") or "month").lower() == "month"
+        and str(old_price.get("interval") or "month").lower() == "month"
+    )
+    price_difference = float(new_price.get("amount") or 0) - float(old_price.get("amount") or 0)
+    if monthly_change and new_price["currency"] != old_price["currency"]:
+        raise HTTPException(status_code=409, detail="Pakketwijzigingen tussen verschillende valuta vereisen handmatige verwerking")
+    if monthly_change and c.get("billing_status") != "trial" and price_difference < 0:
+        effective_at = iso(_plan_period_end(old_price, now) + timedelta(days=1))
+        await _remove_pending_plan_charge(c)
+        await db.companies.update_one({"id": cid}, {"$set": {
+            "pending_plan": new_plan, "pending_plan_effective_at": effective_at,
+            "plan_change_requested_at": iso(now),
+        }})
+        await db.audit_log.insert_one({
+            "id": new_id(), "type": "plan_downgrade_scheduled",
+            "actor": user.get("email"), "company_id": cid,
+            "from_plan": old, "to_plan": new_plan, "effective_at": effective_at, "at": iso(now),
+        })
+        return {
+            "ok": True, "plan": old, "pending_plan": new_plan,
+            "effective": "next_renewal", "effective_at": effective_at,
+        }
+    if monthly_change and (c.get("billing_status") == "trial" or price_difference == 0):
+        await _remove_pending_plan_charge(c)
+        await db.companies.update_one({"id": cid}, {"$set": {
+            "plan": new_plan, "plan_changed_at": iso(now),
+        }})
+        await db.audit_log.insert_one({
+            "id": new_id(), "type": "plan_change_immediate",
+            "actor": user.get("email"), "company_id": cid,
+            "from_plan": old, "to_plan": new_plan, "at": iso(now),
+        })
+        return {"ok": True, "plan": new_plan, "effective": "immediate"}
 
     # Gratis plan → direct activeren zonder factuur.
     if float(new_price.get("amount") or 0) <= 0:
@@ -3231,7 +3275,7 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         return {"ok": True, "plan": new_plan, "effective": "immediate",
                 "message": f"Uw abonnement is omgezet naar {new_price.get('name') or new_plan}."}
 
-    # Create an open invoice for the new plan (customer must pay this to activate)
+    # Keep the original subscription invoice; only bill the upgrade difference.
     period_start = _plan_period_start(target_doc, now)
     period_end = _plan_period_end(target_doc, period_start)
     inv = {
@@ -3239,11 +3283,12 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         "company_id": cid,
         "company_name": c.get("name", ""),
         "plan": new_plan,
-        "amount": _saas_invoice_amount(target_doc, new_price["amount"], period_start, period_end),
+        "amount": _saas_invoice_amount(target_doc, price_difference if monthly_change else new_price["amount"], period_start, period_end),
         "currency": new_price["currency"],
         "status": "open",
         "kind": "plan_change",
         "from_plan": old,
+        "price_difference": price_difference if monthly_change else None,
         "period_start": iso(period_start),
         "period_end": iso(period_end) if period_end else None,
         "due_date": _saas_invoice_due_date(now),
@@ -3251,8 +3296,8 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         "created_by": user.get("email"),
         **_saas_invoice_cycle_fields(target_doc),
     }
-    charge_key = f"plan-change:{new_plan}:{now.date().isoformat()}"
-    if c.get("pending_plan") and c.get("pending_invoice_id"):
+    charge_key = f"plan-change-difference:{old}:{new_plan}:{now.date().isoformat()}"
+    if c.get("pending_plan"):
         await _remove_pending_plan_charge(c)
     from routes.saas_stripe import _invoice_operation
     try:
@@ -3282,7 +3327,7 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
     return {
         "ok": True, "plan": old, "pending_plan": new_plan, "invoice": inv,
         "effective": "after_payment",
-        "message": f"Maak {new_price['currency']} {new_price['amount']:,} over om over te stappen naar {new_price['name']}.".replace(",", "."),
+        "message": f"Betaal de pakketwijzigingsfactuur om over te stappen naar {new_price['name']}.",
     }
 
 
@@ -3519,6 +3564,7 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
     """Find an open invoice or create an invoice for the current plan.
     Invoice is denominated in the company's display currency (SRD for SR, EUR for NL)."""
     cid = c["id"]
+    c = await apply_scheduled_plan_change(db, c, now_utc())
     inv = await find_open_company_invoice(db, cid)
     if inv and inv.get("status") in {"open", "overdue"}:
         return inv
@@ -3568,6 +3614,10 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
             period_start_dt, period_end_dt = _fixed_monthly_billing_period(renews_at)
             next_invoice_at = _fixed_monthly_invoice_date(renews_at, include_current=False)
         due_date = _saas_invoice_due_date(period_end_dt + timedelta(days=1))
+        billed_plan_id = company_plan_for_period(c, period_start_dt)
+        if billed_plan_id != plan_id:
+            plan_id = billed_plan_id
+            plan = await _plan_for_company(plan_id, c)
         amount = float(plan.get("amount") or 0)
     else:
         period_start = c.get("subscription_renews_at") or iso(now)
@@ -17160,7 +17210,7 @@ async def _auto_invoice_loop():
 
 # ============================================================
 # DEMO ENVIRONMENT — gedeeld bedrijf met voorgevulde testdata,
-# automatisch gereset elke 30 minuten zodat bezoekers altijd
+# automatisch gereset elke 24 uur zodat bezoekers altijd
 # een schone, herkenbare staat zien.
 # ============================================================
 async def _ensure_demo_company() -> dict:
@@ -17182,7 +17232,7 @@ async def _ensure_demo_company() -> dict:
             "branding": {
                 "app_name": "Demo Vastgoed",
                 "primary_color": "#FF5C00",
-                "tagline": "Demo-omgeving — reset elke 30 min",
+                "tagline": "Demo-omgeving — reset elke 24 uur",
             },
             "bank_account_sr": "DSB Bank — 11.22.33.444 (Demo BV)",
             "demo_visits": 0,
@@ -17195,6 +17245,11 @@ async def _ensure_demo_company() -> dict:
     if c.get("plan") != "professional":
         c["plan"] = "professional"
         await db.companies.update_one({"id": cid}, {"$set": {"plan": "professional"}})
+    if (c.get("branding") or {}).get("tagline") == "Demo-omgeving — reset elke 30 min":
+        c["branding"]["tagline"] = "Demo-omgeving — reset elke 24 uur"
+        await db.companies.update_one(
+            {"id": cid}, {"$set": {"branding.tagline": c["branding"]["tagline"]}},
+        )
     if has_tenants and await db.apartments.count_documents({"company_id": cid}) < 20:
         await _demo_reset_tick()
     return c
@@ -17663,21 +17718,24 @@ async def _demo_reset_tick():
 
 
 def _demo_next_reset_ts() -> float:
-    """Volgende reset-moment: elk heel/half uur (UTC), onafhankelijk van opstarttijd."""
+    """Volgende reset-moment: dagelijks om 00:00 UTC, onafhankelijk van opstarttijd."""
     import time
     now = time.time()
-    return (int(now // 1800) + 1) * 1800
+    return (int(now // DEMO_RESET_INTERVAL_SECONDS) + 1) * DEMO_RESET_INTERVAL_SECONDS
 
 
 @api.get("/public/demo-reset-info")
 async def demo_reset_info():
     import time
     nxt = _demo_next_reset_ts()
-    return {"seconds_left": max(0, int(nxt - time.time())), "interval_minutes": 30}
+    return {
+        "seconds_left": max(0, int(nxt - time.time())),
+        "interval_minutes": DEMO_RESET_INTERVAL_SECONDS // 60,
+    }
 
 
 async def _demo_reset_loop():
-    """Achtergrond-loop: reset demo-omgeving elke 30 minuten (op :00 en :30)."""
+    """Achtergrond-loop: reset demo-omgeving elke 24 uur (om 00:00 UTC)."""
     import asyncio
     import time
     try:

@@ -40,7 +40,8 @@ export default function DemoResetTimer() {
   }, [active]);
 
   if (!active || left === null) return null;
-  const mm = String(Math.floor(left / 60)).padStart(2, '0');
+  const hh = String(Math.floor(left / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((left % 3600) / 60)).padStart(2, '0');
   const ss = String(left % 60).padStart(2, '0');
   return (
     <div
@@ -48,7 +49,7 @@ export default function DemoResetTimer() {
       className="fixed left-1/2 -translate-x-1/2 bottom-3 z-[110] pointer-events-none rounded-full bg-black/80 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur"
       style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
     >
-      {left === 0 ? 'Demo wordt gereset…' : `Demo reset over ${mm}:${ss}`}
+      {left === 0 ? 'Demo wordt gereset…' : `Demo reset over ${hh}:${mm}:${ss}`}
     </div>
   );
 }

@@ -3,7 +3,8 @@
  * Stripe Elements inline (geen hosted checkout). Ondersteunt Creditcard en
  * iDEAL (?method=card|ideal). `:invoiceId` = 'open' → oudste open factuur.
  */
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
@@ -35,6 +36,8 @@ async function pollPaid(intentId, tries = 20, expectedInvoiceId) {
 }
 
 function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId }) {
+  const formId = useId();
+  const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
   const stripe = useStripe();
   const elements = useElements();
   const [paying, setPaying] = useState(false);
@@ -77,8 +80,14 @@ function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId 
     setPaying(false);
   };
 
+  const paymentButton = <button type="submit" form={formId} disabled={!stripe || paying} data-testid="checkout-pay-btn"
+    className="w-full h-14 rounded-2xl bg-[#FF5C00] hover:bg-[#E05200] disabled:bg-slate-300 text-white font-black text-base inline-flex items-center justify-center gap-2 shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] active:scale-[0.98] transition-transform">
+    {paying
+      ? (<><Loader2 className="w-5 h-5 animate-spin" /> Betaling verwerken…</>)
+      : (<><Lock className="w-5 h-5" /> Betaal €{(intent.amount_eur_cents / 100).toFixed(2)} met {METHOD_LABEL[intent.method]}</>)}
+  </button>;
   return (
-    <form onSubmit={submit} className="space-y-5" data-testid="checkout-form">
+    <form id={formId} onSubmit={submit} className="space-y-5" data-testid="checkout-form">
       <PaymentElement options={{
         layout: 'tabs',
         defaultValues: { billingDetails: { address: { country: 'SR' } } },
@@ -90,12 +99,9 @@ function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId 
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /> {err}
         </div>
       )}
-      <button type="submit" disabled={!stripe || paying} data-testid="checkout-pay-btn"
-        className="w-full h-14 rounded-2xl bg-[#FF5C00] hover:bg-[#E05200] disabled:bg-slate-300 text-white font-black text-base inline-flex items-center justify-center gap-2 shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] active:scale-[0.98] transition-transform">
-        {paying
-          ? (<><Loader2 className="w-5 h-5 animate-spin" /> Betaling verwerken…</>)
-          : (<><Lock className="w-5 h-5" /> Betaal €{(intent.amount_eur_cents / 100).toFixed(2)} met {METHOD_LABEL[intent.method]}</>)}
-      </button>
+      {embeddedCheckout?.footerHost
+        ? createPortal(<div className="px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">{paymentButton}</div>, embeddedCheckout.footerHost)
+        : paymentButton}
       <p className="text-xs text-slate-400 text-center">Veilige betaling · Uw betaalgegevens worden nooit op onze servers opgeslagen.</p>
     </form>
   );

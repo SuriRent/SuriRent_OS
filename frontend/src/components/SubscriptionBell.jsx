@@ -15,7 +15,7 @@ import { KIOSK_CHECKOUT_PARAM, clearKioskCheckout, kioskCheckoutBasePath, saveKi
 const SaaSRegistrationPayment = lazy(() => import('../pages/SaaSRegistrationPayment'));
 const MijnAbonnement = lazy(() => import('../pages/vastgoed/admin/MijnAbonnement'));
 
-function SubscriptionDialog({ id, testId, titleId, onClose, children }) {
+function SubscriptionDialog({ id, testId, titleId, onClose, children, wide = false, fullscreen = false }) {
   const dialog = useRef(null);
   useVisualViewportPosition(dialog, 768);
   useEffect(() => {
@@ -44,10 +44,10 @@ function SubscriptionDialog({ id, testId, titleId, onClose, children }) {
   }, [onClose]);
   return (
     <Modal>
-      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm md:p-6"
+      <div className={`fixed inset-0 z-[9999] flex items-center justify-center bg-white ${fullscreen ? '' : 'md:bg-black/50 md:backdrop-blur-md md:p-4'}`}
         data-testid={`${testId}-backdrop`} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <section ref={dialog} id={id} data-testid={testId} role="dialog" aria-modal="true" aria-labelledby={titleId}
-          className="flex h-full w-full flex-col overflow-hidden bg-white shadow-2xl md:h-auto md:max-h-[calc(100dvh-48px)] md:max-w-2xl md:rounded-2xl">
+          className={`flex h-full w-full flex-col overflow-hidden bg-white ${fullscreen ? '' : `md:shadow-2xl md:h-auto md:max-h-[90dvh] ${wide ? 'md:max-w-4xl' : 'md:max-w-2xl'} md:rounded-2xl`}`}>
           {children}
         </section>
       </div>
@@ -56,9 +56,10 @@ function SubscriptionDialog({ id, testId, titleId, onClose, children }) {
 }
 
 function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid }) {
-  const embedded = useMemo(() => ({ onPaid }), [onPaid]);
+  const [footerHost, setFooterHost] = useState(null);
+  const embedded = useMemo(() => ({ onPaid, footerHost }), [onPaid, footerHost]);
   return (
-    <SubscriptionDialog testId="subscription-checkout" titleId="subscription-checkout-title" onClose={onClose}>
+    <SubscriptionDialog testId="subscription-checkout" titleId="subscription-checkout-title" onClose={onClose} fullscreen>
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
         <h2 id="subscription-checkout-title" className="text-xl font-black text-slate-900">Abonnement betalen</h2>
         <button type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
@@ -66,13 +67,15 @@ function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid }) {
           <X className="h-5 w-5" />
         </button>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] md:p-6" data-testid="subscription-checkout-body">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4" data-testid="subscription-checkout-body">
         <EmbeddedRegistrationCheckout.Provider value={embedded}>
           <Suspense fallback={<p role="status">Betaalgegevens laden...</p>}>
             <SaaSRegistrationPayment invoiceId={invoiceId} embedded onBack={onClose} onReset={onReset} />
           </Suspense>
         </EmbeddedRegistrationCheckout.Provider>
       </div>
+      <div ref={setFooterHost} data-testid="subscription-checkout-footer"
+        className="shrink-0 border-t border-slate-100 bg-white empty:hidden" />
     </SubscriptionDialog>
   );
 }
@@ -97,7 +100,7 @@ function SubscriptionPanel({ kiosk, panelRef, id, onClose, children }) {
 const DAY = 86400000;
 const fmt = (n, c = 'SRD') => (String(c).toUpperCase() === 'EUR'
   ? `€${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2 })}`
-  : `${c} ${Number(n || 0).toLocaleString('nl-NL')}`);
+  : `${c} ${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const fmtDate = (s) => (s ? new Date(s).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
 // Bouwt de abonnementsmeldingen: verlopen, proef/vernieuwing bijna, open facturen.
@@ -267,22 +270,52 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
 
       {open && (
         <SubscriptionPanel kiosk={checkoutInPopup} panelRef={panelRef} id={panelId} onClose={closePanel}>
-            <div className={`shrink-0 bg-gradient-to-br from-[#FFF4EC] to-[#FFE6D3] border-b border-orange-100 flex items-center justify-between gap-2 ${checkoutInPopup ? 'px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]' : 'px-4 py-3'}`}>
-              <div className="min-w-0">
-                <h2 id="subscription-panel-title" className={`${checkoutInPopup ? 'text-xl' : 'text-sm'} font-black text-slate-900 truncate`}>Abonnement {count > 0 && <span className={urgent ? 'text-red-500' : 'text-[#FF5C00]'}>({count})</span>}</h2>
-                {me?.plan?.name && <p className="text-[11px] text-slate-500 truncate">{me.plan.name} · {fmt(me.monthly_amount, me.currency)}/maand</p>}
+            <div className={`shrink-0 border-b flex items-center justify-between gap-3 ${checkoutInPopup ? 'border-slate-100 bg-white px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]' : 'border-orange-100 bg-gradient-to-br from-[#FFF4EC] to-[#FFE6D3] px-4 py-3'}`}>
+              <div className="flex min-w-0 items-center gap-3">
+                {checkoutInPopup && <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-100"><Crown className="h-7 w-7 text-orange-600" strokeWidth={2.5} /></span>}
+                <div className="min-w-0">
+                  <h2 id="subscription-panel-title" className={`${checkoutInPopup ? 'text-xl font-black leading-tight' : 'text-sm font-black'} text-slate-900 truncate`}>Abonnement {!checkoutInPopup && count > 0 && <span className={urgent ? 'text-red-500' : 'text-[#FF5C00]'}>({count})</span>}</h2>
+                  {checkoutInPopup && <p className="mt-1 text-sm leading-tight text-slate-500">Uw pakket en facturen</p>}
+                  {!checkoutInPopup && me?.plan?.name && <p className="text-[11px] text-slate-500 truncate">{me.plan.name} · {fmt(me.monthly_amount, me.currency)}/maand</p>}
+                </div>
               </div>
-              <button type="button" onClick={closePanel} className={`${checkoutInPopup ? 'h-11 w-11 rounded-xl bg-white/70' : 'w-7 h-7 rounded-full'} shrink-0 hover:bg-white/60 flex items-center justify-center`} aria-label={checkoutInPopup ? 'Abonnement sluiten' : 'Sluiten'} data-testid="subscription-panel-close">
-                <X className={checkoutInPopup ? 'h-5 w-5 text-slate-700' : 'w-3.5 h-3.5 text-slate-500'} />
+              <button type="button" onClick={closePanel} className={`${checkoutInPopup ? 'h-14 w-14 rounded-2xl bg-slate-100 hover:bg-slate-200' : 'w-7 h-7 rounded-full hover:bg-white/60'} shrink-0 flex items-center justify-center`} aria-label={checkoutInPopup ? 'Abonnement sluiten' : 'Sluiten'} data-testid="subscription-panel-close">
+                <X className={checkoutInPopup ? 'h-7 w-7 text-slate-700' : 'w-3.5 h-3.5 text-slate-500'} />
               </button>
             </div>
 
-            <div className={checkoutInPopup ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'min-h-0 max-h-[60vh] overflow-y-auto'}>
+            <div className={checkoutInPopup ? 'min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-white px-5 py-4' : 'min-h-0 max-h-[60vh] overflow-y-auto'}>
+              {checkoutInPopup && me?.plan?.name && (
+                <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-4" data-testid="subscription-current-plan">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-orange-600">Huidig pakket</p>
+                      <p className="mt-1 text-xl font-black text-slate-900">{me.plan.name}</p>
+                    </div>
+                    <p className="text-xl font-black tabular-nums text-slate-900">{fmt(me.monthly_amount, me.currency)}<span className="ml-1 text-xs font-medium text-slate-500">/ maand</span></p>
+                  </div>
+                  {me.renews_at && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-next-invoice">
+                    <p className="flex flex-wrap items-center gap-1.5"><Clock className="h-4 w-4 shrink-0 text-orange-600" /> Volgende factuurdatum: <span className="font-bold text-slate-900">{fmtDate(me.renews_at)}</span></p>
+                    <p className="mt-1 text-[11px] text-slate-500">Dit is niet de betaaldeadline van uw openstaande factuur.</p>
+                  </div>}
+                  {me.pending_plan_id && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-pending-change">
+                    <p className="font-bold text-slate-900">Pakketwijziging naar {me.pending_plan?.name || me.pending_plan_id}</p>
+                    <p className="mt-1">{me.pending_plan_effective_at
+                      ? `Gaat in op ${billingInvoiceDate(me.pending_plan_effective_at)}. Tot die tijd houdt u uw huidige pakket.`
+                      : 'Nog niet actief. Uw pakket verandert na volledige betaling van de pakketwijzigingsfactuur.'}</p>
+                  </div>}
+                </div>
+              )}
               {checkoutError && <p role="alert" className="px-4 py-3 text-sm text-red-700">{checkoutError}</p>}
               {invoiceTotals.length > 0 && (
-                <div className="border-b border-orange-100 bg-orange-50/50 px-4 py-3" data-testid="subscription-open-total">
-                  <p className="text-xs font-bold text-slate-600">Totaal openstaand</p>
-                  {invoiceTotals.map(({ currency, balance }) => <p key={currency} className="text-base font-black text-slate-900">{fmt(balance, currency)}</p>)}
+                <div className={checkoutInPopup ? 'flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3' : 'border-b border-orange-100 bg-orange-50/50 px-4 py-3'} data-testid="subscription-open-total">
+                  <div>
+                    {checkoutInPopup && <p className="text-sm font-bold text-slate-900">Openstaande facturen</p>}
+                    <p className="text-xs font-medium text-slate-500">Totaal openstaand</p>
+                  </div>
+                  <div>
+                    {invoiceTotals.map(({ currency, balance }) => <p key={currency} className={checkoutInPopup ? 'text-right text-xl font-semibold tracking-tight tabular-nums text-slate-900' : 'text-base font-black text-slate-900'}>{fmt(balance, currency)}</p>)}
+                  </div>
                 </div>
               )}
               {count === 0 ? (
@@ -294,30 +327,47 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                   <p className="text-xs text-slate-500 mt-1">Geen openstaande facturen voor uw abonnement.</p>
                 </div>
               ) : (
-                <ul className="divide-y divide-orange-50">
+                <ul className={checkoutInPopup ? 'space-y-4' : 'divide-y divide-orange-50'}>
                   {alerts.map((a) => {
                     const Icon = a.icon;
                     return (
-                      <li key={a.id} className="px-3 py-3 flex items-start gap-3" data-testid={`subscription-alert-${a.id}`}>
-                        <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${TONES[a.tone]}`}><Icon className="w-4 h-4" /></span>
+                      <li key={a.id} className={`${checkoutInPopup ? 'overflow-hidden rounded-xl border border-slate-200 bg-white' : 'px-3 py-3 flex items-start gap-3'}`} data-testid={`subscription-alert-${a.id}`}>
+                        {!checkoutInPopup && <span className={`w-9 h-9 flex items-center justify-center shrink-0 rounded-xl ${TONES[a.tone]}`}><Icon className="w-4 h-4" /></span>}
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-bold text-slate-900">{a.title}</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">{a.text}</p>
+                          <div className={checkoutInPopup ? 'border-b border-slate-100 px-4 py-3' : ''}>
+                            {checkoutInPopup && <div className="mb-3 flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500"><Icon className="h-4 w-4 text-orange-600" /> {a.invoice ? 'Abonnementsfactuur' : 'Abonnementsmelding'}</span>
+                              <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${TONES[a.tone]}`}>{a.invoice ? a.overdue ? 'Achterstallig' : 'Openstaand' : 'Let op'}</span>
+                            </div>}
+                            <p className="text-sm font-bold text-slate-900">{a.title}</p>
+                            {checkoutInPopup && a.invoice?.kind === 'plan_change' && <p className="mt-1 text-xs font-medium text-orange-600">
+                              Aangevraagd pakket: {a.invoice.plan === me?.pending_plan_id ? me.pending_plan?.name || a.invoice.plan : a.invoice.plan}
+                            </p>}
+                            {checkoutInPopup && a.invoice ? (
+                              <div className="mt-2 flex flex-wrap justify-between gap-2 text-[11px] text-slate-500">
+                                <p className="font-mono">{billingInvoiceReference(a.invoice)}</p>
+                                <p>{billingInvoiceDate(a.invoice.period_start)} t/m {billingInvoiceDate(a.invoice.period_end)}</p>
+                              </div>
+                            ) : <p className="text-[11px] text-slate-500 mt-0.5">{a.text}</p>}
+                          </div>
                           {a.invoice && (
-                            <div className="mt-2 space-y-0.5 text-xs text-slate-600">
-                              <p>Factuurbedrag: {fmt(a.invoice.amount, a.invoice.currency)}</p>
-                              <p>Betaald: {fmt(a.invoice.paid_amount ?? Math.max(Number(a.invoice.amount || 0) - billingInvoiceBalance(a.invoice), 0), a.invoice.currency)}</p>
-                              <p className="font-bold text-slate-900">Openstaand: {fmt(billingInvoiceBalance(a.invoice), a.invoice.currency)}</p>
+                            <div className={checkoutInPopup ? 'space-y-2 px-4 py-3 text-xs tabular-nums text-slate-500' : 'mt-2 space-y-0.5 text-xs text-slate-600'}>
+                              <p className={checkoutInPopup ? 'flex flex-wrap justify-between gap-x-3' : ''}><span>Factuurbedrag: </span><span>{fmt(a.invoice.amount, a.invoice.currency)}</span></p>
+                              <p className={checkoutInPopup ? 'flex flex-wrap justify-between gap-x-3' : ''}><span>Betaald: </span><span>{fmt(a.invoice.paid_amount ?? Math.max(Number(a.invoice.amount || 0) - billingInvoiceBalance(a.invoice), 0), a.invoice.currency)}</span></p>
+                              <p className={checkoutInPopup ? 'flex flex-wrap items-center justify-between gap-x-3 border-t border-slate-200 pt-3 font-semibold text-slate-900' : 'font-bold text-slate-900'}><span>Openstaand: </span><span className={checkoutInPopup ? 'text-xl font-bold tracking-tight' : ''}>{fmt(billingInvoiceBalance(a.invoice), a.invoice.currency)}</span></p>
                               {a.invoice.due_date && <p className={a.overdue ? 'font-bold text-red-600' : ''}>
                                 {a.overdue ? 'Achterstallig sinds' : 'Uiterlijk betalen'}: {billingInvoiceDate(a.invoice.due_date)}
+                                {checkoutInPopup && <span className="mt-1 block text-[11px] font-normal text-slate-500">Betaaltermijn voor deze factuur.</span>}
                               </p>}
                             </div>
                           )}
                           {checkoutInPopup && a.invoice ? (
-                            <button type="button" onClick={() => openCheckout(a.invoice)} data-testid={`subscription-pay-${a.id}`}
-                              className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#FF5C00] px-4 py-2 text-sm font-bold text-white hover:bg-[#E05200]">
-                              <CreditCard className="h-4 w-4" /> Betalen
-                            </button>
+                            <div className="border-t border-slate-100 px-4 py-3">
+                              <button type="button" onClick={() => openCheckout(a.invoice)} data-testid={`subscription-pay-${a.id}`}
+                                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-5 text-sm font-black text-white transition-colors hover:bg-[#E05200]">
+                                <CreditCard className="h-4 w-4" /> Betalen <ChevronRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           ) : (a.pay || a.bankPay) && (
                             <div className="flex flex-wrap gap-1.5 mt-2">
                               {a.pay && <>
@@ -345,8 +395,8 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                 </ul>
               )}
               {checkoutInPopup && paidInvoices.length > 0 && (
-                <details className="border-t border-slate-100 px-4 py-3" data-testid="subscription-invoice-history">
-                  <summary className="cursor-pointer text-sm font-bold text-slate-700">Betaalde facturen ({paidInvoices.length})</summary>
+                <details className="rounded-xl border border-slate-200 bg-white px-5 py-4" data-testid="subscription-invoice-history">
+                  <summary className="cursor-pointer text-xs font-medium text-slate-600">Betaalde facturen ({paidInvoices.length})</summary>
                   <ul className="mt-3 space-y-3">
                     {paidInvoices.map((invoice) => <li key={invoice.id} className="text-xs text-slate-500">
                       <p className="font-bold text-slate-900">{billingInvoiceTitle(invoice)}</p>
@@ -358,9 +408,9 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
               )}
             </div>
             {checkoutInPopup ? (
-              <div className="shrink-0 border-t border-orange-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+              <div className="shrink-0 border-t border-slate-100 bg-white px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
                 <button type="button" onClick={() => { setOpen(false); setPlansOpen(true); }} data-testid="subscription-change-plan"
-                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-3 py-3 text-sm font-bold text-white hover:bg-[#E05200]">
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-50 px-3 py-2 text-sm font-black text-[#FF5C00] transition-colors hover:bg-orange-100">
                   <ArrowUpDown className="h-4 w-4 shrink-0" /> Pakket upgraden of downgraden
                 </button>
               </div>
@@ -371,15 +421,21 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
         </SubscriptionPanel>
       )}
       {plansOpen && (
-        <SubscriptionDialog testId="subscription-plans" titleId="subscription-plans-title" onClose={closePlans}>
+        <SubscriptionDialog testId="subscription-plans" titleId="subscription-plans-title" onClose={closePlans} wide>
           <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
-            <h2 id="subscription-plans-title" className="text-xl font-black text-slate-900">Pakket wijzigen</h2>
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-100"><ArrowUpDown className="h-7 w-7 text-orange-600" strokeWidth={2.5} /></span>
+              <div>
+                <h2 id="subscription-plans-title" className="text-xl font-black leading-tight text-slate-900">Pakket wijzigen</h2>
+                <p className="mt-1 text-sm leading-tight text-slate-500">Vergelijk uw pakketten</p>
+              </div>
+            </div>
             <button type="button" onClick={closePlans} aria-label="Pakketkeuze sluiten"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200">
-              <X className="h-5 w-5" />
+              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700 hover:bg-slate-200">
+              <X className="h-7 w-7" />
             </button>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] md:p-6">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
             <Suspense fallback={<p role="status">Pakketten laden...</p>}><MijnAbonnement plansOnly /></Suspense>
           </div>
         </SubscriptionDialog>

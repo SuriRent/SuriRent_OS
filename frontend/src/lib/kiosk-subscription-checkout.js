@@ -29,19 +29,24 @@ export function clearKioskCheckout() {
   sessionStorage.removeItem(STORAGE_KEY);
 }
 
-export function kioskCheckoutReturnPath(invoiceId, params) {
-  if (!['stripe', 'uni5pay', 'mope'].includes(params.get('provider'))) return null;
+export function kioskCheckoutSavedPath(invoiceId) {
   try {
     const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
-    if (saved?.invoiceId !== invoiceId || !kioskPath(saved.returnPath)) return null;
-    const url = new URL(saved.returnPath, window.location.origin);
-    url.searchParams.set(KIOSK_CHECKOUT_PARAM, invoiceId);
-    RETURN_PARAMS.forEach((key) => {
-      if (params.has(key)) url.searchParams.set(key, params.get(key));
-    });
-    return `${url.pathname}${url.search}${url.hash}`;
+    return saved?.invoiceId === invoiceId ? kioskPath(saved.returnPath) : null;
   } catch (error) {
     console.warn('[kiosk-checkout] Terugkeer naar het betaalvenster kon niet worden hersteld:', error);
     return null;
   }
+}
+
+export function kioskCheckoutReturnPath(invoiceId, params) {
+  if (!['stripe', 'uni5pay', 'mope'].includes(params.get('provider'))) return null;
+  const path = kioskCheckoutSavedPath(invoiceId);
+  if (!path) return null;
+  const url = new URL(path, window.location.origin);
+  url.searchParams.set(KIOSK_CHECKOUT_PARAM, invoiceId);
+  RETURN_PARAMS.forEach((key) => {
+    if (params.has(key)) url.searchParams.set(key, params.get(key));
+  });
+  return `${url.pathname}${url.search}${url.hash}`;
 }

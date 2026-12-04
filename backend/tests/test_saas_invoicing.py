@@ -1,8 +1,10 @@
 import asyncio
+import ast
 import copy
 import sys
 import unittest
-from datetime import datetime, timezone
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -10,6 +12,8 @@ from pymongo.errors import DuplicateKeyError
 
 from saas_invoicing import (
     activate_company_after_saas_payment,
+    apply_scheduled_plan_change,
+    company_plan_for_period,
     append_company_invoice_charge,
     apply_saas_plan_payment,
     find_company_invoice_for_period,
@@ -21,6 +25,7 @@ from saas_invoicing import (
 from saas_billing_calendar import (
     fixed_monthly_billing_period, fixed_monthly_invoice_date,
     saas_invoice_cycle_fields, saas_invoice_due_date,
+    plan_period_start, plan_period_end, saas_invoice_amount,
 )
 
 
@@ -173,17 +178,198 @@ class _Database:
         return self.collections.setdefault(name, _Collection())
 
 
+def _plan_change_handler(db, now):
+    from fastapi import HTTPException
+    from uuid import uuid4
+
+    source = ast.parse((Path(__file__).parents[1] / "server.py").read_text(encoding="utf-8-sig"))
+    nodes = [node for node in source.body if isinstance(node, ast.AsyncFunctionDef)
+             and node.name in {"change_plan", "_remove_pending_plan_charge"}]
+    for node in nodes:
+        node.decorator_list = []
+        node.args.defaults = []
+    plans = {
+        "starter": {"name": "Starter", "amount": 100, "currency": "SRD", "interval": "month"},
+        "professional": {"name": "Professional", "amount": 150, "currency": "SRD", "interval": "month"},
+        "free": {"name": "Free", "amount": 0, "currency": "SRD", "interval": "month"},
+    }
+
+    async def plan(plan_id, company=None):
+        return plans.get(plan_id)
+
+    namespace = {
+        "db": db, "ChangePlanIn": SimpleNamespace, "HTTPException": HTTPException,
+        "company_id_of": lambda user: user["company_id"],
+        "now_utc": lambda: now, "iso": lambda date: date.isoformat(),
+        "new_id": lambda: str(uuid4()), "timedelta": timedelta,
+        "_fetch_plan_by_id": plan, "_plan_for_company": plan,
+        "apply_scheduled_plan_change": apply_scheduled_plan_change,
+        "append_company_invoice_charge": append_company_invoice_charge,
+        "register_invoice_financial_activity": register_invoice_financial_activity,
+        "remove_unpaid_invoice_charge": remove_unpaid_invoice_charge,
+        "_plan_period_start": plan_period_start, "_plan_period_end": plan_period_end,
+        "_saas_invoice_amount": saas_invoice_amount,
+        "_saas_invoice_due_date": saas_invoice_due_date,
+        "_saas_invoice_cycle_fields": saas_invoice_cycle_fields,
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "<plan change>", "exec"), namespace)
+    return namespace["change_plan"]
+
+
+def _initialize_saas_payment_routes():
+    from routes import _deps
+
+    with patch.multiple(
+        _deps, require_role=lambda role: lambda: None,
+        get_current_user=AsyncMock(return_value=None),
+        get_kiosk_session=AsyncMock(return_value=None), get_tenant_session=AsyncMock(return_value=None),
+    ):
+        from routes import saas_mope, saas_stripe, saas_uni5pay
+
+
+class SaaSPlanChangeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _initialize_saas_payment_routes()
+
+    def test_upgrade_bills_only_remaining_price_difference_and_keeps_base_invoice(self):
+        from routes import _deps
+
+        async def scenario():
+            db = _Database()
+            db.companies.documents.append({
+                "id": "company-a", "plan": "starter", "billing_status": "active",
+                "subscription_renews_at": "2026-12-28T00:00:00+00:00",
+            })
+            base, _ = await append_company_invoice_charge(db, {
+                "id": "base", "company_id": "company-a", "plan": "starter", "kind": "subscription",
+                "amount": 90.32, "status": "open", "period_start": "2026-12-04", "period_end": "2026-12-31",
+            }, "subscription:2026-12-04")
+            before = copy.deepcopy(base)
+            handler = _plan_change_handler(db, datetime(2026, 12, 4, 10, tzinfo=timezone.utc))
+            with patch.object(_deps, "db", db):
+                result = await handler(SimpleNamespace(plan="professional"), {"company_id": "company-a"})
+                repeat = await handler(SimpleNamespace(plan="professional"), {"company_id": "company-a"})
+            self.assertEqual(result["effective"], "after_payment")
+            self.assertEqual(result["invoice"]["amount"], 45.16)
+            self.assertEqual(repeat["invoice"]["id"], result["invoice"]["id"])
+            self.assertEqual(await db.subscription_invoices.find_one({"id": "base"}), before)
+            self.assertEqual(len(db.subscription_invoices.documents), 2)
+            self.assertEqual(db.companies.documents[0]["plan"], "starter")
+            paid = await update_invoice_paid_amount(db, result["invoice"]["id"], 45.16)
+            await activate_company_after_saas_payment(
+                db, "company-a", datetime(2026, 12, 4, 12, tzinfo=timezone.utc),
+                AsyncMock(return_value={"interval": "month"}), invoice=paid, plan_in_payment="professional",
+            )
+            active = db.companies.documents[0]
+            self.assertEqual(active["plan"], "professional")
+            self.assertEqual(active["subscription_renews_at"], "2026-12-28T00:00:00+00:00")
+            self.assertEqual(company_plan_for_period(active, datetime(2026, 12, 1, tzinfo=timezone.utc)), "starter")
+            self.assertEqual(company_plan_for_period(active, datetime(2027, 1, 1, tzinfo=timezone.utc)), "professional")
+
+        asyncio.run(scenario())
+
+    def test_downgrade_waits_until_next_month_without_an_extra_invoice(self):
+        async def scenario():
+            for target in ("starter", "free"):
+                db = _Database()
+                company = {"id": "company-a", "plan": "professional", "billing_status": "active",
+                           "subscription_renews_at": "2026-12-28T00:00:00+00:00"}
+                db.companies.documents.append(company)
+                handler = _plan_change_handler(db, datetime(2026, 12, 4, tzinfo=timezone.utc))
+                result = await handler(SimpleNamespace(plan=target), {"company_id": "company-a"})
+                repeat = await handler(SimpleNamespace(plan=target), {"company_id": "company-a"})
+                self.assertEqual(result["effective"], "next_renewal")
+                self.assertEqual(result["effective_at"], "2027-01-01T00:00:00+00:00")
+                self.assertEqual(repeat["effective_at"], result["effective_at"])
+                self.assertEqual(db.subscription_invoices.documents, [])
+                pending = await db.companies.find_one({"id": "company-a"})
+                not_yet = await apply_scheduled_plan_change(db, pending, datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc))
+                self.assertEqual(not_yet["plan"], "professional")
+                active = await apply_scheduled_plan_change(db, pending, datetime(2027, 1, 1, tzinfo=timezone.utc))
+                self.assertEqual(active["plan"], target)
+                self.assertNotIn("pending_plan", active)
+                self.assertEqual(active["subscription_renews_at"], company["subscription_renews_at"])
+                self.assertEqual(company_plan_for_period(active, datetime(2026, 12, 1, tzinfo=timezone.utc)), "professional")
+                self.assertEqual(company_plan_for_period(active, datetime(2027, 1, 1, tzinfo=timezone.utc)), target)
+                await apply_scheduled_plan_change(db, active, datetime(2027, 1, 2, tzinfo=timezone.utc))
+                self.assertEqual(len([row for row in db.audit_log.documents if row["type"] == "scheduled_plan_change"]), 1)
+        asyncio.run(scenario())
+
+    def test_trial_change_and_cancelling_a_scheduled_change_create_no_invoice(self):
+        async def scenario():
+            db = _Database()
+            db.companies.documents.append({"id": "company-a", "plan": "starter", "billing_status": "trial"})
+            handler = _plan_change_handler(db, datetime(2026, 12, 4, tzinfo=timezone.utc))
+            result = await handler(SimpleNamespace(plan="professional"), {"company_id": "company-a"})
+            self.assertEqual(result["effective"], "immediate")
+            self.assertEqual(db.companies.documents[0]["billing_status"], "trial")
+            db.companies.documents[0].update({"billing_status": "active"})
+            await handler(SimpleNamespace(plan="starter"), {"company_id": "company-a"})
+            cancelled = await handler(SimpleNamespace(plan="professional"), {"company_id": "company-a"})
+            self.assertEqual(cancelled["effective"], "already_active")
+            self.assertNotIn("pending_plan_effective_at", db.companies.documents[0])
+            self.assertNotIn("pending_plan", db.companies.documents[0])
+            self.assertEqual(db.subscription_invoices.documents, [])
+        asyncio.run(scenario())
+
+    def test_payment_does_not_activate_a_future_scheduled_downgrade(self):
+        async def scenario():
+            db = _Database()
+            db.companies.documents.append({
+                "id": "company-a", "plan": "professional", "billing_status": "active",
+                "pending_plan": "starter", "pending_plan_effective_at": "2027-01-01T00:00:00+00:00",
+            })
+            await activate_company_after_saas_payment(
+                db, "company-a", datetime(2026, 12, 10, tzinfo=timezone.utc),
+                AsyncMock(return_value={"interval": "month"}), plan_in_payment="starter",
+            )
+            self.assertEqual(db.companies.documents[0]["plan"], "professional")
+            self.assertEqual(db.companies.documents[0]["pending_plan"], "starter")
+        asyncio.run(scenario())
+
+    def test_auto_invoices_use_old_price_for_december_and_downgraded_price_for_january(self):
+        from routes import _deps, superadmin
+
+        async def scenario():
+            db = _Database()
+            db.companies.documents.append({
+                "id": "company-a", "plan": "professional", "billing_status": "active",
+                "subscription_renews_at": "2026-12-28",
+                "pending_plan": "starter", "pending_plan_effective_at": "2027-01-01T00:00:00+00:00",
+            })
+            clock = [datetime(2027, 1, 1, 9, tzinfo=timezone.utc)]
+            prices = {"professional": 150, "starter": 100}
+
+            async def summary(company):
+                return {"monthly_amount": prices[company["plan"]], "currency": "SRD"}
+
+            ids = iter(["december", "january"])
+            with patch.multiple(
+                _deps, create=True, db=db, now_utc=lambda: clock[0],
+                get_plan=AsyncMock(return_value={"interval": "month"}),
+                billing_summary=summary,
+                fixed_monthly_billing_period=fixed_monthly_billing_period,
+                fixed_monthly_invoice_date=fixed_monthly_invoice_date,
+                saas_invoice_cycle_fields=saas_invoice_cycle_fields,
+                saas_due_date=saas_invoice_due_date, iso=lambda date: date.isoformat(),
+                new_id=lambda: next(ids),
+            ), patch.dict(sys.modules, {"routes.saas_stripe": SimpleNamespace(on_new_saas_invoice=AsyncMock())}):
+                await superadmin.saas_auto_invoice_tick()
+                clock[0] = datetime(2027, 1, 28, 9, tzinfo=timezone.utc)
+                await superadmin.saas_auto_invoice_tick()
+            december = await db.subscription_invoices.find_one({"id": "december"})
+            january = await db.subscription_invoices.find_one({"id": "january"})
+            self.assertEqual((december["plan"], december["amount"]), ("professional", 150))
+            self.assertEqual((january["plan"], january["amount"]), ("starter", 100))
+            self.assertEqual(db.companies.documents[0]["plan"], "starter")
+        asyncio.run(scenario())
+
+
 class SaaSInvoicingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from routes import _deps
-
-        with patch.multiple(
-            _deps, require_role=lambda role: lambda: None,
-            get_current_user=AsyncMock(return_value=None),
-            get_kiosk_session=AsyncMock(return_value=None), get_tenant_session=AsyncMock(return_value=None),
-        ):
-            from routes import saas_mope, saas_stripe, saas_uni5pay
+        _initialize_saas_payment_routes()
 
     def test_explicit_cascade_removes_linked_records_but_preserves_other_invoices_and_subscription(self):
         from routes import _deps, saas_stripe, superadmin

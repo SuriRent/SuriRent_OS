@@ -1,6 +1,6 @@
 """Separate subscription invoices, preserving historical cumulative records."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -11,6 +11,50 @@ from saas_billing_calendar import (
 )
 
 MERGED_STATUSES = {"merged", "superseded", "cancelled", "void", "archived"}
+
+async def apply_scheduled_plan_change(db, company: dict, now: datetime) -> dict:
+    effective_at = company.get("pending_plan_effective_at")
+    target = company.get("pending_plan")
+    if not effective_at or not target:
+        return company
+    starts = datetime.fromisoformat(str(effective_at).replace("Z", "+00:00"))
+    if starts.tzinfo is None:
+        starts = starts.replace(tzinfo=timezone.utc)
+    if starts > now:
+        return company
+    result = await db.companies.update_one(
+        {"id": company["id"], "pending_plan": target, "pending_plan_effective_at": effective_at},
+        {"$set": {
+            "plan": target, "plan_changed_at": now.isoformat(),
+            "billing_previous_plan": company_plan_for_period(company, starts - timedelta(days=1)),
+            "billing_plan_effective_at": starts.isoformat(),
+        }, "$unset": {
+            "pending_plan": "", "pending_plan_effective_at": "",
+            "pending_invoice_id": "", "pending_charge_key": "",
+        }},
+    )
+    if result.modified_count:
+        await db.audit_log.insert_one({
+            "id": str(uuid4()), "type": "scheduled_plan_change",
+            "company_id": company["id"], "from_plan": company.get("plan"),
+            "to_plan": target, "effective_at": starts.isoformat(), "at": now.isoformat(),
+        })
+    updated = await db.companies.find_one({"id": company["id"]}, {"_id": 0})
+    if not updated:
+        raise ValueError("Het bedrijf is verwijderd tijdens de pakketwijziging.")
+    return updated
+
+
+def company_plan_for_period(company: dict, period_start: datetime) -> str:
+    started_at = company.get("billing_plan_effective_at")
+    previous = company.get("billing_previous_plan")
+    if started_at and previous:
+        starts = datetime.fromisoformat(str(started_at).replace("Z", "+00:00"))
+        if starts.tzinfo is None:
+            starts = starts.replace(tzinfo=timezone.utc)
+        if period_start < starts:
+            return previous
+    return company.get("plan") or "starter"
 
 
 class InvoiceOperationConflict(ValueError):
@@ -73,6 +117,7 @@ def _period_entry(invoice: dict, charge_key: str) -> dict:
         "saas_plan_id": invoice.get("saas_plan_id"),
         "billing_cycle": invoice.get("billing_cycle"),
         "next_invoice_at": invoice.get("next_invoice_at"),
+        "price_difference": invoice.get("price_difference"),
     }
 
 
@@ -116,10 +161,12 @@ async def activate_company_after_saas_payment(
     plan_in_payment: str | None = None, invoice: dict | None = None,
 ) -> None:
     company = await db.companies.find_one({"id": company_id}, {"_id": 0}) or {}
+    company = await apply_scheduled_plan_change(db, company, now)
     pending = company.get("pending_plan")
     pending_invoice = company.get("pending_invoice_id")
     apply_pending = bool(
         pending and pending != company.get("plan")
+        and not company.get("pending_plan_effective_at")
         and (
             (invoice and pending_invoice == invoice.get("id"))
             or (not invoice and not pending_invoice and plan_in_payment == pending)
@@ -127,6 +174,7 @@ async def activate_company_after_saas_payment(
     )
     target_plan = pending if apply_pending else (company.get("plan") or plan_in_payment)
     plan = await get_plan(target_plan) if target_plan else None
+    prorated_upgrade = bool(apply_pending and invoice and invoice.get("price_difference") is not None)
     renews_at = (
         None if str((plan or {}).get("interval") or "month").lower() in {"lifetime", "once"}
         else saas_next_renewal(plan, invoice, now)
@@ -148,16 +196,27 @@ async def activate_company_after_saas_payment(
     unset = {} if overdue_dates else {"expired_at": ""}
     if overdue_dates:
         update["expired_at"] = company.get("expired_at") or min(overdue_dates).isoformat()
-    if renews_at:
+    if renews_at and not prorated_upgrade:
         current = company.get("subscription_renews_at")
         current_date = datetime.fromisoformat(str(current).replace("Z", "+00:00")) if current else None
         if current_date and current_date.tzinfo is None:
             current_date = current_date.replace(tzinfo=timezone.utc)
         if not current_date or renews_at > current_date:
             update["subscription_renews_at"] = renews_at.isoformat()
-    elif apply_pending:
+    elif apply_pending and not prorated_upgrade and not renews_at:
         unset["subscription_renews_at"] = ""
     if apply_pending:
+        if prorated_upgrade:
+            period_start = datetime.fromisoformat(str(invoice["period_start"]).replace("Z", "+00:00"))
+            period_end = datetime.fromisoformat(str(invoice["period_end"]).replace("Z", "+00:00"))
+            if period_start.tzinfo is None:
+                period_start = period_start.replace(tzinfo=timezone.utc)
+            if period_end.tzinfo is None:
+                period_end = period_end.replace(tzinfo=timezone.utc)
+            update.update({
+                "billing_previous_plan": company_plan_for_period(company, period_start),
+                "billing_plan_effective_at": (period_end + timedelta(days=1)).isoformat(),
+            })
         update.update({
             "plan": pending, "pending_plan": None, "pending_invoice_id": None,
             "pending_charge_key": None, "plan_changed_at": now.isoformat(),

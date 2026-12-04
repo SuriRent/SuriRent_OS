@@ -116,7 +116,7 @@ def invoice_covers_period(invoice: Optional[dict], period_start: datetime,
         return False
     entries = invoice.get("charge_history") or [invoice]
     for entry in entries:
-        if entry.get("kind") not in {"subscription", "plan_change"}:
+        if entry.get("kind") not in {"subscription", "plan_change"} or entry.get("price_difference") is not None:
             continue
         try:
             start = datetime.fromisoformat(str(entry["period_start"]).replace("Z", "+00:00"))
@@ -134,7 +134,7 @@ def invoice_fully_covers_period(invoice: Optional[dict], period_start: datetime,
         return False
     entries = invoice.get("charge_history") or [invoice]
     for entry in entries:
-        if entry.get("kind") not in {"subscription", "plan_change"}:
+        if entry.get("kind") not in {"subscription", "plan_change"} or entry.get("price_difference") is not None:
             continue
         try:
             start = datetime.fromisoformat(str(entry["period_start"]).replace("Z", "+00:00"))

@@ -32,6 +32,19 @@ def test_first_month_is_prorated_by_remaining_calendar_days():
     assert saas_invoice_amount({"interval": "month"}, 3000, start, end) == 1600
 
 
+def test_upgrade_difference_does_not_replace_the_base_subscription_charge():
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    end = plan_period_end({"interval": "month"}, start)
+    upgrade = {
+        "kind": "plan_change", "price_difference": 50,
+        "period_start": start.isoformat(), "period_end": end.isoformat(),
+    }
+    assert not invoice_covers_period(upgrade, start, end)
+    assert not invoice_fully_covers_period(upgrade, start, end)
+    assert not invoice_fully_covers_period({"charge_history": [upgrade]}, start, end)
+    assert saas_invoice_amount({"interval": "month"}, 50, end, end) == 1.61
+
+
 def test_quarterly_and_yearly_plans_keep_their_existing_periods():
     start = datetime(2026, 11, 4, tzinfo=timezone.utc)
 
