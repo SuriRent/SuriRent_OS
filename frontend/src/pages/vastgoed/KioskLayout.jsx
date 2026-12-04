@@ -1769,7 +1769,7 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview
   ];
 
   return (
-    <div className="h-full bg-orange-500 flex flex-col pt-[1.5vh] md:pt-0" style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }}>
+    <div className="kiosk-financial-overview h-full bg-orange-500 flex flex-col pt-[1.5vh] md:pt-0" style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }}>
       <div className="kiosk-chrome md:hidden flex items-center justify-between flex-wrap gap-2 px-1 sm:px-2 py-2">
         <button onClick={onBack} data-testid="overview-back"
           className="kiosk-theme-control flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
@@ -1777,8 +1777,8 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3">
-        <div className="bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col p-4 sm:p-5 min-w-0">
+      <div className="kiosk-overview-panels flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3">
+        <div className="kiosk-overview-details bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col p-4 sm:p-5 min-w-0">
           <div className="flex items-center justify-between mb-3 gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <OverviewTenantPhoto src={apartment?.tenant_avatar_url || tenant.avatar_url || apartment?.tenant_id_photo_url} name={tenant.name} />
@@ -1857,7 +1857,7 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview
           )}
         </div>
 
-        <div className="bg-white rounded-2xl md:flex-[2] flex flex-col items-center justify-center text-center p-6 sm:p-8 min-h-[260px]">
+        <div className="kiosk-overview-payment bg-white rounded-2xl md:flex-[2] flex flex-col items-center justify-center text-center p-6 sm:p-8 min-h-[260px]">
           {allPaid ? (
             <>
               {isNewTenant ? (
@@ -1884,7 +1884,7 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview
                   );
                   return (
                 <>
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
+                  <div className="kiosk-overview-payment-icon w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
                     <Home className="w-8 h-8 sm:w-9 sm:h-9 text-orange-500" />
                   </div>
                   <p className="text-xs sm:text-sm font-bold uppercase tracking-widest text-orange-600">Welkom {tenant.name.split(' ')[0]}</p>
@@ -1906,7 +1906,7 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview
                 })()
               ) : (
                 <>
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-emerald-100 flex items-center justify-center mb-3">
+                  <div className="kiosk-overview-payment-icon w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-emerald-100 flex items-center justify-center mb-3">
                     <Check className="w-8 h-8 sm:w-10 sm:h-10 text-emerald-600" />
                   </div>
                   <p className="text-xs sm:text-sm font-bold uppercase tracking-widest text-emerald-700">Alles voldaan</p>
@@ -1931,11 +1931,11 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview
             </>
           ) : (
             <>
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
+              <div className="kiosk-overview-payment-icon w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
                 <Wallet className="w-7 h-7 sm:w-9 sm:h-9 text-orange-500" />
               </div>
               <p className="text-xs sm:text-sm font-bold uppercase tracking-widest text-slate-400">Te betalen</p>
-              <p className="text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight mt-1 mb-6">{fmtMoney(totalDue, cur)}</p>
+              <p className="kiosk-overview-payment-amount text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight mt-1 mb-6">{fmtMoney(totalDue, cur)}</p>
               <button onClick={() => onPay(paymentOverview)}
                 data-testid="overview-pay-btn"
                 className="w-full max-w-xs bg-orange-500 hover:bg-orange-600 text-white text-base sm:text-lg font-bold rounded-xl flex items-center justify-center gap-2 transition py-3 sm:py-3.5 active:scale-[0.98]">
@@ -2605,7 +2605,7 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
   };
 
   return (
-    <div className={posLayout ? 'kiosk-pos-pay-select' : 'h-full min-h-0 overflow-hidden bg-orange-500 flex flex-col px-3 sm:px-6 pt-2 md:pt-3'}>
+    <div className={posLayout ? 'kiosk-pos-pay-select' : 'kiosk-cashier-pay-select h-full min-h-0 overflow-hidden bg-orange-500 flex flex-col px-3 sm:px-6 pt-2 md:pt-3'}>
       {!posLayout && <div className="kiosk-chrome md:hidden flex items-center justify-between flex-wrap gap-2 py-2">
         <button onClick={onBack} data-testid="payselect-back-btn"
           className="kiosk-theme-control flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
@@ -2622,7 +2622,7 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
         ? `kiosk-pos-payment-body${hasPayableItems ? '' : ' kiosk-pos-payment-body-empty'}`
         : 'flex-1 flex flex-col md:flex-row gap-2 sm:gap-3 min-h-0 pb-2'}>
         {/* LEFT — Payment items */}
-        <div className="bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col min-w-0 min-h-0 overflow-hidden p-2 sm:p-3">
+        <div className="kiosk-payment-items bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col min-w-0 min-h-0 overflow-hidden p-2 sm:p-3">
           <div className="hidden md:flex items-center gap-3 px-1 pb-3 mb-2 border-b border-slate-100" data-testid="payselect-tenant">
             <OverviewTenantPhoto src={tenant.avatar_url} name={tenant.name} />
             <div className="min-w-0">
@@ -2656,8 +2656,8 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
               ONDER de "Alles betalen" knop, zodat die altijd zichtbaar
               bovenaan blijft en de maanden/termijnen daaronder scrollen.
               De lichte achtergrond + border visualiseert het scroll-vak.
-              De knoppen ("Direct betalen" / "Regeling afspreken") én het
-              "Ander bedrag" numpad blijven altijd zichtbaar daaronder. */}
+              Op lage mobiele schermen kan ook de kaart scrollen, zodat
+              de lijst en het vaste numpad niet worden afgeknipt. */}
           <div data-testid="pay-invoice-list" className="flex flex-col gap-1 sm:gap-1.5 flex-1 min-h-0 overflow-y-auto [&>*]:shrink-0 bg-slate-50/60 border border-slate-100 rounded-xl p-1.5">
             {!hasPayableItems && (
               <div className="kiosk-pos-invoice-empty">

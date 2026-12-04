@@ -255,6 +255,15 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 - De Nginx-configuratie staat in `frontend/nginx.conf`; de multi-stage Docker-build staat in `Dockerfile`.
 - Voer voor backendtests vanuit `backend/` `pytest` uit. Sommige integratie- en regressietests vereisen een bereikbare testdatabase en aanvullende omgevingsvariabelen.
 
+### Medewerkerkiosk op kleine schermen
+
+Op smalle schermen gebruikt het financieel overzicht een compact betaalpaneel.
+De knop **Volgende** blijft boven de vaste onderbalk; lange financiele details
+scrollen binnen hun eigen paneel. Op zeer lage schermen kan ook de
+factuurselectiekaart scrollen, zodat facturen en het bedragtoetsenbord bereikbaar
+blijven zonder de knoppen te verkleinen. Dit werkt ook in de Android-APK;
+oudere WebViews krijgen een viewport-hoogtefallback.
+
 ### Gekoppeld klantenscherm
 
 Open in de medewerkerkiosk **Snel toevoegen > Klantenscherm** en maak een koppeling

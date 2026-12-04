@@ -882,6 +882,9 @@ html { scroll-behavior: smooth; }
    bottom: 0` exact aan de onderkant blijven plakken. */
 .kiosk-fullscreen {
   position: relative;
+  /* Older Android WebViews do not understand svh/dvh. */
+  min-height: 100vh;
+  height: 100vh;
   min-height: 100svh;
   height: 100svh;
   width: 100%;
@@ -1655,6 +1658,40 @@ body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-standard-f
     padding-bottom: calc(2.75rem + env(safe-area-inset-bottom, 0px)) !important;
   }
   .kiosk-ui [data-testid="kiosk-desktop-header"] { margin: 6px 8px 0; border-radius: 18px; }
+
+  .kiosk-financial-overview .kiosk-overview-panels { overflow-y: auto; }
+  .kiosk-financial-overview .kiosk-overview-details {
+    min-height: 5rem;
+    overflow-y: auto;
+  }
+  .kiosk-overview-details > * { flex-shrink: 0; }
+  .kiosk-financial-overview .kiosk-overview-payment {
+    flex-shrink: 0;
+    min-height: 0;
+    padding: 12px;
+  }
+  .kiosk-financial-overview .kiosk-overview-payment-icon { display: none; }
+  .kiosk-financial-overview .kiosk-overview-payment-amount {
+    margin-bottom: 12px;
+    font-size: clamp(1.5rem, 5vw, 2rem);
+    line-height: 1.15;
+  }
+  .kiosk-overview-payment button { min-height: 44px; }
+
+  /* Keep invoices usable; scroll the card only when the fixed keypad cannot fit. */
+  .kiosk-cashier-pay-select .kiosk-payment-items { overflow-y: auto; }
+  .kiosk-cashier-pay-select [data-testid="pay-invoice-list"] { min-height: 8rem; }
+}
+
+@media (min-width: 520px) and (max-width: 767px) and (max-height: 500px) {
+  .kiosk-overview-panels { flex-direction: row; }
+  .kiosk-financial-overview .kiosk-overview-payment {
+    flex: 1 1 0%;
+    min-width: 0;
+    overflow-y: auto;
+    justify-content: flex-start;
+  }
+  .kiosk-overview-payment > * { flex-shrink: 0; }
 }
 
 /* UI thema mobiel: header zonder zwevende balk, oranje banner die uitvloeit */
