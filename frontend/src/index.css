@@ -868,7 +868,8 @@ html { scroll-behavior: smooth; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-/* Kiosk fullscreen — gebruikt 100svh (small viewport height) per user-spec.
+/* Kiosk fullscreen — basis gebruikt 100svh (small viewport height).
+   De mobiele UI gebruikt hieronder 100dvh om de vaste onderbalk te volgen.
    100svh = de KLEINSTE viewport-hoogte inclusief de Safari werkbalk. Deze
    waarde verandert NOOIT tijdens de sessie, ook niet als de adresbalk
    verschijnt/verdwijnt of het toetsenbord opent. Resultaat: de layout
@@ -1644,6 +1645,11 @@ body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-standard-f
   box-shadow: 0 14px 34px -16px rgba(15,23,42,0.4) !important;
 }
 @media (max-width: 767px) {
+  /* Match the fixed dock when Safari's toolbars change after a provider return. */
+  .kiosk-fullscreen.kiosk-ui {
+    min-height: 100dvh;
+    height: 100dvh;
+  }
   .kiosk-ui .kiosk-mobile-has-bar { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px)); }
   .kiosk-fullscreen .kiosk-content-scroll.kiosk-mobile-tenant-bar {
     padding-bottom: calc(2.75rem + env(safe-area-inset-bottom, 0px)) !important;
