@@ -1644,9 +1644,9 @@ body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-standard-f
   box-shadow: 0 14px 34px -16px rgba(15,23,42,0.4) !important;
 }
 @media (max-width: 767px) {
-  .kiosk-ui .kiosk-mobile-has-bar { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px)); }
+  .kiosk-ui .kiosk-mobile-has-bar { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px)); }
   .kiosk-fullscreen .kiosk-content-scroll.kiosk-mobile-tenant-bar {
-    padding-bottom: calc(3.25rem + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: calc(2.75rem + env(safe-area-inset-bottom, 0px)) !important;
   }
   .kiosk-ui [data-testid="kiosk-desktop-header"] { margin: 6px 8px 0; border-radius: 18px; }
 }
@@ -1855,7 +1855,7 @@ body.kiosk-ui-body nav.kiosk-white-nav button[data-testid="kiosk-ui-bar-back"]:n
     left: 0 !important;
     right: 0 !important;
     bottom: 0 !important;
-    padding: 8px 8px max(env(safe-area-inset-bottom, 0px), 8px) !important;
+    padding: 4px 8px max(env(safe-area-inset-bottom, 0px), 4px) !important;
     background: #FFFFFF !important;
     border: 0;
     border-top: 1px solid #E2E8F2;
@@ -1864,7 +1864,7 @@ body.kiosk-ui-body nav.kiosk-white-nav button[data-testid="kiosk-ui-bar-back"]:n
     backdrop-filter: none;
   }
   body.kiosk-ui-body nav.kiosk-ui-mobile-nav .kiosk-ui-bottom-dock-item {
-    min-height: 48px;
+    min-height: 44px;
     border-radius: 16px;
     color: #1B2A5C !important;
   }

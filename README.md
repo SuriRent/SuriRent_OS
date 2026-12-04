@@ -150,7 +150,9 @@ Mopé voor registratiebetalingen wordt afzonderlijk ingesteld onder **Admin → 
 
 In de kiosk staan alle beheeronderdelen onder **Snel toevoegen → Beheer**; de hamburgerknop links is verwijderd. Op mobiel opent de plus het menu, op desktop de knop **Snel toevoegen** in de onderbalk. Handleiding, NFC en Kasgeld staan bij de snelle acties; de rondleiding staat bij Beheer. De bestaande rol- en pakketrechten blijven gelden.
 
-De beheerpagina's binnen de kiosk tonen geen bovenste statistiekkaarten, op mobiel en desktop. Zoekvelden, filters, lijsten en aanmaakknoppen blijven beschikbaar. Statistieken op het gewone beheerdersdashboard blijven ongewijzigd.
+De mobiele onderbalk is compact, met knoppen van minimaal 44 px hoog en behoud van de veilige ruimte voor de thuisknop. De desktopbalk blijft ongewijzigd.
+
+De beheerpagina's binnen de kiosk tonen geen bovenste statistiekkaarten, op mobiel en desktop. Kasgeld is de uitzondering: daar blijven de saldokaarten voor SRD, USD en EUR zichtbaar. Zoekvelden, filters, lijsten en aanmaakknoppen blijven beschikbaar. Statistieken op het gewone beheerdersdashboard blijven ongewijzigd.
 
 In kioskbeheer opent het abonnementsicoon het abonnementsoverzicht, op mobiel schermvullend. **Pakket upgraden of downgraden** opent de bestaande pakketkeuze binnen de kiosk; een wijziging vereist nog steeds bevestiging. **Betalen** bij een abonnementsfactuur opent alleen de bestaande SaaS-betaalmethoden en betaalknop als popup, zonder het abonnementsoverzicht links. Ook deze popup is op mobiel schermvullend. Betaalkeuze, foutmeldingen en bevestiging blijven binnen de kiosk. Voor een externe betaalpagina of bankautorisatie kan de provider tijdelijk overnemen. Hetzelfde tabblad bewaart de kioskcontext in sessieopslag en heropent bij terugkeer de popup met de bestaande transactie, zonder een nieuwe betaling te starten. Alleen de serverbevestiging bepaalt of de factuur betaald is; na bevestiging of sluiten worden de abonnementsmeldingen vernieuwd.
 

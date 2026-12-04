@@ -44,7 +44,7 @@ import { KioskAdminPopup } from '../../components/KioskAdminPopup';
 import KioskUiAdminPage, { UI_NEW } from '../../components/KioskUiAdminPage';
 const KioskBonPage = lazy(() => import('./admin/KioskBonPage'));
 const KioskSettingsPage = lazy(() => import('./admin/KioskSettingsPage'));
-import { FxTabs, FxRow, FxEmpty, FxIconBtn, KioskFxCtx } from '../../components/KioskFx';
+import { FxStats, FxTabs, FxRow, FxEmpty, FxIconBtn, KioskFxCtx } from '../../components/KioskFx';
 import KioskManual from '../../components/KioskManual';
 import { KioskDepositModal } from '../../components/KioskDepositModal';
 import SubscriptionBell from '../../components/SubscriptionBell';
@@ -4079,6 +4079,36 @@ function RowSlim({ label, value }) {
 // mutaties met per-maand accordion. Werkt zowel op mobiel (compacte
 // stack) als desktop (bredere layout).
 //
+// Inline currency flags used by the mobile balance cards.
+function CurrencyFlag({ currency }) {
+  const label = currency === 'SRD' ? 'Suriname' : currency === 'USD' ? 'Verenigde Staten' : 'Europese Unie';
+  return (
+    <svg viewBox="0 0 60 40" className="h-full w-full" role="img" aria-label={`Vlag van ${label}`} xmlns="http://www.w3.org/2000/svg">
+      {currency === 'SRD' ? (
+        <>
+          <rect width="60" height="40" fill="#377E3F" />
+          <path d="M0 8h60v4H0zm0 20h60v4H0z" fill="#fff" />
+          <rect y="12" width="60" height="16" fill="#B40A2D" />
+          <path d="m30 15 1.8 5.3h5.6l-4.5 3.3 1.7 5.4-4.6-3.3-4.6 3.3 1.7-5.4-4.5-3.3h5.6z" fill="#ECC81D" />
+        </>
+      ) : currency === 'USD' ? (
+        <>
+          <rect width="60" height="40" fill="#fff" />
+          {Array.from({ length: 7 }, (_, index) => <rect key={index} y={index * (40 / 13) * 2} width="60" height={40 / 13} fill="#B22234" />)}
+          <rect width="25" height="21.5" fill="#3C3B6E" />
+          {[5, 10, 15, 20].map((x) => [4, 9, 14, 19].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="0.8" fill="#fff" />))}
+        </>
+      ) : (
+        <>
+          <rect width="60" height="40" fill="#003399" />
+          {[[30, 10], [35, 11.3], [38.7, 15], [40, 20], [38.7, 25], [35, 28.7], [30, 30], [25, 28.7], [21.3, 25], [20, 20], [21.3, 15], [25, 11.3]]
+            .map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.25" fill="#FFCC00" />)}
+        </>
+      )}
+    </svg>
+  );
+}
+
 // Data-flow (ongewijzigd):
 //   GET /kiosk/kasgeld/balance → { SRD, USD, EUR } totaal-saldi
 //   GET /kiosk/kasgeld         → laatste 200 mutations (shared endpoint)
@@ -4245,14 +4275,34 @@ function KasgeldPanel({ embedded = false, ui = false }) {
           ...group,
           items: q ? group.items.filter((it) => `${it.description || ''} ${it.category || ''} ${it.method || ''} ${it.created_by_name || ''}`.toLowerCase().includes(q)) : group.items,
         })).filter((group) => group.items.length > 0);
+        const money = (n) => Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const filteredCount = groups.reduce((count, group) => count + group.items.length, 0);
         const sourceCounts = {
           all: items.length,
           kasgeld: items.filter((it) => (it.source || 'kasgeld') === 'kasgeld').length,
           payment: items.filter((it) => it.source === 'payment').length,
         };
+        const kStat = (cur, cardTone, glowTone, codeTone) => (
+          <div key={cur} className={`kiosk-ui-stat relative min-w-0 overflow-hidden rounded-2xl border px-2.5 py-3 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] ${cardTone}`} data-testid={`kasgeld-bal-${cur}`}>
+            <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
+            <div className="relative flex items-center justify-between gap-1.5">
+              <span className="flex h-7 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-white/80 bg-white shadow-sm"><CurrencyFlag currency={cur} /></span>
+              <span className={`rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider ${codeTone}`}>{cur}</span>
+            </div>
+            <p className="relative mt-3 text-[9px] font-semibold text-slate-500">Huidig saldo</p>
+            <p className="relative mt-0.5 truncate text-[14px] font-black leading-tight tabular-nums text-[#1B2A5C]" title={money(balances[cur])}>{money(balances[cur])}</p>
+          </div>
+        );
+        const balancesCards = (
+          <div className="grid grid-cols-3 gap-1.5 px-0.5">
+            {kStat('SRD', 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', 'bg-orange-200/35', 'text-orange-700')}
+            {kStat('USD', 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', 'bg-emerald-200/35', 'text-emerald-700')}
+            {kStat('EUR', 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', 'bg-sky-200/35', 'text-sky-700')}
+          </div>
+        );
         return (
           <div data-testid="kasgeld-fx" className="space-y-4">
+            {balancesCards}
             <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -4339,6 +4389,10 @@ function KasgeldPanel({ embedded = false, ui = false }) {
       })()}
       {embedded && !ui && (
         <div className="space-y-4" data-testid="kasgeld-fx">
+          <FxStats testId="kasgeld-fx-stats" items={[
+            ['SRD', Number(balances.SRD || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'orange'],
+            ['USD', Number(balances.USD || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'slate'],
+            ['EUR', Number(balances.EUR || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'slate']]} />
           <FxTabs testPrefix="kasgeld" value={sourceFilter} onChange={setSourceFilter} tabs={[
             { v: 'all', label: 'Alles', count: items.length },
             { v: 'kasgeld', label: 'Handmatig', count: items.filter((it) => (it.source || 'kasgeld') === 'kasgeld').length },
@@ -7751,10 +7805,10 @@ export default function KioskLayout() {
           direct onder document.body te mounten met safe-area padding; het
           `KioskAddSheet` opent fullscreen zodat het keyboard-shift probleem
           niet meer speelt. */}
-      {showMobileKioskBar && !tenantBar && !keyboardOpen && <div className={`${isUi ? 'md:hidden h-16' : 'hidden min-[390px]:block md:hidden h-14'}`} aria-hidden="true" />}
+      {showMobileKioskBar && !tenantBar && !keyboardOpen && <div className={`${isUi ? 'md:hidden h-[52px]' : 'hidden min-[390px]:block md:hidden h-14'}`} aria-hidden="true" />}
       {tenantBar && !keyboardOpen && !showAddSheet && createPortal((
         <nav data-testid="kiosk-mobile-tenant-bar" aria-label="Appartement acties"
-          className="kiosk-white-nav md:hidden fixed bottom-0 left-0 right-0 z-[109] h-[52px] overflow-hidden border-t border-slate-200 bg-white shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.15)]"
+          className="kiosk-white-nav md:hidden fixed bottom-0 left-0 right-0 z-[109] h-11 overflow-hidden border-t border-slate-200 bg-white shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.15)]"
           style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', boxSizing: 'content-box' }}>
           <div className="grid h-full w-full items-stretch px-1"
             style={{ gridTemplateColumns: `repeat(${5 + Number(hasPowerAccess) + Number(hasAdminAccess)}, minmax(0, 1fr))` }}>
@@ -7779,8 +7833,8 @@ export default function KioskLayout() {
         </nav>
       ), document.body)}
       {showMobileKioskBar && !tenantBar && !keyboardOpen && !showAddSheet && isUi && createPortal((
-        <nav data-testid="kiosk-mobile-bottom-bar" className="kiosk-ui-mobile-nav md:hidden fixed bottom-0 inset-x-0 z-[109] bg-white rounded-t-[26px] shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] px-2 pt-2"
-          style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 8px)' }}>
+        <nav data-testid="kiosk-mobile-bottom-bar" className="kiosk-ui-mobile-nav md:hidden fixed bottom-0 inset-x-0 z-[109] bg-white rounded-t-[26px] shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] px-2 pt-1"
+          style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 4px)' }}>
           <div className="grid grid-cols-5 items-stretch">
             {[
               { id: 'loc', label: 'Locatie', Icon: MapPin, fn: () => setShowAddLocation(true) },
@@ -7798,7 +7852,7 @@ export default function KioskLayout() {
             ) : (
               <button key={id} type="button" onClick={fn} data-testid={`kiosk-ui-bar-${id}`}
                 aria-current={on ? 'page' : undefined}
-                className={`kiosk-ui-bottom-dock-item flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 mx-0.5 min-w-0 active:scale-95 transition ${on ? 'kiosk-ui-bottom-dock-active bg-gradient-to-b from-[#FF8A2B] to-[#FF5C00] text-white shadow-md' : 'text-[#1B2A5C]'}`}>
+                className={`kiosk-ui-bottom-dock-item flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1 mx-0.5 min-w-0 active:scale-95 transition ${on ? 'kiosk-ui-bottom-dock-active bg-gradient-to-b from-[#FF8A2B] to-[#FF5C00] text-white shadow-md' : 'text-[#1B2A5C]'}`}>
                 <span className="relative inline-flex">
                   <Icon className="w-5 h-5" strokeWidth={2} />
                   {(id === 'loc' || id === 'apt') && (
