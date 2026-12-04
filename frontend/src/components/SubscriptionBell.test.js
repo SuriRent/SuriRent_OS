@@ -107,6 +107,14 @@ test('kiosk shows separate month labels, historical balance, payment history and
     expect(january.textContent).not.toContain('Nieuwe factuur');
     expect(find('subscription-invoice-history').textContent).toContain('Factuur oktober 2026');
     expect(find('subscription-pay-paid')).toBeNull();
+    expect(find('subscription-panel-footer').querySelectorAll('button')).toHaveLength(1);
+    const selector = find('subscription-invoice-select');
+    expect([...selector.options].map((option) => option.value)).toEqual(['historical', 'january']);
+    expect(selector.options[0].textContent).toContain('SRD 200');
+    await act(async () => {
+      selector.value = 'january';
+      selector.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     await click(find('subscription-pay-january'));
     expect(mockCheckoutProps).toHaveBeenLastCalledWith(expect.objectContaining({ invoiceId: 'january' }));
     expect(api.post).not.toHaveBeenCalled();
@@ -191,7 +199,7 @@ test('kiosk shows the pending target without presenting it as active and totals 
   } finally { await cleanup(); }
 });
 
-test('kiosk invoices have one Pay button, isolated from header styling, without an abonnement link', async () => {
+test('kiosk keeps Pay below the scroll area and the package action inside the current plan', async () => {
   const originalGet = api.get.getMockImplementation();
   api.get.mockImplementation((path) => path === '/saas-stripe/public-config'
     ? Promise.resolve({ data: { enabled: false } }) : originalGet(path));
@@ -203,6 +211,12 @@ test('kiosk invoices have one Pay button, isolated from header styling, without 
     expect(panel.querySelectorAll('[data-testid^="subscription-pay-"]')).toHaveLength(1);
     expect(find('subscription-pay-invoice-123').textContent).toContain('Betalen');
     expect(find('subscription-change-plan').textContent).toContain('upgraden of downgraden');
+    expect(find('subscription-current-plan').contains(find('subscription-change-plan'))).toBe(true);
+    const body = find('subscription-panel-body');
+    const footer = find('subscription-panel-footer');
+    expect(body.contains(find('subscription-pay-invoice-123'))).toBe(false);
+    expect(footer.contains(find('subscription-pay-invoice-123'))).toBe(true);
+    expect(body.nextElementSibling).toBe(footer);
     expect(find('subscription-bell-btn').getAttribute('aria-label')).toContain('Abonnement');
     expect(find('subscription-bell-btn').querySelector('.lucide-crown')).not.toBeNull();
     expect(panel.textContent).not.toMatch(/Creditcard|iDEAL|Bankoverschrijving|Naar Mijn abonnement/);
@@ -211,6 +225,22 @@ test('kiosk invoices have one Pay button, isolated from header styling, without 
     expect(find('subscription-panel')).toBe(panel);
     await click(find('subscription-panel-backdrop'));
     expect(find('subscription-panel')).toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('kiosk keeps package changes available without a payment footer when all invoices are paid', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [{ id: 'paid', amount: 3000, currency: 'SRD', status: 'paid' }] }) : get(path));
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-panel-footer')).toBeNull();
+    expect(find('subscription-invoice-select')).toBeNull();
+    expect(find('subscription-current-plan').contains(find('subscription-change-plan'))).toBe(true);
+    await click(find('subscription-change-plan'));
+    expect(find('subscription-plans')).not.toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });
 

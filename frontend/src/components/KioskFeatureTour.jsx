@@ -153,12 +153,6 @@ const TOUR_STEPS = [
     target: 'kiosk-sheet-scan-id',
   },
   {
-    title: 'Weergave aanpassen via Snel toevoegen',
-    description: 'Met deze knop wissel je tussen de witte en oranje kioskweergave. De knop verandert de weergave direct wanneer je erop tikt.',
-    route: { type: 'quick-sheet' },
-    target: 'kiosk-sheet-theme-toggle',
-  },
-  {
     title: 'Locaties',
     description: 'Groepeer je panden per locatie. Maak een locatie aan en vul de naam en het adres in.',
     route: { type: 'page', id: 'locaties' },

@@ -143,6 +143,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const slug = useBrandedSlug();
   const [me, setMe] = useState(null);
   const [invoices, setInvoices] = useState([]);
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState(null);
   const [stripeOn, setStripeOn] = useState(false);
   const [bankOn, setBankOn] = useState(false);
   const [open, setOpen] = useState(false);
@@ -196,6 +197,8 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   }, [open, checkoutInPopup]);
 
   const alerts = useMemo(() => buildAlerts(me, invoices, stripeOn, bankOn), [me, invoices, stripeOn, bankOn]);
+  const payableInvoices = alerts.filter((alert) => alert.invoice).map((alert) => alert.invoice);
+  const invoiceToPay = payableInvoices.find((invoice) => invoice.id === selectedInvoiceId) || payableInvoices[0];
   const count = alerts.length;
   const urgent = alerts.some((a) => a.tone === 'red');
   const invoiceTotals = billingOpenInvoiceTotals(invoices);
@@ -286,26 +289,30 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
               </button>
             </div>
 
-            <div className={checkoutInPopup ? 'min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-white px-5 py-4' : 'min-h-0 max-h-[60vh] overflow-y-auto'}>
-              {checkoutInPopup && me?.plan?.name && (
+            <div data-testid="subscription-panel-body" className={checkoutInPopup ? 'min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-white px-5 py-4' : 'min-h-0 max-h-[60vh] overflow-y-auto'}>
+              {checkoutInPopup && (
                 <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-4" data-testid="subscription-current-plan">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-[11px] font-bold uppercase tracking-wide text-orange-600">Huidig pakket</p>
-                      <p className="mt-1 text-xl font-black text-slate-900">{me.plan.name}</p>
+                      {me?.plan?.name && <p className="mt-1 text-xl font-black text-slate-900">{me.plan.name}</p>}
                     </div>
-                    <p className="text-xl font-black tabular-nums text-slate-900">{fmt(me.monthly_amount, me.currency)}<span className="ml-1 text-xs font-medium text-slate-500">/ maand</span></p>
+                    {me && <p className="text-xl font-black tabular-nums text-slate-900">{fmt(me.monthly_amount, me.currency)}<span className="ml-1 text-xs font-medium text-slate-500">/ maand</span></p>}
                   </div>
                   {nextInvoiceAt && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-next-invoice">
                     <p className="flex flex-wrap items-center gap-1.5"><Clock className="h-4 w-4 shrink-0 text-orange-600" /> Volgende factuurdatum: <span className="font-bold text-slate-900">{billingInvoiceDate(nextInvoiceAt)}</span></p>
-                    <p className="mt-1 text-[11px] text-slate-500">{Date.parse(nextInvoiceAt) > Date.parse(me.renews_at) && 'Uw huidige periode is al gefactureerd. '}Dit is niet de betaaldeadline van uw openstaande factuur.</p>
+                    <p className="mt-1 text-[11px] text-slate-500">{Date.parse(nextInvoiceAt) > Date.parse(me?.renews_at) && 'Uw huidige periode is al gefactureerd. '}Dit is niet de betaaldeadline van uw openstaande factuur.</p>
                   </div>}
-                  {me.pending_plan_id && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-pending-change">
+                  {me?.pending_plan_id && <div className="mt-3 border-t border-orange-200/60 pt-3 text-xs text-slate-600" data-testid="subscription-pending-change">
                     <p className="font-bold text-slate-900">Pakketwijziging naar {me.pending_plan?.name || me.pending_plan_id}</p>
                     <p className="mt-1">{me.pending_plan_effective_at
                       ? `Gaat in op ${billingInvoiceDate(me.pending_plan_effective_at)}. Tot die tijd houdt u uw huidige pakket.`
                       : 'Nog niet actief. Uw pakket verandert na volledige betaling van de pakketwijzigingsfactuur.'}</p>
                   </div>}
+                  <button type="button" onClick={() => { setOpen(false); setPlansOpen(true); }} data-testid="subscription-change-plan"
+                    className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-50 px-3 py-2 text-sm font-black text-[#FF5C00] transition-colors hover:bg-orange-100">
+                    <ArrowUpDown className="h-4 w-4 shrink-0" /> Pakket upgraden of downgraden
+                  </button>
                 </div>
               )}
               {checkoutError && <p role="alert" className="px-4 py-3 text-sm text-red-700">{checkoutError}</p>}
@@ -363,14 +370,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                               </p>}
                             </div>
                           )}
-                          {checkoutInPopup && a.invoice ? (
-                            <div className="border-t border-slate-100 px-4 py-3">
-                              <button type="button" onClick={() => openCheckout(a.invoice)} data-testid={`subscription-pay-${a.id}`}
-                                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-5 text-sm font-black text-white transition-colors hover:bg-[#E05200]">
-                                <CreditCard className="h-4 w-4" /> Betalen <ChevronRight className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (a.pay || a.bankPay) && (
+                          {!checkoutInPopup && (a.pay || a.bankPay) && (
                             <div className="flex flex-wrap gap-1.5 mt-2">
                               {a.pay && <>
                                 <button onClick={() => pay(a.invoice, 'card')} data-testid={`subscription-pay-card-${a.id}`}
@@ -409,11 +409,20 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                 </details>
               )}
             </div>
-            {checkoutInPopup ? (
-              <div className="shrink-0 border-t border-slate-100 bg-white px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
-                <button type="button" onClick={() => { setOpen(false); setPlansOpen(true); }} data-testid="subscription-change-plan"
-                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-50 px-3 py-2 text-sm font-black text-[#FF5C00] transition-colors hover:bg-orange-100">
-                  <ArrowUpDown className="h-4 w-4 shrink-0" /> Pakket upgraden of downgraden
+            {checkoutInPopup ? invoiceToPay && (
+              <div data-testid="subscription-panel-footer" className="shrink-0 border-t border-slate-100 bg-white px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+                {payableInvoices.length > 1 && <label className="mb-3 block text-xs font-bold text-slate-600">
+                  Te betalen factuur
+                  <select value={invoiceToPay.id} onChange={(event) => setSelectedInvoiceId(event.target.value)} data-testid="subscription-invoice-select"
+                    className="mt-1 block min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900">
+                    {payableInvoices.map((invoice) => <option key={invoice.id} value={invoice.id}>
+                      {billingInvoiceTitle(invoice)} · {billingInvoiceReference(invoice)} · {fmt(billingInvoiceBalance(invoice), invoice.currency)}
+                    </option>)}
+                  </select>
+                </label>}
+                <button type="button" onClick={() => openCheckout(invoiceToPay)} data-testid={`subscription-pay-${invoiceToPay.id}`}
+                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-5 text-sm font-black text-white transition-colors hover:bg-[#E05200]">
+                  <CreditCard className="h-4 w-4" /> Betalen <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             ) : <button onClick={goSub} data-testid="subscription-panel-open"
