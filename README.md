@@ -274,8 +274,15 @@ klanttablet ontvangt geen kiosk-login, PIN, beheergegevens of algemene API-toega
 Kaartgegevens worden op het klantenscherm via Stripe ingevoerd, niet bij de kassa.
 De schermen synchroniseren via de backend, ook tussen verschillende apparaten.
 Het klantenscherm gebruikt overal de naam van het gekoppelde bedrijf. De
-donkerblauwe kop, oranje bedragkaart en factuurkaarten tonen echte vervaldata,
-achterstand en komende termijnen. Alleen een ingestelde objectfoto wordt gedeeld;
+schermvullende donkerblauwe kioskweergave houdt bedrag, betaalkeuze en
+navigatie op vaste plaatsen, zonder een scrollende hoofdpagina. Facturen tonen
+echte vervaldata, achterstand en komende termijnen; vorige/volgende-knoppen
+maken alle posten bereikbaar als ze niet tegelijk passen. Een factuur aantikken
+opent alleen de details, niet een nieuwe selectie of betaling. Tijdens betalen
+kan de klant facturen bekijken en terugkeren naar hetzelfde betaalverzoek.
+Kaartinvoer krijgt de volledige werkruimte; uitsluitend het beveiligde
+Stripe-invoerveld kan intern scrollen als de provider extra invoer vereist.
+Externe bankpagina's hebben hun eigen indeling. Alleen een ingestelde objectfoto wordt gedeeld;
 zonder foto verschijnt een neutrale woningillustratie, nooit een ID-foto.
 
 Alleen de medewerker bevestigt ontvangen contant geld. Online betaling wordt

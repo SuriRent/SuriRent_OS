@@ -146,5 +146,75 @@ test('invoice cards show actual dates and status, sorted oldest first without cu
   expect(cards[0].textContent).toContain('Achterstallig');
   expect(cards[2].textContent).toContain('Komende termijn');
   expect(host.querySelector('.cd-amount-subtitle').textContent).toBe('2 openstaande posten');
-  expect(host.querySelector('.cd-invoices').querySelectorAll('button, input')).toHaveLength(0);
+  expect(host.querySelector('.cd-invoices').querySelectorAll('input, [aria-pressed], [role="checkbox"]')).toHaveLength(0);
+  await act(async () => host.querySelector('.cd-invoice-open').click());
+  expect(host.querySelector('.cd-invoice-list').textContent).toContain('Huur oktober 2026');
+  expect(customerDisplayRequest.mock.calls.every((call) => call[2] === '')).toBe(true);
+});
+
+test('all invoice pages remain reachable and capacity follows available height without changing checkout', async () => {
+  let height = 196;
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function () {
+    return this.classList.contains('cd-invoice-list') ? height : 0;
+  });
+  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, stage: 'pay',
+    lines: Array.from({ length: 7 }, (_, index) => ({ key: `line-${index}`, label: `Factuur ${index + 1}`, amount: 100, selected: true })),
+  }));
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(host.querySelectorAll('.cd-invoice')).toHaveLength(2);
+  const seen = new Set();
+  for (let page = 0; page < 4; page += 1) {
+    host.querySelectorAll('.cd-invoice-title').forEach((label) => seen.add(label.textContent));
+    if (page < 3) await act(async () => host.querySelector('[aria-label="Volgende facturen"]').click());
+  }
+  expect(seen.size).toBe(7);
+  expect(host.querySelector('[aria-label="Volgende facturen"]').disabled).toBe(true);
+  height = 98;
+  await act(async () => window.dispatchEvent(new Event('resize')));
+  expect(host.querySelectorAll('.cd-invoice')).toHaveLength(1);
+  expect(host.querySelector('.cd-pagination').textContent).toContain('van 7');
+  expect(customerDisplayRequest).toHaveBeenCalledTimes(1);
+});
+
+test('viewing invoice details keeps the same card form mounted and returning never creates another payment', async () => {
+  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, payment: {
+    kind: 'card', method: 'creditcard', publishable_key: 'pk_test_fixture', client_secret: 'pi_fixture_secret',
+  } }));
+  await act(async () => root.render(<CustomerDisplay />));
+  const form = host.querySelector('[data-testid="customer-card-form"]');
+  await act(async () => host.querySelector('.cd-actions button').click());
+  expect(host.querySelector('.cd-invoices')).not.toBeNull();
+  expect(host.querySelector('.cd-payment-host').hidden).toBe(true);
+  await act(async () => host.querySelector('.cd-actions button').click());
+  expect(host.querySelector('[data-testid="customer-card-form"]')).toBe(form);
+  expect(host.querySelector('.cd-payment-host').hidden).toBe(false);
+  expect(customerDisplayRequest).toHaveBeenCalledTimes(1);
+});
+
+test('native QR content is unchanged, with the merchant identity instead of a platform logo', async () => {
+  const qr = 'data:image/png;base64,fixture';
+  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, payment: { kind: 'qr', method: 'uni5pay_qr', qr_image: qr, mode: 'test' } }));
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(host.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(qr);
+  expect(host.textContent).toContain('Testmodus');
+  expect(host.textContent).not.toContain('SuriRent');
+  expect(host.textContent).not.toContain('Betaling ontvangen');
+});
+
+test('long provider messages remain fully accessible without showing another payment code or making requests', async () => {
+  const message = 'Wacht op de verificatie van de provider en betaal niet opnieuw. '.repeat(9).slice(0, 600);
+  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, payment: {
+    kind: 'error', method: 'mope', message, url: 'https://example.invalid/do-not-retry',
+  } }));
+  await act(async () => root.render(<CustomerDisplay />));
+  let shown = '';
+  for (let index = 0; index < 2; index += 1) {
+    shown += host.querySelector('.cd-payment-error-message > p').textContent;
+    const next = host.querySelector('[aria-label="Volgend deel van betaalmelding"]');
+    if (next && !next.disabled) await act(async () => next.click());
+  }
+  expect(shown).toBe(message);
+  expect(host.querySelector('.cd-qr-paper')).toBeNull();
+  expect(host.querySelector('.cd-payment-link')).toBeNull();
+  expect(customerDisplayRequest).toHaveBeenCalledTimes(1);
 });
