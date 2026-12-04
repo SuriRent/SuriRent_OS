@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, formatError } from './api';
+import { api, formatError, MONTHS_NL } from './api';
 
 const STORAGE_KEY = 'surirent_customer_display_pair';
 export const CUSTOMER_METHOD_LABELS = {
@@ -12,20 +12,30 @@ export function customerDisplayState({ step, apartment, overview, selection, pay
   if (!['overview', 'pay', 'method', 'confirm', 'receipt'].includes(step)
       || !apartment?.tenant_id || overview?.tenant?.id !== apartment.tenant_id) return { stage: 'idle' };
   const currency = overview.balance?.currency || apartment.currency || 'SRD';
-  const invoices = [...(overview.open_invoices || []), ...(overview.current_invoices || []), ...(overview.future_invoices || [])];
+  const invoices = [
+    ...(overview.open_invoices || []).map((invoice) => ({ ...invoice, display_status: 'overdue' })),
+    ...(overview.current_invoices || []).map((invoice) => ({ ...invoice, display_status: 'due' })),
+    ...(overview.future_invoices || []).map((invoice) => ({ ...invoice, display_status: 'future' })),
+  ];
+  const invoiceById = new Map(invoices.map((invoice) => [invoice.id, invoice]));
   const selectionMatches = selection?.tenant_id === apartment.tenant_id;
-  const lines = step === 'pay' && selectionMatches ? selection.lines : invoices.map((invoice) => ({
-    key: invoice.id, label: invoice.description || `Huur ${invoice.period_month || ''} ${invoice.period_year || ''}`.trim(),
+  const lines = step !== 'overview' && selectionMatches ? selection.lines : invoices.map((invoice) => ({
+    key: invoice.id, label: invoice.description || `Huur ${MONTHS_NL[invoice.period_month - 1] || ''} ${invoice.period_year || ''}`.trim(),
     amount: number(invoice.outstanding), selected: false,
   }));
   return {
     stage: step, tenant_name: overview.tenant.name || '', apartment: apartment.number || '', currency,
+    apartment_photo: /^(https:\/\/|\/api\/landing\/asset\/)/.test(apartment.photo_url || '') ? apartment.photo_url : '',
     total: number(step === 'overview' ? overview.total_due : step === 'pay'
       ? (selectionMatches ? selection.amount : 0) : payload?.amount),
-    lines: lines.slice(0, 200).map((line) => ({
-      key: String(line.key).slice(0, 180), label: String(line.label).slice(0, 240),
-      amount: number(line.amount), selected: Boolean(line.selected),
-    })),
+    lines: lines.slice(0, 200).map((line) => {
+      const invoice = invoiceById.get(String(line.key).replace(/^inv:/, ''));
+      return {
+        key: String(line.key).slice(0, 180), label: String(line.label).slice(0, 240),
+        amount: number(line.amount), selected: Boolean(line.selected),
+        due_date: String(invoice?.due_date || '').slice(0, 10), status: invoice?.display_status || 'due',
+      };
+    }),
     methods: step === 'method' ? methods.map((method) => method.v).filter((method) => CUSTOMER_METHOD_LABELS[method]) : [],
     payment: step === 'method' && payment ? {
       ...payment, ...(payment.message ? { message: String(payment.message).slice(0, 600) } : {}),

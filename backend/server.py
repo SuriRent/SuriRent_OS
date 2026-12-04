@@ -506,6 +506,7 @@ BACKUP_COMPANY_KEEP = {"id", "slug", "billing_status", "plan_id", "plan", "next_
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     superadmin_pin = _validated_superadmin_pin(os.environ.get("SUPERADMIN_PIN"))
+    await _customer_display_routes.make_pairings_permanent()
     # ---------- Indexes ----------
     # Hot-path indexes voor snelle queries op alle collecties die de
     # app gebruikt. Worden bij elke startup idempotent gegarandeerd.

@@ -3,7 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { api } from './api';
 import { customerDisplayRequest, customerDisplayState, customerDisplayUrl, useCashierDisplay } from './customer-display';
 
-jest.mock('./api', () => ({ api: { put: jest.fn(), post: jest.fn(), delete: jest.fn() }, formatError: (error) => error.message }));
+jest.mock('./api', () => ({
+  api: { put: jest.fn(), post: jest.fn(), delete: jest.fn() }, formatError: (error) => error.message,
+  MONTHS_NL: jest.requireActual('./api').MONTHS_NL,
+}));
 const apartment = { tenant_id: 'tenant-1', number: 'HUIS 1A' };
 const overview = {
   tenant: { id: 'tenant-1', name: 'Jan', pin: '1234', notes: 'private' },
@@ -30,6 +33,31 @@ test('live invoice selection is separate from checkout confirmation and bank tra
   expect(customerDisplayState({ ...input, step: 'method', payload: { amount: 3000 }, methods: [
     { v: 'contant' }, { v: 'bank' }, { v: 'uni5pay_qr' },
   ] })).toMatchObject({ stage: 'method', total: 3000, methods: ['contant', 'uni5pay_qr'] });
+});
+
+test('invoice design receives real due dates, statuses and only the apartment photo', () => {
+  const data = {
+    ...overview,
+    open_invoices: [{ id: 'old', outstanding: 6000, due_date: '2026-10-10', period_month: 10, period_year: 2026 }],
+    current_invoices: [{ id: 'current', outstanding: 8000, due_date: '2026-11-10', period_month: 11, period_year: 2026 }],
+    future_invoices: [{ id: 'future', outstanding: 8000, due_date: '2026-12-10', period_month: 12, period_year: 2026 }],
+  };
+  const input = {
+    step: 'overview', overview: data,
+    apartment: { ...apartment, photo_url: '/api/landing/asset/property-photo', tenant_id_photo_url: '/private-id' },
+  };
+  const result = customerDisplayState(input);
+  expect(result.apartment_photo).toBe('/api/landing/asset/property-photo');
+  expect(result.lines).toMatchObject([
+    { label: 'Huur oktober 2026', due_date: '2026-10-10', status: 'overdue' },
+    { label: 'Huur november 2026', due_date: '2026-11-10', status: 'due' },
+    { label: 'Huur december 2026', due_date: '2026-12-10', status: 'future' },
+  ]);
+  expect(JSON.stringify(result)).not.toContain('private-id');
+  const selected = customerDisplayState({ ...input, step: 'method', payload: { amount: 6000 }, selection: {
+    tenant_id: apartment.tenant_id, amount: 6000, lines: [{ key: 'inv:old', label: 'Oktober', amount: 6000, selected: true }],
+  } });
+  expect(selected.lines).toEqual([expect.objectContaining({ selected: true, status: 'overdue', due_date: '2026-10-10' })]);
 });
 
 test('pairing token is a fragment, never a request query parameter', () => {

@@ -25,6 +25,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
   window.history.replaceState({}, '', `/kiosk/klant?display=${id}#token=limited-token`);
   previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,6 +40,7 @@ afterEach(async () => {
   jest.useRealTimers();
   jest.restoreAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
   window.history.replaceState({}, '', '/');
   globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
 });
@@ -78,6 +80,28 @@ test('customer receives the current checkout card form, not a second payment req
   expect(host.textContent).not.toContain('Betaling ontvangen');
 });
 
+test('paired display reopens with the same link after its browser session ends', async () => {
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(window.location.hash).toBe('');
+  expect(localStorage.getItem(`customer_display_token_${id}`)).toBe('limited-token');
+  await act(async () => root.unmount());
+  sessionStorage.clear();
+  customerDisplayRequest.mockClear();
+  root = createRoot(host);
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(customerDisplayRequest.mock.calls[0].slice(0, 2)).toEqual([id, 'limited-token']);
+  expect(host.textContent).toContain('Jan Pieterse');
+});
+
+test('existing session pairing is preserved in durable browser storage', async () => {
+  window.history.replaceState({}, '', `/kiosk/klant?display=${id}`);
+  sessionStorage.setItem(`customer_display_token_${id}`, 'existing-token');
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(customerDisplayRequest.mock.calls[0].slice(0, 2)).toEqual([id, 'existing-token']);
+  expect(localStorage.getItem(`customer_display_token_${id}`)).toBe('existing-token');
+  expect(sessionStorage.getItem(`customer_display_token_${id}`)).toBeNull();
+});
+
 test('network loss immediately removes tenant and checkout data instead of showing an old QR', async () => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   await act(async () => root.render(<CustomerDisplay />));
@@ -94,4 +118,33 @@ test('controller idle state returns to the company welcome screen without previo
   await act(async () => root.render(<CustomerDisplay />));
   expect(host.textContent).toContain('Welkom bij Kewalbansing');
   expect(host.textContent).not.toContain('Jan Pieterse');
+});
+
+test('company identity belongs to the paired business on every stage, never to the platform', async () => {
+  const branded = { ...reply(), company_name: 'Eigen Woonbeheer N.V.' };
+  customerDisplayRequest.mockResolvedValue(branded);
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(host.querySelector('header h1').textContent).toBe('Eigen Woonbeheer N.V.');
+  expect(host.querySelector('footer').textContent).toContain('Eigen Woonbeheer N.V.');
+  expect(host.querySelector('.cd-thanks').textContent).toContain('Eigen Woonbeheer N.V.');
+  expect(host.textContent).not.toContain('SuriRent');
+  customerDisplayRequest.mockResolvedValue({ ...branded, state: { stage: 'idle', revision: 'idle' } });
+  await act(async () => jest.advanceTimersByTime(500));
+  expect(host.textContent).toContain('Welkom bij Eigen Woonbeheer N.V.');
+});
+
+test('invoice cards show actual dates and status, sorted oldest first without customer selection controls', async () => {
+  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, stage: 'overview', lines: [
+    { key: 'future', label: 'Huur december 2026', amount: 8000, due_date: '2026-12-10', status: 'future' },
+    { key: 'old', label: 'Huur oktober 2026', amount: 6000, due_date: '2026-10-10', status: 'overdue' },
+    { key: 'current', label: 'Huur november 2026', amount: 8000, due_date: '2026-11-10', status: 'due' },
+  ] }));
+  await act(async () => root.render(<CustomerDisplay />));
+  const cards = [...host.querySelectorAll('.cd-invoice')];
+  expect(cards[0].textContent).toContain('Huur oktober 2026');
+  expect(cards[0].textContent).toContain('Vervallen op 10 okt');
+  expect(cards[0].textContent).toContain('Achterstallig');
+  expect(cards[2].textContent).toContain('Komende termijn');
+  expect(host.querySelector('.cd-amount-subtitle').textContent).toBe('2 openstaande posten');
+  expect(host.querySelector('.cd-invoices').querySelectorAll('button, input')).toHaveLength(0);
 });

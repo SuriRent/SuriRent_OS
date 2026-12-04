@@ -1,0 +1,227 @@
+.customer-display {
+  --cd-navy: #0a214a;
+  --cd-muted: #627696;
+  --cd-orange: #ff7908;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #f1f5f9;
+  color: var(--cd-navy);
+  font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', sans-serif;
+}
+.customer-display *, .customer-display *::before, .customer-display *::after { box-sizing: border-box; }
+.customer-display h1, .customer-display h2, .customer-display h3, .customer-display p { margin: 0; }
+.cd-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  padding: 22px 2.4%;
+  min-height: 100px;
+  overflow: hidden;
+  color: white;
+  background: linear-gradient(110deg, #102d56, #0b2145);
+}
+.cd-header > :not(.cd-header-watermark) { position: relative; z-index: 1; }
+.cd-brand { display: flex; align-items: center; gap: 13px; min-width: 0; max-width: 39%; }
+.cd-brand-icon { color: var(--cd-orange); flex-shrink: 0; }
+.cd-brand h1 { font-size: clamp(20px, 2.2vw, 36px); font-weight: 850; letter-spacing: -1.2px; overflow-wrap: anywhere; line-height: 1.15; }
+.cd-brand span { display: block; margin-top: 7px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 2.2px; }
+.cd-header-caption { display: grid; gap: 6px; border-left: 1px solid #ffffff50; padding-left: 30px; }
+.cd-header-caption strong { font-size: 17px; }
+.cd-header-caption span { color: #d3deef; font-size: 13px; }
+.cd-connection { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.cd-connection-dot { width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0; background: #f5b64c; box-shadow: 0 0 15px #f5b64c25; }
+.cd-connection-dot.is-connected { background: linear-gradient(#42de63, #13ae42); box-shadow: 0 0 18px #25cd4c30; }
+.cd-clock { display: flex; align-items: center; gap: 13px; padding-left: 26px; border-left: 1px solid #ffffff60; flex-shrink: 0; }
+.cd-clock time { display: grid; gap: 3px; font-size: 12px; }
+.cd-clock strong { font-weight: 500; }
+.cd-header-watermark { position: absolute; right: 12px; bottom: -34px; width: 165px; height: 165px; color: #ffffff06; stroke-width: 4; }
+.cd-content { flex: 1; width: 100%; max-width: 1680px; margin: 0 auto; padding: 22px 2.3% 0; }
+.cd-summary { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; margin-bottom: 25px; }
+.cd-tenant-card { display: flex; gap: 20px; padding: 20px 20px 20px 28px; min-width: 0; border-radius: 18px; background: #ffffffcf; box-shadow: 0 8px 26px #17345105; }
+.cd-tenant-info { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.cd-eyebrow { display: inline-block; padding: 3px 6px; border-radius: 4px; background: #eaf0f6; color: #6981a4; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.3px; }
+.cd-tenant-info > .cd-eyebrow { margin-top: 8px; }
+.cd-tenant-info h2 { margin-top: 8px; font-size: clamp(26px, 3vw, 44px); font-weight: 850; letter-spacing: -1.4px; line-height: 1.15; overflow-wrap: anywhere; }
+.customer-display .cd-apartment { margin-top: 6px; color: var(--cd-muted); font-size: clamp(16px, 1.8vw, 24px); overflow-wrap: anywhere; }
+.cd-tenant-details { display: flex; flex-wrap: wrap; gap: 18px; margin-top: auto; padding-top: 28px; width: 100%; }
+.cd-tenant-details > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cd-tenant-details > div + div { border-left: 1px solid #e8edf4; padding-left: 18px; }
+.cd-detail-icon { display: grid; place-items: center; background: #eaf0f6; width: 43px; height: 46px; border-radius: 12px; flex-shrink: 0; }
+.cd-detail-icon svg { width: 25px; height: 25px; }
+.cd-tenant-details small { display: block; color: var(--cd-muted); font-size: 11px; margin-bottom: 4px; }
+.cd-tenant-details strong { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.cd-property-photo { position: relative; width: 31%; min-width: 150px; border-radius: 14px; overflow: hidden; min-height: 212px; background: #e4ecf4; }
+.cd-property-photo > img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+.cd-property-placeholder { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px 10px 50px; color: #627f9e; background: radial-gradient(ellipse at top right, #d6e5f1, transparent 70%), linear-gradient(145deg, #eaf1f7, #d9e5ef); }
+.cd-property-placeholder > span { font-size: 10px; text-align: center; }
+.cd-property-label { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 7px; align-items: center; max-width: 90%; padding: 8px 13px; border-radius: 24px; color: var(--cd-navy); background: white; box-shadow: 0 3px 12px #0b214519; font-size: 11px; font-weight: 700; overflow-wrap: anywhere; }
+.cd-property-label svg { flex-shrink: 0; }
+.cd-amount-card { position: relative; display: flex; flex-direction: column; overflow: hidden; min-width: 0; border-radius: 18px; padding: 24px 28px 20px; color: white; background: radial-gradient(ellipse at top right, #ffa51a, transparent 65%), linear-gradient(120deg, #ff6904, #ff900a); box-shadow: 0 9px 26px #f3851512; }
+.cd-amount-card > :not(.cd-amount-watermark) { position: relative; z-index: 1; }
+.cd-amount-heading { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.cd-amount-heading h2 { font-size: clamp(17px, 1.9vw, 28px); font-weight: 800; }
+.cd-amount-status { display: inline-flex; gap: 7px; align-items: center; border-radius: 24px; padding: 8px 13px; font-size: 11px; font-weight: 750; color: #d44800; background: #fff9ef; flex-shrink: 0; }
+.customer-display .cd-amount { margin-top: 20px; font-size: clamp(27px, 3.9vw, 59px); letter-spacing: -1.8px; line-height: 1.2; font-weight: 850; overflow-wrap: anywhere; }
+.customer-display .cd-amount-subtitle { margin-top: 4px; font-size: 15px; }
+.cd-amount-divider { height: 7px; border-radius: 6px; margin: 18px 0 20px; background: #ffffff45; }
+.cd-amount-note { display: flex; gap: 11px; align-items: center; margin-top: auto !important; color: #fff9ed; font-size: 11px; line-height: 1.5; }
+.cd-amount-note svg { flex-shrink: 0; }
+.cd-amount-watermark { position: absolute; right: -9px; bottom: -5px; width: 142px; height: 142px; color: #ffffff11; stroke-width: 4; }
+.cd-amount-card.is-paid { background: linear-gradient(120deg, #12865c, #27ad75); }
+.is-paid .cd-amount-status { color: #087349; background: #f0fff6; }
+.cd-section-heading { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+.cd-section-heading h2 { font-size: 27px; font-weight: 850; letter-spacing: -0.8px; }
+.cd-section-heading > span { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--cd-muted); }
+.cd-invoice-list { display: grid; gap: 12px; }
+.cd-invoice { --line-color: #ff840b; --line-bg: #fff0e3; position: relative; display: flex; gap: 24px; align-items: center; border: 1px solid #e5ecf4; border-radius: 17px; padding: 14px 21px 14px 30px; min-height: 94px; background: #ffffffd9; box-shadow: 0 6px 15px #17345103; overflow: hidden; }
+.cd-invoice::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 9px; background: var(--line-color); }
+.cd-invoice-overdue { --line-color: #f7660a; --line-bg: #fce8e9; }
+.cd-invoice-future { --line-color: #7d96b6; --line-bg: #eaf0f6; }
+.cd-invoice.is-selected { border-color: #ffc386; background: #fffaf3; }
+.cd-invoice-icon { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 13px; color: #e95407; background: var(--line-bg); flex-shrink: 0; }
+.cd-invoice-overdue .cd-invoice-icon { color: #e83242; }
+.cd-invoice-future .cd-invoice-icon { color: #4a6384; }
+.cd-invoice-description { flex: 1; min-width: 0; }
+.cd-invoice-title { display: flex; gap: 15px; align-items: center; flex-wrap: wrap; }
+.cd-invoice-title h3 { font-size: 18px; font-weight: 800; letter-spacing: -0.5px; overflow-wrap: anywhere; }
+.cd-invoice-status, .cd-selected { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 13px; font-size: 11px; font-weight: 750; color: #e75f08; background: #fff0e3; }
+.cd-invoice-overdue .cd-invoice-status { color: #e92c3f; background: #fce7e9; }
+.cd-invoice-future .cd-invoice-status { color: #496383; background: #eaf0f6; }
+.cd-selected { color: #a64c00; background: #ffe2b7; }
+.customer-display .cd-invoice-date { margin-top: 7px; display: flex; align-items: center; gap: 9px; color: var(--cd-muted); font-size: 14px; }
+.cd-invoice-amount { font-size: clamp(17px, 1.8vw, 25px); font-weight: 850; white-space: nowrap; letter-spacing: -0.6px; }
+.cd-invoice-end { color: #496383; flex-shrink: 0; }
+.cd-invoice-end.is-selected { color: #e57910; }
+.cd-empty { display: flex; gap: 14px; align-items: center; justify-content: center; padding: 25px; border-radius: 15px; color: var(--cd-muted); background: white; }
+.cd-notice { display: flex; align-items: center; gap: 25px; border: 1px solid #ffdbb6; border-radius: 16px; padding: 21px 29px; margin-top: 20px; background: #fff3e9b3; }
+.cd-notice-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: linear-gradient(130deg, #ff7307, #ffa612); color: white; flex-shrink: 0; }
+.cd-notice strong { font-size: 16px; font-weight: 800; }
+.cd-notice p { margin-top: 5px; color: #4f6789; font-size: 14px; }
+.cd-thanks { display: flex; align-items: center; gap: 18px; margin-left: auto; color: #d35400; font-size: 11px; text-align: right; }
+.cd-thanks::after, .cd-footer > i { content: ''; display: block; width: 34px; height: 3px; border-radius: 3px; background: var(--cd-orange); flex-shrink: 0; }
+.cd-footer { display: flex; align-items: center; gap: 20px; padding: 23px 2.3% 27px; width: 100%; max-width: 1680px; margin: 0 auto; color: #50698a; }
+.cd-footer > div { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.cd-footer strong { color: var(--cd-navy); font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+.cd-footer svg { color: var(--cd-orange); flex-shrink: 0; }
+.cd-footer > span { margin-left: auto; font-size: 9px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; }
+.cd-methods { margin-top: 24px; text-align: center; }
+.cd-methods h2 { font-size: 27px; font-weight: 800; }
+.cd-methods > p { margin-top: 8px; color: var(--cd-muted); }
+.cd-method-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 20px; }
+.cd-method-grid button { display: flex; align-items: center; gap: 15px; min-height: 85px; min-width: 220px; padding: 18px 22px; border: 1px solid #ffd1a5; border-radius: 15px; background: white; color: var(--cd-navy); font: inherit; font-size: 17px; font-weight: 800; box-shadow: 0 6px 20px #17345105; cursor: pointer; }
+.cd-method-grid button > svg:first-child { color: #ed6c05; }
+.cd-method-grid button > svg:last-child { margin-left: auto; }
+.cd-method-grid button:hover:not(:disabled) { background: #fff4e8; border-color: #ff9229; }
+.cd-method-grid button:focus-visible { outline: 3px solid #122f58; outline-offset: 4px; }
+.cd-method-grid button:disabled { opacity: 0.5; cursor: wait; }
+.cd-payment { width: 100%; max-width: 570px; margin: 0 auto; padding: 24px; border: 1px solid #e2eaf3; border-radius: 24px; background: white; box-shadow: 0 8px 28px #17345107; }
+.cd-payment svg { max-width: 100%; }
+.cd-receipt { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 45px 25px; color: #087349; background: #e6f8ef; border: 1px solid #bbe7d0; border-radius: 20px; }
+.cd-receipt h2 { font-size: 32px; font-weight: 850; }
+.cd-receipt p { margin-top: 7px; }
+.cd-receipt-number { font-weight: 700; }
+.cd-welcome { min-height: 67dvh; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 45px 15px; }
+.cd-welcome-icon { display: grid; place-items: center; width: 130px; height: 130px; margin-bottom: 25px; background: linear-gradient(145deg, #fff5e7, #ffe1be); border-radius: 35px; color: #f0780a; }
+.cd-welcome h2 { margin-top: 17px; font-size: clamp(32px, 4vw, 62px); font-weight: 850; letter-spacing: -1.6px; overflow-wrap: anywhere; }
+.cd-welcome > p { margin-top: 17px; max-width: 550px; color: var(--cd-muted); line-height: 1.7; font-size: 17px; }
+.cd-welcome-security { display: flex; align-items: center; gap: 8px; margin-top: 35px; color: #73869f; font-size: 12px; }
+.customer-display .cd-error { margin-top: 22px; padding: 17px; border: 1px solid #fecaca; border-radius: 13px; background: #fff1f2; color: #a72131; text-align: center; }
+@media (min-width: 1500px) {
+  .cd-tenant-card { min-height: 270px; }
+  .cd-property-photo { min-width: 240px; }
+  .cd-tenant-details { gap: 22px; }
+  .cd-tenant-details small { font-size: 13px; }
+  .cd-tenant-details strong { font-size: 16px; }
+  .cd-invoice { min-height: 101px; }
+}
+@media (max-width: 1150px) {
+  .cd-header { gap: 20px; }
+  .cd-header-caption { display: none; }
+  .cd-brand { max-width: 53%; }
+  .cd-summary { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
+  .cd-tenant-card { padding: 19px; }
+  .cd-property-photo { width: 30%; min-width: 120px; }
+  .cd-tenant-details { gap: 10px; padding-top: 20px; }
+  .cd-tenant-details > div + div { padding-left: 0; border: 0; }
+  .cd-detail-icon { width: 33px; height: 36px; }
+  .cd-detail-icon svg { width: 21px; }
+  .cd-tenant-details > div { gap: 6px; }
+  .cd-amount-card { padding: 22px 20px; }
+  .cd-amount-heading { flex-wrap: wrap; }
+  .cd-thanks { display: none; }
+}
+@media (max-width: 800px) {
+  .cd-header { min-height: 90px; padding: 17px 20px; flex-wrap: wrap; gap: 16px; }
+  .cd-brand { flex: 1; max-width: none; }
+  .cd-brand h1 { font-size: 24px; }
+  .cd-brand-icon { width: 40px; }
+  .cd-brand span { font-size: 7px; letter-spacing: 1.5px; }
+  .cd-clock { padding-left: 15px; gap: 10px; }
+  .cd-clock time { font-size: 10px; }
+  .cd-connection { order: 3; width: 100%; justify-content: center; padding-top: 12px; border-top: 1px solid #ffffff20; font-size: 12px; }
+  .cd-connection-dot { width: 11px; height: 11px; }
+  .cd-content { padding: 18px 20px 0; }
+  .cd-summary { grid-template-columns: 1fr; gap: 14px; }
+  .cd-tenant-info h2 { font-size: 32px; }
+  .cd-property-photo { width: 29%; min-width: 140px; min-height: 180px; }
+  .cd-tenant-details { gap: 17px; }
+  .cd-amount-card { min-height: 220px; }
+  .cd-amount-heading { flex-wrap: nowrap; }
+  .cd-amount-heading h2 { font-size: 23px; }
+  .customer-display .cd-amount { margin-top: 15px; font-size: 42px; }
+  .cd-amount-divider { margin: 15px 0; }
+  .cd-section-heading h2 { font-size: 25px; }
+  .cd-invoice { gap: 16px; padding: 16px 16px 16px 24px; }
+  .cd-invoice-title { gap: 7px; }
+  .cd-invoice-title h3 { width: 100%; font-size: 16px; }
+  .cd-invoice-amount { font-size: 19px; }
+  .cd-invoice-date { font-size: 12px !important; }
+  .cd-invoice-icon { width: 47px; height: 52px; }
+  .cd-invoice-end { display: none; }
+  .cd-notice { padding: 20px; gap: 15px; }
+  .cd-notice strong { font-size: 14px; }
+  .cd-footer { padding: 24px 20px; gap: 12px; }
+  .cd-footer > span { font-size: 7px; letter-spacing: 1px; }
+  .cd-footer strong { font-size: 14px; }
+}
+@media (max-width: 480px) {
+  .cd-header { padding: 15px; }
+  .cd-brand { gap: 8px; }
+  .cd-brand h1 { font-size: 20px; letter-spacing: -0.7px; }
+  .cd-brand-icon { width: 32px; }
+  .cd-clock > svg { display: none; }
+  .cd-clock { padding-left: 10px; max-width: 110px; }
+  .cd-content { padding: 15px 12px 0; }
+  .cd-tenant-card { gap: 12px; padding: 18px; flex-wrap: wrap; }
+  .cd-tenant-info { flex-basis: 100%; }
+  .cd-tenant-info h2 { font-size: 30px; }
+  .cd-tenant-details { gap: 12px; padding-top: 20px; }
+  .cd-tenant-details > div { flex: 1; }
+  .cd-tenant-details > div:last-child { display: none; }
+  .cd-property-photo { width: 100%; height: 140px; min-height: 140px; }
+  .cd-property-placeholder { flex-direction: row; padding: 10px 15px 35px; gap: 22px; }
+  .cd-property-placeholder svg { width: 65px; height: 65px; }
+  .cd-property-label { bottom: 9px; padding: 5px 12px; }
+  .customer-display .cd-amount { font-size: clamp(26px, 9.5vw, 42px); letter-spacing: -1.4px; }
+  .cd-amount-heading h2 { font-size: 20px; }
+  .cd-amount-status { padding: 7px 9px; font-size: 10px; }
+  .cd-section-heading h2 { font-size: 23px; }
+  .cd-section-heading > span { font-size: 10px; gap: 5px; }
+  .cd-invoice { flex-wrap: wrap; gap: 10px; padding: 14px 15px 14px 22px; }
+  .cd-invoice-icon { width: 40px; height: 45px; }
+  .cd-invoice-icon svg { width: 27px; }
+  .cd-invoice-description { flex-basis: calc(100% - 55px); }
+  .cd-invoice-amount { width: 100%; padding-left: 50px; font-size: 20px; }
+  .cd-notice { padding: 17px 13px; gap: 12px; }
+  .cd-notice-icon { width: 36px; height: 36px; }
+  .cd-notice p { font-size: 12px; }
+  .cd-footer { padding: 22px 14px; }
+  .cd-footer > span { display: none; }
+  .cd-footer > i { margin-left: auto; }
+  .cd-method-grid button { width: 100%; min-width: 0; }
+  .cd-payment { padding: 15px; }
+  .cd-receipt { flex-direction: column; text-align: center; }
+  .cd-receipt h2 { font-size: 26px; }
+}

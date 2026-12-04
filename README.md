@@ -260,9 +260,11 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 Open in de medewerkerkiosk **Snel toevoegen > Klantenscherm** en maak een koppeling
 met een herkenbare kassanaam. Open de link in een apart venster op een tweede
 Windows-monitor, of scan de koppel-QR met de eigen klanttablet. Iedere kassa krijgt
-een aparte, beperkte koppeling; deel deze niet met huurders. De koppeling is twaalf
-uur geldig en kan vanuit dezelfde kassa worden ingetrokken. Gebruik HTTPS buiten
-de lokale ontwikkelomgeving.
+een aparte, beperkte vaste koppeling; deel deze niet met huurders. De koppeling
+blijft geldig totdat een medewerker deze vanuit dezelfde kassa intrekt. Het
+klantenscherm bewaart de toegang in de browser, ook na opnieuw openen. Houd het
+kassavenster open voor live synchronisatie. Gebruik HTTPS buiten de lokale
+ontwikkelomgeving.
 
 Het scherm toont eerst **Welkom bij [bedrijfsnaam]**, daarna het financiële
 overzicht, de live factuurselectie en het gekozen bedrag. Bij de betaalkeuze kan
@@ -271,20 +273,25 @@ het betaalverzoek aan en deelt alleen het bijbehorende QR-/betaalscherm; de
 klanttablet ontvangt geen kiosk-login, PIN, beheergegevens of algemene API-toegang.
 Kaartgegevens worden op het klantenscherm via Stripe ingevoerd, niet bij de kassa.
 De schermen synchroniseren via de backend, ook tussen verschillende apparaten.
+Het klantenscherm gebruikt overal de naam van het gekoppelde bedrijf. De
+donkerblauwe kop, oranje bedragkaart en factuurkaarten tonen echte vervaldata,
+achterstand en komende termijnen. Alleen een ingestelde objectfoto wordt gedeeld;
+zonder foto verschijnt een neutrale woningillustratie, nooit een ID-foto.
 
 Alleen de medewerker bevestigt ontvangen contant geld. Online betaling wordt
 door de bestaande providercontrole geverifieerd en door de kiosk geboekt; pas
 daarna verschijnt op beide schermen de ontvangstbevestiging. Een klantkeuze is
-geen betaalbevestiging. Een gesloten of verlopen scherm annuleert geen al
+geen betaalbevestiging. Een gesloten of ontkoppeld scherm annuleert geen al
 aangemaakt betaalverzoek. Bij verbindingsverlies verdwijnen klantgegevens van het
 klantenscherm; betaal niet opnieuw wanneer een betaling mogelijk al is uitgevoerd.
 De bestaande beperking bij onvolledige Uni5Pay-QR-verificatie blijft van kracht.
 
 Hiervoor moeten **zowel frontend als backend** worden uitgerold. De nieuwe routes
 staan in `backend/routes/customer_displays.py`; de backend bewaart koppelgeheimen
-alleen gehasht, begrenst klantcommando's tot de actuele betaalkeuze en verwijdert
-verlopen koppelingen via een MongoDB TTL-index. Schermstatus veroorzaakt geen
-administratieve live-refresh/broadcast.
+alleen gehasht en begrenst klantcommando's tot de actuele betaalkeuze. Bij opstarten
+verwijdert de backend de oude vervaldatum van bestaande koppelingen, zodat ook die
+niet meer automatisch verlopen. Al eerder verwijderde koppelingen moeten opnieuw
+worden aangemaakt. Schermstatus veroorzaakt geen administratieve live-refresh/broadcast.
 
 ### Uni5Pay+ voor kiosks
 

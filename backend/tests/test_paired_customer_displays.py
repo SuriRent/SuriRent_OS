@@ -32,6 +32,8 @@ def store(monkeypatch):
             if isinstance(expected, dict):
                 if "$gt" in expected and not value > expected["$gt"]:
                     return False
+                if "$exists" in expected and (key in doc) != expected["$exists"]:
+                    return False
             elif value != expected:
                 return False
         return True
@@ -50,10 +52,17 @@ def store(monkeypatch):
     async def delete(query):
         docs[:] = [doc for doc in docs if not matches(doc, query)]
 
+    async def update_many(query, changes):
+        for doc in docs:
+            if matches(doc, query):
+                for key in changes["$unset"]:
+                    doc.pop(key, None)
+
     collection = SimpleNamespace(
         create_index=AsyncMock(), insert_one=AsyncMock(side_effect=lambda doc: docs.append(copy.deepcopy(doc))),
         find_one=AsyncMock(side_effect=find), find_one_and_update=AsyncMock(side_effect=update),
         update_one=AsyncMock(side_effect=update), delete_one=AsyncMock(side_effect=delete),
+        update_many=AsyncMock(side_effect=update_many),
     )
     monkeypatch.setattr(_deps, "db", SimpleNamespace(
         customer_displays=collection,
@@ -92,7 +101,8 @@ def test_pair_is_limited_and_only_token_hash_is_stored(store):
     assert pair["token"] not in str(store.docs)
     assert read(pair)["company_name"] == "Kewalbansing"
     assert read(pair)["state"]["stage"] == "idle"
-    assert store.collection.create_index.await_args.kwargs == {"expireAfterSeconds": 0}
+    assert "expires_at" not in store.docs[0]
+    store.collection.create_index.assert_not_awaited()
     for token in ("bad-token", ""):
         with pytest.raises(HTTPException) as raised:
             run(displays.read_display(pair["id"], Response(), token))
@@ -167,7 +177,7 @@ def test_stale_cashier_connection_hides_private_data_and_blocks_payment(store):
         choose(pair)
 
 
-def test_idle_clears_previous_tenant_and_expired_or_revoked_pairs_cannot_read(store):
+def test_idle_clears_previous_tenant_and_revoked_pairs_cannot_read(store):
     pair = create()
     publish(pair)
     publish(pair, state(stage="idle", revision="idle"))
@@ -176,10 +186,37 @@ def test_idle_clears_previous_tenant_and_expired_or_revoked_pairs_cannot_read(st
     run(displays.disconnect_display(pair["id"], {"company_id": "company-a"}))
     with pytest.raises(HTTPException):
         read(pair)
+
+
+def test_pair_remains_usable_after_twelve_hours_until_employee_disconnects(store, monkeypatch):
     pair = create()
-    store.docs[0]["expires_at"] = displays._now() - timedelta(seconds=1)
+    later = displays._now() + timedelta(days=30)
+    monkeypatch.setattr(displays, "_now", lambda: later)
+    assert read(pair)["connected"] is False
+    publish(pair)
+    assert read(pair)["connected"] is True
+    assert choose(pair) == {"accepted": True}
+    run(displays.disconnect_display(pair["id"], {"company_id": "company-b"}))
+    assert read(pair)["connected"] is True
+    run(displays.disconnect_display(pair["id"], {"company_id": "company-a"}))
     with pytest.raises(HTTPException):
         read(pair)
+    with pytest.raises(HTTPException):
+        publish(pair)
+    with pytest.raises(HTTPException):
+        choose(pair)
+
+
+def test_startup_preserves_existing_links_by_removing_legacy_ttl_dates(store):
+    pair = create()
+    token_hash = store.docs[0]["token_hash"]
+    store.docs[0]["expires_at"] = displays._now() - timedelta(seconds=1)
+    run(displays.make_pairings_permanent())
+    run(displays.make_pairings_permanent())
+    assert "expires_at" not in store.docs[0]
+    assert store.docs[0]["token_hash"] == token_hash
+    publish(pair)
+    assert read(pair)["connected"] is True
 
 
 def test_projection_rejects_admin_fields_financial_mutation_and_executable_urls():
@@ -191,3 +228,21 @@ def test_projection_rejects_admin_fields_financial_mutation_and_executable_urls(
         displays.DisplayPayment(kind="link", method="uni5pay_link", url="javascript:alert(1)")
     with pytest.raises(ValidationError):
         state(total=float("inf"))
+    with pytest.raises(ValidationError):
+        state(apartment_photo="javascript:alert(1)")
+    with pytest.raises(ValidationError):
+        state(apartment_photo="https://username:password@example.com/private")
+
+
+def test_display_design_preserves_invoice_metadata_and_real_property_photo(store):
+    pair = create()
+    publish(pair, state(apartment_photo="/api/landing/asset/property-photo", lines=[{
+        "key": "inv-1", "label": "Huur oktober 2026", "amount": 6000,
+        "due_date": "2026-10-10", "status": "overdue", "selected": True,
+    }]))
+    result = read(pair)["state"]
+    assert result["apartment_photo"] == "/api/landing/asset/property-photo"
+    assert result["lines"][0]["due_date"] == "2026-10-10"
+    assert result["lines"][0]["status"] == "overdue"
+    publish(pair, state(stage="idle", apartment_photo="/api/landing/asset/property-photo"))
+    assert read(pair)["state"]["apartment_photo"] == ""

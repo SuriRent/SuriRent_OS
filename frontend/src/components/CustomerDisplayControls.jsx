@@ -38,7 +38,7 @@ export default function CustomerDisplayControls({ display, onClose }) {
           <h2 id="customer-display-title" className="text-xl font-black">Klantenscherm koppelen</h2>
           <button type="button" onClick={onClose} className="min-h-11 px-3 font-bold">Sluiten</button>
         </div>
-        <p className="my-4 text-sm text-slate-600">Elke kassa krijgt een eigen koppeling. Gebruik deze alleen op uw eigen klantenscherm, niet op de telefoon van een huurder. De koppeling verloopt na 12 uur.</p>
+        <p className="my-4 text-sm text-slate-600">Elke kassa krijgt een eigen vaste koppeling. Gebruik deze alleen op uw eigen klantenscherm, niet op de telefoon van een huurder. De koppeling blijft geldig totdat een medewerker het klantenscherm ontkoppelt.</p>
         {!display.pair ? <form onSubmit={(event) => { event.preventDefault(); run(() => display.create(name.trim())); }}>
           <label htmlFor="customer-register-name" className="text-sm font-bold">Naam van deze kassa</label>
           <input id="customer-register-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80}
