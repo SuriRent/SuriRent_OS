@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { FileSignature, Loader2, ArrowLeft, CreditCard, Users, MapPin, Home, FileText, CalendarClock, Wrench, UserCog, Bell, ShieldCheck, LayoutDashboard, Settings, Zap, Banknote, MessageSquare } from 'lucide-react';
 
-// Volledige beheer-pagina's die in de kiosk (hamburgermenu) geopend kunnen worden.
+// Volledige beheer-pagina's die via Snel toevoegen in de kiosk geopend kunnen worden.
 export const KIOSK_ADMIN_PAGES = {
   overzicht: { label: 'Overzicht', Icon: LayoutDashboard, Page: lazy(() => import('../pages/vastgoed/AdminDashboard').then((m) => ({ default: m.Overview }))) },
   locaties: { label: 'Locaties', Icon: MapPin, Page: lazy(() => import('../pages/vastgoed/admin/Locations')) },

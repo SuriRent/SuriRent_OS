@@ -1743,8 +1743,13 @@ body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-standard-f
   letter-spacing: 0 !important; font-weight: 800;
 }
 .kiosk-ui [data-testid="kiosk-subscription-bell"] [data-testid="subscription-bell-btn"] {
-  width: 46px; height: 46px; border-radius: 9999px; background: #fff !important;
+  width: 32px; height: 32px; border-radius: 9999px; background: #fff !important;
   box-shadow: 0 6px 16px -8px rgba(15,23,42,0.4); color: #1B2A5C !important;
+}
+@media (max-width: 767px) {
+  .kiosk-ui [data-testid="kiosk-subscription-bell"] [data-testid="subscription-bell-btn"] {
+    width: 40px; height: 40px;
+  }
 }
 body.kiosk-ui-body nav.kiosk-white-nav, body.kiosk-ui-body [data-testid="kiosk-bottom-bar"] {
   background: #fff !important; border: 0 !important; border-radius: 24px 24px 0 0 !important;

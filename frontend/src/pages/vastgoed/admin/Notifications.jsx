@@ -327,31 +327,6 @@ export default function Notifications({ embedded = false }) {
   return (
     <div data-testid="notifications-page" className={embedded ? 'space-y-3' : ''}>
       {confirmNode}
-      {embedded && (
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="notify-fx-stats">
-          {[
-            { label: 'Dit apparaat', value: subscribed ? 'Aan' : 'Uit', Icon: subscribed ? Bell : BellOff, tone: subscribed ? 'emerald' : 'slate' },
-            { label: 'Apparaten', value: String(deviceCount), Icon: Smartphone, tone: 'orange', testId: 'device-count' },
-            { label: 'Tik-geluiden', value: tapOn ? 'Aan' : 'Uit', Icon: tapOn ? Volume2 : VolumeX, tone: tapOn ? 'blue' : 'slate' },
-          ].map(({ label, value, Icon, tone, testId }, i) => (
-            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${
-              tone === 'emerald' ? 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white' :
-                tone === 'orange' ? 'border-orange-100 bg-gradient-to-br from-orange-50 to-white' :
-                  tone === 'blue' ? 'border-blue-100 bg-gradient-to-br from-blue-50 to-white' : 'border-slate-200 bg-gradient-to-br from-slate-50 to-white'
-            }`} data-testid={`notify-fx-stats-${i}`}>
-              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${
-                tone === 'emerald' ? 'bg-emerald-200/35' : tone === 'orange' ? 'bg-orange-200/35' : tone === 'blue' ? 'bg-blue-200/35' : 'bg-slate-200/45'
-              }`} />
-              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                <Icon className={`h-4 w-4 ${tone === 'emerald' ? 'text-emerald-600' : tone === 'orange' ? 'text-orange-600' : tone === 'blue' ? 'text-blue-600' : 'text-slate-500'}`} />
-              </span>
-              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                data-testid={testId}>{value}</p>
-            </div>
-          ))}
-        </div>
-      )}
       <div className={embedded ? 'hidden' : 'mb-6'}>
         <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Notificaties & Beveiliging</h1>
         <p className="text-sm text-slate-500 mt-1">Push notificaties, geluiden en gekoppelde apparaten</p>

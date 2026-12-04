@@ -85,8 +85,9 @@ bestaande maandfactuur worden in de weergave overgeslagen, ook als die factuur n
 openstaat. De ingangsdatum van een pakketwijziging en de betaaldeadline van bestaande
 facturen blijven afzonderlijk zichtbaar; de facturatieplanning zelf wordt niet gewijzigd.
 
-Betalen vanuit de kiosk gebruikt een schermvullende popup met ruime keuzekaarten
-voor de betaalmethoden en een vaste betaalactie onderaan.
+Betalen vanuit de kiosk gebruikt op mobiel een schermvullend venster en vanaf
+768 pixels een gecentreerde popup met achtergrondoverlay. Beide hebben ruime
+keuzekaarten voor de betaalmethoden en een vaste betaalactie onderaan.
 De vier informatieblokken blijven op de gewone registratiepagina staan,
 maar worden in deze popup niet getoond. De oorspronkelijke kiosk-URL wordt per
 factuur in sessieopslag bewaard, zodat ook een betaling na opnieuw kiezen van een
@@ -146,6 +147,10 @@ Uni5Pay+ voor SaaS-abonnementen wordt ingesteld onder **Admin → SaaS-instellin
 Retourneert Uni5Pay bij een directe QR-betaling alleen `PAID`, zonder `extOrderNo`, `amount` en `currency`, dan blijft automatische verwerking geblokkeerd. De melding waarschuwt om niet opnieuw te betalen; laat Uni5Pay de ontbrekende verificatiegegevens bevestigen. Dit geldt ook voor directe QR-betalingen in kiosks.
 
 Mopé voor registratiebetalingen wordt afzonderlijk ingesteld onder **Admin → SaaS-instellingen** met het live webshoptoken van het SuriRent-bedrijfsaccount. Hiervoor moet Hakrinbank de webshopfunctie activeren; het token wordt versleuteld opgeslagen. Testtokens worden geweigerd, zodat gesimuleerde betalingen geen echte abonnementen activeren. Configureer `APP_PUBLIC_URL` als publieke HTTPS-origin en geef de webhook-URL uit de instellingen aan Mopé door. Bij terugkeer of een webhook controleert de backend het betaalverzoek, bedrag en valuta bij Mopé voordat de factuur wordt verwerkt. Deze instelling staat los van Mopé voor huurders en kiosks.
+
+In de kiosk staan alle beheeronderdelen onder **Snel toevoegen → Beheer**; de hamburgerknop links is verwijderd. Op mobiel opent de plus het menu, op desktop de knop **Snel toevoegen** in de onderbalk. Handleiding, NFC en Kasgeld staan bij de snelle acties; de rondleiding staat bij Beheer. De bestaande rol- en pakketrechten blijven gelden.
+
+De beheerpagina's binnen de kiosk tonen geen bovenste statistiekkaarten, op mobiel en desktop. Zoekvelden, filters, lijsten en aanmaakknoppen blijven beschikbaar. Statistieken op het gewone beheerdersdashboard blijven ongewijzigd.
 
 In kioskbeheer opent het abonnementsicoon het abonnementsoverzicht, op mobiel schermvullend. **Pakket upgraden of downgraden** opent de bestaande pakketkeuze binnen de kiosk; een wijziging vereist nog steeds bevestiging. **Betalen** bij een abonnementsfactuur opent alleen de bestaande SaaS-betaalmethoden en betaalknop als popup, zonder het abonnementsoverzicht links. Ook deze popup is op mobiel schermvullend. Betaalkeuze, foutmeldingen en bevestiging blijven binnen de kiosk. Voor een externe betaalpagina of bankautorisatie kan de provider tijdelijk overnemen. Hetzelfde tabblad bewaart de kioskcontext in sessieopslag en heropent bij terugkeer de popup met de bestaande transactie, zonder een nieuwe betaling te starten. Alleen de serverbevestiging bepaalt of de factuur betaald is; na bevestiging of sluiten worden de abonnementsmeldingen vernieuwd.
 

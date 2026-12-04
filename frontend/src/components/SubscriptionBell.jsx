@@ -15,7 +15,7 @@ import { KIOSK_CHECKOUT_PARAM, clearKioskCheckout, kioskCheckoutBasePath, saveKi
 const SaaSRegistrationPayment = lazy(() => import('../pages/SaaSRegistrationPayment'));
 const MijnAbonnement = lazy(() => import('../pages/vastgoed/admin/MijnAbonnement'));
 
-function SubscriptionDialog({ id, testId, titleId, onClose, children, wide = false, fullscreen = false }) {
+function SubscriptionDialog({ id, testId, titleId, onClose, children, wide = false }) {
   const dialog = useRef(null);
   useVisualViewportPosition(dialog, 768);
   useEffect(() => {
@@ -44,10 +44,10 @@ function SubscriptionDialog({ id, testId, titleId, onClose, children, wide = fal
   }, [onClose]);
   return (
     <Modal>
-      <div className={`fixed inset-0 z-[9999] flex items-center justify-center bg-white ${fullscreen ? '' : 'md:bg-black/50 md:backdrop-blur-md md:p-4'}`}
+      <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-white md:bg-black/50 md:backdrop-blur-md md:p-4"
         data-testid={`${testId}-backdrop`} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <section ref={dialog} id={id} data-testid={testId} role="dialog" aria-modal="true" aria-labelledby={titleId}
-          className={`flex h-full w-full flex-col overflow-hidden bg-white ${fullscreen ? '' : `md:shadow-2xl md:h-auto md:max-h-[90dvh] ${wide ? 'md:max-w-4xl' : 'md:max-w-2xl'} md:rounded-2xl`}`}>
+          className={`flex h-full w-full flex-col overflow-hidden bg-white md:shadow-2xl md:h-auto md:max-h-[90dvh] ${wide ? 'md:max-w-4xl' : 'md:max-w-2xl'} md:rounded-2xl`}>
           {children}
         </section>
       </div>
@@ -59,7 +59,7 @@ function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid, returnPath 
   const [footerHost, setFooterHost] = useState(null);
   const embedded = useMemo(() => ({ onPaid, footerHost, returnPath }), [onPaid, footerHost, returnPath]);
   return (
-    <SubscriptionDialog testId="subscription-checkout" titleId="subscription-checkout-title" onClose={onClose} fullscreen>
+    <SubscriptionDialog testId="subscription-checkout" titleId="subscription-checkout-title" onClose={onClose} wide>
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
         <h2 id="subscription-checkout-title" className="text-xl font-black text-slate-900">Abonnement betalen</h2>
         <button type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
@@ -260,7 +260,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
           count > 0
             ? (urgent ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-orange-50 text-[#FF5C00] hover:bg-orange-100')
             : 'bg-white text-slate-500 hover:bg-orange-50 hover:text-[#FF5C00] border border-slate-200/70'}`}>
-        <TriggerIcon className={compact ? 'w-5 h-5' : 'w-6 h-6 md:w-7 md:h-7 landscape:w-5 landscape:h-5'} strokeWidth={count > 0 ? 2.4 : 2} />
+        <TriggerIcon className={compact ? (checkoutInPopup ? 'w-4 h-4' : 'w-5 h-5') : 'w-6 h-6 md:w-7 md:h-7 landscape:w-5 landscape:h-5'} strokeWidth={count > 0 ? 2.4 : 2} />
         {count > 0 && (
           <>
             <span className={`absolute -top-1 -right-1 ${compact ? 'min-w-[16px] h-[16px] px-1 text-[9px]' : 'min-w-[20px] h-[20px] px-1.5 text-[10px]'} rounded-full text-white font-black flex items-center justify-center ring-2 ring-[#F7F8FA] ${urgent ? 'bg-red-500' : 'bg-[#FF5C00]'}`}

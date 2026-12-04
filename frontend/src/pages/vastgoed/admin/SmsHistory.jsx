@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FxEmpty, FxRow } from '../../../components/KioskFx';
-import { AlertTriangle, CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, X } from 'lucide-react';
+import { Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 
 const LABELS = {
@@ -59,11 +59,6 @@ export default function SmsHistory({ embedded = false }) {
       return `${item.purpose || ''} ${item.to || ''} ${LABELS[item.status] || 'Status onbekend'} ${createdAt}`
         .toLowerCase().includes(n);
     });
-    const stats = [
-      { label: 'SMS-berichten', value: String(items.length), code: 'LAATSTE 100', Icon: MessageSquare, card: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glow: 'bg-orange-200/35', icon: 'text-orange-600', codeTone: 'text-orange-700' },
-      { label: 'Afgeleverd', value: String(deliveredCount), code: 'BEZORGD', Icon: CheckCircle2, card: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glow: 'bg-emerald-200/35', icon: 'text-emerald-600', codeTone: 'text-emerald-700' },
-      { label: 'Problemen', value: String(issueCount), code: 'STATUS', Icon: AlertTriangle, card: 'border-red-100 bg-gradient-to-br from-red-50 to-white', glow: 'bg-red-200/35', icon: 'text-red-600', codeTone: 'text-red-700' },
-    ];
     const filters = [
       { id: 'all', label: 'Alle', count: items.length },
       { id: 'delivered', label: 'Afgeleverd', count: deliveredCount },
@@ -72,20 +67,6 @@ export default function SmsHistory({ embedded = false }) {
     ];
     return (
       <div className="space-y-4" data-testid="sms-history">
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="sms-fx-stats">
-          {stats.map(({ label, value, code, Icon, card, glow, icon, codeTone }, i) => (
-            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${card}`}
-              data-testid={`sms-fx-stats-${i}`}>
-              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glow}`} />
-              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                <Icon className={`h-4 w-4 ${icon}`} />
-              </span>
-              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base">{value}</p>
-              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-            </div>
-          ))}
-        </div>
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="sms-list-panel">
           <div className="flex items-center justify-between gap-2">

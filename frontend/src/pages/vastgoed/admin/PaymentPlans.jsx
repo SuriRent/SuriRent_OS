@@ -98,15 +98,7 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
   if (embedded) {
     const n = fxQ.trim().toLowerCase();
     const rows = plans.filter((p) => !n || `${p.tenant_name || ''} ${p.apartment_number || ''}`.toLowerCase().includes(n));
-    const cur = plans[0]?.currency;
     const ST = { active: ['Actief', 'orange'], completed: ['Voltooid', 'green'], cancelled: ['Geannuleerd', 'slate'] };
-    const remaining = plans.reduce((sum, p) => sum + Number(p.remaining_amount || 0), 0);
-    const overdue = plans.reduce((sum, p) => sum + Number(p.overdue_count || 0), 0);
-    const stats = [
-      { label: 'Regelingen', code: 'TOTAAL', value: String(plans.length), Icon: CalendarClock, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
-      { label: 'Totaal resterend', code: cur || 'SRD', value: fmtMoney(remaining, cur), Icon: FileText, cardTone: 'border-blue-100 bg-gradient-to-br from-blue-50 to-white', glowTone: 'bg-blue-200/35', codeTone: 'text-blue-700', iconTone: 'text-blue-600' },
-      { label: 'Achterstallig', code: 'TERMIJNEN', value: String(overdue), Icon: AlertCircle, cardTone: 'border-amber-100 bg-gradient-to-br from-amber-50 to-white', glowTone: 'bg-amber-200/35', codeTone: 'text-amber-700', iconTone: 'text-amber-600' },
-    ];
     const statusTabs = [
       { v: 'active', label: 'Actief' },
       { v: 'completed', label: 'Voltooid' },
@@ -115,21 +107,6 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
     ];
     return (
       <div className="space-y-4" data-testid="payment-plans-page">
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="plan-fx-stats">
-          {stats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
-            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
-              data-testid={`plan-fx-stats-${i}`}>
-              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                <Icon className={`h-4 w-4 ${iconTone}`} />
-              </span>
-              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                title={value}>{value}</p>
-              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-            </div>
-          ))}
-        </div>
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="plan-list-panel">
           <div className="flex items-center justify-between gap-2">

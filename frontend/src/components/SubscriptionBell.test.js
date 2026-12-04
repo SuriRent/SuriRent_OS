@@ -269,6 +269,18 @@ test('mobile overview, package choices and checkout fill the viewport without le
     });
     expect(dialog.style.height).toBe('450px');
     expect(dialog.style.top).toBe('20px');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'));
+      await new Promise(requestAnimationFrame);
+    });
+    expect(dialog.style.position).toBe('');
+    expect(dialog.style.width).toBe('');
+    expect(dialog.style.height).toBe('');
+    expect(dialog.style.top).toBe('');
+    expect(dialog.style.left).toBe('');
+    expect(find('subscription-checkout-footer')).not.toBeNull();
+    expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
     expect(api.post).not.toHaveBeenCalled();
   } finally {
     await cleanup();

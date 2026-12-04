@@ -156,11 +156,6 @@ export default function Maintenance({ embedded = false }) {
     const cnt = (s) => items.filter((i) => i.status === s).length;
     const TONE = { open: 'orange', in_progress: 'amber', done: 'green' };
     const PRIO = { low: 'Laag', medium: 'Normaal', high: 'Hoog', urgent: 'Urgent' };
-    const stats = [
-      { label: 'Open', code: 'OPEN', value: String(cnt('open')), Icon: Wrench, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
-      { label: 'In behandeling', code: 'BEZIG', value: String(cnt('in_progress')), Icon: Play, cardTone: 'border-amber-100 bg-gradient-to-br from-amber-50 to-white', glowTone: 'bg-amber-200/35', codeTone: 'text-amber-700', iconTone: 'text-amber-600' },
-      { label: 'Afgerond', code: 'KLAAR', value: String(cnt('done')), Icon: Check, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
-    ];
     const statusTabs = [
       { v: 'all', label: 'Alle', count: items.length },
       { v: 'open', label: 'Open', count: cnt('open') },
@@ -170,21 +165,6 @@ export default function Maintenance({ embedded = false }) {
     return (
       <div className="space-y-4" data-testid="maintenance-page">
         {confirmNode}
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="maint-fx-stats">
-          {stats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
-            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
-              data-testid={`maint-fx-stats-${i}`}>
-              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                <Icon className={`h-4 w-4 ${iconTone}`} />
-              </span>
-              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                title={value}>{value}</p>
-              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-            </div>
-          ))}
-        </div>
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="maintenance-list-panel">
           <div className="flex items-center justify-between gap-2">

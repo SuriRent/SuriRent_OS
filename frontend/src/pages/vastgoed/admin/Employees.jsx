@@ -361,37 +361,15 @@ export default function Employees({ embedded = false }) {
   const apiBase = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
   if (embedded) {
-    const active = employees.filter((e) => e.active);
-    const cur = employees[0]?.currency;
     const n = fxQ.trim().toLowerCase();
     const filteredEmployees = employees.filter((e) => !n || [e.name, e.role, e.phone, e.email, e.app_role]
       .filter(Boolean).join(' ').toLowerCase().includes(n));
     const filteredSalaries = salaries.filter((s) => !n
       || `${s.employee_name || ''} ${MONTHS_NL[s.period_month - 1] || ''} ${s.period_year || ''}`.toLowerCase().includes(n));
     const listCount = view === 'employees' ? filteredEmployees.length : filteredSalaries.length;
-    const stats = [
-      { label: 'Actief personeel', code: 'ACTIEF', value: `${active.length} / ${employees.length}`, Icon: UsersIcon, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
-      { label: 'Salaris p/m', code: cur || 'SRD', value: fmtMoney(active.reduce((sum, e) => sum + Number(e.monthly_salary || 0), 0), cur), Icon: Receipt, cardTone: 'border-blue-100 bg-gradient-to-br from-blue-50 to-white', glowTone: 'bg-blue-200/35', codeTone: 'text-blue-700', iconTone: 'text-blue-600' },
-      { label: 'Loonstroken', code: 'TOTAAL', value: String(salaries.length), Icon: FileText, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
-    ];
     return (
       <div className="space-y-4" data-testid="employees-page">
         {confirmNode}
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="emp-fx-stats">
-          {stats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
-            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
-              data-testid={`emp-fx-stats-${i}`}>
-              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                <Icon className={`h-4 w-4 ${iconTone}`} />
-              </span>
-              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                title={value}>{value}</p>
-              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-            </div>
-          ))}
-        </div>
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="employee-list-panel">
           <div className="flex items-center justify-between gap-2">

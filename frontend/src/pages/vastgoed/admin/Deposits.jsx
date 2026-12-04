@@ -287,11 +287,6 @@ export default function Deposits({ embedded = false }) {
         const rows = items.filter((d) => (fxTab === 'all' || (fxTab === 'held' ? d.status === 'held' : d.status !== 'held'))
           && (!n || `${d.tenant_name || ''} ${d.apartment_number || ''}`.toLowerCase().includes(n)));
         const TONE = { held: 'orange', refunded: 'green', partial: 'blue' };
-        const stats = [
-          { label: 'Ontvangen', code: 'ACTIEF', value: String(held.length), Icon: ShieldCheck, card: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glow: 'bg-orange-200/35', icon: 'text-orange-600', codeTone: 'text-orange-700' },
-          { label: 'In beheer', code: items[0]?.currency || 'SRD', value: fmtMoney(held.reduce((sum, d) => sum + Number(d.amount || 0), 0), items[0]?.currency), Icon: FileText, card: 'border-blue-100 bg-gradient-to-br from-blue-50 to-white', glow: 'bg-blue-200/35', icon: 'text-blue-600', codeTone: 'text-blue-700' },
-          { label: 'Afgehandeld', code: 'TOTAAL', value: String(items.length - held.length), Icon: Check, card: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glow: 'bg-emerald-200/35', icon: 'text-emerald-600', codeTone: 'text-emerald-700' },
-        ];
         const tabs = [
           { v: 'all', label: 'Alle', count: items.length },
           { v: 'held', label: 'Ontvangen', count: held.length },
@@ -299,21 +294,6 @@ export default function Deposits({ embedded = false }) {
         ];
         return (
           <>
-            <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="dep-fx-stats">
-              {stats.map(({ label, code, value, Icon, card, glow, icon, codeTone }, i) => (
-                <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${card}`}
-                  data-testid={`dep-fx-stats-${i}`}>
-                  <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glow}`} />
-                  <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                    <Icon className={`h-4 w-4 ${icon}`} />
-                  </span>
-                  <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-                  <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                    title={value}>{value}</p>
-                  <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-                </div>
-              ))}
-            </div>
             <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
               data-testid="deposits-list-panel">
               <div className="flex items-center justify-between gap-2">

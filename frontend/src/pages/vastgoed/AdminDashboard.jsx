@@ -2462,15 +2462,6 @@ export function Apartments({ embedded = false }) {
     occupied: bySearch.filter((a) => a.status === 'occupied').length,
     vacant: bySearch.filter((a) => a.status !== 'occupied').length,
   };
-  const occupiedCount = items.filter((a) => a.status === 'occupied').length;
-  const occupiedRent = items
-    .filter((a) => a.status === 'occupied')
-    .reduce((sum, a) => sum + Number(a.rent_amount || 0), 0);
-  const aptStats = [
-    { label: 'Appartementen', code: 'TOTAAL', value: String(items.length), Icon: Building2, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
-    { label: 'Bezet', code: 'BEZET', value: `${occupiedCount} / ${items.length}`, Icon: KeySquare, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
-    { label: 'Huur p/m', code: items[0]?.currency || 'SRD', value: occupiedRent.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), Icon: Banknote, cardTone: 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', glowTone: 'bg-sky-200/35', codeTone: 'text-sky-700', iconTone: 'text-sky-600' },
-  ];
 
   return (
     <div className={`space-y-4 ${embedded ? '' : 'pb-24 sm:pb-6'}`} data-testid="apartments-page">
@@ -2493,23 +2484,6 @@ export function Apartments({ embedded = false }) {
         </button>
       </div>
 
-      {embedded && (
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="apt-fx-stats">
-          {aptStats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
-              <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
-              data-testid={`apt-fx-stats-${i}`}>
-                <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-                <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                  <Icon className={`h-4 w-4 ${iconTone}`} />
-                </span>
-                <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-                <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                  title={value}>{value}</p>
-                <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-            </div>
-          ))}
-        </div>
-      )}
       {embedded ? (
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="apt-list-panel">
@@ -3660,11 +3634,6 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack }) {
 
   const filtered = items;
   const counts = summary.counts || { all: 0, with_apt: 0, without_apt: 0 };
-  const tenantStats = [
-    { label: 'Huurders', code: 'TOTAAL', value: String(summary.totalCount || 0), Icon: Users, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
-    { label: 'Met appartement', code: 'GEKOPPELD', value: String(counts.with_apt || 0), Icon: Building2, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
-    { label: 'Zonder appartement', code: 'LOS', value: String(counts.without_apt || 0), Icon: UserCircle, cardTone: 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', glowTone: 'bg-sky-200/35', codeTone: 'text-sky-700', iconTone: 'text-sky-600' },
-  ];
   const tenantFilterCount = counts[filter] ?? counts.all ?? 0;
   const missingAvatars = summary.missingAvatars || 0;
   const withAvatars = summary.withAvatars || 0;
@@ -3940,21 +3909,6 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack }) {
 
       {embedded ? (
         <>
-          <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="tenant-fx-stats">
-            {tenantStats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
-              <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
-                data-testid={`tenant-fx-stats-${i}`}>
-                <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-                <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                  <Icon className={`h-4 w-4 ${iconTone}`} />
-                </span>
-                <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-                <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                  title={value}>{value}</p>
-                <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-              </div>
-            ))}
-          </div>
           <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
             data-testid="tenant-list-panel">
             <div className="flex items-center justify-between gap-2">

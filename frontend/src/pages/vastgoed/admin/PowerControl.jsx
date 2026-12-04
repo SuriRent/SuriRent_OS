@@ -227,11 +227,6 @@ export default function PowerControl({ kiosk = false, embedded = false, orangeMo
       || (filter === 'attention' && (d.online === false || d.on == null))
     ));
     const visibleFree = free.filter((a) => matches(a) && (filter === 'all' || filter === 'attention'));
-    const stats = [
-      { label: 'Appartementen', value: `${devices.length} / ${apts.length}`, code: 'GEKOPPELD', Icon: Home, card: 'border-blue-100 bg-gradient-to-br from-blue-50 to-white', glow: 'bg-blue-200/35', icon: 'text-blue-600', codeTone: 'text-blue-700' },
-      { label: 'Stroom aan', value: String(activeCount), code: 'AAN', Icon: Zap, card: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glow: 'bg-emerald-200/35', icon: 'text-emerald-600', codeTone: 'text-emerald-700' },
-      { label: 'Aandacht nodig', value: String(attentionCount), code: 'OFFLINE / LOS', Icon: AlertCircle, card: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glow: 'bg-orange-200/35', icon: 'text-orange-600', codeTone: 'text-orange-700' },
-    ];
     const filters = [
       { id: 'all', label: 'Alle', count: devices.length + free.length },
       { id: 'on', label: 'Aan', count: activeCount },
@@ -240,21 +235,6 @@ export default function PowerControl({ kiosk = false, embedded = false, orangeMo
     ];
     return (
       <div className="space-y-4" data-testid="power-control">
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="power-fx-stats">
-          {stats.map(({ label, value, code, Icon, card, glow, icon, codeTone }, i) => (
-            <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${card}`}
-              data-testid={`power-fx-stats-${i}`}>
-              <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glow}`} />
-              <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                <Icon className={`h-4 w-4 ${icon}`} />
-              </span>
-              <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-              <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                title={value}>{value}</p>
-              <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-            </div>
-          ))}
-        </div>
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="power-list-panel">
           <div className="flex items-center justify-between gap-2">

@@ -8,14 +8,14 @@ import { useBrandedNavigate } from '../../lib/branded-nav';
 import { publicMarketingUrl } from '../../lib/env';
 import { motion } from 'framer-motion';
 import {
-  Search, Menu as MenuIcon, ScanLine,
+  Search, ScanLine,
   Building2, ArrowRight, ArrowLeft, Banknote, Receipt, LogOut, MapPin,
   Check, Loader2, Home, X, Wallet, FileText, AlertCircle, Coins,
   Smartphone, CreditCard, ShieldCheck, Clock as ClockIcon, Printer, Download,
   User, UserRound, Settings as SettingsIcon, Hash, CheckCircle, Calendar,
   MessageCircle, StickyNote, Trash2, Pencil, Plus, Mic, ChevronLeft, ChevronRight,
   UserPlus, Wrench, Nfc, Camera, Upload, ArrowUpRight, ArrowDownLeft, ChevronDown,
-  Landmark as LandmarkIcon, Users, Database, FileSignature,   Wifi, Sparkles, Zap,
+  Landmark as LandmarkIcon, Users, Database, FileSignature,   Sparkles, Zap,
   BookOpen, SlidersHorizontal, LayoutGrid,
 } from 'lucide-react';
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
@@ -44,7 +44,7 @@ import { KioskAdminPopup } from '../../components/KioskAdminPopup';
 import KioskUiAdminPage, { UI_NEW } from '../../components/KioskUiAdminPage';
 const KioskBonPage = lazy(() => import('./admin/KioskBonPage'));
 const KioskSettingsPage = lazy(() => import('./admin/KioskSettingsPage'));
-import { FxStats, FxTabs, FxRow, FxEmpty, FxIconBtn, KioskFxCtx } from '../../components/KioskFx';
+import { FxTabs, FxRow, FxEmpty, FxIconBtn, KioskFxCtx } from '../../components/KioskFx';
 import KioskManual from '../../components/KioskManual';
 import { KioskDepositModal } from '../../components/KioskDepositModal';
 import SubscriptionBell from '../../components/SubscriptionBell';
@@ -183,12 +183,6 @@ function MobileAddFab({ onOpen }) {
 // Desktop-kop: logo + bedrijfsnaam, locatie · "Kies uw appartement", rechts huurders + beheer.
 const KioskThemeCtx = createContext({ toggle: () => {}, isUi: true, isAdmin: false });
 
-// Beheerder-menu (dropdown) in de desktop-kop.
-const ADMIN_MENU_ITEMS = [
-  { id: 'nfc', label: 'NFC-tag', Icon: Wifi, onClick: () => navAdmin('nfc', 'admin') },
-  { id: 'kasgeld', label: 'Kasgeld', Icon: Wallet, onClick: () => window.dispatchEvent(new CustomEvent('go-tab', { detail: 'kasgeld' })) },
-];
-
 const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen', 'regelingen', 'borg', 'notificaties'];
 
 function requestedAdminStep() {
@@ -317,50 +311,6 @@ function KioskSettingsMenu() {
   );
 }
 
-function KioskAdminMenu({ returnTo }) {
-  const { isAdmin } = useContext(KioskThemeCtx);
-  const { activeCompany } = useAuth();
-  const [open, setOpen] = useState(false);
-  const role = useAdminRole(isAdmin);
-  const close = useCallback(() => setOpen(false), []);
-  useMenuReopen('admin', setOpen);
-  if (!isAdmin) return null;
-  const items = [
-    {
-      id: 'manual', label: 'Handleiding', Icon: BookOpen, testid: 'kiosk-admin-menu-manual',
-      onClick: () => window.dispatchEvent(new CustomEvent('kiosk-manual-open')),
-    },
-    ...Object.keys(KIOSK_ADMIN_PAGES)
-      .filter((id) => id !== 'instellingen' && id !== 'overzicht')
-      .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
-      .filter((id) => id !== 'stroom' || activeCompany?.limits?.allow_power === true)
-      .map((id) => ({
-        id, label: KIOSK_ADMIN_PAGES[id].label, Icon: KIOSK_ADMIN_PAGES[id].Icon,
-        testid: `kiosk-admin-menu-${id}`,
-        onClick: () => navAdmin(id, 'admin', returnTo),
-      })),
-    ...ADMIN_MENU_ITEMS.map((m) => ({
-      ...m,
-      testid: `kiosk-admin-menu-${m.id}`,
-      ...(m.id === 'nfc' ? { onClick: () => navAdmin('nfc', 'admin', returnTo) } : {}),
-    })),
-    ...(role === 'admin' ? [{
-      id: 'tour', label: 'Rondleiding starten', Icon: Sparkles, testid: 'kiosk-admin-menu-tour',
-      onClick: () => window.dispatchEvent(new CustomEvent('kiosk-tour-start')),
-    }] : []),
-  ];
-  return (
-    <div className="relative shrink-0">
-      <button type="button" onClick={() => setOpen(true)} aria-expanded={open} aria-label="Beheermenu"
-        data-testid="kiosk-admin-menu-btn"
-        className="w-10 h-10 rounded-full flex items-center justify-center text-white transition-colors bg-white/15 hover:bg-white/25">
-        <MenuIcon className="w-5 h-5" strokeWidth={2.4} />
-      </button>
-      {open && <KioskMenuPanel wide title="Beheer" Icon={MenuIcon} items={items} onClose={close} testId="kiosk-admin-menu" />}
-    </div>
-  );
-}
-
 function HeaderLive() {
   const { isAdmin } = useContext(KioskThemeCtx);
   return <KioskHeaderLiveButtons isAdmin={isAdmin} />;
@@ -412,7 +362,7 @@ function UiLocMenu({ opts, wrapClass, children, menuAlign = 'center' }) {
 function DesktopKioskHeader({
   currentLocation, currentStep, currentLocationId, totalGroups, onLocations, onAdmin, onSearch, locOpts,
   searchValue, onSearchChange,
-  currentApartment, tenant, title = 'Kies uw appartement', hideAdminMenu = false, compactBranding = false,
+  currentApartment, tenant, title = 'Kies uw appartement', compactBranding = false,
 }) {
   let company = null;
   try { company = JSON.parse(localStorage.getItem('kiosk_company') || 'null'); } catch { /* ignore */ }
@@ -425,11 +375,6 @@ function DesktopKioskHeader({
   return (
     <div className={`kiosk-chrome flex items-center ${compactBranding ? 'gap-2 pl-2 pr-2 py-1.5' : 'gap-3 md:gap-6 pl-2 pr-2 py-2 md:py-3 md:min-h-[7vh]'}`}
       data-testid="kiosk-desktop-header">
-      {!hideAdminMenu && <KioskAdminMenu returnTo={{
-        step: currentStep || 'select',
-        location: currentLocationId || null,
-        apartment: currentApartment || null,
-      }} />}
       <div className={`flex items-center ${compactBranding ? 'min-w-0 flex-1 gap-1.5' : 'min-w-0 flex-1 gap-2 md:gap-3 md:flex-none md:shrink-0'}`}>
         {logoUrl
           ? <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1">
@@ -4134,36 +4079,6 @@ function RowSlim({ label, value }) {
 // mutaties met per-maand accordion. Werkt zowel op mobiel (compacte
 // stack) als desktop (bredere layout).
 //
-// Inline currency flags used by the mobile balance cards.
-function CurrencyFlag({ currency }) {
-  const label = currency === 'SRD' ? 'Suriname' : currency === 'USD' ? 'Verenigde Staten' : 'Europese Unie';
-  return (
-    <svg viewBox="0 0 60 40" className="h-full w-full" role="img" aria-label={`Vlag van ${label}`} xmlns="http://www.w3.org/2000/svg">
-      {currency === 'SRD' ? (
-        <>
-          <rect width="60" height="40" fill="#377E3F" />
-          <path d="M0 8h60v4H0zm0 20h60v4H0z" fill="#fff" />
-          <rect y="12" width="60" height="16" fill="#B40A2D" />
-          <path d="m30 15 1.8 5.3h5.6l-4.5 3.3 1.7 5.4-4.6-3.3-4.6 3.3 1.7-5.4-4.5-3.3h5.6z" fill="#ECC81D" />
-        </>
-      ) : currency === 'USD' ? (
-        <>
-          <rect width="60" height="40" fill="#fff" />
-          {Array.from({ length: 7 }, (_, index) => <rect key={index} y={index * (40 / 13) * 2} width="60" height={40 / 13} fill="#B22234" />)}
-          <rect width="25" height="21.5" fill="#3C3B6E" />
-          {[5, 10, 15, 20].map((x) => [4, 9, 14, 19].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="0.8" fill="#fff" />))}
-        </>
-      ) : (
-        <>
-          <rect width="60" height="40" fill="#003399" />
-          {[[30, 10], [35, 11.3], [38.7, 15], [40, 20], [38.7, 25], [35, 28.7], [30, 30], [25, 28.7], [21.3, 25], [20, 20], [21.3, 15], [25, 11.3]]
-            .map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.25" fill="#FFCC00" />)}
-        </>
-      )}
-    </svg>
-  );
-}
-
 // Data-flow (ongewijzigd):
 //   GET /kiosk/kasgeld/balance → { SRD, USD, EUR } totaal-saldi
 //   GET /kiosk/kasgeld         → laatste 200 mutations (shared endpoint)
@@ -4330,34 +4245,14 @@ function KasgeldPanel({ embedded = false, ui = false }) {
           ...group,
           items: q ? group.items.filter((it) => `${it.description || ''} ${it.category || ''} ${it.method || ''} ${it.created_by_name || ''}`.toLowerCase().includes(q)) : group.items,
         })).filter((group) => group.items.length > 0);
-        const money = (n) => Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const filteredCount = groups.reduce((count, group) => count + group.items.length, 0);
         const sourceCounts = {
           all: items.length,
           kasgeld: items.filter((it) => (it.source || 'kasgeld') === 'kasgeld').length,
           payment: items.filter((it) => it.source === 'payment').length,
         };
-        const kStat = (cur, cardTone, glowTone, codeTone) => (
-          <div key={cur} className={`kiosk-ui-stat relative min-w-0 overflow-hidden rounded-2xl border px-2.5 py-3 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] ${cardTone}`} data-testid={`kasgeld-bal-${cur}`}>
-            <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-            <div className="relative flex items-center justify-between gap-1.5">
-              <span className="flex h-7 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-white/80 bg-white shadow-sm"><CurrencyFlag currency={cur} /></span>
-              <span className={`rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider ${codeTone}`}>{cur}</span>
-            </div>
-            <p className="relative mt-3 text-[9px] font-semibold text-slate-500">Huidig saldo</p>
-            <p className="relative mt-0.5 truncate text-[14px] font-black leading-tight tabular-nums text-[#1B2A5C]" title={money(balances[cur])}>{money(balances[cur])}</p>
-          </div>
-        );
-        const balancesCards = (
-          <div className="grid grid-cols-3 gap-1.5 px-0.5">
-            {kStat('SRD', 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', 'bg-orange-200/35', 'text-orange-700')}
-            {kStat('USD', 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', 'bg-emerald-200/35', 'text-emerald-700')}
-            {kStat('EUR', 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', 'bg-sky-200/35', 'text-sky-700')}
-          </div>
-        );
         return (
           <div data-testid="kasgeld-fx" className="space-y-4">
-            {balancesCards}
             <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -4444,10 +4339,6 @@ function KasgeldPanel({ embedded = false, ui = false }) {
       })()}
       {embedded && !ui && (
         <div className="space-y-4" data-testid="kasgeld-fx">
-          <FxStats testId="kasgeld-fx-stats" items={[
-            ['SRD', Number(balances.SRD || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'orange'],
-            ['USD', Number(balances.USD || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'slate'],
-            ['EUR', Number(balances.EUR || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'slate']]} />
           <FxTabs testPrefix="kasgeld" value={sourceFilter} onChange={setSourceFilter} tabs={[
             { v: 'all', label: 'Alles', count: items.length },
             { v: 'kasgeld', label: 'Handmatig', count: items.filter((it) => (it.source || 'kasgeld') === 'kasgeld').length },
@@ -6644,9 +6535,7 @@ function AddMaintenanceModal({ onClose, onSaved, initialApartmentId = '' }) {
 // en donkere titeltekst. Vervangt de multi-kleur pastel-tegels.
 // =====================================================================
 function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess = false }) {
-  // Snel-aanmaak tegels (zelfde set als de desktop-balk). Kiosk-niveau
-  // acties (Kasgeld, Beheerder, Uit) worden onder de grid als compacte
-  // knopbalk gerenderd, NIET als cards.
+  const role = useAdminRole(hasAdminAccess);
   const tiles = [
     { key: 'manual',       label: 'Handleiding',       Icon: BookOpen },
     { key: 'tenant',      label: 'Nieuwe huurder',    Icon: UserPlus },
@@ -6655,10 +6544,21 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
     { key: 'contract',    label: 'Nieuw contract',    Icon: FileText },
     { key: 'invoice',     label: 'Nieuwe factuur',    Icon: Receipt },
     { key: 'payments',    label: 'Betalingen inzien', Icon: Banknote },
-    { key: 'maintenance', label: 'Onderhoud',         Icon: Wrench },
+    { key: 'maintenance', label: 'Onderhoud melden',  Icon: Wrench },
     { key: 'nfc',         label: 'NFC-tag koppelen',  Icon: Nfc },
+    { key: 'kasgeld',     label: 'Kasgeld',           Icon: Wallet },
     ...(hasPowerAccess ? [{ key: 'stroom', label: 'Stroom', Icon: Zap }] : []),
   ];
+  const adminTiles = hasAdminAccess && role ? [
+    ...Object.keys(KIOSK_ADMIN_PAGES)
+      .filter((id) => id !== 'instellingen' && id !== 'overzicht')
+      .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
+      .filter((id) => id !== 'stroom' || hasPowerAccess)
+      .map((id) => ({
+        key: `admin:${id}`, label: KIOSK_ADMIN_PAGES[id].label, Icon: KIOSK_ADMIN_PAGES[id].Icon,
+      })),
+    ...(role === 'admin' ? [{ key: 'tour', label: 'Rondleiding starten', Icon: Sparkles }] : []),
+  ] : [];
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -6684,19 +6584,25 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
           <X className="w-6 h-6 text-white" strokeWidth={2.5} />
         </button>
       </div>
-      <div className="kiosk-add-sheet-scroll px-4 pt-1">
-        <div className="grid grid-cols-2 gap-3">
-          {tiles.map((t) => (
-            <button key={t.key} onClick={() => onPick(t.key)}
-              data-testid={`kiosk-tile-${t.key}`}
-              className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-white/95 active:bg-white shadow-lg py-6 px-3 transition active:scale-95 min-h-[130px]">
-              <span className="w-14 h-14 rounded-2xl bg-orange-100 flex items-center justify-center">
-                <t.Icon className="w-7 h-7 text-orange-600" strokeWidth={2} />
-              </span>
-              <span className="text-sm font-black text-slate-900 leading-tight text-center">{t.label}</span>
-            </button>
-          ))}
-        </div>
+      <div className="kiosk-add-sheet-scroll px-4 pt-1 pb-4">
+        {[{ id: 'quick', label: 'Snelle acties', tiles }, ...(adminTiles.length ? [{ id: 'admin', label: 'Beheer', tiles: adminTiles }] : [])].map((group) => (
+          <section key={group.id} aria-labelledby={`kiosk-sheet-${group.id}-title`} className="mb-5">
+            <h4 id={`kiosk-sheet-${group.id}-title`} data-testid={`kiosk-sheet-${group.id}-title`}
+              className="mb-3 text-sm font-black text-slate-700">{group.label}</h4>
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              {group.tiles.map((t) => (
+                <button key={t.key} onClick={() => onPick(t.key)}
+                  data-testid={`kiosk-tile-${t.key.replace(':', '-')}`}
+                  className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-white/95 active:bg-white shadow-lg py-6 px-3 transition active:scale-95 min-h-[130px]">
+                  <span className="w-14 h-14 rounded-2xl bg-orange-100 flex items-center justify-center">
+                    <t.Icon className="w-7 h-7 text-orange-600" strokeWidth={2} />
+                  </span>
+                  <span className="text-sm font-black text-slate-900 leading-tight text-center">{t.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
       </div>
 
       <div className="kiosk-add-sheet-footer flex-none px-4 pt-2"
@@ -6858,6 +6764,10 @@ export default function KioskLayout() {
   }, []);
   // Modals voor snel aanmaken vanuit de Kiosk (alle beheerder-shortcuts)
   const [showAddSheet, setShowAddSheet] = useState(false);
+  useMenuReopen('admin', setShowAddSheet);
+  const [selectedLocationId, setSelectedLocationId] = useState(() => {
+    try { return sessionStorage.getItem('kiosk_sel_loc') || null; } catch { return null; }
+  });
   const [manualOpen, setManualOpen] = useState(false);
   const [showAddTenant, setShowAddTenant] = useState(false);
   const [showAddApartment, setShowAddApartment] = useState(false);
@@ -6945,6 +6855,10 @@ export default function KioskLayout() {
   }, []);
   const handleSheetPick = useCallback((key) => {
     setShowAddSheet(false);
+    if (key.startsWith('admin:')) {
+      navAdmin(key.slice(6), 'admin', { step, location: selectedLocationId, apartment });
+      return;
+    }
     // Kleine delay zodat de sheet-close animatie niet clashet met modal-open
     setTimeout(() => {
       if (key === 'tenant') setShowAddTenant(true);
@@ -6960,10 +6874,11 @@ export default function KioskLayout() {
       else if (key === 'nfc') setNfcLink({ uid: '' });
       else if (key === 'settings') window.dispatchEvent(new CustomEvent('kiosk-open-menu', { detail: 'settings' }));
       else if (key === 'manual') setManualOpen(true);
+      else if (key === 'tour') window.dispatchEvent(new CustomEvent('kiosk-tour-start'));
       else if (key === 'admin') { if (localStorage.getItem('admin_token') || localStorage.getItem('kiosk_admin_cookie') === '1') window.dispatchEvent(new CustomEvent('kiosk-open-menu', { detail: 'admin' })); else adminRef.current?.(); }
       else if (key === 'exit') exitRef.current?.();
     }, 100);
-  }, []);
+  }, [step, selectedLocationId, apartment]);
   useEffect(() => {
     const openManual = () => setManualOpen(true);
     window.addEventListener('kiosk-manual-open', openManual);
@@ -7267,9 +7182,6 @@ export default function KioskLayout() {
   // Vorig/volgend scherm voor de pijlen in de menubalk (alleen stabiele schermen).
   const hist = useRef({ list: [], i: -1 });
   const [, setHistTick] = useState(0);
-  const [selectedLocationId, setSelectedLocationId] = useState(() => {
-    try { return sessionStorage.getItem('kiosk_sel_loc') || null; } catch { return null; }
-  });
   useEffect(() => {
     try {
       localStorage.removeItem('kiosk_alternate_layout');
@@ -7497,7 +7409,7 @@ export default function KioskLayout() {
     };
     window.addEventListener('kiosk-tour-navigate', onTourNavigate);
     return () => window.removeEventListener('kiosk-tour-navigate', onTourNavigate);
-  }, []);
+  }, [handleSheetPick]);
   const pickSearched = (a) => {
     setSearchOpen(false);
     prefetchOverview(a?.tenant_id);
@@ -7844,7 +7756,8 @@ export default function KioskLayout() {
         <nav data-testid="kiosk-mobile-tenant-bar" aria-label="Appartement acties"
           className="kiosk-white-nav md:hidden fixed bottom-0 left-0 right-0 z-[109] h-[52px] overflow-hidden border-t border-slate-200 bg-white shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.15)]"
           style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', boxSizing: 'content-box' }}>
-          <div className={`grid h-full w-full ${hasPowerAccess ? 'grid-cols-6' : 'grid-cols-5'} items-stretch px-1`}>
+          <div className="grid h-full w-full items-stretch px-1"
+            style={{ gridTemplateColumns: `repeat(${5 + Number(hasPowerAccess) + Number(hasAdminAccess)}, minmax(0, 1fr))` }}>
             {tenantBarItems.filter(({ id }) => !['overview', 'close', 'info'].includes(id)).map(({ id, label, icon: Icon, onClick }) => {
               const active = (id === 'pay' && step !== 'overview') || id === tenantModal;
               return (
@@ -7856,6 +7769,12 @@ export default function KioskLayout() {
                 </button>
               );
             })}
+            {hasAdminAccess && <button type="button" onClick={() => setShowAddSheet(true)}
+              data-testid="kiosk-mobile-tb-more" aria-label="Snel toevoegen" aria-expanded={showAddSheet}
+              className="flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg text-slate-700 hover:bg-orange-50">
+              <Plus className="h-4 w-4" />
+              <span className="text-[8px] min-[390px]:text-[9px] font-semibold leading-none">Meer</span>
+            </button>}
           </div>
         </nav>
       ), document.body)}
@@ -7952,6 +7871,12 @@ export default function KioskLayout() {
                 <span className="text-[11px] lg:text-sm font-bold leading-tight">Terug</span>
               </button>
             ) : <KioskHistBtn dir="back" disabled={!canBack} onClick={goBack} white />}
+            <button type="button" onClick={() => setShowAddSheet(true)} data-testid="kiosk-add-sheet-btn-desktop"
+              aria-label="Snel toevoegen" aria-expanded={showAddSheet}
+              className="shrink-0 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 px-2 text-[#FF5C00] bg-orange-50 hover:bg-orange-100 active:scale-95">
+              <Plus className="w-6 h-6" strokeWidth={2.4} />
+              <span className="text-[10px] lg:text-[11px] xl:text-sm font-semibold">Snel toevoegen</span>
+            </button>
             {(tenantBar ? tenantBarItems : [
               { id: 'company-overview', label: 'Overzicht', icon: LayoutGrid, testid: 'kiosk-company-overview-btn', onClick: () => openOnly('company-overview') },
               { id: 'locations', label: 'Locaties', icon: MapPin, testid: 'kiosk-add-location-btn-desktop', onClick: () => openOnly('add-location') },

@@ -12,7 +12,7 @@ import QuickPayModal from '../pages/vastgoed/admin/invoices/QuickPayModal';
 import PaidHistorySection from '../pages/vastgoed/admin/invoices/PaidHistorySection';
 import ReminderModal from '../pages/vastgoed/admin/invoices/ReminderModal';
 import { SeverityPills, useTenantCredits, creditOf, CreditBadge, InvoiceExtraActions } from './KioskInvoiceExtras';
-import { FxRow, FxTabs, FxSearch, FxStats, TenantPhoto } from './KioskFx';
+import { FxRow, FxTabs, FxSearch, TenantPhoto } from './KioskFx';
 import { UiInvoicesList, UiDetailHead } from './KioskInvoicesUi';
 
 const TABS = [
@@ -529,26 +529,6 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
                 <h1 className="text-base font-black tracking-tight text-slate-900 sm:text-2xl">Facturen</h1>
                 <FileSignature className="h-4 w-4 text-[#FF5C00] sm:h-5 sm:w-5" />
               </div>
-              <div className="kiosk-invoice-stats">
-                <div className="rounded-2xl bg-red-50 p-2.5 sm:p-4">
-                  <p className="text-[11px] font-semibold text-slate-500 sm:text-sm">Totaal openstaand</p>
-                  <p className="mt-0.5 break-words text-base font-black text-red-600 tabular-nums sm:mt-1 sm:text-2xl"
-                    data-testid="kiosk-inv-stat-open">{money(s.totalOpenAmount || 0, s.currency)}</p>
-                </div>
-                <div className="kiosk-invoice-secondary-stats mt-1.5 grid grid-cols-2 gap-1.5 sm:mt-3 sm:gap-3">
-                  <div className="rounded-2xl bg-amber-50 p-2 sm:p-4">
-                    <p className="text-[10px] font-bold text-amber-700 sm:text-xs">Achterstand</p>
-                    <p className="mt-0.5 text-lg font-black text-amber-800 sm:mt-1 sm:text-2xl" data-testid="kiosk-inv-stat-late">
-                      {s.openCount || 0} <span className="text-sm font-bold text-slate-500">/ {s.allCount || 0}</span>
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-emerald-50 p-2 sm:p-4">
-                    <p className="text-[10px] font-bold text-slate-500 sm:text-xs">Verwacht {month}</p>
-                    <p className="mt-0.5 break-words text-sm font-black text-emerald-700 tabular-nums sm:mt-1 sm:text-lg"
-                      data-testid="kiosk-inv-stat-month">{money(s.thisMonthExpected || 0, s.currency)}</p>
-                  </div>
-                </div>
-              </div>
               <div className="kiosk-admin-summary-actions mt-2 grid grid-cols-2 gap-1.5 sm:mt-4 sm:grid-cols-1 sm:gap-2">
                 <button type="button" onClick={generate} disabled={busy} data-testid="kiosk-inv-generate"
                   className="kiosk-admin-summary-action inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-1 text-[10px] font-bold text-[#FF5C00] transition-colors hover:bg-orange-100 disabled:opacity-60 sm:min-h-11 sm:gap-2 sm:rounded-xl sm:px-3 sm:text-sm">
@@ -578,13 +558,6 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
                   <p className="text-xs font-semibold text-slate-500">Facturen per huurder</p>
                 </div>
                 <span className="shrink-0 rounded-xl bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-500">{groups.length} huurders</span>
-              </div>
-              <div className="mb-2 md:hidden">
-                <FxStats testId="kiosk-inv-mobile-stats" items={[
-                  ['Openstaand', money(s.totalOpenAmount || 0, s.currency), 'red'],
-                  ['Achterstand', s.openCount || 0, 'amber'],
-                  ['Verwacht', money(s.thisMonthExpected || 0, s.currency), 'green'],
-                ]} />
               </div>
               <div className="kiosk-admin-mobile-actions mb-2 grid grid-cols-2 gap-2">
                 <button type="button" onClick={generate} disabled={busy} data-testid="kiosk-inv-generate-mobile"
