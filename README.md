@@ -154,6 +154,8 @@ De mobiele onderbalk is compact, met knoppen van minimaal 44 px hoog en behoud v
 
 Het financiële overzicht gebruikt op mobiel korte labels, zoals **Achterst. (2 mnd.)** en **Maandhuur · dec 2026**, met het bedrag ernaast. Op desktop blijven de volledige omschrijvingen staan.
 
+Op het mobiele scherm **Wat wilt u betalen?** staat het numpad altijd open. Alleen de lijst met achterstallige huur, huidige maand en termijnen scrolt; het numpad en de betaalknop blijven op hun plek boven de onderste menubalk.
+
 Vanuit het financiële overzicht kan een beheerder of boekhouder met **Verhuizing starten** de bestaande vertrekprocedure openen voor de geselecteerde huurder. Vertrekdatum, openstaande facturen, borg en schade worden eerst getoond; afrekenen vereist een afzonderlijke definitieve bevestiging. Na afronden keert de kiosk terug naar de vernieuwde appartementenselectie.
 
 Blijft na de verhuizing een restschuld over, dan opent **Restschuld innen** direct vanaf de borgafrekening de bestaande betaalprocedure, zonder omweg via het archief. Openen registreert nog geen betaling; **Betaling ontvangen** bevestigt de gekozen betaalmethode. Annuleren keert terug naar de borgafrekening en de restschuld blijft openstaan. Borgverrekening verlaagt de huurschuld maar verandert het kasgeldsaldo niet: het betreft al ontvangen borg, geen nieuwe kasbeweging. Alleen een daadwerkelijke borgterugbetaling wordt als kasuitgave geboekt.

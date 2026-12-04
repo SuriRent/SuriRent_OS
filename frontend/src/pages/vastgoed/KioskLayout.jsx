@@ -2308,9 +2308,6 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
   // deze doorgeeft — huurder ziet direct het correcte bedrag en kan
   // desgewenst nog aanpassen.
   const [custom, setCustom] = useState(prefillAdvance > 0 ? String(prefillAdvance.toFixed(2)) : '');
-  // Ander bedrag / keypad is standaard OPEN op mobiel zodat de huurder direct
-  // een bedrag kan invoeren zonder eerst op "Ander bedrag invoeren" te klikken.
-  const [showMobileKeypad, setShowMobileKeypad] = useState(false);
   const [planInstallments, setPlanInstallments] = useState([]);
   // Set van invoice-ids die door een actieve regeling gedekt worden. Deze
   // facturen filteren we uit `openInvoices`/`currentInvoices` zodat "Alles
@@ -2592,7 +2589,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
   };
 
   return (
-    <div className={posLayout ? 'kiosk-pos-pay-select' : 'h-full bg-orange-500 flex flex-col px-3 sm:px-6 pt-2 md:pt-3'}>
+    <div className={posLayout ? 'kiosk-pos-pay-select' : 'h-full min-h-0 overflow-hidden bg-orange-500 flex flex-col px-3 sm:px-6 pt-2 md:pt-3'}>
       {!posLayout && <div className="kiosk-chrome md:hidden flex items-center justify-between flex-wrap gap-2 py-2">
         <button onClick={onBack} data-testid="payselect-back-btn"
           className="kiosk-theme-control flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
@@ -2609,7 +2606,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
         ? `kiosk-pos-payment-body${hasPayableItems ? '' : ' kiosk-pos-payment-body-empty'}`
         : 'flex-1 flex flex-col md:flex-row gap-2 sm:gap-3 min-h-0 pb-2'}>
         {/* LEFT — Payment items */}
-        <div className="bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col min-w-0 p-2 sm:p-3">
+        <div className="bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col min-w-0 min-h-0 overflow-hidden p-2 sm:p-3">
           <div className="hidden md:flex items-center gap-3 px-1 pb-3 mb-2 border-b border-slate-100" data-testid="payselect-tenant">
             <OverviewTenantPhoto src={tenant.avatar_url} name={tenant.name} />
             <div className="min-w-0">
@@ -2620,7 +2617,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
           </div>
           {(enabled.length > 1 || planInstallments.length > 0) && (
             <button onClick={selectAll} data-testid="pay-select-all"
-              className={`w-full flex items-center justify-between rounded-lg border-2 transition px-2.5 py-2 sm:px-3 sm:py-2.5 mb-1.5 ${
+              className={`w-full shrink-0 flex items-center justify-between rounded-lg border-2 transition px-2.5 py-2 sm:px-3 sm:py-2.5 mb-1.5 ${
                 allSelected ? 'bg-orange-50 border-orange-400' : 'bg-white border-slate-200 hover:border-orange-300'
               }`}>
               <div className="flex items-center gap-2">
@@ -2645,7 +2642,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
               De lichte achtergrond + border visualiseert het scroll-vak.
               De knoppen ("Direct betalen" / "Regeling afspreken") én het
               "Ander bedrag" numpad blijven altijd zichtbaar daaronder. */}
-          <div className="flex flex-col gap-1 sm:gap-1.5 flex-1 min-h-0 overflow-y-auto bg-slate-50/60 border border-slate-100 rounded-xl p-1.5">
+          <div data-testid="pay-invoice-list" className="flex flex-col gap-1 sm:gap-1.5 flex-1 min-h-0 overflow-y-auto [&>*]:shrink-0 bg-slate-50/60 border border-slate-100 rounded-xl p-1.5">
             {!hasPayableItems && (
               <div className="kiosk-pos-invoice-empty">
                 <Receipt className="h-8 w-8" />
@@ -2904,7 +2901,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
 
           {!posLayout && (
             <button onClick={handleNext} disabled={!canProceed} data-testid="payment-next-btn"
-              className="w-full bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-3 sm:py-3.5 mt-1.5 text-sm sm:text-base font-bold">
+              className="w-full shrink-0 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-3 sm:py-3.5 mt-1.5 text-sm sm:text-base font-bold">
               <span>Direct betalen — {fmt(activeAmount)}</span> <ArrowRight className="w-5 h-5" />
             </button>
           )}
@@ -2915,55 +2912,34 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
           {(selectedInvItems.length > 0 || selectedSynCurrent > 0) && !isAdvance && (
             <button onClick={() => setPlanModalOpen(true)}
               data-testid="payment-plan-arrange-btn"
-              className="w-full bg-white border-2 border-orange-300 hover:border-orange-500 text-orange-600 hover:bg-orange-50 rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-2.5 mt-1.5 text-sm font-bold">
+              className="w-full shrink-0 bg-white border-2 border-orange-300 hover:border-orange-500 text-orange-600 hover:bg-orange-50 rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-2.5 mt-1.5 text-sm font-bold">
               <Calendar className="w-4 h-4" /> <span>Regeling afspreken — {fmt(selectedInvTotal + selectedSynCurrent)}</span>
             </button>
           )}
 
-          {/* Mobile keypad — de toggle-bar ("Ander bedrag · Sluiten") blijft
-              ALTIJD zichtbaar; alleen het numpad-grid en het bedragdisplay
-              worden onder de bar in-/uitgevouwen. Extra bottom-padding met
-              safe-area zodat de 7/8/9/0 rij niet onder de iOS home-indicator
-              of Android navigatiebalk verdwijnt. */}
-          <div className="md:hidden mt-1.5 bg-white border border-slate-200 rounded-xl overflow-hidden"
-            style={{ paddingBottom: showMobileKeypad ? 'max(env(safe-area-inset-bottom, 0px), 12px)' : '0px' }}>
-            {/* Toggle-bar — altijd zichtbaar, click schakelt het numpad */}
-            <button
-              type="button"
-              onClick={() => {
-                setShowMobileKeypad((v) => {
-                  const next = !v;
-                  if (!next) setCustom('');
-                  return next;
-                });
-              }}
-              data-testid="mobile-custom-toggle"
-              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm hover:bg-slate-50 transition">
+          {/* Alleen de facturenlijst scrolt; het numpad blijft onderaan staan. */}
+          <div data-testid="mobile-custom-keypad" className="md:hidden shrink-0 mt-1.5 bg-white border border-slate-200 rounded-xl overflow-hidden"
+            style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}>
+            <div className="w-full flex items-center gap-2 px-3 py-2.5 text-sm">
               <span className="flex items-center gap-2 text-slate-700 font-medium">
                 <Hash className="w-4 h-4" />
                 Ander bedrag ({cur})
               </span>
-              <span className="text-xs text-slate-500 font-semibold">
-                {showMobileKeypad ? 'Sluiten' : 'Openen'}
-              </span>
-            </button>
+            </div>
 
-            {/* Numpad-paneel — opent/sluit zonder de toggle-bar te verbergen */}
-            {showMobileKeypad && (
-              <div className="border-t border-slate-100 p-2.5">
-                <div className={`border-2 rounded-lg text-center py-2 mb-2 ${hasCustom ? 'bg-orange-50 border-orange-300' : 'bg-slate-50 border-slate-200'}`}>
-                  <span className={`font-mono font-extrabold text-xl ${hasCustom ? 'text-orange-600' : 'text-slate-300'}`}>{cur} {custom || '0.00'}</span>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {['1','2','3','DEL','4','5','6','.','7','8','9','0'].map((k) => (
-                    <button key={k} onClick={() => press(k)} data-testid={`mobile-key-${k}`}
-                      className={`rounded-lg font-bold transition active:scale-95 h-10 text-base ${
-                        k === 'DEL' ? 'bg-red-50 text-red-500 text-xs' : 'bg-slate-50 text-slate-900 hover:bg-orange-50 hover:text-orange-600 border border-slate-100'
-                      }`}>{k}</button>
-                  ))}
-                </div>
+            <div className="border-t border-slate-100 p-2.5">
+              <div className={`border-2 rounded-lg text-center py-2 mb-2 ${hasCustom ? 'bg-orange-50 border-orange-300' : 'bg-slate-50 border-slate-200'}`}>
+                <span className={`font-mono font-extrabold text-xl ${hasCustom ? 'text-orange-600' : 'text-slate-300'}`}>{cur} {custom || '0.00'}</span>
               </div>
-            )}
+              <div className="grid grid-cols-4 gap-1">
+                {['1','2','3','DEL','4','5','6','.','7','8','9','0'].map((k) => (
+                  <button key={k} onClick={() => press(k)} data-testid={`mobile-key-${k}`}
+                    className={`rounded-lg font-bold transition active:scale-95 h-10 text-base ${
+                      k === 'DEL' ? 'bg-red-50 text-red-500 text-xs' : 'bg-slate-50 text-slate-900 hover:bg-orange-50 hover:text-orange-600 border border-slate-100'
+                    }`}>{k}</button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -7685,7 +7661,7 @@ export default function KioskLayout() {
               { id: 'loc', label: 'Locatie', Icon: MapPin, fn: () => setShowAddLocation(true) },
               { id: 'apt', label: 'Appartement', Icon: Building2, fn: () => setShowAddApartment(true) },
               { id: 'more', action: true },
-              { id: 'ten', label: 'Huurder', Icon: UserPlus, fn: () => setShowAddTenant(true) },
+              { id: 'ten', label: 'Huurder', Icon: UserRound, fn: () => setShowAddTenant(true) },
               { id: 'kasgeld', label: 'Kasgeld', Icon: Database, on: step === 'kasgeld', fn: () => setStep('kasgeld') },
             ].map(({ id, label, Icon, on, fn, action }) => action ? (
               <button key={id} type="button" onClick={() => setShowAddSheet(true)}
@@ -7700,9 +7676,7 @@ export default function KioskLayout() {
                 className={`kiosk-ui-bottom-dock-item flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1 mx-0.5 min-w-0 active:scale-95 transition ${on ? 'kiosk-ui-bottom-dock-active bg-gradient-to-b from-[#FF8A2B] to-[#FF5C00] text-white shadow-md' : 'text-[#1B2A5C]'}`}>
                 <span className="relative inline-flex">
                   <Icon className="w-5 h-5" strokeWidth={2} />
-                  {(id === 'loc' || id === 'apt') && (
-                    <Plus className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-white text-[#FF5C00]" strokeWidth={3} />
-                  )}
+                  <Plus className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-white text-[#FF5C00]" strokeWidth={3} />
                 </span>
                 <span className="text-[9px] font-semibold leading-tight text-center">{label}</span>
               </button>
