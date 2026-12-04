@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { useBrandedSlug } from '../lib/branded-nav';
 import { useAdminEvents } from '../lib/admin-events';
 import { billingInvoiceBalance } from '../lib/registration-payment';
+import { billingInvoiceDate, billingInvoiceTitle, billingInvoiceReference, billingInvoiceOverdue, billingOpenInvoiceTotals, isBillingInvoiceOpen } from '../lib/billing-invoices';
 import useVisualViewportPosition from '../lib/use-visual-viewport-position';
 import Modal from './Modal';
 import { EmbeddedRegistrationCheckout } from './RegistrationShell';
@@ -93,7 +94,6 @@ function SubscriptionPanel({ kiosk, panelRef, id, onClose, children }) {
   );
 }
 
-const CLOSED = ['paid', 'superseded', 'cancelled', 'void'];
 const DAY = 86400000;
 const fmt = (n, c = 'SRD') => (String(c).toUpperCase() === 'EUR'
   ? `€${Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2 })}`
@@ -112,15 +112,16 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
   } else if (me.status === 'active' && me.renews_at && new Date(me.renews_at) - now < 7 * DAY) {
     out.push({ id: 'renew', tone: 'amber', icon: Clock, title: 'Abonnement verloopt binnenkort', text: `Vernieuwing op ${fmtDate(me.renews_at)}.` });
   }
-  const open = invoices.filter((i) => !CLOSED.includes(i.status))
+  const open = invoices.filter(isBillingInvoiceOpen)
     .sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)));
   for (const inv of open) {
-    const overdue = inv.period_start && new Date(inv.period_start).getTime() < now - 3 * DAY;
+    const overdue = billingInvoiceOverdue(inv, now);
     out.push({
       id: inv.id, invoice: inv, tone: overdue ? 'red' : 'orange', icon: Receipt,
       pay: stripeOn, bankPay: bankOn && (inv.currency || me.currency || 'SRD').toUpperCase() === 'SRD',
-      title: overdue ? 'Achterstallige factuur' : 'Nieuwe factuur',
-      text: `${fmt(billingInvoiceBalance(inv), inv.currency)} · ${fmtDate(inv.period_start)} → ${fmtDate(inv.period_end)}`,
+      title: billingInvoiceTitle(inv),
+      text: `${billingInvoiceReference(inv)} · ${billingInvoiceDate(inv.period_start)} t/m ${billingInvoiceDate(inv.period_end)}`,
+      overdue,
     });
   }
   return out;
@@ -193,6 +194,8 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const alerts = useMemo(() => buildAlerts(me, invoices, stripeOn, bankOn), [me, invoices, stripeOn, bankOn]);
   const count = alerts.length;
   const urgent = alerts.some((a) => a.tone === 'red');
+  const invoiceTotals = billingOpenInvoiceTotals(invoices);
+  const paidInvoices = invoices.filter((invoice) => invoice.status === 'paid');
   const TriggerIcon = checkoutInPopup ? Crown : Bell;
   const closePanel = useCallback(() => {
     setOpen(false);
@@ -276,6 +279,12 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
 
             <div className={checkoutInPopup ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'min-h-0 max-h-[60vh] overflow-y-auto'}>
               {checkoutError && <p role="alert" className="px-4 py-3 text-sm text-red-700">{checkoutError}</p>}
+              {invoiceTotals.length > 0 && (
+                <div className="border-b border-orange-100 bg-orange-50/50 px-4 py-3" data-testid="subscription-open-total">
+                  <p className="text-xs font-bold text-slate-600">Totaal openstaand</p>
+                  {invoiceTotals.map(({ currency, balance }) => <p key={currency} className="text-base font-black text-slate-900">{fmt(balance, currency)}</p>)}
+                </div>
+              )}
               {count === 0 ? (
                 <div className="px-4 py-8 text-center" data-testid="subscription-empty">
                   <div className="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center mx-auto mb-2">
@@ -294,6 +303,16 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-bold text-slate-900">{a.title}</p>
                           <p className="text-[11px] text-slate-500 mt-0.5">{a.text}</p>
+                          {a.invoice && (
+                            <div className="mt-2 space-y-0.5 text-xs text-slate-600">
+                              <p>Factuurbedrag: {fmt(a.invoice.amount, a.invoice.currency)}</p>
+                              <p>Betaald: {fmt(a.invoice.paid_amount ?? Math.max(Number(a.invoice.amount || 0) - billingInvoiceBalance(a.invoice), 0), a.invoice.currency)}</p>
+                              <p className="font-bold text-slate-900">Openstaand: {fmt(billingInvoiceBalance(a.invoice), a.invoice.currency)}</p>
+                              {a.invoice.due_date && <p className={a.overdue ? 'font-bold text-red-600' : ''}>
+                                {a.overdue ? 'Achterstallig sinds' : 'Uiterlijk betalen'}: {billingInvoiceDate(a.invoice.due_date)}
+                              </p>}
+                            </div>
+                          )}
                           {checkoutInPopup && a.invoice ? (
                             <button type="button" onClick={() => openCheckout(a.invoice)} data-testid={`subscription-pay-${a.id}`}
                               className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#FF5C00] px-4 py-2 text-sm font-bold text-white hover:bg-[#E05200]">
@@ -324,6 +343,18 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                     );
                   })}
                 </ul>
+              )}
+              {checkoutInPopup && paidInvoices.length > 0 && (
+                <details className="border-t border-slate-100 px-4 py-3" data-testid="subscription-invoice-history">
+                  <summary className="cursor-pointer text-sm font-bold text-slate-700">Betaalde facturen ({paidInvoices.length})</summary>
+                  <ul className="mt-3 space-y-3">
+                    {paidInvoices.map((invoice) => <li key={invoice.id} className="text-xs text-slate-500">
+                      <p className="font-bold text-slate-900">{billingInvoiceTitle(invoice)}</p>
+                      <p>{billingInvoiceReference(invoice)} · {billingInvoiceDate(invoice.period_start)} t/m {billingInvoiceDate(invoice.period_end)}</p>
+                      <p className="font-bold text-emerald-700">Betaald: {fmt(invoice.amount, invoice.currency)}</p>
+                    </li>)}
+                  </ul>
+                </details>
               )}
             </div>
             {checkoutInPopup ? (

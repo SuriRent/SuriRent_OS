@@ -87,6 +87,32 @@ async function openCheckout() {
   await click(find('subscription-pay-invoice-123'));
 }
 
+test('kiosk shows separate month labels, historical balance, payment history and the matching payment action', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices' ? Promise.resolve({ data: [
+    { id: 'historical', master_invoice: true, amount: 300, paid_amount: 100, balance_due: 200, status: 'open', currency: 'SRD', period_start: '2026-11-01', period_end: '2026-12-31' },
+    { id: 'january', amount: 150, paid_amount: 0, status: 'open', currency: 'SRD', period_start: '2027-01-01', period_end: '2027-01-31', due_date: '2027-02-10' },
+    { id: 'paid', amount: 150, paid_amount: 150, status: 'paid', currency: 'SRD', period_start: '2026-10-01', period_end: '2026-10-31' },
+  ] }) : get(path));
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-bell-count').textContent).toBe('2');
+    expect(find('subscription-open-total').textContent).toContain('SRD 350');
+    expect(find('subscription-alert-historical').textContent).toContain('Historische verzamelfactuur');
+    const january = find('subscription-alert-january');
+    expect(january.textContent).toContain('Factuur januari 2027');
+    expect(january.textContent).toContain('Openstaand: SRD 150');
+    expect(january.textContent).toContain('Uiterlijk betalen: 10 feb 2027');
+    expect(january.textContent).not.toContain('Nieuwe factuur');
+    expect(find('subscription-invoice-history').textContent).toContain('Factuur oktober 2026');
+    expect(find('subscription-pay-paid')).toBeNull();
+    await click(find('subscription-pay-january'));
+    expect(mockCheckoutProps).toHaveBeenLastCalledWith(expect.objectContaining({ invoiceId: 'january' }));
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
 test('kiosk invoices have one Pay button, isolated from header styling, without an abonnement link', async () => {
   const originalGet = api.get.getMockImplementation();
   api.get.mockImplementation((path) => path === '/saas-stripe/public-config'
@@ -174,7 +200,7 @@ test('mobile overview, package choices and checkout fill the viewport without le
   }
 });
 
-test.each([4817.74, undefined])('the subscription alert shows the unpaid balance, not the original total: %s', async (balanceDue) => {
+test.each([4817.74, undefined])('the subscription alert distinguishes the payable balance from the invoice total: %s', async (balanceDue) => {
   const originalGet = api.get.getMockImplementation();
   api.get.mockImplementation((path) => path === '/billing/me/invoices'
     ? Promise.resolve({ data: [{
@@ -185,7 +211,9 @@ test.each([4817.74, undefined])('the subscription alert shows the unpaid balance
   try {
     await click(find('subscription-bell-btn'));
     expect(find('subscription-panel').textContent).toContain('SRD 4.817,74');
-    expect(find('subscription-panel').textContent).not.toContain('7.720,97');
+    expect(find('subscription-panel').textContent).toContain('Factuurbedrag: SRD 7.720,97');
+    expect(find('subscription-panel').textContent).toContain('Betaald: SRD 2.903,23');
+    expect(find('subscription-panel').textContent).toContain('Openstaand: SRD 4.817,74');
     expect(api.post).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });

@@ -2059,11 +2059,16 @@ def saas_invoice_pdf(invoice: dict, company: dict, saas_provider: dict | None = 
     _brand_header(el, header_doc)
 
     inv_nr = invoice.get("id", "")[:8].upper()
-    _brand_title(el, "SaaS Factuur", f"INV-{inv_nr}")
+    invoice_number = invoice.get("invoice_number") or f"INV-{inv_nr}"
+    _brand_title(el, "SaaS Factuur", invoice_number)
 
     cur = invoice.get("currency", "SRD")
     plan_label = str(invoice.get("plan", "")).capitalize() or "Abonnement"
-    kind_label = "Termijnfactuur" if invoice.get("kind") == "installment" else "Abonnement"
+    kind_label = (
+        "Historische verzamelfactuur" if invoice.get("master_invoice")
+        else "Termijnfactuur" if invoice.get("kind") in {"installment", "payment_plan"}
+        else "Pakketwijziging" if invoice.get("kind") == "plan_change" else "Abonnement"
+    )
 
     _two_col_block(el, [
         ("Factuurdatum", _fmt_date_nl(invoice.get("created_at"))),
@@ -2142,7 +2147,7 @@ def saas_invoice_pdf(invoice: dict, company: dict, saas_provider: dict | None = 
     ))
 
     _verification_footer(
-        el, f"INV-{inv_nr}", header_doc["company_name"], header_doc["company_address"],
+        el, invoice_number, header_doc["company_name"], header_doc["company_address"],
         total, cur, company.get("id", ""),
     )
     return _build(el)

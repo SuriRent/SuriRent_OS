@@ -76,10 +76,10 @@ from auth_utils import (  # noqa: E402
     _client_ip, extract_token,
 )
 from saas_invoicing import (
+    activate_company_after_saas_payment,
     append_company_invoice_charge,
     apply_saas_plan_payment,
-    consolidate_all_company_invoices,
-    consolidate_company_invoices,
+    find_open_company_invoice,
     remove_unpaid_invoice_charge,
     update_invoice_paid_amount,
 )
@@ -89,7 +89,6 @@ from saas_billing_calendar import (
     saas_invoice_amount as _saas_invoice_amount,
     saas_invoice_cycle_fields as _saas_invoice_cycle_fields,
     saas_invoice_due_date as _saas_invoice_due_date,
-    saas_next_renewal as _saas_next_renewal,
     monthly_billing_period as _monthly_billing_period,
     next_monthly_invoice_date as _next_monthly_invoice_date,
     fixed_monthly_invoice_date as _fixed_monthly_invoice_date,
@@ -577,12 +576,10 @@ async def lifespan(app: FastAPI):
     await db.landing_assets.create_index("company_id")
     await db.landing_assets.create_index([("company_id", 1), ("scope", 1)])
     await db.subscription_invoices.create_index([("status", 1), ("period_end", 1)])
-    consolidated = await consolidate_all_company_invoices(db)
-    if consolidated:
-        print(f"[startup] consolidated SaaS invoices for {consolidated} companies")
     await db.subscription_invoices.create_index(
-        "company_id", unique=True, partialFilterExpression={"master_invoice": True},
-        name="one_master_saas_invoice_per_company",
+        [("company_id", 1), ("charge_key", 1)], unique=True,
+        partialFilterExpression={"invoice_schema": "period", "charge_key": {"$type": "string"}},
+        name="unique_separate_saas_invoice_charge",
     )
     await db.subscription_payments.create_index("company_id")
     await db.subscription_payments.create_index([("company_id", 1), ("paid_at", -1)])
@@ -3512,10 +3509,7 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
     """Find an open invoice or create an invoice for the current plan.
     Invoice is denominated in the company's display currency (SRD for SR, EUR for NL)."""
     cid = c["id"]
-    try:
-        inv = await consolidate_company_invoices(db, cid)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    inv = await find_open_company_invoice(db, cid)
     if inv and inv.get("status") in {"open", "overdue"}:
         return inv
     plan_id = c.get("plan", "starter")
@@ -3937,40 +3931,11 @@ async def _activate_company_after_saas_payment(
     plan_in_payment: Optional[str] = None,
     invoice: Optional[dict] = None,
 ):
-    """Shared post-payment routine: bumps company to active + applies pending plan."""
-    c = await db.companies.find_one({"id": company_id}, {"_id": 0}) or {}
-    now = now_utc()
-    pending = c.get("pending_plan")
-    apply_pending = bool(
-        pending and pending != c.get("plan")
-        and (not plan_in_payment or plan_in_payment == pending)
+    """Activate the paid invoice without reverting a newer subscription."""
+    await activate_company_after_saas_payment(
+        db, company_id, now_utc(), _fetch_plan_by_id,
+        plan_in_payment=plan_in_payment, invoice=invoice,
     )
-    target_plan = pending if apply_pending else (plan_in_payment or c.get("plan"))
-    plan = await _fetch_plan_by_id(target_plan) if target_plan else None
-    renews_at = _saas_next_renewal(plan, invoice, now)
-    update = {
-        "billing_status": "active",
-        "subscription_started_at": c.get("subscription_started_at") or iso(now),
-    }
-    unset = {"expired_at": ""}
-    if renews_at:
-        update["subscription_renews_at"] = iso(renews_at)
-    else:
-        unset["subscription_renews_at"] = ""
-    if apply_pending:
-        update["plan"] = pending
-        update["pending_plan"] = None
-        update["pending_invoice_id"] = None
-        update["pending_charge_key"] = None
-        update["plan_changed_at"] = iso(now)
-    elif c.get("billing_status") == "pending_payment":
-        update["pending_invoice_id"] = None
-    elif plan_in_payment and plan_in_payment != c.get("plan"):
-        update["plan"] = plan_in_payment
-    update_doc = {"$set": update}
-    if unset:
-        update_doc["$unset"] = unset
-    await db.companies.update_one({"id": company_id}, update_doc)
 
 
 async def _send_saas_payment_email(company: dict, amount: float, currency: str, method: str, invoice_id: str):
@@ -6093,11 +6058,16 @@ async def activate_subscription(cid: str, user=Depends(require_role("superadmin"
                 } if next_invoice_at else {}),
             }
             try:
-                inv, _ = await append_company_invoice_charge(
+                inv, created = await append_company_invoice_charge(
                     db, inv, f"activation:{now.date().isoformat()}",
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc))
+            if not created and inv.get("status") == "paid":
+                await _activate_company_after_saas_payment(cid, plan_in_payment=plan_id, invoice=inv)
+                return {"ok": True, "invoice": inv}
+            amount = float(inv.get("balance_due", float(inv.get("amount") or 0) - float(inv.get("paid_amount") or 0)))
+            currency = (inv.get("currency") or currency).upper()
         await _record_saas_payment_manual(
             invoice=inv,
             company=c,

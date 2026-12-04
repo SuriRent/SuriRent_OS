@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from . import _deps
-from saas_invoicing import apply_saas_plan_payment, consolidate_company_invoices
+from saas_invoicing import apply_saas_plan_payment, find_open_company_invoice
 from saas_invoicing import update_invoice_paid_amount
 
 router = APIRouter()
@@ -165,12 +165,7 @@ async def _resolve_invoice(invoice_id: Optional[str], user: dict) -> dict:
         return inv
     if not cid:
         raise HTTPException(400, "Geen actief bedrijf")
-    try:
-        inv = await consolidate_company_invoices(_deps.db, cid)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc))
-    if inv and inv.get("status") not in {"open", "overdue"}:
-        inv = None
+    inv = await find_open_company_invoice(_deps.db, cid)
     if inv:
         return inv
     c = await _deps.db.companies.find_one({"id": cid}, {"_id": 0})
@@ -442,8 +437,14 @@ async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
         except Exception as e:  # noqa: BLE001
             print(f"[autopay] kaart opslaan mislukt: {e}")
     if tx.get("company_id") and all_invoices_paid:
-        last_plan = (invs[-1].get("plan") if invs else None)
-        await _deps.activate_company_after_payment(tx["company_id"], plan_in_payment=last_plan)
+        activation_invoice = next(
+            (inv for inv in invs if inv["id"] == company.get("pending_invoice_id")),
+            max(invs, key=lambda inv: inv.get("period_end") or inv.get("created_at") or "", default=None),
+        )
+        await _deps.activate_company_after_payment(
+            tx["company_id"], plan_in_payment=activation_invoice.get("plan") if activation_invoice else None,
+            invoice=activation_invoice,
+        )
         if company:
             await _deps.send_saas_payment_email(company, tx["original_amount"], tx["original_currency"],
                                                 method_label, ids[0])

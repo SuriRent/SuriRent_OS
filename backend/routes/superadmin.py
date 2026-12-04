@@ -23,7 +23,7 @@ import io
 from . import _deps
 from saas_invoicing import (
     append_company_invoice_charge,
-    consolidate_company_invoices,
+    find_company_invoice_for_period,
 )
 from saas_billing_calendar import saas_invoice_overdue_at
 
@@ -385,17 +385,10 @@ async def saas_auto_invoice_tick() -> list[dict]:
             period_start = _deps.plan_period_start(plan, renews_at)
             period_end = _deps.plan_period_end(plan, period_start)
             due_date = _deps.saas_due_date(now)
-        try:
-            current_invoice = await consolidate_company_invoices(db, c["id"])
-        except ValueError as exc:
-            print(f"[saas-invoice] could not check existing charges for {c['id']}: {exc}")
-            continue
-        covers_period = (
-            _deps.invoice_fully_covers_period(current_invoice, period_start, period_end)
-            if interval == "month"
-            else _deps.invoice_covers_period(current_invoice, period_start, period_end)
+        current_invoice = await find_company_invoice_for_period(
+            db, c["id"], period_start, period_end, fully=interval == "month",
         )
-        if covers_period:
+        if current_invoice:
             if interval == "month" and next_invoice_at:
                 await db.companies.update_one(
                     {"id": c["id"]},
@@ -572,25 +565,11 @@ class SaasPlanIn(BaseModel):
 @router.post("/superadmin/saas-payment-plans")
 async def create_saas_payment_plan(body: SaasPlanIn,
                                     user: dict = Depends(_superadmin)):
-    """Adds a payment schedule to the company's persistent master invoice."""
+    """Add a payment schedule to the selected invoice without merging other invoices."""
     db = _deps.db
     c = await db.companies.find_one({"id": body.company_id}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
-    try:
-        master_invoice = await consolidate_company_invoices(db, body.company_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-    if master_invoice:
-        active_plans = await db.saas_payment_plans.find(
-            {"invoice_id": master_invoice["id"]}, {"_id": 0, "schedule": 1},
-        ).to_list(1000)
-        if any(
-            term.get("status") != "paid"
-            and float(term.get("paid_amount") or 0) < float(term.get("amount") or 0)
-            for plan in active_plans for term in (plan.get("schedule") or [])
-        ):
-            raise HTTPException(status_code=409, detail="Er staat al een open betalingsregeling op deze factuur")
     source_invoice = None
     if body.invoice_id:
         source_invoice = await db.subscription_invoices.find_one(
@@ -601,8 +580,6 @@ async def create_saas_payment_plan(body: SaasPlanIn,
                 {"id": source_invoice["merged_into_invoice_id"], "company_id": body.company_id},
                 {"_id": 0},
             )
-        if source_invoice and source_invoice.get("id") != (master_invoice or {}).get("id"):
-            source_invoice = None
         if not source_invoice:
             raise HTTPException(status_code=404, detail="Bronfactuur niet gevonden voor dit bedrijf")
         if source_invoice.get("status") not in {"open", "overdue"}:
@@ -615,6 +592,15 @@ async def create_saas_payment_plan(body: SaasPlanIn,
             raise HTTPException(status_code=400, detail=f"Het regelingbedrag moet overeenkomen met het openstaande saldo: {balance_due:.2f}")
         if (source_invoice.get("currency") or "SRD").upper() != body.currency:
             raise HTTPException(status_code=400, detail="De valuta van de regeling moet overeenkomen met de factuur")
+        active_plans = await db.saas_payment_plans.find(
+            {"invoice_id": source_invoice["id"]}, {"_id": 0, "schedule": 1},
+        ).to_list(1000)
+        if any(
+            term.get("status") != "paid"
+            and float(term.get("paid_amount") or 0) < float(term.get("amount") or 0)
+            for plan in active_plans for term in (plan.get("schedule") or [])
+        ):
+            raise HTTPException(status_code=409, detail="Er staat al een open betalingsregeling op deze factuur")
     now = _deps.now_utc()
     start = datetime.fromisoformat(body.start_date) if body.start_date else now
     plan_id = _deps.new_id()
@@ -648,7 +634,7 @@ async def create_saas_payment_plan(body: SaasPlanIn,
                 "amount": body.total_amount,
                 "currency": body.currency,
                 "status": "open",
-                "kind": "subscription",
+                "kind": "payment_plan",
                 "period_start": _deps.iso(start),
                 "period_end": _deps.iso(start + timedelta(days=body.interval_days * body.installments)),
                 "due_date": schedule[0]["due_date"],
