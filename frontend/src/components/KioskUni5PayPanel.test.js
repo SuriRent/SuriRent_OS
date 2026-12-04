@@ -2,7 +2,9 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../lib/api';
 import KioskUni5PayPanel from './KioskUni5PayPanel';
+import { openKioskPaymentPage } from '../lib/kiosk-payment-window';
 
+jest.mock('../lib/kiosk-payment-window', () => ({ openKioskPaymentPage: jest.fn() }));
 jest.mock('../lib/api', () => ({
   api: { post: jest.fn(), get: jest.fn() },
   formatError: (error) => error.message,
@@ -11,14 +13,24 @@ jest.mock('../lib/api', () => ({
 
 const pending = { id: 'tx-1', method: 'qr', mode: 'test', status: 'pending', qr_image: 'data:image/png;base64,AA==' };
 const payload = { tenant_id: 'tenant-1', amount: 100, currency: 'SRD' };
+const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
 
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  openKioskPaymentPage.mockReturnValue(true);
   api.post.mockResolvedValue({ data: pending });
   api.get.mockResolvedValue({ data: pending });
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: jest.fn(() => ({ matches: true })),
+  });
 });
-afterEach(() => jest.useRealTimers());
+afterEach(() => {
+  jest.useRealTimers();
+  if (originalMatchMedia) Object.defineProperty(window, 'matchMedia', originalMatchMedia);
+  else delete window.matchMedia;
+});
 
 async function setup(props = {}) {
   const host = document.createElement('div');
@@ -58,6 +70,65 @@ test('operator QR uses one request in StrictMode and waits for verified status',
   } finally { await cleanup(); }
 });
 
+test('QR opens the red card immediately and replaces its loader without another start action', async () => {
+  let resolveRequest;
+  api.post.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve; }));
+  const { onPaid, cleanup } = await setup();
+  try {
+    const card = document.querySelector('[data-testid="uni5pay-qr-card"]');
+    expect(card).not.toBeNull();
+    expect(card.querySelector('[role="status"]').textContent).toContain('QR-code laden');
+    expect(document.querySelector('[data-testid="uni5pay-qr"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]').textContent).not.toContain('Betaling starten');
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await act(async () => resolveRequest({ data: pending }));
+    expect(document.querySelector('[data-testid="uni5pay-qr-card"]')).toBe(card);
+    expect(card.querySelector('[role="status"]')).toBeNull();
+    expect(card.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(pending.qr_image);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(onPaid).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('a failed QR request stays in the card with an explicit error and never confirms payment', async () => {
+  api.post.mockRejectedValue(new Error('QR-code ophalen mislukt'));
+  const { onPaid, cleanup } = await setup();
+  try {
+    const card = document.querySelector('[data-testid="uni5pay-qr-card"]');
+    expect(card.querySelector('[role="alert"]').textContent).toContain('QR-code ophalen mislukt');
+    expect(card.querySelector('[role="status"]')).toBeNull();
+    expect(document.querySelector('[data-testid="uni5pay-qr"]')).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(onPaid).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('mobile QR follows the visible viewport when the phone resizes', async () => {
+  const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+  const viewport = Object.assign(new EventTarget(), { width: 390, height: 700, offsetTop: 0, offsetLeft: 0 });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+  window.matchMedia.mockReturnValue({ matches: false });
+  const { cleanup } = await setup();
+  try {
+    await act(async () => jest.advanceTimersByTime(20));
+    const dialog = document.querySelector('[data-testid="kiosk-uni5pay-panel"]');
+    expect(dialog.style.width).toBe('390px');
+    expect(dialog.style.height).toBe('700px');
+    viewport.height = 640;
+    await act(async () => {
+      viewport.dispatchEvent(new Event('resize'));
+      jest.advanceTimersByTime(20);
+    });
+    expect(dialog.style.height).toBe('640px');
+    expect(document.querySelector('[data-testid="uni5pay-qr"]')).not.toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  } finally {
+    await cleanup();
+    if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport);
+    else delete window.visualViewport;
+  }
+});
+
 test('tenant link uses the tenant session and a separate payment tab', async () => {
   const link = { ...pending, method: 'link', qr_image: null, payment_link: 'https://payment.uni5pay.sr/pay/test' };
   api.post.mockResolvedValue({ data: link });
@@ -68,8 +139,63 @@ test('tenant link uses the tenant session and a separate payment tab', async () 
     const anchor = document.querySelector('[role="dialog"] a');
     expect(anchor.getAttribute('href')).toBe(link.payment_link);
     expect(anchor.target).toBe('_blank');
+    expect(openKioskPaymentPage).not.toHaveBeenCalled();
     expect(onPaid).not.toHaveBeenCalled();
   } finally { await cleanup(); }
+});
+
+test('operator link waits for the provider URL and opens it once without a placeholder', async () => {
+  const link = { ...pending, method: 'link', qr_image: null, payment_link: 'https://payment.uni5pay.sr/pay/test' };
+  let resolveRequest;
+  api.post.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve; }));
+  const { onPaid, cleanup } = await setup({ method: 'link', autoOpen: true });
+  try {
+    expect(openKioskPaymentPage).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]').textContent).toContain('betaalpagina openen');
+    await act(async () => resolveRequest({ data: link }));
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(openKioskPaymentPage).toHaveBeenCalledTimes(1);
+    expect(openKioskPaymentPage).toHaveBeenCalledWith(link.payment_link);
+    expect(api.get).toHaveBeenCalledWith('/kiosk/uni5pay/status/tx-1');
+    expect(onPaid).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('a blocked automatic link keeps a manual fallback and does not create another request', async () => {
+  const link = { ...pending, method: 'link', qr_image: null, payment_link: 'https://payment.uni5pay.sr/pay/test' };
+  api.post.mockResolvedValue({ data: link });
+  openKioskPaymentPage.mockReturnValue(false);
+  const { onPaid, cleanup } = await setup({ method: 'link', autoOpen: true });
+  try {
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog.querySelector('[role="alert"]').textContent).toContain('pop-ups');
+    expect(dialog.querySelector('a').href).toBe(link.payment_link);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(onPaid).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('a failed link request opens no tab', async () => {
+  api.post.mockRejectedValue(new Error('Uni5Pay niet bereikbaar'));
+  const { onPaid, cleanup } = await setup({ method: 'link', autoOpen: true });
+  try {
+    expect(openKioskPaymentPage).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]').textContent).toContain('Uni5Pay niet bereikbaar');
+    expect(onPaid).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('closing a link request before it completes never opens a provider tab', async () => {
+  let resolveRequest;
+  api.post.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve; }));
+  const { onPaid, cleanup } = await setup({ method: 'link', autoOpen: true });
+  await cleanup();
+  await act(async () => resolveRequest({ data: {
+    ...pending, method: 'link', payment_link: 'https://payment.uni5pay.sr/pay/test',
+  } }));
+  expect(openKioskPaymentPage).not.toHaveBeenCalled();
+  expect(api.get).not.toHaveBeenCalled();
+  expect(onPaid).not.toHaveBeenCalled();
 });
 
 test('verification errors stay visible and retry checks the existing payment', async () => {

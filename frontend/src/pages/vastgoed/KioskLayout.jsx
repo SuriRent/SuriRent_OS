@@ -66,7 +66,6 @@ import { KasgeldReceiptScreen } from '../../components/KasgeldReceipt';
 import { NfcLinkModal } from '../../components/NfcLinkModal';
 import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
-import { KioskBankTransferModal } from '../../components/KioskBankTransferModal';
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
@@ -3224,7 +3223,7 @@ function PlanArrangedReceipt({ plan, currency, tenant, onClose }) {
 }
 
 // =====================================================================
-// Method select — Contant / Bankoverschrijving
+// Method select
 // =====================================================================
 function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false }) {
   const { tenant, apartment: apt } = overview;
@@ -3233,26 +3232,24 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
   const [mopeOpen, setMopeOpen] = useState(false);
   const [uni5payMethod, setUni5PayMethod] = useState(null);
   const { methods, loading: methodsLoading, error: methodsError } = useKioskPaymentMethods(cur);
-  const [bankOpen, setBankOpen] = useState(false);
   const pick = (m) => {
     if (m.stripe) setStripeMethod(m.stripe);
     else if (m.v === 'mope') setMopeOpen(true);
     else if (m.uni5pay) setUni5PayMethod(m.uni5pay);
-    else if (m.v === 'bank') setBankOpen(true);
     else onConfirm({ ...payload, method: m.v });
   };
-  const methodCards = methods.map((m) => {
-    const Icon = { contant: Banknote, bank: CreditCard, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
+  const methodCards = methods.filter((m) => m.v !== 'bank').map((m) => {
+    const Icon = { contant: Banknote, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
     return (
       <button key={m.v} onClick={() => pick(m)} data-testid={`method-${m.v}`}
-        className={posLayout ? 'kiosk-pos-method-card' : 'bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 hover:scale-[1.02] sm:hover:scale-[1.03] active:scale-[0.98] transition sm:aspect-[3/4] shadow-2xl'}>
+        className={posLayout ? 'kiosk-pos-method-card' : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 hover:scale-[1.02] sm:hover:scale-[1.03] active:scale-[0.98] transition sm:aspect-[3/4] shadow-2xl'}>
         <div className={`w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 ${
           m.accent === 'red' ? 'bg-red-50 text-red-500' : m.accent === 'orange' ? 'bg-orange-50 text-[#FF5C00]' : m.accent === 'pink' ? 'bg-pink-50 text-[#CC0066]' : 'bg-emerald-50 text-emerald-500'
         }`}>
           <Icon className="w-7 h-7 sm:w-10 sm:h-10" />
         </div>
         <div className="min-w-0 flex-1 sm:flex-none">
-          <p className="text-lg sm:text-2xl font-extrabold text-slate-900">{m.l}</p>
+          <p className="break-words text-lg sm:text-2xl font-extrabold text-slate-900">{m.l}</p>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5 sm:mt-1">{m.sub}</p>
         </div>
         <ArrowRight className="w-5 h-5 text-slate-300 sm:hidden ml-auto shrink-0" />
@@ -3275,7 +3272,7 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
           <p className="text-[10px] sm:text-xs opacity-70">Appt. {apt.number}</p>
         </div>
       </div>}
-      <div className={posLayout ? 'kiosk-pos-method-content' : 'flex-1 min-h-0 flex items-center justify-center pb-6 overflow-auto'}>
+      <div className={posLayout ? 'kiosk-pos-method-content' : 'flex-1 min-h-0 pb-6 overflow-y-auto'}>
         {posLayout ? (
           <div className="kiosk-pos-method-panel">
             <header className="kiosk-pos-stage-summary">
@@ -3297,29 +3294,23 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
             <div className="kiosk-pos-method-grid">{methodCards}</div>
           </div>
         ) : (
-          <div className={`grid grid-cols-1 gap-3 sm:gap-4 w-full px-2 ${methods.length > 2 ? 'sm:grid-cols-2 lg:grid-cols-4 max-w-6xl' : 'sm:grid-cols-3 max-w-4xl'}`}>
+          <div data-testid="kiosk-method-options" className="mx-auto flex min-h-full w-full max-w-6xl flex-wrap content-center justify-center gap-3 px-2 sm:gap-4">
             {methodCards}
           </div>
         )}
       </div>
       {methodsLoading && <p className="p-3 text-sm text-slate-500">Betaalmethoden laden...</p>}
       {methodsError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{formatError(methodsError, 'Betaalmethoden konden niet worden geladen.')}</p>}
-      {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod}
+      {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod} autoOpen
         onClose={() => setUni5PayMethod(null)}
         onPaid={(id) => onConfirm({ ...payload, method: `uni5pay_${uni5payMethod}`, uni5pay_transaction_id: id, uni5pay_paid: true })} />}
-      {bankOpen && (
-        <KioskBankTransferModal amount={payload.amount} currency={cur}
-          description={[`Appt. ${apt.number}`, tenant.name, payload.note].filter(Boolean).join(' – ')}
-          onClose={() => setBankOpen(false)}
-          onDone={() => { setBankOpen(false); onConfirm({ ...payload, method: 'bank' }); }} />
-      )}
       {stripeMethod && (
         <KioskStripePanel payload={payload} method={stripeMethod} tenantName={tenant.name}
           onClose={() => setStripeMethod(null)}
           onPaid={(pi) => onConfirm({ ...payload, method: stripeMethod === 'ideal' ? 'ideal' : 'creditcard', stripe_payment_intent_id: pi, stripe_paid: true })} />
       )}
       {mopeOpen && (
-        <KioskMopePanel payload={payload} tenantName={tenant.name}
+        <KioskMopePanel payload={payload} tenantName={tenant.name} autoOpen
           onClose={() => setMopeOpen(false)}
           onPaid={(paymentId) => onConfirm({ ...payload, method: 'mope', mope_payment_request_id: paymentId, mope_paid: true })} />
       )}

@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, formatError, fmtMoney } from '../lib/api';
 import { playSuccessPing } from '../lib/tap-sounds';
 import { StripePayElements } from './StripePayElements';
+import { openKioskPaymentPage } from '../lib/kiosk-payment-window';
 
-export function KioskMopePanel({ payload, tenantName, onClose, onPaid, zIndex = 80 }) {
+export function KioskMopePanel({ payload, tenantName, autoOpen = false, onClose, onPaid, zIndex = 80 }) {
   const [request, setRequest] = useState(null);
   const [error, setError] = useState('');
+  const [launchError, setLaunchError] = useState('');
+  const requestRef = useRef(null);
   const currency = payload.currency || 'SRD';
 
   useEffect(() => {
@@ -35,14 +38,23 @@ export function KioskMopePanel({ payload, tenantName, onClose, onPaid, zIndex = 
       }
       if (!stopped) timer = setTimeout(() => poll(paymentId), 2500);
     };
-    api.post('/kiosk/mope/request', {
-      tenant_id: payload.tenant_id, amount: payload.amount, currency,
-    }).then(({ data }) => {
+    if (!requestRef.current) {
+      requestRef.current = api.post('/kiosk/mope/request', {
+        tenant_id: payload.tenant_id, amount: payload.amount, currency,
+      });
+    }
+    requestRef.current.then(({ data }) => {
       if (stopped) return;
+      if (!data.payment_id || !data.url) throw new Error('Mopé gaf geen geldige betaalgegevens terug.');
+      if (autoOpen && !openKioskPaymentPage(data.url)) {
+        setLaunchError('De betaalpagina kon niet automatisch worden geopend. Sta pop-ups toe of gebruik de betaallink hieronder.');
+      }
       setRequest(data);
       poll(data.payment_id);
     }).catch((e) => {
-      if (!stopped) setError(formatError(e, 'Kon het Mopé-betaalverzoek niet starten'));
+      if (!stopped) {
+        setError(formatError(e, 'Kon het Mopé-betaalverzoek niet starten'));
+      }
     });
     return () => { stopped = true; if (timer) clearTimeout(timer); };
   }, []);
@@ -58,7 +70,8 @@ export function KioskMopePanel({ payload, tenantName, onClose, onPaid, zIndex = 
           <button onClick={onClose} data-testid="kiosk-mope-close" className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X className="w-5 h-5 text-slate-600" /></button>
         </div>
         {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl p-3 mb-3" data-testid="kiosk-mope-error">{error}</p>}
-        {!request && !error && <div className="py-12 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>}
+        {!request && !error && <div role="status" className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /> Mopé betaalpagina openen...</div>}
+        {launchError && <p role="alert" className="mb-3 text-sm text-red-700">{launchError}</p>}
         {request && !error && (
           <>
             <div className="inline-block p-4 bg-white rounded-2xl border-2 border-slate-200">
@@ -80,13 +93,27 @@ export function KioskMopePanel({ payload, tenantName, onClose, onPaid, zIndex = 
 export function KioskStripePanel({ payload, method, tenantName, onClose, onPaid, zIndex = 80 }) {
   const [intent, setIntent] = useState(null);
   const [err, setErr] = useState('');
+  const [launchError, setLaunchError] = useState('');
+  const requestRef = useRef(null);
   const cur = payload.currency || 'SRD';
-  const openBank = (u) => { const w = window.open(u, '_blank'); if (!w) window.location.assign(u); };
+  const openBank = (url) => {
+    setLaunchError(openKioskPaymentPage(url) ? '' : 'De bankpagina kon niet automatisch worden geopend. Sta pop-ups toe of gebruik de knop hieronder.');
+  };
   useEffect(() => {
     let active = true;
-    api.post('/kiosk/stripe/intent', { tenant_id: payload.tenant_id, amount: payload.amount, currency: cur, method, origin: window.location.origin })
-      .then(({ data }) => { if (active) { setIntent(data); if (data.redirect_url) openBank(data.redirect_url); } })
-      .catch((e) => { if (active) setErr(formatError(e)); });
+    if (!requestRef.current) {
+      requestRef.current = api.post('/kiosk/stripe/intent', { tenant_id: payload.tenant_id, amount: payload.amount, currency: cur, method, origin: window.location.origin });
+    }
+    requestRef.current.then(({ data }) => {
+      if (!active) return;
+      if (!data.payment_intent_id) throw new Error('Stripe gaf geen geldige betaalgegevens terug.');
+      if (data.redirect_url) openBank(data.redirect_url);
+      setIntent(data);
+    }).catch((e) => {
+      if (active) {
+        setErr(formatError(e));
+      }
+    });
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -123,7 +150,8 @@ export function KioskStripePanel({ payload, method, tenantName, onClose, onPaid,
           <button onClick={onClose} data-testid="kiosk-stripe-close" className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X className="w-5 h-5 text-slate-600" /></button>
         </div>
         {err && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl p-3 mb-3" data-testid="kiosk-stripe-error">{err}</p>}
-        {!err && !intent && <div className="py-12 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>}
+        {launchError && <p role="alert" className="mb-3 text-sm text-red-700">{launchError}</p>}
+        {!err && !intent && <div role="status" className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /> {method === 'ideal' ? 'Bankpagina openen...' : 'Betaalformulier laden...'}</div>}
         {intent && intent.redirect_url && (
           <div className="text-center py-4" data-testid="kiosk-stripe-ideal">
             <p className="text-sm font-bold text-slate-900">Rond de betaling af op de iDEAL-pagina</p>
