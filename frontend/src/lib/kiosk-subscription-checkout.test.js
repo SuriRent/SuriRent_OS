@@ -1,13 +1,21 @@
 import {
-  kioskCheckoutBasePath, kioskCheckoutReturnPath, kioskCheckoutSavedPath, saveKioskCheckout, clearKioskCheckout,
+  kioskCheckoutBasePath, kioskCheckoutPaymentPath, kioskCheckoutReturnPath, kioskCheckoutSavedPath, saveKioskCheckout, clearKioskCheckout,
 } from './kiosk-subscription-checkout';
 
 beforeEach(() => sessionStorage.clear());
 
+test('an explicit kiosk callback does not depend on saved browser storage', () => {
+  expect(kioskCheckoutPaymentPath('invoice-123', '/c/bedrijf/kiosk?terminal=2#beheer'))
+    .toBe('/c/bedrijf/kiosk?terminal=2&subscription_checkout=invoice-123#beheer');
+  expect(kioskCheckoutPaymentPath('invoice-123', 'https://other.invalid/kiosk')).toBeNull();
+});
+
 test('the matching kiosk remains available without provider parameters, never for another invoice', () => {
   saveKioskCheckout('invoice-123', '/c/bedrijf/kiosk?terminal=2#beheer');
   expect(kioskCheckoutSavedPath('invoice-123')).toBe('/c/bedrijf/kiosk?terminal=2#beheer');
+  expect(kioskCheckoutPaymentPath('invoice-123')).toBe('/c/bedrijf/kiosk?terminal=2&subscription_checkout=invoice-123#beheer');
   expect(kioskCheckoutSavedPath('another-invoice')).toBeNull();
+  expect(kioskCheckoutPaymentPath('another-invoice')).toBeNull();
   clearKioskCheckout();
   expect(kioskCheckoutSavedPath('invoice-123')).toBeNull();
 });

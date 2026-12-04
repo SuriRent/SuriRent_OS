@@ -55,9 +55,9 @@ function SubscriptionDialog({ id, testId, titleId, onClose, children, wide = fal
   );
 }
 
-function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid }) {
+function SubscriptionCheckout({ invoiceId, onClose, onReset, onPaid, returnPath }) {
   const [footerHost, setFooterHost] = useState(null);
-  const embedded = useMemo(() => ({ onPaid, footerHost }), [onPaid, footerHost]);
+  const embedded = useMemo(() => ({ onPaid, footerHost, returnPath }), [onPaid, footerHost, returnPath]);
   return (
     <SubscriptionDialog testId="subscription-checkout" titleId="subscription-checkout-title" onClose={onClose} fullscreen>
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
@@ -440,7 +440,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
           </div>
         </SubscriptionDialog>
       )}
-      {checkoutInvoice && <SubscriptionCheckout key={checkoutInvoice} invoiceId={checkoutInvoice} onClose={closeCheckout} onReset={resetCheckout} onPaid={load} />}
+      {checkoutInvoice && <SubscriptionCheckout key={checkoutInvoice} invoiceId={checkoutInvoice} onClose={closeCheckout} onReset={resetCheckout} onPaid={load} returnPath={kioskCheckoutBasePath(location)} />}
     </div>
   );
 }

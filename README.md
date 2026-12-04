@@ -70,6 +70,10 @@ De vier informatieblokken blijven op de gewone registratiepagina staan,
 maar worden in deze popup niet getoond. De oorspronkelijke kiosk-URL wordt per
 factuur in sessieopslag bewaard, zodat ook een betaling na opnieuw kiezen van een
 betaalmethode teruggaat naar de kiosk in plaats van naar het abonnementenbeheer.
+Uni5Pay gebruikt vanuit deze popup rechtstreeks de oorspronkelijke kiosk-route
+als callback, met de factuur en transactie in de URL. Hierdoor werkt terugkeren
+ook zonder de oorspronkelijke browser-sessieopslag, bijvoorbeeld na een betaling
+vanuit de lokale frontend. De betaalstatus wordt alsnog bij de backend gecontroleerd.
 
 ### Omgevingsvariabelen
 

@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { REGISTRATION_PAYMENT_OPTIONS, billingInvoiceBalance, registrationPaymentEnabled } from '../lib/registration-payment';
-import { kioskCheckoutReturnPath, kioskCheckoutSavedPath } from '../lib/kiosk-subscription-checkout';
+import { kioskCheckoutPaymentPath, kioskCheckoutReturnPath, kioskCheckoutSavedPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import SaaSStripeCheckout from './SaaSStripeCheckout';
@@ -242,6 +242,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const parentCheckout = useContext(EmbeddedRegistrationCheckout);
   const kioskReturnPath = embedded ? null : kioskCheckoutReturnPath(invoiceId, params);
   const kioskBackPath = embedded ? null : kioskCheckoutSavedPath(invoiceId);
+  const kioskPaymentPath = embedded ? kioskCheckoutPaymentPath(invoiceId, parentCheckout?.returnPath) : null;
   const [config, setConfig] = useState(null);
   const [billing, setBilling] = useState(null);
   const [invoice, setInvoice] = useState(null);
@@ -265,7 +266,8 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const embeddedCheckout = useMemo(() => ({
     onPaid: markPaid, onDone: doneCheckout, doneLabel: embedded || kioskBackPath ? 'Terug naar kiosk' : undefined,
     footerHost: embedded ? parentCheckout?.footerHost : null,
-  }), [doneCheckout, embedded, kioskBackPath, markPaid, parentCheckout?.footerHost]);
+    returnPath: kioskPaymentPath,
+  }), [doneCheckout, embedded, kioskBackPath, kioskPaymentPath, markPaid, parentCheckout?.footerHost]);
   const [checkout, setCheckout] = useState(() => {
     if (returningProvider === 'stripe' && (params.get('pi') || params.get('payment_intent'))) {
       return { provider: 'stripe', method: returningMethod === 'ideal' ? 'ideal' : 'card' };

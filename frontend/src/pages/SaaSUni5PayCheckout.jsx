@@ -97,7 +97,10 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
     (async () => {
       try {
         const ids = (params.get('ids') || '').split(',').filter(Boolean);
-        const body = { method: (suppliedMethod || params.get('method')) === 'qr' ? 'qr' : 'link', return_to: back };
+        const body = {
+          method: (suppliedMethod || params.get('method')) === 'qr' ? 'qr' : 'link',
+          return_to: registration && embeddedCheckout?.returnPath ? embeddedCheckout.returnPath : back,
+        };
         if (invoiceId === 'alle') body.all_open = true;
         else if (invoiceId === 'selectie' && ids.length) body.invoice_ids = ids;
         else if (invoiceId && invoiceId !== 'open') body.invoice_id = invoiceId;
@@ -117,7 +120,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       }
     })();
     return () => { active = false; };
-  }, [checkStatus, invoiceId, params, transactionId, suppliedMethod, registration, back, navigate]);
+  }, [checkStatus, invoiceId, params, transactionId, suppliedMethod, registration, back, navigate, embeddedCheckout?.returnPath]);
 
   if (err) {
     return (

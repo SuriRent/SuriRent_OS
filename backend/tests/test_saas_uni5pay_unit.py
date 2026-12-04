@@ -1,4 +1,7 @@
 import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import AsyncMock
 
 import pytest
@@ -84,6 +87,83 @@ def test_registration_callback_returns_to_registration_without_trusting_provider
     assert success == "https://app.example.test/saas/registration-payment/inv-123?provider=uni5pay&transaction_id=tx-123&provider_return=success"
     assert failure == "https://app.example.test/saas/registration-payment/inv-123?provider=uni5pay&transaction_id=tx-123&provider_return=failure"
     assert notify == "https://app.example.test/api/saas-uni5pay/notify"
+
+@pytest.mark.parametrize("path", ["/kiosk", "/bedrijf/kiosk", "/c/bedrijf/kiosk"])
+def test_kiosk_callback_returns_directly_without_browser_session_storage(monkeypatch, path):
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test")
+    success, failure, _ = saas_uni5pay._callback_urls(
+        "tx-123", f"{path}?terminal=2&subscription_checkout=inv-123#beheer",
+    )
+    for url, status in [(success, "success"), (failure, "failure")]:
+        parsed = urlsplit(url)
+        assert parsed.netloc == "app.example.test"
+        assert parsed.path == path
+        assert parsed.fragment == "beheer"
+        assert parse_qs(parsed.query) == {
+            "terminal": ["2"], "subscription_checkout": ["inv-123"],
+            "provider": ["uni5pay"], "transaction_id": ["tx-123"],
+            "provider_return": [status],
+        }
+
+
+@pytest.mark.parametrize("path", [
+    "https://evil.example/kiosk?subscription_checkout=inv-123",
+    "//evil.example/kiosk?subscription_checkout=inv-123",
+    "/kiosk/huurder?subscription_checkout=inv-123",
+    "/c/../kiosk?subscription_checkout=inv-123",
+    "/kiosk?subscription_checkout=inv-123&subscription_checkout=inv-other",
+])
+def test_invalid_kiosk_callback_is_rejected_before_contacting_provider(monkeypatch, path):
+    monkeypatch.setattr(saas_uni5pay, "_active_config", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(_deps, "new_id", lambda: "tx-123")
+    provider = AsyncMock()
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", provider)
+    with pytest.raises(HTTPException, match="kiosk-factuur"):
+        asyncio.run(saas_uni5pay._create_invoice_payment(
+            saas_uni5pay.Uni5PayCreateIn(invoice_id="inv-123", return_to=path),
+            {"id": "admin-a"}, [{"id": "inv-123", "amount": 10}],
+        ))
+    provider.assert_not_awaited()
+
+
+@pytest.mark.parametrize("ids,requested", [
+    (["inv-123"], "inv-other"),
+    (["inv-123", "inv-other"], "inv-123"),
+])
+def test_kiosk_callback_must_match_one_authorized_invoice(monkeypatch, ids, requested):
+    monkeypatch.setattr(saas_uni5pay, "_active_config", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(_deps, "new_id", lambda: "tx-123")
+    provider = AsyncMock()
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", provider)
+    with pytest.raises(HTTPException, match="kiosk-factuur"):
+        asyncio.run(saas_uni5pay._create_invoice_payment(
+            saas_uni5pay.Uni5PayCreateIn(invoice_id="inv-123", return_to=f"/kiosk?subscription_checkout={requested}"),
+            {"id": "admin-a"}, [{"id": invoice_id, "amount": 10} for invoice_id in ids],
+        ))
+    provider.assert_not_awaited()
+
+def test_kiosk_payment_creation_sends_direct_callbacks_to_uni5pay(monkeypatch):
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test")
+    monkeypatch.setattr(saas_uni5pay, "_active_config", AsyncMock(return_value={
+        "enabled": True, "api_key": "test-key", "mode": "test",
+    }))
+    monkeypatch.setattr(_deps, "new_id", lambda: "tx-123")
+    monkeypatch.setattr(_deps, "now_utc", lambda: datetime(2026, 12, 4, tzinfo=timezone.utc))
+    monkeypatch.setattr(_deps, "iso", lambda value: value.isoformat())
+    monkeypatch.setattr(_deps, "db", SimpleNamespace(
+        saas_uni5pay_transactions=SimpleNamespace(insert_one=AsyncMock()),
+    ))
+    monkeypatch.setattr(saas_uni5pay, "_protect_invoices", AsyncMock())
+    provider = AsyncMock(return_value={"paymentLink": "https://payment.uni5pay.sr/link-123", "id": "link-123"})
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", provider)
+    result = asyncio.run(saas_uni5pay._create_invoice_payment(
+        saas_uni5pay.Uni5PayCreateIn(invoice_id="inv-123", return_to="/kiosk?subscription_checkout=inv-123"),
+        {"id": "admin-a"}, [{"id": "inv-123", "amount": 10, "currency": "SRD"}],
+    ))
+    payload = provider.await_args.args[2]
+    assert payload["url_success"] == "https://app.example.test/kiosk?subscription_checkout=inv-123&provider=uni5pay&transaction_id=tx-123&provider_return=success"
+    assert payload["url_failure"] == "https://app.example.test/kiosk?subscription_checkout=inv-123&provider=uni5pay&transaction_id=tx-123&provider_return=failure"
+    assert result["transaction_id"] == "tx-123"
 
 
 @pytest.mark.parametrize("value", [

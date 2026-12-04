@@ -168,6 +168,24 @@ test('Uni5Pay link starts only after Pay without another confirmation in the pop
   } finally { await cleanup(); }
 });
 
+test('kiosk Uni5Pay sends a direct kiosk callback without relying on saved browser storage', async () => {
+  api.post.mockImplementation(() => new Promise(() => {}));
+  const { host, cleanup } = await setup(
+    <EmbeddedRegistrationCheckout.Provider value={{ onPaid: jest.fn(), returnPath: '/c/bedrijf/kiosk?terminal=2#beheer' }}>
+      <SaaSRegistrationPayment invoiceId="invoice-123" embedded onBack={jest.fn()} />
+    </EmbeddedRegistrationCheckout.Provider>
+  );
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
+      method: 'link',
+      invoice_id: 'invoice-123',
+      return_to: '/c/bedrijf/kiosk?terminal=2&subscription_checkout=invoice-123#beheer',
+    });
+    expect(api.post).toHaveBeenCalledTimes(1);
+  } finally { await cleanup(); }
+});
+
 test.each([
   { embedded: false, balance_due: 4817.74 },
   { embedded: true, balance_due: 4817.74 },

@@ -9,7 +9,7 @@ import secrets
 import time
 from decimal import Decimal, InvalidOperation
 from typing import Optional
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, parse_qs, urlencode, urlsplit, urlunsplit
 
 import httpx
 import qrcode
@@ -129,6 +129,11 @@ def _safe_return_path(value: Optional[str]) -> str:
     registration_path = re.fullmatch(r"/saas/registration-payment/[A-Za-z0-9_-]+", parsed.path)
     if registration_path and not (parsed.scheme or parsed.netloc or parsed.query or parsed.fragment):
         return parsed.path
+    kiosk_path = re.fullmatch(r"/(?:(?:c/)?[A-Za-z0-9_-]+/)?kiosk/?", parsed.path)
+    kiosk_invoice = parse_qs(parsed.query).get("subscription_checkout", [])
+    if (kiosk_path and not (parsed.scheme or parsed.netloc) and len(kiosk_invoice) == 1
+            and re.fullmatch(r"[A-Za-z0-9_-]+", kiosk_invoice[0])):
+        return value
     if (parsed.scheme or parsed.netloc or not parsed.path.startswith("/admin/")
             or ".." in parsed.path or parsed.path.startswith("//")):
         return "/admin/mijn_abonnement"
@@ -141,6 +146,21 @@ def _callback_urls(transaction_id: str, return_to: Optional[str]) -> tuple[str, 
     if backend_origin.endswith("/api"):
         backend_origin = backend_origin[:-4]
     return_path = _safe_return_path(return_to)
+    parsed_return = urlsplit(return_path)
+    if parse_qs(parsed_return.query).get("subscription_checkout"):
+        params = dict(parse_qsl(parsed_return.query))
+        params.update(provider="uni5pay", transaction_id=transaction_id)
+        success_path = urlunsplit(("", "", parsed_return.path, urlencode({
+            **params, "provider_return": "success",
+        }), parsed_return.fragment))
+        failure_path = urlunsplit(("", "", parsed_return.path, urlencode({
+            **params, "provider_return": "failure",
+        }), parsed_return.fragment))
+        return (
+            f"{app_origin}{success_path}",
+            f"{app_origin}{failure_path}",
+            f"{backend_origin}/api/saas-uni5pay/notify",
+        )
     if return_path.startswith("/saas/registration-payment/"):
         success_params = urlencode({"provider": "uni5pay", "transaction_id": transaction_id, "provider_return": "success"})
         failure_params = urlencode({"provider": "uni5pay", "transaction_id": transaction_id, "provider_return": "failure"})
@@ -320,6 +340,11 @@ async def _create_invoice_payment(body: Uni5PayCreateIn, user: dict, invoices: l
         expected = f"/saas/registration-payment/{invoices[0]['id']}" if len(invoices) == 1 else ""
         if return_to != expected:
             raise HTTPException(400, "De registratie-factuur komt niet overeen met de betaling.")
+    if return_to and parse_qs(urlsplit(return_to).query).get("subscription_checkout"):
+        kiosk_invoice = parse_qs(urlsplit(return_to).query)["subscription_checkout"]
+        if (_safe_return_path(return_to) != return_to or len(invoices) != 1
+                or kiosk_invoice != [invoices[0]["id"]]):
+            raise HTTPException(400, "De kiosk-factuur komt niet overeen met de betaling.")
     app_success, app_failure, notify_url = _callback_urls(transaction_id, return_to)
     amount_text = f"{amount:.2f}"
     invoice_ids = [invoice["id"] for invoice in invoices]

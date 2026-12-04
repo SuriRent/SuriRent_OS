@@ -39,12 +39,19 @@ export function kioskCheckoutSavedPath(invoiceId) {
   }
 }
 
-export function kioskCheckoutReturnPath(invoiceId, params) {
-  if (!['stripe', 'uni5pay', 'mope'].includes(params.get('provider'))) return null;
-  const path = kioskCheckoutSavedPath(invoiceId);
+export function kioskCheckoutPaymentPath(invoiceId, returnPath = kioskCheckoutSavedPath(invoiceId)) {
+  const path = returnPath ? kioskPath(returnPath) : null;
   if (!path) return null;
   const url = new URL(path, window.location.origin);
   url.searchParams.set(KIOSK_CHECKOUT_PARAM, invoiceId);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+export function kioskCheckoutReturnPath(invoiceId, params) {
+  if (!['stripe', 'uni5pay', 'mope'].includes(params.get('provider'))) return null;
+  const path = kioskCheckoutPaymentPath(invoiceId);
+  if (!path) return null;
+  const url = new URL(path, window.location.origin);
   RETURN_PARAMS.forEach((key) => {
     if (params.has(key)) url.searchParams.set(key, params.get(key));
   });
