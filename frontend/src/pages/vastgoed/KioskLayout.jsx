@@ -57,7 +57,7 @@ import { kioskLiveBye } from '../../lib/kiosk-live';
 import { isKtpDevice, otherPrinters } from '../../lib/ktp-printer';
 import { btReady, printLinesBluetooth } from '../../lib/bt-printer';
 import { BtPrintButton } from '../../components/BtPrintButton';
-import { setIosStatusBar } from '../../lib/ios-status-bar';
+import { setIosStatusBar, useWhitePageBehindModal } from '../../lib/ios-status-bar';
 import useKeyboardOpen from '../../lib/use-keyboard-open';
 import useVisualViewportPosition from '../../lib/use-visual-viewport-position';
 import { KtpPrintButton } from '../../components/KtpPrintButton';
@@ -184,7 +184,7 @@ function MobileAddFab({ onOpen }) {
 // =====================================================================
 // Desktop-kop: logo + bedrijfsnaam, locatie · "Kies uw appartement", rechts huurders + beheer.
 const KioskThemeCtx = createContext({
-  isUi: true, isAdmin: false,
+  isUi: true, isAdmin: false, colorMode: 'white', setColorMode: () => {}, colorModeError: '',
 });
 
 const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen', 'regelingen', 'borg', 'notificaties'];
@@ -198,6 +198,7 @@ function requestedAdminStep() {
 
 // Menu: telefoon = volledig scherm (zoals het + menu), desktop/iPad = popup in het midden.
 function KioskMenuPanel({ title, Icon, items, onClose, testId, wide = false }) {
+  const { colorMode } = useContext(KioskThemeCtx);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -207,7 +208,7 @@ function KioskMenuPanel({ title, Icon, items, onClose, testId, wide = false }) {
     <div className="fixed inset-0 z-[120] flex md:items-center md:justify-center md:p-6 md:bg-black/40 md:backdrop-blur-md animate-in fade-in duration-150"
       onClick={onClose} data-testid={`${testId}-overlay`}>
       <div onClick={(e) => e.stopPropagation()} role="menu" data-testid={testId}
-        className={`w-full h-full md:h-auto md:max-h-[85dvh] ${wide ? 'md:max-w-5xl' : 'md:max-w-4xl'} md:rounded-3xl md:overflow-hidden bg-orange-500 md:bg-white flex flex-col md:shadow-2xl animate-in md:zoom-in-95 duration-150 kiosk-sheet-orange`}>
+        className={`w-full h-full md:h-auto md:max-h-[85dvh] ${wide ? 'md:max-w-5xl' : 'md:max-w-4xl'} md:rounded-3xl md:overflow-hidden bg-orange-500 md:bg-white flex flex-col md:shadow-2xl animate-in md:zoom-in-95 duration-150 ${colorMode === 'orange' ? 'kiosk-sheet-orange' : 'kiosk-sheet-white'}`}>
         <div className="kiosk-theme-header flex-none flex items-center justify-between px-4 md:px-6 md:border-b md:border-slate-100"
           style={{ paddingTop: 'max(var(--kiosk-sat), 16px)', paddingBottom: 12 }}>
           <div className="flex items-center gap-2">
@@ -5873,7 +5874,9 @@ const UI_ADMIN_STEPS = ['facturen', 'locaties', 'huurders', 'appartementen', 'co
 
 function KioskUiPageShell({ children, testId, fixedAction = false }) {
   const panelRef = useRef(null);
+  const { colorMode } = useContext(KioskThemeCtx);
   useVisualViewportPosition(panelRef, 768);
+  useWhitePageBehindModal(767, colorMode === 'white');
   return createPortal((
     <div className="fixed inset-0 z-[120] overflow-hidden overscroll-contain bg-[#F4F6FB]" data-testid={testId}>
       <div ref={panelRef} className={`kiosk-ui kiosk-theme-page h-full w-full ${fixedAction ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto'}`}
@@ -5908,7 +5911,9 @@ function KioskUiAdminStep({ id, onBack, children }) {
 function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, wide = false, tall = false, xwide = false, fullscreenMobile = false }) {
   const [host, setHost] = useState(null);
   const modalRef = useRef(null);
+  const { colorMode } = useContext(KioskThemeCtx);
   useVisualViewportPosition(modalRef, fullscreenMobile ? 768 : 640);
+  useWhitePageBehindModal(fullscreenMobile ? 767 : 639, colorMode === 'white');
   return createPortal((
     <div
       className={`keyboard-opaque-backdrop fixed inset-0 z-[120] overflow-hidden bg-white ${fullscreenMobile ? 'md:bg-black/50 md:backdrop-blur-md md:flex md:items-center md:justify-center md:p-4' : 'sm:bg-black/50 sm:backdrop-blur-md sm:flex sm:items-center sm:justify-center sm:p-4'} kiosk-modal-white`}
@@ -6364,6 +6369,7 @@ function AddMaintenanceModal({ onClose, onSaved, initialApartmentId = '' }) {
 // =====================================================================
 function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess = false }) {
   const role = useAdminRole(hasAdminAccess);
+  const { colorMode, setColorMode, colorModeError } = useContext(KioskThemeCtx);
   const tiles = [
     { key: 'manual',       label: 'Handleiding',       Icon: BookOpen },
     { key: 'tenant',      label: 'Nieuwe huurder',    Icon: UserPlus },
@@ -6394,7 +6400,7 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
   }, [onClose]);
   return createPortal((
     <div
-      className="keyboard-opaque-backdrop kiosk-add-sheet-overlay fixed inset-0 z-[120] bg-orange-500 flex flex-col animate-in fade-in duration-150 kiosk-sheet-orange"
+      className={`keyboard-opaque-backdrop kiosk-add-sheet-overlay fixed inset-0 z-[120] bg-orange-500 flex flex-col animate-in fade-in duration-150 ${colorMode === 'orange' ? 'kiosk-sheet-orange' : 'kiosk-sheet-white'}`}
       data-testid="kiosk-add-sheet-overlay">
       <div className="flex-none flex items-center justify-between px-4"
         style={{
@@ -6413,6 +6419,23 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
         </button>
       </div>
       <div className="kiosk-add-sheet-scroll px-4 pt-1 pb-4">
+        <section aria-labelledby="kiosk-sheet-display-title" className="mb-5">
+          <h4 id="kiosk-sheet-display-title" className="mb-3 text-sm font-black text-slate-700">Weergave</h4>
+          <div role="group" aria-label="Kleurmodus" className="grid max-w-md grid-cols-2 gap-3">
+            {['white', 'orange'].map((mode) => (
+              <button key={mode} type="button" onClick={() => setColorMode(mode)}
+                data-testid={`kiosk-color-mode-${mode}`} aria-pressed={colorMode === mode}
+                className={`kiosk-theme-control flex min-h-11 items-center gap-2 rounded-xl border-2 px-3 py-2 text-sm font-bold ${
+                  colorMode === mode ? 'border-orange-500 bg-orange-50 text-orange-800' : 'border-slate-200 bg-white text-slate-700'
+                }`}>
+                <span aria-hidden="true" className={`h-5 w-5 shrink-0 rounded-full border border-slate-300 ${mode === 'orange' ? 'bg-[#FF5C00]' : 'bg-white'}`} />
+                {mode === 'orange' ? 'Orange modus' : 'White modus'}
+                {colorMode === mode && <Check className="ml-auto h-4 w-4 shrink-0" aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+          {colorModeError && <p role="alert" className="mt-2 text-sm text-red-700">{colorModeError}</p>}
+        </section>
         {[{ id: 'quick', label: 'Snelle acties', tiles }, ...(adminTiles.length ? [{ id: 'admin', label: 'Beheer', tiles: adminTiles }] : [])].map((group) => (
           <section key={group.id} aria-labelledby={`kiosk-sheet-${group.id}-title`} className="mb-5">
             <h4 id={`kiosk-sheet-${group.id}-title`} data-testid={`kiosk-sheet-${group.id}-title`}
@@ -6544,6 +6567,25 @@ export default function KioskLayout() {
   const [paymentPayload, setPaymentPayload] = useState(null);
   const [paymentResult, setPaymentResult] = useState(null);
   const [company, setCompany] = useState(getKioskCompany());
+  const [colorMode, setColorModeState] = useState(() => {
+    try {
+      return localStorage.getItem('kiosk_color_mode') === 'orange' ? 'orange' : 'white';
+    } catch (error) {
+      console.warn('[kiosk-theme] Opgeslagen kleurmodus kon niet worden gelezen:', error);
+      return 'white';
+    }
+  });
+  const [colorModeError, setColorModeError] = useState('');
+  const setColorMode = useCallback((mode) => {
+    setColorModeState(mode);
+    try {
+      localStorage.setItem('kiosk_color_mode', mode);
+      setColorModeError('');
+    } catch (error) {
+      console.error('[kiosk-theme] Kleurmodus opslaan mislukt:', error);
+      setColorModeError('De modus is toegepast, maar kan niet op dit apparaat worden opgeslagen.');
+    }
+  }, []);
   const orangePrimary = company?.branding?.primary_color || '#FF5C00';
   const [nfcToast, setNfcToast] = useState(null); // {kind:'ok'|'err', msg}
   const [nfcLink, setNfcLink] = useState(null); // {uid} → koppelscherm open
@@ -6784,10 +6826,10 @@ export default function KioskLayout() {
     document.documentElement.style.backgroundColor = bg;
     document.body.style.backgroundColor = bg;
     document.body.style.setProperty('--kiosk-orange-primary', orangePrimary);
-    document.body.classList.remove('kiosk-white-body');
-    document.body.classList.add('kiosk-orange-body');
+    document.body.classList.toggle('kiosk-white-body', colorMode === 'white');
+    document.body.classList.toggle('kiosk-orange-body', colorMode === 'orange');
     setIosStatusBar(bg);
-  }, [orangePrimary]);
+  }, [colorMode, orangePrimary]);
 
   // ===================================================================
   // NFC TAP-LISTENER (USB HID-kaartlezer)
@@ -7000,8 +7042,8 @@ export default function KioskLayout() {
 
 
   const themeCtx = useMemo(() => ({
-    isUi: true, isAdmin: hasAdminAccess,
-  }), [hasAdminAccess]);
+    isUi: true, isAdmin: hasAdminAccess, colorMode, setColorMode, colorModeError,
+  }), [hasAdminAccess, colorMode, setColorMode, colorModeError]);
   // Vorig/volgend scherm voor de pijlen in de menubalk (alleen stabiele schermen).
   const hist = useRef({ list: [], i: -1 });
   const [, setHistTick] = useState(0);
@@ -7149,6 +7191,7 @@ export default function KioskLayout() {
     && (step === 'kasgeld' || (step.startsWith('admin:') && UI_ADMIN_STEPS.includes(step)));
   const showTopHead = step !== 'check' && step !== 'select' && !isMobileUiPage
     && !(isMobileViewport && step.startsWith('admin:') && !(isUi && UI_ADMIN_STEPS.includes(step)));
+  useWhitePageBehindModal(767, colorMode === 'white' && step.startsWith('admin:'));
   useEffect(() => {
     const onNav = (e) => {
       if (e.detail === 'admin:facturen') {
@@ -7286,14 +7329,14 @@ export default function KioskLayout() {
     <KioskThemeCtx.Provider value={themeCtx}>
     <ImpersonationBanner />
     <div className="kiosk-fullscreen kiosk-white bg-white kiosk-ui" data-testid="kiosk-root" data-theme="ui"
-      data-color-mode="orange" style={{ '--kiosk-orange-primary': orangePrimary }}>
+      data-color-mode={colorMode} style={{ '--kiosk-orange-primary': orangePrimary }}>
       <KioskLiveStatus isAdmin={hasAdminAccess} onHome={step === 'select'} />
-      {manualOpen && <KioskManual whiteBackground={false} onClose={() => setManualOpen(false)} />}
+      {manualOpen && <KioskManual whiteBackground={colorMode === 'white'} onClose={() => setManualOpen(false)} />}
       {/* NFC SCAN TOAST — alleen op het apartement-picker scherm, en alleen
           zichtbaar wanneer er daadwerkelijk een scan-resultaat is (success of
           error). De statische "tap hint" is weggehaald op verzoek. */}
       {nfcLink && (
-        <NfcLinkModal uid={nfcLink.uid} whiteBackground={false} onClose={() => { setNfcLink(null); returnToMenu(); }}
+        <NfcLinkModal uid={nfcLink.uid} whiteBackground={colorMode === 'white'} onClose={() => { setNfcLink(null); returnToMenu(); }}
           onLinked={(data) => {
             setNfcLink(null); menuOrigin = null;
             if (data?.apartment) {
