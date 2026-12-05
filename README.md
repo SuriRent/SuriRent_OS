@@ -357,8 +357,17 @@ superadmin blijft hiervan gescheiden.
 
 De pakketlimiet `allow_uni5pay` bepaalt de beschikbaarheid, standaard bij
 Professional en Lifetime. Na activering verschijnen QR en betaallink in beide
-kiosks bij SRD-betalingen. Nieuwe Uni5Pay QR-betalingen blijven uitgeschakeld in de
-SaaS-checkout; bestaande QR-transacties blijven controleerbaar.
+kiosks bij SRD-betalingen. **Uni5Pay+ QR** maakt een hosted betaallink aan en toont
+de echte Uni5Pay-app-QR daarvan direct in de rode popup, ook op het gekoppelde
+klantenscherm. De QR-keuze verschijnt pas als de backend `hosted_qr_supported`
+meldt. Dit gebruikt niet de oude directe `qrcode_get`-route.
+Kan de QR niet worden opgehaald, dan blijft dezelfde betaling bewaard en toont
+de popup een foutmelding en de oorspronkelijke betaalpagina als alternatief;
+het klantenscherm toont dan een camera-QR naar diezelfde betaalpagina.
+QR-betalingen behouden boekingsmethode `uni5pay_qr`, maar worden bij de provider
+gecontroleerd via `transaction_verify_link`. Bestaande directe QR-transacties
+blijven via hun oorspronkelijke route controleerbaar; onvolledige bevestigingen
+blijven geblokkeerd.
 De server verifieert bedrag, valuta en transactie
 bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
 HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.

@@ -112,39 +112,47 @@ async def _create_request(
         "url_success": return_url, "url_failure": return_url,
         "url_notify": f"{origin}/api/kiosk/uni5pay/notify",
     }
-    if body.method == "link":
-        payload["payment_desc"] = f"SuriRent huurbetaling - {tenant.get('name') or 'huurder'}"[:120]
+    payload["payment_desc"] = f"SuriRent huurbetaling - {tenant.get('name') or 'huurder'}"[:120]
     result = await provider._provider_post(
-        "qrcode_get" if body.method == "qr" else "qrcode_online", config["api_key"], payload,
+        "qrcode_online", config["api_key"], payload,
     )
-    link = result.get("paymentLink") if body.method == "link" else None
-    if body.method == "link":
-        try:
-            parsed = urlsplit(str(link or ""))
-        except ValueError:
-            raise HTTPException(502, "Uni5Pay gaf geen geldige betaallink terug.")
-        if (parsed.scheme != "https" or parsed.hostname != "payment.uni5pay.sr"
-                or parsed.username or parsed.password or not result.get("id")):
-            raise HTTPException(502, "Uni5Pay gaf geen geldige betaallink terug.")
-    elif not result.get("qrCode") or not result.get("extOrderNo"):
-        raise HTTPException(502, "Uni5Pay gaf geen geldige QR-code terug.")
+    link = result.get("paymentLink")
+    try:
+        parsed = urlsplit(str(link or ""))
+    except ValueError:
+        raise HTTPException(502, "Uni5Pay gaf geen geldige betaallink terug.")
+    if (parsed.scheme != "https" or parsed.hostname != "payment.uni5pay.sr"
+            or parsed.username or parsed.password or not result.get("id")):
+        raise HTTPException(502, "Uni5Pay gaf geen geldige betaallink terug.")
     now = _deps.iso(_deps.now_utc())
     tx = {
         "id": _deps.new_id(), "company_id": cid, "tenant_id": tenant_id,
         "mcht_order_no": order_no, "ext_order_no": result.get("extOrderNo"),
         "payment_link_id": result.get("id"), "payment_link": link,
-        "qr_image": provider._qr_image_data(result["qrCode"]) if body.method == "qr" else None,
-        "method": body.method, "mode": config["mode"], "status": "pending",
+        "qr_image": None,
+        "method": body.method, "provider_method": "link", "mode": config["mode"], "status": "pending",
         "original_amount": payload["amount"], "amount_cents": cents, "currency": "SRD",
         "booked_amount_cents": 0, "created_at": now, "updated_at": now,
     }
     await _deps.db.kiosk_uni5pay_payments.insert_one(tx)
+    if body.method == "qr":
+        try:
+            content, deep_link = await provider._hosted_payment_qr(link)
+        except HTTPException as error:
+            qr_fields = {"qr_error": str(error.detail)}
+        else:
+            qr_fields = {"qr_image": provider._qr_image_data(content), "deep_link": deep_link}
+        tx.update(qr_fields)
+        await _deps.db.kiosk_uni5pay_payments.update_one(
+            {"id": tx["id"], "company_id": cid}, {"$set": qr_fields},
+        )
     return _summary(tx)
 
 
 def _summary(tx: dict) -> dict:
     return {key: tx.get(key) for key in (
         "id", "status", "method", "mode", "original_amount", "currency", "qr_image", "payment_link",
+        "deep_link", "qr_error",
     )}
 
 
@@ -155,7 +163,9 @@ async def _refresh(tx: dict) -> dict:
     key = config.get(f'{tx["mode"]}_api_key')
     if not key:
         raise HTTPException(502, "De Uni5Pay API-key voor deze betaling is niet meer beschikbaar.")
-    status = await provider._verified_provider_status(tx, key)
+    # Keep the cashier's QR booking method separate from provider verification.
+    verification_tx = {**tx, "method": tx.get("provider_method", tx["method"])}
+    status = await provider._verified_provider_status(verification_tx, key)
     if status != "pending":
         await _deps.db.kiosk_uni5pay_payments.update_one(
             {"id": tx["id"], "company_id": tx["company_id"], "status": "pending"},
@@ -204,9 +214,9 @@ async def consume_uni5pay_payment(
 async def kiosk_config(session: dict = Depends(_deps.get_kiosk_session)):
     cid = session["company_id"]
     if not await _deps.company_has_plan_feature(cid, "allow_uni5pay"):
-        return {"enabled": False, "methods": []}
+        return {"enabled": False, "methods": [], "hosted_qr_supported": True}
     config = _active(await _config(cid))
-    return {"enabled": config["enabled"], "mode": config["mode"],
+    return {"enabled": config["enabled"], "mode": config["mode"], "hosted_qr_supported": True,
             "methods": ["qr", "link"] if config["enabled"] else []}
 
 

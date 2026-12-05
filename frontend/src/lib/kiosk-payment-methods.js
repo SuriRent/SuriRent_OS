@@ -8,7 +8,7 @@ export function kioskPaymentMethods({ stripe, mope, uni5pay }, currency) {
     ...(stripe?.enabled && stripe.methods?.includes('ideal') ? [{ v: 'ideal', l: 'iDEAL', sub: 'Direct naar uw bank', accent: 'pink', stripe: 'ideal' }] : []),
     ...(mope?.enabled ? [{ v: 'mope', l: 'Mopé', sub: 'Scan de QR-code en betaal met Mopé', accent: 'orange' }] : []),
     ...(uni5pay?.enabled && currency === 'SRD' ? [
-      ...(uni5pay.methods?.includes('qr') ? [{ v: 'uni5pay_qr', l: 'Uni5Pay+ QR', sub: 'Scan de QR-code met uw banking app', accent: 'red', uni5pay: 'qr' }] : []),
+      ...(uni5pay.hosted_qr_supported && uni5pay.methods?.includes('qr') ? [{ v: 'uni5pay_qr', l: 'Uni5Pay+ QR', sub: 'Scan de QR-code met de Uni5Pay-app', accent: 'red', uni5pay: 'qr' }] : []),
       ...(uni5pay.methods?.includes('link') ? [{ v: 'uni5pay_link', l: 'Uni5Pay+', sub: 'Direct online betalen', accent: 'red', uni5pay: 'link' }] : []),
     ] : []),
   ];

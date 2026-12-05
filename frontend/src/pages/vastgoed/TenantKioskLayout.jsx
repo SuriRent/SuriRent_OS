@@ -1298,7 +1298,7 @@ function TenantPayMethod({ payload, onConfirm }) {
       .then(({ data }) => {
         const list = (data?.methods || [])
           .filter((m) => ['pin', 'creditcard', 'mope'].includes(m.id)
-            || (cur === 'SRD' && ['uni5pay_qr', 'uni5pay_link'].includes(m.id)))
+            || (cur === 'SRD' && (m.id === 'uni5pay_link' || (m.id === 'uni5pay_qr' && m.hosted_qr_supported))))
           .map((m) => {
             const base = m.id.startsWith('uni5pay_')
               ? { v: m.id, l: m.label, sub: m.sub, icon: m.id === 'uni5pay_qr' ? QrCode : Smartphone }

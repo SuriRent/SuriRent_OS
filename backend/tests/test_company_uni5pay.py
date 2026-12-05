@@ -82,7 +82,9 @@ def store(monkeypatch):
         "paymentLink": "https://payment.uni5pay.sr/pay/fixture",
     })
     monkeypatch.setattr(payments.provider, "_provider_post", provider)
-    return SimpleNamespace(db=db, configs=configs, transactions=transactions, provider=provider)
+    hosted = AsyncMock(return_value=("000201fixture", "uni5pay+://payment?qrcode=000201fixture"))
+    monkeypatch.setattr(payments.provider, "_hosted_payment_qr", hosted)
+    return SimpleNamespace(db=db, configs=configs, transactions=transactions, provider=provider, hosted=hosted)
 
 
 def test_company_keys_are_encrypted_masked_and_blank_updates_preserve_them(store):
@@ -138,7 +140,7 @@ def test_create_uses_only_company_key_and_retains_test_mode(store, cid, method):
     ))
     path, key, payload = store.provider.call_args.args
     assert key == f"{cid}-test-api-key"
-    assert path == ("qrcode_get" if method == "qr" else "qrcode_online")
+    assert path == "qrcode_online"
     assert payload["amount"] == "10.01"
     assert payload["currency"] == "968"
     assert payload["url_notify"] == "https://app.example.test/api/kiosk/uni5pay/notify"
@@ -147,12 +149,20 @@ def test_create_uses_only_company_key_and_retains_test_mode(store, cid, method):
     assert result["qr_image"] if method == "qr" else result["payment_link"]
     assert key not in str(result)
     assert store.transactions[0]["company_id"] == cid
+    assert store.transactions[0]["provider_method"] == "link"
+    if method == "qr":
+        store.hosted.assert_awaited_once_with(result["payment_link"])
+        assert result["deep_link"] == "uni5pay+://payment?qrcode=000201fixture"
+        assert store.transactions[0]["qr_image"] == result["qr_image"]
+    else:
+        store.hosted.assert_not_awaited()
 
 
-@pytest.mark.parametrize("method,endpoint", [("qr", "qrcode_get"), ("link", "qrcode_online")])
+@pytest.mark.parametrize("method,endpoint", [("qr", "qrcode_online"), ("link", "qrcode_online")])
 def test_operator_kiosk_offers_and_creates_qr_and_link_payments(store, method, endpoint):
     config = asyncio.run(payments.kiosk_config({"company_id": "company-a"}))
     assert config["methods"] == ["qr", "link"]
+    assert config["hosted_qr_supported"] is True
     result = asyncio.run(payments.kiosk_request(
         payments.PaymentRequestIn(amount=10, method=method, tenant_id="company-a-tenant"),
         {"company_id": "company-a"},
@@ -160,6 +170,39 @@ def test_operator_kiosk_offers_and_creates_qr_and_link_payments(store, method, e
     assert result["method"] == method
     assert result["qr_image"] if method == "qr" else result["payment_link"]
     assert store.provider.call_args.args[0] == endpoint
+
+
+def test_missing_hosted_qr_preserves_the_same_payable_and_verifiable_transaction(store):
+    async def unavailable(link):
+        assert len(store.transactions) == 1
+        assert store.transactions[0]["payment_link"] == link
+        raise HTTPException(502, "De QR-code kon niet worden opgehaald.")
+    store.hosted.side_effect = unavailable
+    result = asyncio.run(payments.kiosk_request(
+        payments.PaymentRequestIn(amount=10, method="qr", tenant_id="company-a-tenant"),
+        {"company_id": "company-a"},
+    ))
+    assert result["qr_image"] is None
+    assert result["qr_error"] == "De QR-code kon niet worden opgehaald."
+    assert result["payment_link"] == "https://payment.uni5pay.sr/pay/fixture"
+    assert store.transactions[0]["qr_error"] == result["qr_error"]
+    store.provider.return_value = {"id": "link-id", "status": "PAID", "amount": "10.00", "currency": "968"}
+    asyncio.run(payments.consume_uni5pay_payment(
+        result["id"], method="uni5pay_qr", company_id="company-a", tenant_id="company-a-tenant",
+        amount=10, currency="SRD",
+    ))
+    assert store.provider.call_args.args == ("transaction_verify_link", "company-a-test-api-key", {"id": "link-id"})
+    assert store.transactions[0]["booked_amount_cents"] == 1000
+    assert [call.args[0] for call in store.provider.await_args_list] == ["qrcode_online", "transaction_verify_link"]
+
+
+@pytest.mark.parametrize("link", [None, "http://payment.uni5pay.sr/pay/fixture", "https://other.example.test/pay"])
+def test_hosted_qr_rejects_invalid_provider_links_before_reading_them(store, link):
+    store.provider.return_value = {"id": "link-id", "paymentLink": link}
+    with pytest.raises(HTTPException, match="geldige betaallink"):
+        pending_transaction(store)
+    store.hosted.assert_not_awaited()
+    assert store.transactions == []
 
 
 @pytest.mark.parametrize("method", ["qr", "link"])
@@ -254,28 +297,34 @@ def test_pending_callback_does_not_book_and_verification_uses_original_mode(stor
         "uni5pay", store.configs["company-a"]["uni5pay"],
         {"mode": "live", "live_api_key": "company-a-live-api-key"},
     )
-    store.provider.return_value = {"rspCode": "00", "status": "PENDING"}
+    store.provider.return_value = {"id": "link-id", "status": "PENDING", "amount": "10.00", "currency": "968"}
     asyncio.run(payments.notify(SimpleNamespace(json=AsyncMock(return_value={
         "mchtOrderNo": store.transactions[0]["mcht_order_no"], "status": "PAID",
     }))))
     assert store.transactions[0]["status"] == "pending"
     assert store.provider.call_args.args[1] == "company-a-test-api-key"
+    assert store.provider.call_args.args[0] == "transaction_verify_link"
 
 
-@pytest.mark.parametrize("change", [{"amount": "9.99"}, {"currency": "840"}, {"extOrderNo": "other"}])
+@pytest.mark.parametrize("change", [{"amount": "9.99"}, {"currency": "840"}, {"id": "other"}, {"amount": None}])
 def test_paid_response_requires_exact_transaction_amount_and_currency(store, change):
     payment_id = pending_transaction(store)
     store.provider.return_value = {
-        "status": "PAID", "amount": "10.00", "currency": "968", "extOrderNo": "QR-123", **change,
+        "status": "PAID", "amount": "10.00", "currency": "968", "id": "link-id", **change,
     }
     with pytest.raises(HTTPException):
         asyncio.run(payments._get_payment(payment_id, "company-a"))
     assert store.transactions[0]["status"] == "pending"
 
 
-def test_verified_payment_supports_split_booking_but_not_reuse_or_overbooking(store):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_verified_payment_supports_split_booking_but_not_reuse_or_overbooking(store, legacy):
     payment_id = pending_transaction(store)
-    store.provider.return_value = {"status": "PAID", "amount": "10.00", "currency": "968", "extOrderNo": "QR-123"}
+    if legacy:
+        del store.transactions[0]["provider_method"]
+    store.provider.return_value = {
+        "status": "PAID", "amount": "10.00", "currency": "968", "extOrderNo": "QR-123", "id": "link-id",
+    }
     async def book(amount, **overrides):
         await payments.consume_uni5pay_payment(payment_id, **{
             "method": "uni5pay_qr", "company_id": "company-a", "tenant_id": "company-a-tenant",
@@ -290,6 +339,17 @@ def test_verified_payment_supports_split_booking_but_not_reuse_or_overbooking(st
     with pytest.raises(HTTPException) as raised:
         asyncio.run(book(0.01))
     assert raised.value.status_code == 409
+
+
+def test_legacy_direct_qr_still_rejects_incomplete_paid_confirmation(store):
+    payment_id = pending_transaction(store)
+    del store.transactions[0]["provider_method"]
+    store.provider.return_value = {"status": "PAID"}
+    with pytest.raises(HTTPException, match="transactiegegevens"):
+        asyncio.run(payments._get_payment(payment_id, "company-a"))
+    assert store.provider.call_args.args[0] == "transaction_verify"
+    assert store.transactions[0]["status"] == "pending"
+    store.db.kiosk_uni5pay_payments.find_one_and_update.assert_not_awaited()
 
 
 def test_unpaid_or_mismatched_methods_cannot_be_booked(store):
@@ -347,7 +407,7 @@ def test_booking_routes_require_server_confirmation_before_creating_a_receipt(st
     body = {"amount": 10, "method": "uni5pay_qr", "tenant_id": "company-a-tenant", "currency": "SRD"}
     if confirmed:
         body["uni5pay_transaction_id"] = pending_transaction(store)
-        store.provider.return_value = {"status": "PAID", "amount": "10.00", "currency": "968", "extOrderNo": "QR-123"}
+        store.provider.return_value = {"status": "PAID", "amount": "10.00", "currency": "968", "id": "link-id"}
         ledger.side_effect = RuntimeError("verified receipt creation reached")
     actor = {"company_id": "company-a", "id": "company-a-tenant"}
     if "installment" in handler:
