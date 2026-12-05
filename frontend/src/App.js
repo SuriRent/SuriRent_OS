@@ -239,11 +239,13 @@ const KIOSK_ADMIN_SECTIONS = {
   settings: 'integraties',
 };
 
-function AdminRoute() {
-  const { user } = useAuth();
+export function AdminRoute() {
+  const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useBrandedNavigate();
   const [error, setError] = useState('');
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [openingLogin, setOpeningLogin] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const segments = location.pathname.split('/').filter(Boolean);
   const adminIndex = segments.indexOf('admin');
@@ -255,6 +257,7 @@ function AdminRoute() {
     if (!user || user.role === 'superadmin') return undefined;
     let cancelled = false;
     setError('');
+    setNeedsLogin(false);
 
     (async () => {
       try {
@@ -274,12 +277,26 @@ function AdminRoute() {
         const hash = location.hash || (legacySection ? `#${legacySection}` : '');
         navigate(`/kiosk${query ? `?${query}` : ''}${hash}`, { replace: true });
       } catch (e) {
-        if (!cancelled) setError(formatError(e, 'Kiosk Beheer kon niet worden geopend.'));
+        if (!cancelled) {
+          setError(formatError(e, 'Kiosk Beheer kon niet worden geopend.'));
+          setNeedsLogin(e?.response?.status === 401);
+        }
       }
     })();
 
     return () => { cancelled = true; };
   }, [user, destination, legacySection, location.search, location.hash, navigate, attempt]);
+
+  const openLogin = async () => {
+    setOpeningLogin(true);
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } catch (e) {
+      setError(formatError(e, 'Het inlogscherm kon niet worden geopend.'));
+      setOpeningLogin(false);
+    }
+  };
 
   if (user?.role === 'superadmin') return <AdminDashboard />;
 
@@ -292,9 +309,10 @@ function AdminRoute() {
           <>
             <h1 className="text-lg font-black text-slate-900">Kiosk Beheer is niet beschikbaar</h1>
             <p className="mt-2 text-sm text-slate-600">{error}</p>
-            <button type="button" onClick={() => setAttempt((value) => value + 1)}
-              className="mt-5 rounded-xl bg-[#FF5C00] px-5 py-3 text-sm font-black text-white">
-              Opnieuw proberen
+            <button type="button" disabled={openingLogin}
+              onClick={needsLogin ? openLogin : () => setAttempt((value) => value + 1)}
+              className="mt-5 rounded-xl bg-[#FF5C00] px-5 py-3 text-sm font-black text-white disabled:opacity-50">
+              {openingLogin ? 'Inlogscherm openen…' : needsLogin ? 'Opnieuw inloggen' : 'Opnieuw proberen'}
             </button>
           </>
         )}
