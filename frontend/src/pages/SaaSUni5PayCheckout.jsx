@@ -5,17 +5,19 @@ import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import Uni5PayQrCard from '../components/Uni5PayQrCard';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
+import RegistrationPaymentLayout from '../components/RegistrationPaymentLayout';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 
-function Shell({ children, onBack, step, wide = false }) {
+function Shell({ children, onBack, step, wide = false, linkPayment }) {
   return (
     <RegistrationShell phase="payment" step={step} onBack={onBack}>
-      {wide ? children : <div className="mx-auto max-w-xl rounded-2xl border border-slate-100 bg-white p-5 text-center sm:p-6">{children}</div>}
+      {linkPayment ? <RegistrationPaymentLayout provider="uni5pay" payment={linkPayment}>{children}</RegistrationPaymentLayout>
+        : wide ? children : <div className="mx-auto max-w-xl rounded-2xl border border-slate-100 bg-white p-5 text-center sm:p-6">{children}</div>}
     </RegistrationShell>
   );
 }
 
-export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, registration = false } = {}) {
+export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, registration = false, showHostedQr = false, registrationLinkLayout = false, registrationInvoice } = {}) {
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
@@ -34,6 +36,12 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
     : params.get('back') || (user?.role === 'superadmin' ? '/admin/saas_invoices' : '/admin/mijn_abonnement');
   const goBack = onBack || (() => navigate(back));
   const goDone = embeddedCheckout?.onDone || (() => navigate(registration ? '/admin/mijn_abonnement' : back));
+  const linkPayment = registration && registrationLinkLayout && !showHostedQr && registrationInvoice ? {
+    ...payment,
+    invoices: payment?.invoices?.length ? payment.invoices : (payment?.invoice ? [payment.invoice] : [registrationInvoice]),
+    currency: payment?.currency || registrationInvoice.currency,
+    total_amount: payment?.total_amount ?? payment?.amount ?? registrationInvoice.amount,
+  } : null;
 
   useEffect(() => {
     if (status !== 'paid') return undefined;
@@ -101,6 +109,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
           method: (suppliedMethod || params.get('method')) === 'qr' ? 'qr' : 'link',
           return_to: registration && embeddedCheckout?.returnPath ? embeddedCheckout.returnPath : back,
         };
+        if (registration && showHostedQr && body.method === 'link') body.display_qr = true;
         if (invoiceId === 'alle') body.all_open = true;
         else if (invoiceId === 'selectie' && ids.length) body.invoice_ids = ids;
         else if (invoiceId && invoiceId !== 'open') body.invoice_id = invoiceId;
@@ -108,6 +117,15 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
         if (!active) return;
         setPayment(data);
         if (body.method === 'link') {
+          if (body.display_qr) {
+            if (!data.transaction_id) {
+              setErr('Uni5Pay gaf geen geldige betaalreferentie terug.');
+              return;
+            }
+            setStatus('pending');
+            setLocalTransactionId(data.transaction_id);
+            return;
+          }
           window.location.assign(data.payment_link);
           return;
         }
@@ -120,11 +138,11 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       }
     })();
     return () => { active = false; };
-  }, [checkStatus, invoiceId, params, transactionId, suppliedMethod, registration, back, navigate, embeddedCheckout?.returnPath]);
+  }, [checkStatus, invoiceId, params, transactionId, suppliedMethod, registration, showHostedQr, back, navigate, embeddedCheckout?.returnPath]);
 
   if (err) {
     return (
-      <Shell step={registration ? 5 : undefined} onBack={goBack}>
+      <Shell step={registration ? 5 : undefined} onBack={goBack} linkPayment={linkPayment}>
         <AlertCircle className="w-14 h-14 text-red-500 mx-auto mb-3" />
         <h1 className="text-xl font-black text-slate-900 mb-2">
           {transactionId ? 'Betaling controleren' : 'Betaling starten mislukt'}
@@ -171,7 +189,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
 
   if (!payment) {
     return (
-      <Shell step={registration ? 5 : undefined} onBack={goBack}>
+      <Shell step={registration ? 5 : undefined} onBack={goBack} linkPayment={linkPayment}>
         <Loader2 className="w-10 h-10 text-[#FF5C00] animate-spin mx-auto mb-3" />
         <p className="text-sm font-bold text-slate-700">{transactionId ? 'Betaalstatus controleren…' : 'Uni5Pay-betaling voorbereiden…'}</p>
       </Shell>
@@ -179,22 +197,39 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   }
 
   const invoices = payment?.invoices || (payment?.invoice ? [payment.invoice] : []);
-  const isQr = payment.method === 'qr';
+  const hostedQr = registration && showHostedQr && payment.method === 'link';
+  const isQr = payment.method === 'qr' || hostedQr;
   const qrOnly = isQr && registration;
   const qrCard = isQr ? (
     <Uni5PayQrCard qrImage={payment.qr_image} mode={payment.mode} compact={qrOnly}>
+      {hostedQr && <p className="mt-3 text-xl font-black text-white">Betaal {fmtMoney(payment.total_amount ?? payment.amount, payment.currency || 'SRD')}</p>}
       {qrOnly && finished ? (
         <button type="button" onClick={checkStatus} disabled={checking} aria-busy={checking}
           className="mt-3 min-h-11 w-full rounded-xl px-2 text-lg font-black text-white underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-wait">
           Opnieuw controleren
         </button>
       ) : <p className="mt-4 text-xl font-black tracking-tight text-white sm:text-2xl">Scan om te betalen</p>}
+      {hostedQr && payment.deep_link && <a href={payment.deep_link}
+        className="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl border border-white/60 px-3 text-sm font-bold text-white">
+        Open in Uni5Pay+
+      </a>}
     </Uni5PayQrCard>
   ) : null;
   if (qrOnly) {
     return (
       <Shell step={5} onBack={goBack} wide>
-        {qrCard}
+        {hostedQr && !payment.qr_image ? <p className="p-5 text-sm text-red-700" role="alert">
+          {payment.qr_error || 'De betaalserver leverde geen QR-code voor deze betaallink.'} Open de betaalpagina om dezelfde betaling af te ronden.
+        </p> : qrCard}
+        {hostedQr && payment.payment_link && <a href={payment.payment_link} target="_blank" rel="noopener noreferrer"
+          data-testid="uni5pay-hosted-fallback"
+          className="flex min-h-11 items-center justify-center gap-2 bg-white px-3 py-2 text-sm font-bold text-[#D94B00] underline">
+          Betaalpagina openen <ExternalLink className="h-4 w-4" aria-hidden="true" />
+        </a>}
+        {hostedQr && !payment.qr_image && <button type="button" onClick={checkStatus} disabled={checking}
+          className="min-h-11 w-full px-3 text-sm font-bold text-slate-700 underline disabled:opacity-50">
+          Status controleren
+        </button>}
         <p className="sr-only" role="status" aria-live="polite">
           {finished ? 'Nog geen bevestiging. Controleer de betaalstatus opnieuw.' : 'Wachten op betaling. Je betaalstatus wordt automatisch gecontroleerd.'}
         </p>
@@ -220,6 +255,41 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       </div>
     </aside>
   );
+  const paymentStatus = (
+    <>
+      <p className={`text-sm leading-relaxed text-slate-500 ${isQr ? 'mt-4' : ''}`}>
+        {payment.method === 'qr'
+          ? 'Scan de QR-code met de Uni5Pay+ app. Je betaalstatus wordt automatisch bijgewerkt.'
+          : 'Heb je betaald via Uni5Pay+? Je betaalstatus wordt hier automatisch bijgewerkt.'}
+      </p>
+      {isQr && payment.deep_link && (
+        <a href={payment.deep_link} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 transition-colors hover:bg-red-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
+          Open in Uni5Pay+ <ExternalLink className="h-4 w-4" aria-hidden="true" />
+        </a>
+      )}
+      <div className="mt-5 flex items-start gap-3 rounded-2xl border border-orange-100 bg-orange-50/70 p-4" role="status" aria-live="polite" aria-atomic="true">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#D94B00]">
+          <Clock3 className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-slate-900">{finished ? 'Nog geen bevestiging' : 'Wachten op betaling'}</p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            {finished ? 'Controleer de status opnieuw als je de betaling hebt afgerond.' : 'Je kunt dit venster open laten. We controleren de betaling veilig bij Uni5Pay+.'}
+          </p>
+        </div>
+      </div>
+      <button type="button" onClick={checkStatus} disabled={!transactionId || checking}
+        aria-busy={checking}
+        className={`${linkPayment ? 'registration-card-submit ' : ''}mt-5 inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-base font-black text-white shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] transition-colors hover:bg-[#E05200] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] disabled:cursor-not-allowed disabled:bg-[#FF5C00]`}>
+        <RefreshCw className="h-5 w-5 shrink-0" aria-hidden="true" />
+        Status controleren
+      </button>
+      <p className="mt-4 text-center text-xs text-slate-400">Veilige betaling · Je betaalstatus wordt rechtstreeks bij Uni5Pay+ gecontroleerd.</p>
+    </>
+  );
+  if (linkPayment) {
+    return <Shell step={5} onBack={goBack} linkPayment={linkPayment}>{paymentStatus}</Shell>;
+  }
   return (
     <Shell step={registration ? 5 : undefined} onBack={goBack} wide>
       <div className={`grid items-start gap-5 lg:gap-4 ${isQr ? 'md:grid-cols-2' : 'lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)]'}`}>
@@ -238,34 +308,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
             {payment.mode === 'test' && !isQr && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-black uppercase tracking-widest text-amber-800">Testmodus</span>}
           </div>
           {isQr && invoiceSummary}
-          <p className={`text-sm leading-relaxed text-slate-500 ${isQr ? 'mt-4' : ''}`}>
-            {payment?.method === 'qr'
-              ? 'Scan de QR-code met de Uni5Pay+ app. Je betaalstatus wordt automatisch bijgewerkt.'
-              : 'Heb je betaald via Uni5Pay+? Je betaalstatus wordt hier automatisch bijgewerkt.'}
-          </p>
-          {isQr && payment.deep_link && (
-            <a href={payment.deep_link} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 transition-colors hover:bg-red-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
-              Open in Uni5Pay+ <ExternalLink className="h-4 w-4" aria-hidden="true" />
-            </a>
-          )}
-          <div className="mt-5 flex items-start gap-3 rounded-2xl border border-orange-100 bg-orange-50/70 p-4" role="status" aria-live="polite" aria-atomic="true">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#D94B00]">
-              <Clock3 className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900">{finished ? 'Nog geen bevestiging' : 'Wachten op betaling'}</p>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                {finished ? 'Controleer de status opnieuw als je de betaling hebt afgerond.' : 'Je kunt dit venster open laten. We controleren de betaling veilig bij Uni5Pay+.'}
-              </p>
-            </div>
-          </div>
-          <button type="button" onClick={checkStatus} disabled={!transactionId || checking}
-            aria-busy={checking}
-            className="mt-5 inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-base font-black text-white shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] transition-colors hover:bg-[#E05200] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] disabled:cursor-not-allowed disabled:bg-[#FF5C00]">
-            <RefreshCw className="h-5 w-5 shrink-0" aria-hidden="true" />
-            Status controleren
-          </button>
-          <p className="mt-4 text-center text-xs text-slate-400">Veilige betaling · Je betaalstatus wordt rechtstreeks bij Uni5Pay+ gecontroleerd.</p>
+          {paymentStatus}
         </section>
       </div>
     </Shell>

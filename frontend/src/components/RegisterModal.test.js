@@ -77,6 +77,40 @@ test('preserves the registration language choice', async () => {
   }
 });
 
+test('desktop navigation preserves entered details and closes without registering', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const onClose = jest.fn();
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<RegisterModal open onClose={onClose} />));
+    const company = host.querySelector('[data-testid="register-company"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(company, 'Testbedrijf');
+      company.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => host.querySelector('[data-testid="register-desktop-lang-toggle"]').click());
+    await act(async () => host.querySelector('[data-testid="register-lang-en"]').click());
+    expect(host.querySelector('[data-testid="register-desktop-step-label"]').textContent).toBe('Step 1 of 6');
+    expect(localStorage.getItem('register_lang')).toBe('en');
+    await act(async () => host.querySelector('[data-testid="register-next"]').click());
+    expect(host.querySelector('[data-testid="register-desktop-step-label"]').textContent).toBe('Step 2 of 6');
+    await act(async () => host.querySelector('[data-testid="register-desktop-back"]').click());
+    expect(host.querySelector('[data-testid="register-company"]').value).toBe('Testbedrijf');
+    await act(async () => host.querySelector('[data-testid="register-next"]').click());
+    await act(async () => host.querySelector('[data-testid="register-desktop-close"]').click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(register).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.removeItem('register_lang');
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('resumes payment for a pending account instead of starting registration again', async () => {
   useAuth.mockReturnValue({
     register,
@@ -140,6 +174,8 @@ test('continues from the registration form to payment in the same flow', async (
     expect(flow.querySelector('[aria-label="Registratiefasen"] [aria-current="step"]').textContent).toContain('Betaling');
     expect(flow.querySelector('[data-testid="registration-progress-step-5"]').getAttribute('aria-current')).toBe('step');
     expect(flow.querySelectorAll('[data-testid^="registration-progress-step-"]')).toHaveLength(6);
+    expect(flow.querySelector('[data-testid="register-side"]')).not.toBeNull();
+    expect(flow.querySelector('[data-testid="registration-desktop-brand"]')).not.toBeNull();
     expect(flow.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
     expect(flow.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
   } finally {

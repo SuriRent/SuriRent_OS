@@ -1,10 +1,11 @@
 import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import AsyncMock
 
 import pytest
+import httpx
 from fastapi import HTTPException
 
 from routes import _deps
@@ -24,6 +25,100 @@ def test_public_config_never_offers_qr_but_keeps_enabled_link(monkeypatch, enabl
     }))
     config = asyncio.run(saas_uni5pay.public_config())
     assert config["methods"] == (["link"] if enabled else [])
+    assert config["hosted_qr_supported"] is True
+
+
+def test_hosted_qr_preserves_the_native_app_payload_not_the_payment_url():
+    content = "000201010212TEST MERCHANT+A&B"
+    deep_link = f"uni5pay+://payment?{urlencode({'qrcode': content})}"
+    html = f'<a href="{deep_link}">Open app</a><a href="{deep_link}">Open app again</a>'
+    assert saas_uni5pay._qr_from_hosted_html(html) == (content, deep_link)
+
+
+@pytest.mark.parametrize("html", [
+    '<a href="https://payment.uni5pay.sr/link">Pay</a>',
+    '<a href="uni5pay+://payment?qrcode=https%3A%2F%2Fexample.test">Pay</a>',
+    '<a href="uni5pay+://payment?qrcode=000201FIRST">Pay</a>'
+    '<a href="uni5pay+://payment?qrcode=000201SECOND">Pay</a>',
+])
+def test_hosted_qr_rejects_missing_or_ambiguous_app_codes(html):
+    with pytest.raises(HTTPException, match="geen eenduidige QR-code"):
+        saas_uni5pay._qr_from_hosted_html(html)
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_hosted_qr_reads_only_the_existing_public_payment_page(monkeypatch, redirect):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        assert request.method == "GET"
+        assert request.url.host == "payment.uni5pay.sr"
+        assert "apikey" not in request.headers
+        if redirect:
+            return httpx.Response(302, headers={"Location": "https://example.test/other"})
+        return httpx.Response(200, headers={"Content-Type": "text/html; charset=utf-8"},
+                              text='<a href="uni5pay+://payment?qrcode=000201NATIVE">Open app</a>')
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient",
+                        lambda **kwargs: client(transport=httpx.MockTransport(handle), **kwargs))
+    if redirect:
+        with pytest.raises(HTTPException, match="kon niet worden gelezen"):
+            asyncio.run(saas_uni5pay._hosted_payment_qr("https://payment.uni5pay.sr/link-123"))
+    else:
+        assert asyncio.run(saas_uni5pay._hosted_payment_qr("https://payment.uni5pay.sr/link-123")) == (
+            "000201NATIVE", "uni5pay+://payment?qrcode=000201NATIVE",
+        )
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.test/link", "http://payment.uni5pay.sr/link",
+    "https://user:password@payment.uni5pay.sr/link", "https://payment.uni5pay.sr:8080/link",
+])
+def test_hosted_qr_rejects_foreign_or_nonpublic_origins(url):
+    with pytest.raises(HTTPException, match="geen geldige betaalpagina"):
+        asyncio.run(saas_uni5pay._hosted_payment_qr(url))
+
+
+@pytest.mark.parametrize("qr_available", [True, False])
+def test_hosted_qr_keeps_one_link_transaction_and_retains_it_when_qr_loading_fails(monkeypatch, qr_available):
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test")
+    monkeypatch.setattr(saas_uni5pay, "_active_config", AsyncMock(return_value={
+        "enabled": True, "api_key": "test-key", "mode": "test",
+    }))
+    monkeypatch.setattr(_deps, "new_id", lambda: "tx-hosted")
+    monkeypatch.setattr(_deps, "now_utc", lambda: datetime(2026, 12, 4, tzinfo=timezone.utc))
+    monkeypatch.setattr(_deps, "iso", lambda value: value.isoformat())
+    transactions = SimpleNamespace(insert_one=AsyncMock(), update_one=AsyncMock())
+    monkeypatch.setattr(_deps, "db", SimpleNamespace(saas_uni5pay_transactions=transactions))
+    monkeypatch.setattr(saas_uni5pay, "_protect_invoices", AsyncMock())
+    provider = AsyncMock(return_value={"paymentLink": "https://payment.uni5pay.sr/link-123", "id": "link-123"})
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", provider)
+    hosted = AsyncMock(return_value=("000201NATIVE", "uni5pay+://payment?qrcode=000201NATIVE"))
+    if not qr_available:
+        hosted.side_effect = HTTPException(502, "De QR-code kon niet worden gelezen.")
+    monkeypatch.setattr(saas_uni5pay, "_hosted_payment_qr", hosted)
+    result = asyncio.run(saas_uni5pay._create_invoice_payment(
+        saas_uni5pay.Uni5PayCreateIn(invoice_id="inv-123", display_qr=True),
+        {"id": "admin-a"}, [{"id": "inv-123", "amount": 10, "currency": "SRD"}],
+    ))
+    provider.assert_awaited_once()
+    assert provider.await_args.args[0] == "qrcode_online"
+    stored = transactions.insert_one.await_args.args[0]
+    assert stored["method"] == result["method"] == "link"
+    assert stored["payment_link_id"] == "link-123"
+    assert result["payment_link"] == "https://payment.uni5pay.sr/link-123"
+    assert stored["status"] == "pending"
+    if qr_available:
+        assert result["qr_image"].startswith("data:image/png;base64,")
+        assert result["qr_error"] is None
+        assert transactions.update_one.await_args.args[1]["$set"]["qr_image"] == result["qr_image"]
+    else:
+        assert result["qr_image"] is None
+        assert result["qr_error"] == "De QR-code kon niet worden gelezen."
+        transactions.update_one.assert_not_awaited()
 
 
 def test_new_qr_payment_is_rejected_without_loading_invoices_or_contacting_uni5pay(monkeypatch):

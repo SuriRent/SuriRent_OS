@@ -8,6 +8,7 @@ import re
 import secrets
 import time
 from decimal import Decimal, InvalidOperation
+from html.parser import HTMLParser
 from typing import Optional
 from urllib.parse import parse_qsl, parse_qs, urlencode, urlsplit, urlunsplit
 
@@ -65,6 +66,7 @@ class Uni5PayCreateIn(BaseModel):
     all_open: bool = False
     method: str = Field(default="link", pattern="^(link|qr)$")
     return_to: Optional[str] = Field(default=None, max_length=160)
+    display_qr: bool = False
 
 
 @router.get("/superadmin/uni5pay-config")
@@ -108,7 +110,7 @@ async def put_uni5pay_config(body: Uni5PayConfigIn, user: dict = Depends(_deps.r
 async def public_config():
     config = await _active_config()
     return {"enabled": config["enabled"], "mode": config["mode"], "currency": "SRD",
-            "methods": ["link"] if config["enabled"] else []}
+            "methods": ["link"] if config["enabled"] else [], "hosted_qr_supported": True}
 
 
 def _public_origin(*names: str) -> str:
@@ -265,6 +267,51 @@ def _qr_image_data(qr_content: Optional[str]) -> Optional[str]:
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
+class _HostedQrParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            href = dict(attrs).get("href") or ""
+            if href.startswith("uni5pay+://payment?"):
+                self.links.add(href)
+
+
+def _qr_from_hosted_html(html: str) -> tuple[str, str]:
+    parser = _HostedQrParser()
+    parser.feed(html)
+    if len(parser.links) == 1:
+        deep_link = next(iter(parser.links))
+        values = parse_qs(urlsplit(deep_link).query).get("qrcode") or []
+        if len(values) == 1 and values[0].startswith("000201") and len(values[0]) <= 4096:
+            return values[0], deep_link
+    raise HTTPException(502, "De Uni5Pay-betaalpagina bevat geen eenduidige QR-code.")
+
+
+async def _hosted_payment_qr(payment_link: str) -> tuple[str, str]:
+    parsed = urlsplit(payment_link)
+    if parsed.scheme != "https" or parsed.netloc not in {"payment.uni5pay.sr", "payment.uni5pay.sr:443"}:
+        raise HTTPException(502, "Uni5Pay gaf geen geldige betaalpagina voor de QR-code terug.")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0), follow_redirects=False) as client:
+            async with client.stream("GET", payment_link, headers={"Accept": "text/html"}) as response:
+                if not response.is_success or "text/html" not in response.headers.get("content-type", "").lower():
+                    raise HTTPException(502, "De Uni5Pay-betaalpagina kon niet worden gelezen voor de QR-code.")
+                content = bytearray()
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk)
+                    if len(content) > 524288:
+                        raise HTTPException(502, "De Uni5Pay-betaalpagina is te groot om de QR-code te lezen.")
+    except httpx.RequestError:
+        raise HTTPException(502, "Uni5Pay is niet bereikbaar om de QR-code op te halen.")
+    try:
+        return _qr_from_hosted_html(content.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise HTTPException(502, "De Uni5Pay-betaalpagina is niet leesbaar voor de QR-code.")
+
+
 async def _verified_provider_status(tx: dict, api_key: str) -> str:
     if tx.get("method") == "link":
         result = await _provider_post("transaction_verify_link", api_key, {"id": tx["payment_link_id"]})
@@ -386,6 +433,7 @@ async def _create_invoice_payment(body: Uni5PayCreateIn, user: dict, invoices: l
         "mcht_order_no": merchant_order_no,
         "ext_order_no": ext_order_no,
         "payment_link_id": payment_link_id,
+        "payment_link": payment_link,
         "qr_image": qr_image,
         "deep_link": result.get("deepLink") if body.method == "qr" else None,
         "company_id": invoices[0].get("company_id"),
@@ -406,13 +454,28 @@ async def _create_invoice_payment(body: Uni5PayCreateIn, user: dict, invoices: l
     }
     await _deps.db.saas_uni5pay_transactions.insert_one(tx)
 
+    qr_error = None
+    if body.display_qr and body.method == "link":
+        # Show the hosted QR but keep verification through transaction_verify_link.
+        try:
+            hosted_content, deep_link = await _hosted_payment_qr(payment_link)
+        except HTTPException as error:
+            qr_error = str(error.detail)
+        else:
+            qr_image = _qr_image_data(hosted_content)
+            tx.update(qr_image=qr_image, deep_link=deep_link)
+            await _deps.db.saas_uni5pay_transactions.update_one(
+                {"id": transaction_id}, {"$set": {"qr_image": qr_image, "deep_link": deep_link}},
+            )
+
     total = sum((Decimal(str(value)) for value in tx["invoice_amounts"].values()), Decimal("0"))
     return {
         "transaction_id": transaction_id,
         "merchant_order_no": merchant_order_no,
         "payment_link": payment_link,
-        "deep_link": result.get("deepLink") if body.method == "qr" else None,
+        "deep_link": tx.get("deep_link"),
         "qr_image": qr_image,
+        "qr_error": qr_error,
         "amount": str(amount),
         "currency": "SRD",
         "method": body.method,
@@ -453,6 +516,7 @@ async def payment_status(transaction_id: str, user: dict = Depends(_deps.get_cur
         "currency": tx.get("currency"),
         "qr_image": tx.get("qr_image"),
         "deep_link": tx.get("deep_link"),
+        "payment_link": tx.get("payment_link"),
         "invoice_ids": tx.get("invoice_ids") or [tx["invoice_id"]],
         "invoices": [_inv_summary(invoice) for invoice in invoices],
     }

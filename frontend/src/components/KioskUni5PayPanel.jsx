@@ -88,17 +88,19 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
     requestRef.current.then(({ data }) => {
       if (!active) return;
       if (!data.id || data.method !== method
-          || (method === 'qr' ? !data.qr_image : !data.payment_link)) {
+          || (method === 'qr' ? !data.qr_image && !(data.qr_error && data.payment_link) : !data.payment_link)) {
         throw new Error('Uni5Pay gaf geen geldige betaalgegevens terug.');
       }
       if (method === 'link' && autoOpen && !openKioskPaymentPage(data.payment_link)) {
         setLaunchError('De betaalpagina kon niet automatisch worden geopend. Sta pop-ups toe of gebruik de knop hieronder.');
       }
       setPayment(data);
+      const nativeQr = method === 'qr' && !!data.qr_image;
       onPaymentView?.({
-        kind: method === 'qr' ? 'qr' : 'link', method: `uni5pay_${method}`,
+        kind: nativeQr ? 'qr' : 'link', method: `uni5pay_${method}`,
         ...(data.mode ? { mode: data.mode } : {}),
-        ...(method === 'qr' ? { qr_image: data.qr_image } : { url: data.payment_link }),
+        ...(nativeQr ? { qr_image: data.qr_image } : { url: data.payment_link }),
+        ...(data.qr_error ? { message: data.qr_error } : {}),
       });
       checkRef.current = () => check(data.id);
       check(data.id);
@@ -124,7 +126,7 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
       <div data-testid="kiosk-uni5pay-overlay" className={`fixed inset-0 z-[9999] isolate flex items-center justify-center ${qrOnly ? 'md:p-6' : 'p-2 sm:p-6'}`}>
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
         <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="kiosk-uni5pay-panel"
-          className={`relative w-full overflow-y-auto overscroll-contain bg-white shadow-2xl ${qrOnly ? 'flex h-full max-h-full flex-col md:h-auto md:max-h-[calc(100dvh-48px)] md:max-w-sm md:rounded-[2rem]' : 'max-h-[calc(100dvh-16px)] max-w-sm rounded-3xl p-6 pt-14'}`}>
+          className={`relative w-full overflow-y-auto overscroll-contain bg-white shadow-2xl ${qrOnly ? 'kiosk-uni5pay-qr flex h-full max-h-full flex-col md:h-auto md:max-h-[calc(100dvh-48px)] md:max-w-sm md:rounded-[2rem]' : 'max-h-[calc(100dvh-16px)] max-w-sm rounded-3xl p-6 pt-14'}`}>
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
             className="absolute right-2 top-[max(0.5rem,env(safe-area-inset-top,0px))] z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] md:top-2">
             <X className="h-5 w-5" />
@@ -134,7 +136,18 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
           </h2>
           {qrOnly ? (
             <Uni5PayQrCard qrImage={payment?.qr_image} mode={payment?.mode} compact fullscreenMobile loading={!payment && !error}>
-              {error || finished ? status : null}
+              {payment ? <div className="shrink-0 px-3 pt-3 text-white">
+                <p className="text-xl font-black">Betaal {fmtMoney(payload.amount, payload.currency || 'SRD')}</p>
+                <p className="mt-1 text-sm">{payment.qr_image ? 'Scan met de Uni5Pay-app.' : 'Open de betaalpagina om dezelfde betaling af te ronden.'}</p>
+                {payment.qr_error && <p role="alert" className="mt-2 text-sm">{payment.qr_error}</p>}
+                <div className="mt-1 flex flex-wrap justify-center gap-x-3">
+                  {payment.deep_link && <a href={payment.deep_link}
+                    className="inline-flex min-h-11 items-center text-sm font-bold underline">Open in Uni5Pay+</a>}
+                  {payment.payment_link && <a href={payment.payment_link} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center text-sm font-bold underline">Betaalpagina openen</a>}
+                </div>
+                {status}
+              </div> : error || finished ? status : null}
             </Uni5PayQrCard>
           ) : <>
             <p className="mt-2 text-xl font-black text-[#FF5C00]">{fmtMoney(payload.amount, payload.currency || 'SRD')}</p>

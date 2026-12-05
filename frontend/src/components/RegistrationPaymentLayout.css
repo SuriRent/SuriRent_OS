@@ -1,0 +1,541 @@
+.registration-card-payment-modal {
+  border-radius: 24px;
+  background: white;
+  color: #0B1B3F;
+}
+
+.registration-card-payment-modal > button {
+  top: 16px;
+  right: 16px;
+}
+
+.registration-card-summary-icon,
+.registration-card-form-icon {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.registration-card-payment-content {
+  border: 1px solid #E5E9F0;
+  border-radius: 24px;
+  background: white;
+  box-shadow: 0 20px 70px -35px rgba(11, 27, 63, 0.35);
+}
+
+.registration-card-checkout {
+  padding: 22px;
+}
+
+.registration-card-brand-row,
+.registration-card-brand-identity,
+.registration-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.registration-card-brand-row {
+  justify-content: space-between;
+  margin-bottom: 20px;
+  padding-right: 52px;
+}
+
+.registration-card-brand-identity {
+  min-width: 0;
+}
+
+.registration-card-brand-identity > [data-testid="registration-card-brand"] {
+  margin-bottom: 0;
+}
+
+.registration-card-brand-divider {
+  width: 1px;
+  height: 46px;
+  background: #DCE2EC;
+}
+
+.registration-card-checkout .payment-card-brands {
+  flex-shrink: 0;
+  gap: 8px;
+  transform: none;
+}
+
+.registration-card-amount {
+  position: relative;
+  flex-shrink: 0;
+  min-width: 170px;
+  border: 1px solid #E5E9F0;
+  border-radius: 16px;
+  background: #F7F9FC;
+  padding: 10px 18px;
+  text-align: center;
+}
+
+.registration-card-amount::after {
+  position: absolute;
+  bottom: -2px;
+  left: calc(50% - 28px);
+  width: 56px;
+  height: 4px;
+  border-radius: 4px;
+  background: #FF5C00;
+  content: "";
+}
+
+.registration-card-amount > span {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.registration-card-amount strong {
+  display: block;
+  margin-top: 2px;
+  font-size: clamp(18px, 2vw, 25px);
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.registration-card-grid {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.82fr) minmax(0, 1.4fr);
+  align-items: stretch;
+  gap: 12px;
+}
+
+.registration-card-summary,
+.registration-card-fields {
+  min-width: 0;
+  border: 1px solid #E5E9F0;
+  border-radius: 20px;
+  padding: 18px;
+}
+
+.registration-card-summary {
+  background: linear-gradient(145deg, #FFFAF5, #F8FAFD);
+}
+
+.registration-card-software {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: clamp(100px, 15vh, 166px);
+  border-radius: 12px;
+  background: linear-gradient(135deg, #FFF0E2, #FFFFFF);
+  padding: 14px;
+  line-height: 1.4;
+}
+
+.registration-card-software-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #0B1B3F;
+  color: white;
+}
+
+.registration-card-software strong {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.registration-card-software p {
+  margin-top: 3px;
+  color: #64748B;
+  font-size: 12px;
+}
+
+.registration-card-software-modules {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.registration-card-software-modules span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #FFE1CB;
+  border-radius: 7px;
+  background: white;
+  padding: 4px 6px;
+  font-size: 10px;
+}
+
+.registration-card-software-modules svg {
+  width: 12px;
+  height: 12px;
+  color: #D94B00;
+}
+
+.registration-card-summary h3 {
+  margin: 14px 0 8px;
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.registration-card-invoice,
+.registration-card-eur {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid #E0E5ED;
+  padding: 14px 0;
+  font-size: 13px;
+}
+
+.registration-card-summary dt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.registration-card-summary dd {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.registration-card-invoice dd > * {
+  display: block;
+}
+
+.registration-card-invoice dd > span {
+  margin-top: 2px;
+  color: #64748B;
+  font-size: 12px;
+}
+
+.registration-card-summary-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #FFF0E2;
+}
+
+.registration-card-summary-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.registration-card-eur dd {
+  flex-shrink: 0;
+  color: #FF5C00;
+  font-size: 23px;
+  font-weight: 900;
+}
+
+.registration-card-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  border-radius: 12px;
+  background: #FFF0E2;
+  padding: 13px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.registration-card-info svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: #FF5C00;
+}
+
+.registration-card-form-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.registration-card-form-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: #0B1B3F;
+  color: white;
+}
+
+.registration-card-form-heading h1 {
+  font-size: clamp(20px, 2.2vw, 27px);
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.registration-card-form-heading p {
+  margin-top: 5px;
+  color: #64748B;
+  font-size: 13px;
+}
+
+.registration-card-test-badge {
+  flex-shrink: 0;
+  align-self: flex-start;
+  border-radius: 6px;
+  background: #FEF3C7;
+  padding: 4px 6px;
+  color: #92400E;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.registration-card-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.registration-card-submit {
+  border-radius: 16px;
+  background: linear-gradient(105deg, #FF8A00, #FF5C00 65%, #F04B00);
+}
+
+.registration-card-submit:disabled {
+  background: #CBD5E1;
+}
+
+.registration-card-footer {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  border-top: 1px solid #E5E9F0;
+  padding-top: 16px;
+  font-size: 12px;
+}
+
+.registration-card-assurance,
+.registration-card-support {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.registration-card-assurance {
+  color: #64748B;
+}
+
+.registration-card-footer svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.registration-card-assurance svg {
+  color: #059669;
+}
+
+.registration-card-support a {
+  color: #D94B00;
+  text-decoration: underline;
+}
+
+@media (min-width: 768px) and (max-height: 900px) {
+  .registration-card-checkout {
+    padding: 16px;
+  }
+
+  .registration-card-brand-row {
+    margin-bottom: 12px;
+  }
+
+  .registration-card-amount {
+    padding: 6px 16px;
+  }
+
+  .registration-card-summary,
+  .registration-card-fields {
+    padding: 14px;
+  }
+
+  .registration-card-form-heading {
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .registration-card-form-icon {
+    width: 42px;
+    height: 42px;
+  }
+
+  .registration-card-form-heading h1 {
+    font-size: 22px;
+  }
+
+  .registration-card-form {
+    gap: 12px;
+  }
+
+  .registration-card-form .checkout-save-card {
+    padding: 10px;
+  }
+
+  .registration-card-submit {
+    height: 50px;
+  }
+
+  .registration-card-footer {
+    margin-top: 12px;
+    padding-top: 12px;
+    font-size: 11px;
+  }
+}
+
+@media (min-width: 768px) and (max-height: 800px) {
+  .registration-card-payment-modal > button {
+    top: 12px;
+    right: 16px;
+    width: 36px;
+    height: 36px;
+  }
+
+  .registration-card-checkout,
+  .registration-card-fields {
+    padding: 10px;
+  }
+
+  .registration-card-brand-row {
+    margin-bottom: 8px;
+  }
+
+  .registration-card-amount strong {
+    font-size: 21px;
+  }
+
+  .registration-card-form-heading {
+    margin-bottom: 8px;
+  }
+
+  .registration-card-form-heading h1 {
+    font-size: 20px;
+  }
+
+  .registration-card-form-icon {
+    width: 38px;
+    height: 38px;
+  }
+
+  .registration-card-form {
+    gap: 8px;
+  }
+
+  .registration-card-form .checkout-save-card {
+    padding: 6px;
+  }
+
+  .registration-card-footer {
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+}
+
+@media (max-width: 767px) {
+  .registration-card-payment-modal > button {
+    top: 12px;
+    right: 12px;
+  }
+
+  .registration-card-checkout {
+    padding: 12px;
+  }
+
+  .registration-card-brand-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding-right: 48px;
+  }
+
+  .registration-card-brand-identity {
+    flex: 1;
+    min-width: 120px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .registration-card-brand-identity > [data-testid="registration-card-brand"] {
+    gap: 8px;
+  }
+
+  .registration-card-brand-identity > [data-testid="registration-card-brand"] > div:first-child {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    padding: 6px;
+  }
+
+  .registration-card-brand-divider {
+    display: none;
+  }
+
+  .registration-card-amount {
+    min-width: 120px;
+    max-width: 55%;
+    padding: 8px;
+    overflow-wrap: anywhere;
+  }
+
+  .registration-card-amount strong {
+    font-size: 17px;
+  }
+
+  .registration-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .registration-card-software {
+    min-height: 0;
+    padding: 12px;
+  }
+
+  .registration-card-software-modules {
+    display: none;
+  }
+
+  .registration-card-summary,
+  .registration-card-fields {
+    padding: 14px;
+  }
+
+  .registration-card-summary h3 {
+    margin-top: 12px;
+    font-size: 17px;
+  }
+
+  .registration-card-invoice,
+  .registration-card-eur {
+    padding: 9px 0;
+  }
+
+  .registration-card-form-heading {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .registration-card-form-heading > div {
+    flex: 1;
+    min-width: 150px;
+  }
+
+  .registration-card-form-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .registration-card-footer > .payment-card-brands {
+    display: none;
+  }
+}

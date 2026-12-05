@@ -8152,7 +8152,7 @@ async def tenant_portal_payment_methods(tenant=Depends(get_tenant_session)):
         config = _company_uni5pay_routes._active(await _company_uni5pay_routes._config(company_id))
         if config["enabled"]:
             methods.extend([
-                {"id": "uni5pay_qr", "label": "Uni5Pay+ QR", "sub": "Scan de QR-code met uw banking app"},
+                {"id": "uni5pay_qr", "label": "Uni5Pay+ QR", "sub": "Scan de QR-code met de Uni5Pay-app", "hosted_qr_supported": True},
                 {"id": "uni5pay_link", "label": "Uni5Pay+", "sub": "Direct online betalen via Uni5Pay"},
             ])
     return {"methods": methods}

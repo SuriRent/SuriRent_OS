@@ -9,6 +9,7 @@ import { saveKioskCheckout } from '../lib/kiosk-subscription-checkout';
 
 const mockConfirmPayment = jest.fn();
 const mockPaymentElementOptions = jest.fn();
+const mockStripeElementsOptions = jest.fn();
 const mockNavigate = jest.fn();
 const mockSearchParams = new URLSearchParams();
 jest.mock('react-router-dom', () => ({
@@ -19,7 +20,10 @@ jest.mock('react-router-dom', () => ({
 }));
 jest.mock('@stripe/stripe-js', () => ({ loadStripe: jest.fn(() => Promise.resolve({})) }));
 jest.mock('@stripe/react-stripe-js', () => ({
-  Elements: ({ children }) => children,
+  Elements: ({ children, options }) => {
+    mockStripeElementsOptions(options);
+    return children;
+  },
   PaymentElement: ({ options }) => {
     mockPaymentElementOptions(options);
     return <div data-testid="stripe-element" />;
@@ -61,9 +65,9 @@ beforeEach(() => {
     };
     return Promise.resolve({ data: data[path] });
   });
-  api.post.mockImplementation((path) => {
+  api.post.mockImplementation((path, body) => {
     if (path === '/saas-stripe/create-intent') return Promise.resolve({ data: {
-      method: 'ideal', payment_intent_id: 'pi-123', amount_eur_cents: 500,
+      method: body.method, payment_intent_id: 'pi-123', amount_eur_cents: 500,
       publishable_key: 'pk_test', client_secret: 'secret', invoices: [invoice],
     } });
     throw new Error(`Unexpected request: ${path}`);
@@ -84,7 +88,7 @@ async function setup(component = <SaaSRegistrationPayment invoiceId="invoice-123
   } };
 }
 
-test('iDEAL is completed inside registration with a registration return URL', async () => {
+test('iDEAL uses the shared software popup and completes with a registration return URL', async () => {
   mockConfirmPayment.mockResolvedValue({});
   const { host, cleanup } = await setup();
   try {
@@ -92,6 +96,20 @@ test('iDEAL is completed inside registration with a registration return URL', as
     expect(api.post).not.toHaveBeenCalled();
     await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(host.querySelector('[data-testid="stripe-element"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-card-checkout"]')).toBeNull();
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.querySelector('[data-testid="registration-ideal-checkout"]')).not.toBeNull();
+    expect(dialog.querySelector('h1').textContent).toBe('Betalen met iDEAL');
+    expect(dialog.querySelector('[aria-label="iDEAL"]')).not.toBeNull();
+    expect(dialog.querySelector('[aria-label="Visa, Mastercard en UnionPay"]')).toBeNull();
+    expect(dialog.querySelector('header')).toBeNull();
+    expect(dialog.querySelector('[data-testid="registration-card-software"]').textContent).toContain('Verhuurbeheer & boekhouding');
+    expect(dialog.querySelector('[data-testid="registration-card-amount"]').textContent).toBe('SRD 3000');
+    expect(dialog.querySelector('[data-testid="checkout-eur-amount"]').textContent.replace(/\s+/g, ' ')).toBe('€ 5,00');
+    expect(dialog.querySelector('[data-testid="checkout-pay-btn"]').textContent.replace(/\s+/g, ' ')).toContain('Betalen · € 5,00');
+    expect(dialog.querySelectorAll('input')).toHaveLength(0);
+    expect(api.post).toHaveBeenCalledWith('/saas-stripe/create-intent', { method: 'ideal', invoice_id: invoice.id });
+    expect(api.post).toHaveBeenCalledTimes(1);
     expect(mockNavigate).not.toHaveBeenCalled();
     await act(async () => host.querySelector('[data-testid="checkout-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     const returnUrl = new URL(mockConfirmPayment.mock.calls[0][0].confirmParams.return_url);
@@ -127,6 +145,58 @@ test('card checkout defaults to Suriname without the optional Link signup', asyn
   } finally { await cleanup(); }
 });
 
+test.each([
+  { amount: 3000, total_amount: 3000, paid_amount: 0 },
+  { amount: 4817.74, total_amount: 7720.97, paid_amount: 2903.23 },
+])('registration card popup uses the secure styled form and provider balance: %j', async (providerInvoice) => {
+  api.post.mockImplementation((path) => {
+    if (path === '/saas-stripe/create-intent') return Promise.resolve({ data: {
+      method: 'card', payment_intent_id: 'pi-123', amount_eur_cents: 500,
+      publishable_key: 'pk_test', client_secret: 'secret', currency: 'SRD',
+      total_amount: providerInvoice.amount, can_save_card: true, mode: 'test',
+      invoices: [{ ...invoice, ...providerInvoice, invoice_number: 'INV-123' }],
+    } });
+    if (path === '/saas-stripe/intent-save-card') return Promise.resolve({ data: { ok: true } });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.querySelector('[data-testid="registration-card-checkout"]')).not.toBeNull();
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent).toBe('Creditcard');
+    expect(dialog.textContent).not.toContain('Beveiligde betaling');
+    expect(dialog.textContent).not.toContain('Uw betaling is veilig en wordt versleuteld');
+    expect(dialog.querySelector('.registration-card-payment-banner')).toBeNull();
+    expect(dialog.querySelector('.registration-card-summary img')).toBeNull();
+    expect(dialog.querySelector('[data-testid="registration-card-software"]').textContent).toContain('Verhuurbeheer & boekhouding');
+    expect(dialog.querySelector('h1').textContent).toBe('Betalen met Creditcard');
+    expect(dialog.querySelector('[data-testid="registration-card-amount"]').textContent).toBe(`SRD ${providerInvoice.amount}`);
+    expect(dialog.querySelector('[data-testid="checkout-summary"]').textContent).toContain('#INV-123');
+    expect(dialog.querySelector('[data-testid="checkout-eur-amount"]').textContent.replace(/\s+/g, ' ')).toBe('€ 5,00');
+    expect(dialog.querySelector('[data-testid="checkout-pay-btn"]').textContent.replace(/\s+/g, ' ')).toContain('Betalen · € 5,00');
+    expect(dialog.querySelector('[data-testid="stripe-element"]')).not.toBeNull();
+    expect(dialog.querySelectorAll('input:not([type="checkbox"])')).toHaveLength(0);
+    expect(mockStripeElementsOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      clientSecret: 'secret', locale: 'nl',
+      appearance: expect.objectContaining({ variables: expect.objectContaining({ colorPrimary: '#FF5C00' }) }),
+    }));
+    const saveCard = dialog.querySelector('[data-testid="checkout-save-card-input"]');
+    expect(saveCard.checked).toBe(false);
+    await act(async () => saveCard.click());
+    expect(saveCard.checked).toBe(true);
+    expect(api.post).toHaveBeenCalledWith('/saas-stripe/intent-save-card', { payment_intent_id: 'pi-123', save: true });
+    const contact = dialog.querySelector('a[href="/contact"]');
+    expect(contact.target).toBe('_blank');
+    expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
+    await act(async () => dialog.querySelector('[aria-label="Betaalvenster sluiten"]').click());
+    expect(host.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
+    expect(api.post.mock.calls.filter(([path]) => path === '/saas-stripe/create-intent')).toHaveLength(1);
+    expect(mockConfirmPayment).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
 test('invalid card details stay on the form instead of starting another payment', async () => {
   mockConfirmPayment.mockResolvedValue({ error: { type: 'validation_error', message: 'Controleer je kaartgegevens' } });
   const { host, cleanup } = await setup();
@@ -140,17 +210,80 @@ test('invalid card details stay on the form instead of starting another payment'
   } finally { await cleanup(); }
 });
 
-test('bank transfer details open without leaving registration', async () => {
+test.each([
+  { paid: 0, expected: 3000 },
+  { paid: 2903.23, expected: 4817.74 },
+  { paid: 2903.23, expected: 1500, installment: true },
+])('bank transfer shares the software popup and preserves proof upload and amount: %j', async ({ paid, expected, installment }) => {
+  const originalGet = api.get.getMockImplementation();
+  const billingInvoice = {
+    ...invoice, invoice_number: 'INV-BANK-123', amount: paid ? 7720.97 : 3000,
+    paid_amount: paid, balance_due: paid ? 4817.74 : 3000,
+    period_start: '2026-12-01', period_end: '2026-12-31', due_date: '2026-12-10',
+    payment_plans: installment ? [{
+      installments: 3, schedule: [{ seq: 1, amount: 2000, paid_amount: 500, status: 'partial', due_date: '2026-12-10' }],
+    }] : [],
+  };
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [billingInvoice] });
+    if (path === '/billing/bank-details') return Promise.resolve({ data: {
+      enabled: true, bank_name: 'Testbank', account_name: 'Demo software',
+      account_number: 'DEMO-1234567', swift: 'TESTSR',
+    } });
+    return originalGet(path);
+  });
+  api.post.mockResolvedValue({ data: { status: 'pending_approval' } });
   const { host, cleanup } = await setup();
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-bank-bank"]').click());
     await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(host.querySelector('[data-testid="bank-checkout-details"]').textContent).toContain('Testbank');
+    expect(api.post).not.toHaveBeenCalled();
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.querySelector('[data-testid="registration-bank-checkout"]')).not.toBeNull();
+    expect(dialog.querySelector('h1').textContent).toBe('Bankoverschrijving');
+    expect(dialog.querySelector('header')).toBeNull();
+    expect(dialog.querySelector('[aria-label="Bank"]')).not.toBeNull();
+    expect(dialog.querySelector('[data-testid="registration-card-software"]').textContent).toContain('Verhuurbeheer & boekhouding');
+    expect(dialog.querySelector('[data-testid="registration-card-amount"]').textContent).toBe(`SRD ${expected}`);
+    expect(dialog.querySelector('[data-testid="bank-checkout-summary"]').textContent).toContain(installment ? 'Termijn 1/3' : 'Openstaand bedrag');
+    const details = dialog.querySelector('[data-testid="bank-checkout-details"]');
+    expect(details.textContent).toContain('Testbank');
+    expect(details.textContent).toContain('DEMO-1234567');
+    expect(details.textContent).toContain('TESTSR');
+    expect(details.textContent).toContain('INV-BANK-123');
+    expect(details.textContent).toContain(`SRD ${expected.toLocaleString('nl-NL', { minimumFractionDigits: 2 })}`);
+    expect(details.querySelector('[aria-label="Rekeningnummer kopiëren"]')).not.toBeNull();
+    expect(dialog.querySelector('[data-testid="checkout-eur-amount"]')).toBeNull();
+    expect(dialog.querySelector('iframe')).toBeNull();
+    const input = dialog.querySelector('[data-testid="bank-checkout-file"]');
+    Object.defineProperty(input, 'files', { value: [new File(['demo'], 'bewijs.pdf', { type: 'application/pdf' })] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(api.post).toHaveBeenCalledWith('/billing/me/bank-confirm', expect.any(FormData), expect.any(Object));
+    expect(api.post.mock.calls[0][1].get('invoice_id')).toBe(invoice.id);
+    expect(dialog.querySelector('[data-testid="bank-checkout-pending"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="registration-progress-step-5"]').getAttribute('aria-current')).toBe('step');
+    expect(downloadRegistrationCredentialsPdf).not.toHaveBeenCalled();
+    await act(async () => dialog.querySelector('[data-testid="bank-checkout-retry"]').click());
+    expect(dialog.querySelector('[data-testid="bank-checkout-file"]')).not.toBeNull();
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(host.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
   } finally { await cleanup(); }
 });
 
-test('Uni5Pay link starts only after Pay without another confirmation in the popup', async () => {
+test.each([
+  invoice,
+  { ...invoice, amount: 7720.97, paid_amount: 2903.23, balance_due: 4817.74 },
+])('Uni5Pay link uses the shared software popup and starts only once after Pay: %j', async (billingInvoice) => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/saas-uni5pay/public-config') return Promise.resolve({ data: {
+      enabled: true, methods: ['link'], hosted_qr_supported: true,
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [billingInvoice] });
+    return originalGet(path);
+  });
   api.post.mockImplementation(() => new Promise(() => {}));
   const { host, cleanup } = await setup();
   try {
@@ -159,13 +292,89 @@ test('Uni5Pay link starts only after Pay without another confirmation in the pop
     expect(api.post).not.toHaveBeenCalled();
     const submit = host.querySelector('[data-testid="registration-payment-submit"]');
     await act(async () => { submit.click(); submit.click(); });
-    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog.querySelector('[data-testid="registration-uni5pay-checkout"]')).not.toBeNull();
+    expect(dialog.querySelector('h1').textContent).toBe('Betalen met Uni5Pay+');
+    expect(dialog.querySelector('header')).toBeNull();
+    expect(dialog.querySelector('[data-testid="registration-card-software"]').textContent).toContain('Verhuurbeheer & boekhouding');
+    expect(dialog.querySelector('[data-testid="registration-card-amount"]').textContent).toBe(`SRD ${billingInvoice.balance_due ?? 3000}`);
+    expect(dialog.querySelector('[data-testid="checkout-summary"]').textContent).toContain(`SRD ${billingInvoice.balance_due ?? 3000}`);
+    expect(dialog.querySelector('[data-testid="checkout-eur-amount"]')).toBeNull();
+    expect(dialog.querySelector('[data-testid="stripe-element"]')).toBeNull();
+    expect(dialog.querySelector('iframe')).toBeNull();
+    expect(dialog.querySelector('img[alt="Uni5Pay+"]')).not.toBeNull();
+    expect(dialog.textContent).toContain('Uni5Pay-betaling voorbereiden');
     expect(host.textContent).not.toContain('Verder naar Uni5Pay+');
     expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
       method: 'link', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
     });
     expect(api.post).toHaveBeenCalledTimes(1);
+    await act(async () => dialog.querySelector('[aria-label="Betaalvenster sluiten"]').click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
   } finally { await cleanup(); }
+});
+
+test.each([true, false])('the hosted-link QR stays in the red popup with a same-payment fallback (QR available: %s)', async (qrAvailable) => {
+  jest.useFakeTimers();
+  const paymentLink = 'https://payment.uni5pay.sr/link-123';
+  const qrImage = 'data:image/png;base64,AA==';
+  const payment = {
+    transaction_id: 'tx-hosted', method: 'link', payment_link: paymentLink,
+    qr_image: qrAvailable ? qrImage : null, qr_error: qrAvailable ? null : 'De QR-code kon niet worden gelezen.',
+    amount: '3000.00', currency: 'SRD', mode: 'test',
+    deep_link: 'uni5pay+://payment?qrcode=000201TEST',
+    invoice_ids: [invoice.id],
+  };
+  const originalGet = api.get.getMockImplementation();
+  const statusRequest = jest.fn()
+    .mockResolvedValueOnce({ data: { ...payment, status: 'pending' } })
+    .mockResolvedValueOnce({ data: { ...payment, status: 'pending' } })
+    .mockResolvedValue({ data: { ...payment, status: 'paid' } });
+  api.get.mockImplementation((path) => {
+    if (path === '/saas-uni5pay/public-config') return Promise.resolve({ data: {
+      enabled: true, methods: ['link'], hosted_qr_supported: true,
+    } });
+    if (path === '/saas-uni5pay/payment-status/tx-hosted') return statusRequest();
+    return originalGet(path);
+  });
+  api.post.mockResolvedValue({ data: payment });
+  const { host, cleanup } = await setup();
+  try {
+    const qrOption = host.querySelector('[data-testid="registration-payment-uni5pay-hosted-qr"]');
+    expect(qrOption.disabled).toBe(false);
+    expect(qrOption.textContent).toContain('Scan en betaal met de Uni5Pay-app');
+    await act(async () => qrOption.click());
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.querySelector('iframe')).toBeNull();
+    expect(dialog.querySelector('[data-testid="uni5pay-hosted-fallback"]').getAttribute('href')).toBe(paymentLink);
+    expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
+      method: 'link', display_qr: true, return_to: '/saas/registration-payment/invoice-123', invoice_id: invoice.id,
+    });
+    expect(dialog.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
+    if (qrAvailable) {
+      const qr = dialog.querySelector('[data-testid="uni5pay-qr"]');
+      expect(qr.getAttribute('src')).toBe(qrImage);
+      expect(dialog.querySelector('a[href^="uni5pay+://"]').getAttribute('href')).toBe(payment.deep_link);
+      expect(dialog.textContent).toContain('Betaal SRD 3000.00');
+      await act(async () => jest.advanceTimersByTime(3000));
+      expect(dialog.querySelector('[data-testid="uni5pay-qr"]')).toBe(qr);
+      expect(dialog.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
+      await act(async () => jest.advanceTimersByTime(3000));
+      expect(dialog.querySelector('[data-testid="uni5pay-success"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
+    } else {
+      expect(dialog.querySelector('[role="alert"]').textContent).toContain('De QR-code kon niet worden gelezen');
+      expect(host.querySelector('[data-testid="registration-progress-step-5"]').getAttribute('aria-current')).toBe('step');
+    }
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
 });
 
 test('kiosk Uni5Pay sends a direct kiosk callback without relying on saved browser storage', async () => {
@@ -209,7 +418,9 @@ test.each([
     }
     await act(async () => submit.click());
     if (!embedded) {
-      expect(host.querySelector('[data-testid="registration-payment-modal"] header').textContent).toContain('SRD 4.817,74');
+      expect(host.querySelector('[data-testid="registration-card-amount"]').textContent).toBe('SRD 4817.74');
+    } else {
+      expect(host.querySelector('[data-testid="registration-uni5pay-checkout"]')).toBeNull();
     }
     expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
       method: 'link', return_to: '/saas/registration-payment/invoice-123', invoice_id: 'invoice-123',
@@ -349,6 +560,7 @@ test('a Uni5Pay startup error is shown immediately without marking the invoice p
     await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-link"]').click());
     await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
     expect(host.querySelector('[role="alert"]').textContent).toContain('Kon Uni5Pay-betaling niet starten.');
+    expect(host.querySelector('[data-testid="registration-uni5pay-checkout"]')).not.toBeNull();
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(downloadRegistrationCredentialsPdf).not.toHaveBeenCalled();
   } finally { await cleanup(); }
@@ -358,7 +570,10 @@ test('Uni5Pay keeps the pending form stable while refreshing and only finishes a
   jest.useFakeTimers();
   mockSearchParams.set('provider', 'uni5pay');
   mockSearchParams.set('transaction_id', 'tx-123');
-  const pending = { status: 'pending', invoice_ids: [invoice.id], invoices: [invoice], amount: 3000, method: 'link' };
+  const pending = {
+    status: 'pending', invoice_ids: [invoice.id], method: 'link', currency: 'SRD', amount: 4817.74,
+    invoices: [{ ...invoice, amount: 4817.74, paid_amount: 2903.23, total_amount: 7720.97 }],
+  };
   let resolveStatus;
   const statusRequest = jest.fn()
     .mockResolvedValueOnce({ data: pending })
@@ -369,18 +584,19 @@ test('Uni5Pay keeps the pending form stable while refreshing and only finishes a
   const { host, cleanup } = await setup();
   try {
     const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
-    const backdrop = dialog.previousElementSibling;
-    const summary = dialog.querySelector('[data-testid="uni5pay-summary"]');
+    const backdrop = dialog.parentElement;
+    const summary = dialog.querySelector('[data-testid="checkout-summary"]');
     expect(dialog.querySelector('[data-testid="uni5pay-qr-card"]')).toBeNull();
     const status = dialog.querySelector('[role="status"]');
     const statusText = status.textContent;
     const button = Array.from(dialog.querySelectorAll('button')).find((item) => item.textContent.includes('Status controleren'));
-    expect(summary.textContent).toContain('SRD 3000');
+    expect(summary.textContent).toContain('SRD 4817.74');
     expect(summary.textContent).toContain('#INVOICE-');
+    expect(dialog.querySelector('[data-testid="registration-card-amount"]').textContent).toBe('SRD 4817.74');
     expect(button.getAttribute('aria-busy')).toBe('false');
     await act(async () => jest.advanceTimersByTime(3000));
-    expect(dialog.previousElementSibling).toBe(backdrop);
-    expect(dialog.querySelector('[data-testid="uni5pay-summary"]')).toBe(summary);
+    expect(dialog.parentElement).toBe(backdrop);
+    expect(dialog.querySelector('[data-testid="checkout-summary"]')).toBe(summary);
     expect(status.textContent).toBe(statusText);
     expect(button.getAttribute('aria-busy')).toBe('true');
     expect(button.disabled).toBe(true);
@@ -432,7 +648,46 @@ test('Mopé return completes registration only for the confirmed invoice', async
   } finally { await cleanup(); }
 });
 
-test('Mopé starts only after Pay and shows provider errors', async () => {
+test.each([false, true])('Mopé starts once with the remaining balance and preserves the kiosk layout (embedded: %s)', async (embedded) => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [{ ...invoice, amount: 7720.97, paid_amount: 2903.23, balance_due: 4817.74 }] })
+    : originalGet(path));
+  api.post.mockImplementation(() => new Promise(() => {}));
+  const { host, cleanup } = await setup(<SaaSRegistrationPayment invoiceId={invoice.id} embedded={embedded} onBack={jest.fn()} />);
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-mope-link"]').click());
+    expect(api.post).not.toHaveBeenCalled();
+    const submit = host.querySelector('[data-testid="registration-payment-submit"]');
+    await act(async () => { submit.click(); submit.click(); });
+    expect(api.post).toHaveBeenCalledWith('/saas-mope/create-payment', { invoice_id: invoice.id });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    if (embedded) {
+      expect(host.querySelector('[data-testid="registration-mope-checkout"]')).toBeNull();
+      expect(host.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
+    } else {
+      const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+      expect(dialog.querySelector('[data-testid="registration-mope-checkout"]')).not.toBeNull();
+      expect(dialog.querySelector('h1').textContent).toBe('Betalen met Mopé');
+      expect(dialog.querySelector('header')).toBeNull();
+      expect(dialog.querySelector('[data-testid="registration-card-software"]').textContent).toContain('Verhuurbeheer & boekhouding');
+      expect(dialog.querySelector('[data-testid="registration-card-amount"]').textContent).toBe('SRD 4817.74');
+      expect(dialog.querySelector('[data-testid="checkout-summary"]').textContent).toContain('SRD 4817.74');
+      expect(dialog.querySelector('img[alt="Mopé"]').getAttribute('src')).toBe('/payment-logos/mope-orange.png');
+      expect(dialog.querySelector('[data-testid="checkout-eur-amount"]')).toBeNull();
+      expect(dialog.querySelector('[data-testid="stripe-element"]')).toBeNull();
+      expect(dialog.querySelector('iframe')).toBeNull();
+      const loading = dialog.querySelector('button[aria-busy="true"]');
+      expect(loading.disabled).toBe(true);
+      expect(loading.textContent).toContain('Mopé-betaling voorbereiden');
+      await act(async () => dialog.querySelector('[aria-label="Betaalvenster sluiten"]').click());
+      expect(host.querySelector('[data-testid="registration-payment-modal"]')).toBeNull();
+      expect(api.post).toHaveBeenCalledTimes(1);
+    }
+  } finally { await cleanup(); }
+});
+
+test('Mopé starts only after Pay and keeps provider errors in the styled popup', async () => {
   api.post.mockRejectedValue(new Error('Mopé is tijdelijk niet bereikbaar'));
   const { host, cleanup } = await setup();
   try {
@@ -443,6 +698,7 @@ test('Mopé starts only after Pay and shows provider errors', async () => {
     expect(api.post).toHaveBeenCalledWith('/saas-mope/create-payment', { invoice_id: 'invoice-123' });
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[role="alert"]').textContent).toContain('Mopé is tijdelijk niet bereikbaar');
+    expect(host.querySelector('[data-testid="registration-mope-checkout"]')).not.toBeNull();
     expect(mockNavigate).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });
@@ -488,7 +744,7 @@ test('a provider return for a different invoice cannot finish registration', asy
   } finally { await cleanup(); }
 });
 
-test('embedded card checkout completes locally and refreshes the kiosk only after confirmation', async () => {
+test.each(['card', 'ideal'])('embedded %s checkout completes locally and refreshes the kiosk only after confirmation', async (method) => {
   mockConfirmPayment.mockResolvedValue({});
   const onPaid = jest.fn();
   const onClose = jest.fn();
@@ -509,13 +765,15 @@ test('embedded card checkout completes locally and refreshes the kiosk only afte
     expect(host.textContent).not.toMatch(/SSL Beveiligd|Je gegevens zijn veilig|Factuur direct|Direct beschikbaar|Directe activatie|Na succesvolle betaling/);
     expect(footerHost.contains(host.querySelector('[data-testid="registration-payment-submit"]'))).toBe(true);
     expect(host.querySelector('a[href="/algemene-voorwaarden"]').target).toBe('_blank');
-    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector(`[data-testid="registration-payment-stripe-${method}"]`).click());
     expect(api.post).not.toHaveBeenCalled();
     const pay = host.querySelector('[data-testid="registration-payment-submit"]');
     await act(async () => { pay.click(); pay.click(); });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(onPaid).not.toHaveBeenCalled();
     const cardPay = host.querySelector('[data-testid="checkout-pay-btn"]');
+    expect(host.querySelector('[data-testid="registration-card-checkout"]')).toBeNull();
+    expect(host.querySelector('[data-testid="registration-ideal-checkout"]')).toBeNull();
     expect(footerHost.contains(cardPay)).toBe(true);
     expect(cardPay.form).toBe(host.querySelector('[data-testid="checkout-form"]'));
     await act(async () => cardPay.click());
@@ -623,6 +881,7 @@ test.each([true, false])('embedded bank proof closes locally, including partial 
   try {
     await act(async () => host.querySelector('[data-testid="registration-payment-bank-bank"]').click());
     await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(host.querySelector('[data-testid="registration-bank-checkout"]')).toBeNull();
     const input = host.querySelector('[data-testid="bank-checkout-file"]');
     Object.defineProperty(input, 'files', { value: [new File(['demo'], 'bewijs.pdf', { type: 'application/pdf' })] });
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));

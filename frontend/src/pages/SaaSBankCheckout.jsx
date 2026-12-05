@@ -5,6 +5,7 @@ import { api, formatError } from '../lib/api';
 import { useBrandedNavigate } from '../lib/branded-nav';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
+import RegistrationPaymentLayout from '../components/RegistrationPaymentLayout';
 
 const isOpen = (invoice) => !['paid', 'superseded', 'cancelled', 'void'].includes(invoice.status);
 const money = (amount, currency = 'SRD') =>
@@ -27,7 +28,7 @@ function paymentFor(invoice) {
   };
 }
 
-export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack, registration = false } = {}) {
+export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack, registration = false, registrationPaymentLayout = false } = {}) {
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
@@ -155,36 +156,39 @@ export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack,
   const method = payment?.installment
     ? `Termijn ${payment.installment.term.seq}/${payment.installment.plan.installments}`
     : 'Openstaand bedrag';
+  const styledCheckout = registration && registrationPaymentLayout && invoice && !result?.invoice_paid;
+  const invoiceSummary = invoice && data && (
+    <section className="rounded-2xl bg-slate-50 p-4" data-testid="bank-checkout-summary">
+      <p className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">Factuur</p>
+      <div className={`flex items-start justify-between gap-3 ${styledCheckout ? 'flex-wrap' : ''}`}>
+        <div className="min-w-0">
+          <p className="break-words font-black text-slate-900">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}</p>
+          <p className="text-xs text-slate-500 mt-1">{invoice.plan || data.me.plan?.name} · {method}</p>
+        </div>
+        <p className="text-xl font-black text-[#FF5C00] text-right">{money(amount, invoice.currency)}</p>
+      </div>
+      <p className="text-xs text-slate-500 mt-2">Factuurperiode {date(invoice.period_start)} – {date(invoice.period_end)}</p>
+      {invoice.due_date && <p className="text-xs font-semibold text-orange-700 mt-1">Uiterlijk betalen: {date(invoice.due_date)}</p>}
+    </section>
+  );
 
-  return (
-    <RegistrationShell phase="payment" step={registration ? (result?.invoice_paid ? 6 : 5) : undefined} onBack={onBack || (() => navigate(back))}>
-      <main className="max-w-xl mx-auto">
-        <div className="flex items-start justify-between gap-3 mb-5">
+  const checkoutContent = (
+      <main className={styledCheckout ? 'min-w-0' : 'max-w-xl mx-auto'}>
+        {!styledCheckout && <div className="flex items-start justify-between gap-3 mb-5">
           <div className="text-slate-900">
             <h1 className="text-2xl sm:text-3xl font-black mt-1">Bankoverschrijving</h1>
             <p className="text-sm text-slate-600 mt-1">Maak het bedrag over en upload daarna uw betaalbewijs.</p>
           </div>
-        </div>
+        </div>}
 
-        <div className="bg-white rounded-2xl border border-slate-100 p-5 sm:p-6 space-y-5">
+        <div className={styledCheckout ? 'space-y-4' : 'bg-white rounded-2xl border border-slate-100 p-5 sm:p-6 space-y-5'}>
           {error && <div role="alert" data-testid="bank-checkout-error" className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{error}
           </div>}
 
           {invoice && data && (
             <>
-              <section className="rounded-2xl bg-slate-50 p-4" data-testid="bank-checkout-summary">
-                <p className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">Factuur</p>
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-black text-slate-900">#{invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}</p>
-                    <p className="text-xs text-slate-500 mt-1">{invoice.plan || data.me.plan?.name} · {method}</p>
-                  </div>
-                  <p className="text-xl font-black text-[#FF5C00] text-right">{money(amount, invoice.currency)}</p>
-                </div>
-                <p className="text-xs text-slate-500 mt-2">Factuurperiode {date(invoice.period_start)} – {date(invoice.period_end)}</p>
-                {invoice.due_date && <p className="text-xs font-semibold text-orange-700 mt-1">Uiterlijk betalen: {date(invoice.due_date)}</p>}
-              </section>
+              {!styledCheckout && invoiceSummary}
 
               <section className="rounded-2xl border border-slate-200 p-4" data-testid="bank-checkout-details">
                 <h2 className="font-black text-slate-900 flex items-center gap-2 mb-2">
@@ -205,7 +209,7 @@ export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack,
                   <p className="text-xs text-slate-500 mt-1 mb-3">Upload een screenshot, foto of PDF van de uitgevoerde overschrijving. Maximaal 5 MB.</p>
                   <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={uploadProof} className="hidden" data-testid="bank-checkout-file" />
                   <button type="button" onClick={() => fileRef.current?.click()} disabled={busy || !amount}
-                    className="w-full h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                    className={`${styledCheckout ? 'registration-card-submit ' : ''}w-full h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50`}
                     data-testid="bank-checkout-upload-btn">
                     {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Bewijs controleren…</> : <><Upload className="w-4 h-4" /> Upload betaalbewijs</>}
                   </button>
@@ -243,6 +247,12 @@ export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack,
           )}
         </div>
       </main>
+  );
+  return (
+    <RegistrationShell phase="payment" step={registration ? (result?.invoice_paid ? 6 : 5) : undefined} onBack={onBack || (() => navigate(back))}>
+      {styledCheckout ? <RegistrationPaymentLayout provider="bank" summary={invoiceSummary} payment={{
+        invoices: [{ ...invoice, amount }], currency: invoice.currency, total_amount: amount,
+      }}>{checkoutContent}</RegistrationPaymentLayout> : checkoutContent}
     </RegistrationShell>
   );
 }

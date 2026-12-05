@@ -255,6 +255,47 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 - De Nginx-configuratie staat in `frontend/nginx.conf`; de multi-stage Docker-build staat in `Dockerfile`.
 - Voer voor backendtests vanuit `backend/` `pytest` uit. Sommige integratie- en regressietests vereisen een bereikbare testdatabase en aanvullende omgevingsvariabelen.
 
+### Registratie
+
+De registratie gebruikt op desktop (vanaf 1024 px) een splitscherm met het
+welkomstpaneel links en de registratiekaart rechts. Alle zes stappen blijven
+behouden: Bedrijf, Persoon, Account, Pakket, Betaling en Activatie. Op mobiel
+blijft de compacte indeling behouden. Dezelfde formulierstatus wordt gebruikt
+bij het vergroten of verkleinen van het venster.
+De desktopbetaalstap toont het abonnement compact boven de betaalmethoden,
+met de betaalknop op hetzelfde scherm. De vier betalingszekerheden staan
+linksonder in het welkomstpaneel; op mobiel blijven ze bij de betaalmethoden.
+De creditcardpopup bij registratie toont direct het witte betaalformulier met
+een sluitknop rechtsboven, zonder aparte beveiligingsbanner. Het besteloverzicht
+toont SuriRent-software voor verhuurbeheer en boekhouding in plaats van een
+vastgoedfoto, in de oranje/donkerblauwe huisstijl. Kaartgegevens blijven in Stripe Payment Element;
+de EUR-afrekening, optioneel bewaren van de kaart en serverbevestiging blijven
+behouden. De ingesloten kioskcheckout houdt zijn bestaande indeling.
+De gewone Uni5Pay-betaallink gebruikt dezelfde witte registratiepopup met
+software-overzicht, Uni5Pay-logo en resterend factuurbedrag. De achtergrond
+wordt wazig en gedimd. Het automatisch openen van de externe Uni5Pay-betaalpagina
+en de bestaande servercontrole blijven ongewijzigd; de aparte QR-popup blijft rood.
+Mopé gebruikt bij registratie dezelfde witte popup met het Mopé-logo,
+software-overzicht en resterend factuurbedrag. Het automatisch openen van Mopé,
+de betaalstatuscontrole en de bestaande kioskweergave blijven behouden.
+Ook iDEAL gebruikt dezelfde witte registratiepopup, met iDEAL-branding,
+software-overzicht en de EUR-afrekening. De echte Stripe Payment Element,
+bankdoorverwijzing, retour-URL en serverbevestiging blijven behouden.
+Bankoverschrijving gebruikt eveneens deze popupstijl, met bankgegevens en de
+upload van betaalbewijs rechts en factuur- of termijninformatie links.
+Het getoonde bedrag volgt het bestaande openstaande saldo of de eerstvolgende
+onbetaalde termijn; kopiëren en automatische of handmatige bewijscontrole blijven behouden.
+De aparte keuze **Uni5Pay+ QR-code** toont bij een bijgewerkte backend
+(`hosted_qr_supported`) in de registratiepopup de echte app-QR van dezelfde
+betaallink. De gewone Uni5Pay-betaallink blijft daarnaast beschikbaar.
+Zonder backendupdate staat de QR-keuze uit met **Backendupdate vereist**.
+Voor de QR wordt alleen
+die publieke betaalpagina gelezen; er wordt geen aparte QR-betaling aangemaakt.
+De verificatie blijft via `transaction_verify_link` lopen. Als de providerpagina
+wijzigt of de QR niet kan worden gelezen, verschijnt een foutmelding met een link
+naar dezelfde betaling. Oudere backends en de kiosk houden hun bestaande
+doorverwijzing.
+
 ### Medewerkerkiosk op kleine schermen
 
 Op smalle schermen gebruikt het financieel overzicht een compact betaalpaneel.
@@ -336,8 +377,17 @@ superadmin blijft hiervan gescheiden.
 
 De pakketlimiet `allow_uni5pay` bepaalt de beschikbaarheid, standaard bij
 Professional en Lifetime. Na activering verschijnen QR en betaallink in beide
-kiosks bij SRD-betalingen. Nieuwe Uni5Pay QR-betalingen blijven uitgeschakeld in de
-SaaS-checkout; bestaande QR-transacties blijven controleerbaar.
+kiosks bij SRD-betalingen. **Uni5Pay+ QR** maakt een hosted betaallink aan en toont
+de echte Uni5Pay-app-QR daarvan direct in de rode popup, ook op het gekoppelde
+klantenscherm. De QR-keuze verschijnt pas als de backend `hosted_qr_supported`
+meldt. Dit gebruikt niet de oude directe `qrcode_get`-route.
+Kan de QR niet worden opgehaald, dan blijft dezelfde betaling bewaard en toont
+de popup een foutmelding en de oorspronkelijke betaalpagina als alternatief;
+het klantenscherm toont dan een camera-QR naar diezelfde betaalpagina.
+QR-betalingen behouden boekingsmethode `uni5pay_qr`, maar worden bij de provider
+gecontroleerd via `transaction_verify_link`. Bestaande directe QR-transacties
+blijven via hun oorspronkelijke route controleerbaar; onvolledige bevestigingen
+blijven geblokkeerd.
 De server verifieert bedrag, valuta en transactie
 bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
 HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.
