@@ -123,7 +123,7 @@ export function KasgeldReceiptScreen({ entry, onDone }) {
 }
 
 // Borgbon na de verplichte borgbetaling van een nieuwe huurder.
-export function DepositReceiptScreen({ deposit, invoicesCreated = 0, onDone }) {
+export function DepositReceiptScreen({ deposit, invoicesCreated = 0, onDone, autoPrint = true }) {
   const p = useKasgeldPrint(deposit.id, 'deposits');
   const [img, setImg] = useState(null);
   const auto = useRef({});
@@ -134,10 +134,11 @@ export function DepositReceiptScreen({ deposit, invoicesCreated = 0, onDone }) {
     return () => url && URL.revokeObjectURL(url);
   }, [deposit.id]);
   useEffect(() => {
+    if (!autoPrint) return;
     if (p.builtIn && !auto.current.builtin) { auto.current.builtin = true; p.printBuiltIn(); }
     if (p.others.length && !auto.current.ktp) { auto.current.ktp = true; p.printKtp(); }
     if (p.bt && !auto.current.bt) { auto.current.bt = true; p.printBt(); }
-  }, [p.builtIn, p.others.length, p.bt]);
+  }, [autoPrint, p.builtIn, p.others.length, p.bt]);
   return (
     <div className="flex flex-col items-center text-center gap-2.5" data-testid="deposit-receipt-screen">
       <CheckCircle2 className={`w-10 h-10 ${deposit.amount_due > 0 ? 'text-red-500' : 'text-emerald-500'}`} />

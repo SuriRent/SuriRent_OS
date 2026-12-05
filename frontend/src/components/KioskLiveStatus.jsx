@@ -26,13 +26,11 @@ function StatusDot({ on, label, testid, onClick, count }) {
   );
 }
 
-const todayStartIso = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
-
-// Aantal bonnen van vandaag; ververst bij nieuwe prints en elke minuut.
-function useTodayReceiptCount(version) {
+// Aantal bonnen in de actieve huurperiode; ververst bij nieuwe prints en elke minuut.
+function useReceiptCount(version) {
   const [count, setCount] = useState(null);
   useEffect(() => {
-    const load = () => api.get('/kiosk/print-log/count', { params: { since: todayStartIso() } })
+    const load = () => api.get('/kiosk/print-log/count')
       .then(({ data }) => setCount(data.count)).catch(() => {});
     load();
     const t = setInterval(load, 60000);
@@ -98,10 +96,10 @@ function KioskLiveStatusInner({ isAdmin }) {
 
 export const KioskLiveStatus = memo(KioskLiveStatusInner);
 
-// Desktop-bovenbalk: [KT-V520 koppelen] [printerlampje] [status-bolletje → Bonnen van vandaag].
+// Desktop-bovenbalk: [KT-V520 koppelen] [printerlampje] [status-bolletje → Bonnen huurperiode].
 export function KioskHeaderLiveButtons({ isAdmin }) {
   const s = useSyncExternalStore(subscribeKioskLive, getKioskLiveState);
-  const count = useTodayReceiptCount(`${s.printsVersion}-${s.overlayOpen}`);
+  const count = useReceiptCount(`${s.printsVersion}-${s.overlayOpen}`);
   const open = () => setKioskOverlayOpen(true);
   return (
     <div className="flex items-center gap-0.5 h-10 px-1 rounded-full bg-white/15" data-testid="kiosk-toolbar">
@@ -109,13 +107,13 @@ export function KioskHeaderLiveButtons({ isAdmin }) {
       <PrinterLamp />
       <span className="hidden md:contents">{isAdmin
         ? <StatusDot on={s.active} onClick={open} testid="kiosk-presence-dot" count={count ?? undefined}
-            label={`${count ?? 0} bonnen vandaag · ${s.active ? `${s.count} kiosk-medewerker${s.count === 1 ? '' : 's'} actief` : 'Geen kiosk-medewerker actief'}`} />
-        : <StatusDot on={s.connected} onClick={open} testid="kiosk-employee-receipts-dot" count={count ?? undefined} label={s.connected ? `${count ?? 0} bonnen van vandaag` : 'Geen verbinding'} />}</span>
+            label={`${count ?? 0} bonnen in huurperiode · ${s.active ? `${s.count} kiosk-medewerker${s.count === 1 ? '' : 's'} actief` : 'Geen kiosk-medewerker actief'}`} />
+        : <StatusDot on={s.connected} onClick={open} testid="kiosk-employee-receipts-dot" count={count ?? undefined} label={s.connected ? `${count ?? 0} bonnen in huurperiode` : 'Geen verbinding'} />}</span>
     </div>
   );
 }
 
-// Mobiel: Bonnen van vandaag en KT-V520 koppelen in het "Snel toevoegen" menu.
+// Mobiel: Bonnen en KT-V520 koppelen in het "Snel toevoegen" menu.
 function BtPrinterDialog({ onClose }) {
   return createPortal((
     <div className="fixed inset-0 z-[130] bg-black/50 backdrop-blur-md flex items-end sm:items-center justify-center p-3" onClick={onClose} data-testid="kiosk-bt-dialog">

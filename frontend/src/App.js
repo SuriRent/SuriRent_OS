@@ -56,6 +56,7 @@ const LoginPage = lazyWithRetry(() => import('./pages/vastgoed/LoginPage'));
 const SuperadminLogin = lazyWithRetry(() => import('./pages/vastgoed/SuperadminLogin'));
 const AdminDashboard = lazyWithRetry(() => import('./pages/vastgoed/AdminDashboard'));
 const KioskLayout = lazyWithRetry(() => import('./pages/vastgoed/KioskLayout'));
+const CustomerDisplay = lazyWithRetry(() => import('./pages/vastgoed/CustomerDisplay'));
 const TenantKioskLayout = lazyWithRetry(() => import('./pages/vastgoed/TenantKioskLayout'));
 const ContractSignPage = lazyWithRetry(() => import('./pages/vastgoed/ContractSignPage'));
 const KioskBankDetailsPage = lazyWithRetry(() => import('./pages/vastgoed/KioskBankDetailsPage'));
@@ -65,8 +66,19 @@ const QrLinkPage = lazyWithRetry(() => import('./pages/vastgoed/QrLinkPage'));
 const AssistantPage = lazyWithRetry(() => import('./pages/assistant/AssistantPage'));
 const SharedReceivePage = lazyWithRetry(() => import('./pages/SharedReceivePage'));
 const SaaSStripeCheckout = lazyWithRetry(() => import('./pages/SaaSStripeCheckout'));
+const SaaSUni5PayCheckout = lazyWithRetry(() => import('./pages/SaaSUni5PayCheckout'));
 const SaaSBankCheckout = lazyWithRetry(() => import('./pages/SaaSBankCheckout'));
+const SaaSRegistrationPayment = lazyWithRetry(() => import('./pages/SaaSRegistrationPayment'));
 const KioskStripePay = lazyWithRetry(() => import('./pages/KioskStripePay'));
+const RentCheckout = lazyWithRetry(() => import('./pages/RentCheckout'));
+const Uni5PayReturn = lazyWithRetry(() => import('./pages/Uni5PayReturn'));
+
+function SaaSCheckoutRoute() {
+  const { search } = useLocation();
+  return new URLSearchParams(search).get('retry') === '1'
+    ? <SaaSRegistrationPayment />
+    : <SaaSStripeCheckout />;
+}
 
 function RouteFallback() {
   // Transparante fallback: we hebben al een HTML __pwa_splash die tot
@@ -132,11 +144,14 @@ function BrandedRouteTree() {
         <Route path="" element={<LoginPage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="admin/*" element={<Protected><AdminRoute /></Protected>} />
-        <Route path="saas/checkout/:invoiceId" element={<Protected><SaaSStripeCheckout /></Protected>} />
+        <Route path="saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+        <Route path="saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
+        <Route path="saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
         <Route path="saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
         <Route path="deel-ontvangst" element={<Protected><SharedReceivePage /></Protected>} />
         <Route path="kiosk" element={<KioskLayout />} />
         <Route path="kiosk/huurder" element={<TenantKioskLayout />} />
+        <Route path="kiosk/klant" element={<CustomerDisplay />} />
         {/* Legacy /huurder paths → redirect naar Huurder Kiosk (PIN-only via QR). */}
         <Route path="huurder" element={<Navigate to="../kiosk/huurder" replace />} />
         <Route path="huurder/portaal" element={<Navigate to="../kiosk/huurder" replace />} />
@@ -168,6 +183,17 @@ function Protected({ children }) {
     const slug = brandedSlugFromPath(location.pathname);
     const target = slug ? `/${slug}/login` : '/login';
     return <Navigate to={target} replace />;
+  }
+  const pendingPayment = user._billing_status === 'pending_payment'
+    || user.active_company?.billing_status === 'pending_payment'
+    || user.company?.billing_status === 'pending_payment';
+  const isPaymentRoute = /\/saas\/(?:registration-payment|checkout|uni5pay|bank-checkout)\//.test(location.pathname);
+  const isSubscriptionRoute = /\/admin\/mijn_abonnement(?:\/|$)/.test(location.pathname);
+  if (pendingPayment && !isPaymentRoute && !isSubscriptionRoute) {
+    const invoiceId = user.active_company?.pending_invoice_id || user.company?.pending_invoice_id;
+    return <Navigate to={invoiceId
+      ? `/saas/checkout/${encodeURIComponent(invoiceId)}?retry=1`
+      : '/admin/mijn_abonnement'} replace />;
   }
   return children;
 }
@@ -288,6 +314,8 @@ function MarketingRoutes() {
       <Route path="/handleiding" element={<MarketingLanding />} />
       <Route path="/algemene-voorwaarden" element={<MarketingLanding />} />
       <Route path="/privacy" element={<MarketingLanding />} />
+      <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
       <Route path="/over-surirent" element={<OverSuriRent />} />
       <Route path="/superadmin" element={<Navigate to="/superadmin/login" replace />} />
       <Route path="/superadmin/login" element={<SuperadminLogin />} />
@@ -377,11 +405,14 @@ function AppRoutes() {
       <Route path="/landing-preview" element={<TenantPublicLanding />} />
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
-      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSStripeCheckout /></Protected>} />
+      <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
+      <Route path="/saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
       <Route path="/saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
       <Route path="/betalen/:token" element={<KioskStripePay />} />
       <Route path="/kiosk" element={<KioskLayout />} />
       <Route path="/kiosk/huurder" element={<TenantKioskLayout />} />
+      <Route path="/kiosk/klant" element={<CustomerDisplay />} />
       <Route path="/c/:slug/*" element={<BrandedRouteTree />} />
       <Route path="/onderteken/:token" element={<ContractSignPage />} />
       <Route path="/onderteken-huurder/:token" element={<TenantSignaturePage />} />
@@ -432,10 +463,13 @@ function HybridRoutes() {
       <Route path="/landing-preview" element={<TenantPublicLanding />} />
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
-      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSStripeCheckout /></Protected>} />
+      <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+      <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
+      <Route path="/saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
       <Route path="/saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
       <Route path="/kiosk" element={<KioskLayout />} />
       <Route path="/kiosk/huurder" element={<TenantKioskLayout />} />
+      <Route path="/kiosk/klant" element={<CustomerDisplay />} />
       <Route path="/assistent" element={<AssistantPage />} />
       <Route path="/c/:slug/*" element={<BrandedRouteTree />} />
       <Route path="/onderteken/:token" element={<ContractSignPage />} />
@@ -469,7 +503,7 @@ function HybridRoutes() {
 }
 
 export default function App() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   useRegisterServiceWorker();
   useSheetSwipeToDismiss();
   // Globale tik-geluiden voor elke knop + keypad + text-input. Werkt
@@ -483,6 +517,15 @@ export default function App() {
   // custom_domain is van een bedrijf, renderen we DIRECT TenantPublicLanding
   // ipv de standaard routes. Skipt zichzelf op system hosts.
   const tenant = useTenantLandingResolver();
+  if ((pathname === '/kiosk' || pathname === '/kiosk/huurder')
+      && new URLSearchParams(search).get('uni5pay_return') === '1') {
+    return <Suspense fallback={<RouteFallback />}><Uni5PayReturn /></Suspense>;
+  }
+  if (/^\/huur\/[^/]+\/?$/.test(pathname)) {
+    return <Suspense fallback={<RouteFallback />}><Routes>
+      <Route path="/huur/:token" element={<RentCheckout key={pathname} />} />
+    </Routes></Suspense>;
+  }
   if (pathname === '/bankgegevens' || pathname === '/bankgegevens/') {
     return <Suspense fallback={<RouteFallback />}><KioskBankDetailsPage /></Suspense>;
   }
@@ -538,7 +581,7 @@ export default function App() {
             <Route path="/admin/*" element={<Navigate to={`/${slug}/admin`} replace />} />
             <Route path="/kiosk" element={<Navigate to={`/${slug}/kiosk`} replace />} />
             <Route path="/kiosk/huurder" element={<Navigate to={`/${slug}/kiosk/huurder`} replace />} />
-            <Route path="/kiosk/klant" element={<Navigate to={`/${slug}/kiosk/klant`} replace />} />
+            <Route path="/kiosk/klant" element={<CustomerDisplay />} />
             <Route path="/huurder" element={<Navigate to={`/${slug}/kiosk/huurder`} replace />} />
             <Route path="/onderteken/:token" element={<ContractSignPage />} />
             <Route path="/onderteken-huurder/:token" element={<TenantSignaturePage />} />

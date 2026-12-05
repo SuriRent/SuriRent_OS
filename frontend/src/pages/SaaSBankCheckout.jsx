@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, CheckCircle2, Copy, Landmark, Loader2, Upload, AlertCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Landmark, Loader2, Upload, AlertCircle } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { useBrandedNavigate } from '../lib/branded-nav';
+import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
+import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 
 const isOpen = (invoice) => !['paid', 'superseded', 'cancelled', 'void'].includes(invoice.status);
 const money = (amount, currency = 'SRD') =>
@@ -25,10 +27,12 @@ function paymentFor(invoice) {
   };
 }
 
-export default function SaaSBankCheckout() {
-  const { invoiceId } = useParams();
+export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack, registration = false } = {}) {
+  const { invoiceId: routeInvoiceId } = useParams();
+  const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
   const navigate = useBrandedNavigate();
+  const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
   const fileRef = useRef(null);
   const [data, setData] = useState(null);
   const [invoice, setInvoice] = useState(null);
@@ -37,6 +41,7 @@ export default function SaaSBankCheckout() {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState('');
+  const [pdfError, setPdfError] = useState('');
 
   const backParam = params.get('back');
   const back = backParam && backParam.startsWith('/') && !backParam.startsWith('//')
@@ -48,6 +53,19 @@ export default function SaaSBankCheckout() {
     : '';
 
   useEffect(() => {
+    if (result?.status !== 'paid' || !result.invoice_paid || getPendingRegistrationInvoiceId() !== invoiceId) return undefined;
+    let active = true;
+    downloadRegistrationCredentialsPdf(invoiceId)
+      .then((downloaded) => {
+        if (active && !downloaded) setPdfError('De PDF met je accountgegevens kon niet worden klaargezet.');
+      })
+      .catch(() => {
+        if (active) setPdfError('De PDF kon niet automatisch worden gedownload.');
+      });
+    return () => { active = false; };
+  }, [invoiceId, result?.status, result?.invoice_paid]);
+
+  useEffect(() => {
     let active = true;
     Promise.all([
       api.get('/billing/me'),
@@ -56,17 +74,23 @@ export default function SaaSBankCheckout() {
     ]).then(async ([me, invoices, bank]) => {
       if (!active) return;
       const open = (invoices.data || []).filter(isOpen);
+      const allInvoices = invoices.data || [];
       let selected = invoiceId === 'open'
         ? open.sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)))[0]
-        : open.find((item) => item.id === invoiceId);
-      if (!selected && invoiceId === 'open') {
+        : allInvoices.find((item) => item.id === invoiceId);
+      if (bank.data?.enabled && !selected && invoiceId === 'open') {
         await api.post('/billing/me/bank-invoice');
         const refreshed = await api.get('/billing/me/invoices');
         selected = (refreshed.data || []).filter(isOpen)
           .sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)))[0];
       }
       if (!active) return;
-      if (!selected) {
+      if (selected?.status === 'paid' && selected.id === invoiceId) {
+        setInvoice(selected);
+        setResult({ status: 'paid', invoice_paid: true });
+      } else if (!bank.data?.enabled) {
+        setError('Bankoverschrijving is momenteel niet geconfigureerd.');
+      } else if (!selected) {
         setError('Er is geen openstaande factuur gevonden om via bankoverschrijving te betalen.');
       } else if ((selected.currency || me.data.currency || 'SRD').toUpperCase() !== 'SRD') {
         setError('Bankoverschrijving is momenteel alleen beschikbaar voor facturen in SRD.');
@@ -119,9 +143,11 @@ export default function SaaSBankCheckout() {
   };
 
   if (loading) {
-    return <div className="min-h-screen bg-[#FF5C00] flex items-center justify-center" data-testid="bank-checkout-loading">
-      <Loader2 className="w-10 h-10 text-white animate-spin" />
-    </div>;
+    return <RegistrationShell phase="payment" step={registration ? 5 : undefined} onBack={onBack || (() => navigate(back))}>
+      <div className="flex min-h-48 items-center justify-center" data-testid="bank-checkout-loading">
+        <Loader2 className="w-10 h-10 text-[#FF5C00] animate-spin" />
+      </div>
+    </RegistrationShell>;
   }
 
   const bank = data?.bank || {};
@@ -131,21 +157,16 @@ export default function SaaSBankCheckout() {
     : 'Openstaand bedrag';
 
   return (
-    <div className="min-h-screen bg-[#FF5C00] p-4 sm:p-6" style={{ paddingTop: 'max(env(safe-area-inset-top), 16px)' }}>
+    <RegistrationShell phase="payment" step={registration ? (result?.invoice_paid ? 6 : 5) : undefined} onBack={onBack || (() => navigate(back))}>
       <main className="max-w-xl mx-auto">
         <div className="flex items-start justify-between gap-3 mb-5">
-          <div className="text-white">
-            <p className="text-xs font-black uppercase tracking-[0.2em] text-white/75">SuriRent</p>
+          <div className="text-slate-900">
             <h1 className="text-2xl sm:text-3xl font-black mt-1">Bankoverschrijving</h1>
-            <p className="text-sm text-white/85 mt-1">Maak het bedrag over en upload daarna uw betaalbewijs.</p>
+            <p className="text-sm text-slate-600 mt-1">Maak het bedrag over en upload daarna uw betaalbewijs.</p>
           </div>
-          <button onClick={() => navigate(back)} data-testid="bank-checkout-back"
-            className="inline-flex items-center gap-2 text-white font-bold bg-white/15 rounded-xl px-4 py-2 shrink-0">
-            <ArrowLeft className="w-4 h-4" /> Terug
-          </button>
         </div>
 
-        <div className="bg-white rounded-3xl p-5 sm:p-7 shadow-2xl space-y-5">
+        <div className="bg-white rounded-2xl border border-slate-100 p-5 sm:p-6 space-y-5">
           {error && <div role="alert" data-testid="bank-checkout-error" className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{error}
           </div>}
@@ -197,8 +218,9 @@ export default function SaaSBankCheckout() {
                   <p className="text-sm text-emerald-700 mt-1">
                     {result.invoice_paid ? 'De factuur is voldaan en uw abonnement is geactiveerd.' : 'De betaling is geboekt; het resterende factuursaldo blijft open.'}
                   </p>
-                  <button onClick={() => navigate(back)} className="mt-3 h-10 px-4 rounded-xl bg-emerald-600 text-white font-bold" data-testid="bank-checkout-success-back">
-                    Terug naar mijn abonnement
+                  {pdfError && <p className="mt-2 text-sm font-semibold text-red-600" role="alert">{pdfError}</p>}
+                  <button onClick={embeddedCheckout?.onDone || (() => navigate(registration ? '/admin/mijn_abonnement' : back))} className="mt-3 h-10 px-4 rounded-xl bg-emerald-600 text-white font-bold" data-testid="bank-checkout-success-back">
+                    {embeddedCheckout?.doneLabel || 'Terug naar mijn abonnement'}
                   </button>
                 </div>
               )}
@@ -221,7 +243,7 @@ export default function SaaSBankCheckout() {
           )}
         </div>
       </main>
-    </div>
+    </RegistrationShell>
   );
 }
 

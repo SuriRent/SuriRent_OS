@@ -59,3 +59,11 @@ def test_paid_or_cancelled_company_is_not_restricted_by_trial_policy():
             now,
         )
         assert state["access_restricted"] is False
+
+
+def test_pending_payment_company_is_restricted_immediately():
+    state = billing_access_state({"billing_status": "pending_payment"})
+
+    assert state["status"] == "pending_payment"
+    assert state["access_restricted"] is True
+    assert state["grace_days_left"] == 0

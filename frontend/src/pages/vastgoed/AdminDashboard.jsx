@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, useContext, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
-import { KioskFxCtx, FxStats, FxTabs, FxSearch, FxRow, FxIconBtn, FxEmpty } from '../../components/KioskFx';
+import { KioskFxCtx, FxRow, FxIconBtn, FxEmpty } from '../../components/KioskFx';
 import { hostConfirm } from '../../components/EmbedConfirm';
 import { useEmbedConfirm } from '../../components/EmbedConfirm';
 import { useLocation } from 'react-router-dom';
@@ -613,7 +613,6 @@ import SetupWizardSheet from './admin/SetupWizardSheet';
 import MyUrlCard from '../../components/MyUrlCard';
 import TrialBanner from '../../components/TrialBanner';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
-import CompanySupportNotice from '../../components/CompanySupportNotice';
 import LiveIndicator from '../../components/LiveIndicator';
 import SubscriptionBell from '../../components/SubscriptionBell';
 import PendingApprovalBell from '../../components/PendingApprovalBell';
@@ -2463,15 +2462,6 @@ export function Apartments({ embedded = false }) {
     occupied: bySearch.filter((a) => a.status === 'occupied').length,
     vacant: bySearch.filter((a) => a.status !== 'occupied').length,
   };
-  const occupiedCount = items.filter((a) => a.status === 'occupied').length;
-  const occupiedRent = items
-    .filter((a) => a.status === 'occupied')
-    .reduce((sum, a) => sum + Number(a.rent_amount || 0), 0);
-  const aptStats = [
-    { label: 'Appartementen', code: 'TOTAAL', value: String(items.length), Icon: Building2, cardTone: 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', glowTone: 'bg-orange-200/35', codeTone: 'text-orange-700', iconTone: 'text-orange-600' },
-    { label: 'Bezet', code: 'BEZET', value: `${occupiedCount} / ${items.length}`, Icon: KeySquare, cardTone: 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', glowTone: 'bg-emerald-200/35', codeTone: 'text-emerald-700', iconTone: 'text-emerald-600' },
-    { label: 'Huur p/m', code: items[0]?.currency || 'SRD', value: occupiedRent.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), Icon: Banknote, cardTone: 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', glowTone: 'bg-sky-200/35', codeTone: 'text-sky-700', iconTone: 'text-sky-600' },
-  ];
 
   return (
     <div className={`space-y-4 ${embedded ? '' : 'pb-24 sm:pb-6'}`} data-testid="apartments-page">
@@ -2494,23 +2484,6 @@ export function Apartments({ embedded = false }) {
         </button>
       </div>
 
-      {embedded && (
-        <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="apt-fx-stats">
-          {aptStats.map(({ label, code, value, Icon, cardTone, glowTone, codeTone, iconTone }, i) => (
-              <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${cardTone}`}
-              data-testid={`apt-fx-stats-${i}`}>
-                <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-                <span className="relative row-span-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white shadow-sm md:h-9 md:w-9 md:rounded-lg">
-                  <Icon className={`h-4 w-4 ${iconTone}`} />
-                </span>
-                <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-                <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
-                  title={value}>{value}</p>
-                <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${codeTone}`}>{code}</p>
-            </div>
-          ))}
-        </div>
-      )}
       {embedded ? (
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="apt-list-panel">
@@ -3661,6 +3634,7 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack }) {
 
   const filtered = items;
   const counts = summary.counts || { all: 0, with_apt: 0, without_apt: 0 };
+  const tenantFilterCount = counts[filter] ?? counts.all ?? 0;
   const missingAvatars = summary.missingAvatars || 0;
   const withAvatars = summary.withAvatars || 0;
   const runBackfill = async (force = false) => {
@@ -3675,6 +3649,41 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack }) {
       window.alert('Backfill mislukt: ' + (e?.response?.data?.detail || e.message));
     } finally { setBackfilling(false); }
   };
+  const backfillBanner = missingAvatars > 0 && (
+    <div className="bg-orange-50 border border-orange-200 rounded-2xl p-3 flex items-center gap-3 flex-wrap" data-testid="tenants-backfill-banner">
+      <UserCircle className="w-5 h-5 text-[#FF5C00] shrink-0" />
+      <p className="text-xs sm:text-sm text-slate-700 flex-1 min-w-0">
+        <span className="font-black">{missingAvatars} huurder(s)</span> heeft een ID-kaart, maar nog geen pasfoto-avatar.
+      </p>
+      <button onClick={() => runBackfill(false)} disabled={backfilling}
+        data-testid="tenants-backfill-btn"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FF5C00] hover:bg-[#E05200] text-white text-xs font-bold disabled:opacity-50">
+        {backfilling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+        {backfilling ? 'Bezig…' : 'Genereer nu'}
+      </button>
+    </div>
+  );
+  const tenantResults = filter === 'archived' ? (
+    <ArchivedTenants onChanged={load} />
+  ) : !loaded ? (
+    <ListSkeleton rows={5} testid="tenants-skeleton" />
+  ) : filtered.length === 0 ? (embedded ? <FxEmpty text="Geen huurders gevonden." testId="tenants-empty" /> :
+    <div className="bg-white rounded-2xl p-10 text-center shadow-sm" data-testid="tenants-empty">
+      <Users className="w-12 h-12 mx-auto text-slate-300 mb-2" />
+      <p className="text-slate-500 font-semibold">Geen huurders gevonden.</p>
+    </div>
+  ) : (
+    <div className="space-y-2">
+      {filtered.map((t) => (
+        <TenantRow key={t.id} t={t}
+          onOpen={() => setDetailId(t.id)}
+          onPin={() => setPinFor(t)}
+          onPoster={() => openAuthedPdf(`/tenants/${t.id}/portal-poster.pdf`, { filename: `huurportaal-${t.name || t.id}.pdf` })}
+          onDelete={() => del(t.id)} />
+      ))}
+      <LoadMoreSentinel active={paged.hasMore || paged.loadingMore} onVisible={paged.loadMore} testid="tenants-load-more" />
+    </div>
+  );
 
   if (kioskLayout) {
     if (detailId) {
@@ -3867,37 +3876,7 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack }) {
         </button>
       </div>
 
-      {/* Backfill-banner — verschijnt alleen als er huurders zijn met een
-          ID-kaart maar zonder auto-gegenereerde pasfoto */}
-      {missingAvatars > 0 && (
-        <div className="bg-orange-50 border border-orange-200 rounded-2xl p-3 flex items-center gap-3 flex-wrap" data-testid="tenants-backfill-banner">
-          <UserCircle className="w-5 h-5 text-[#FF5C00] shrink-0" />
-          <p className="text-xs sm:text-sm text-slate-700 flex-1 min-w-0">
-            <span className="font-black">{missingAvatars} huurder(s)</span> heeft een ID-kaart, maar nog geen pasfoto-avatar.
-          </p>
-          <button onClick={() => runBackfill(false)} disabled={backfilling}
-            data-testid="tenants-backfill-btn"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FF5C00] hover:bg-[#E05200] text-white text-xs font-bold disabled:opacity-50">
-            {backfilling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            {backfilling ? 'Bezig…' : 'Genereer nu'}
-          </button>
-        </div>
-      )}
-
-      {embedded && (
-        <>
-          <FxStats testId="tenant-fx-stats" items={[
-            ['Actief', counts.all, 'orange'],
-            ['Zonder appt.', counts.without_apt, 'amber'],
-            ['Archief', counts.archived ?? 0, 'slate']]} />
-          <FxTabs testPrefix="tenant" value={filter} onChange={setFilter} tabs={[
-            { v: 'all', label: 'Alles', count: counts.all },
-            { v: 'with_apt', label: 'Met appt.', count: counts.with_apt },
-            { v: 'without_apt', label: 'Zonder appt.', count: counts.without_apt },
-            { v: 'archived', label: 'Archief', count: counts.archived ?? 0 }]} />
-          <FxSearch value={q} onChange={setQ} placeholder="Zoek huurder of appartement…" testId="tenant-search" />
-        </>
-      )}
+      {!embedded && backfillBanner}
       {!embedded && <>
       {/* Zoek + bron-filter pillen */}
       <div className="relative max-w-md">
@@ -3928,27 +3907,56 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack }) {
       </div>
       </>}
 
-      {filter === 'archived' ? (
-        <ArchivedTenants onChanged={load} />
-      ) : !loaded ? (
-        <ListSkeleton rows={5} testid="tenants-skeleton" />
-      ) : filtered.length === 0 ? (embedded ? <FxEmpty text="Geen huurders gevonden." testId="tenants-empty" /> :
-        <div className="bg-white rounded-2xl p-10 text-center shadow-sm" data-testid="tenants-empty">
-          <Users className="w-12 h-12 mx-auto text-slate-300 mb-2" />
-          <p className="text-slate-500 font-semibold">Geen huurders gevonden.</p>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {filtered.map((t) => (
-            <TenantRow key={t.id} t={t}
-              onOpen={() => setDetailId(t.id)}
-              onPin={() => setPinFor(t)}
-              onPoster={() => openAuthedPdf(`/tenants/${t.id}/portal-poster.pdf`, { filename: `huurportaal-${t.name || t.id}.pdf` })}
-              onDelete={() => del(t.id)} />
-          ))}
-          <LoadMoreSentinel active={paged.hasMore || paged.loadingMore} onVisible={paged.loadMore} testid="tenants-load-more" />
-        </div>
-      )}
+      {embedded ? (
+        <>
+          <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+            data-testid="tenant-list-panel">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="font-black tracking-tight text-slate-900">Huurders</h2>
+                <p className="text-sm text-slate-500">Zoek en filter huurders</p>
+              </div>
+              <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+                data-testid="tenant-list-count">{tenantFilterCount} {tenantFilterCount === 1 ? 'huurder' : 'huurders'}</span>
+            </div>
+            <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+              <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek huurder of appartement…"
+                data-testid="tenant-search"
+                aria-label="Zoek huurder of appartement"
+                className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+              {q && <button type="button" onClick={() => setQ('')} aria-label="Zoekopdracht wissen"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>}
+            </div>
+            <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Filter huurders"
+              data-testid="tenant-filter-bar">
+              {[
+                ['all', 'Alles', counts.all],
+                ['with_apt', 'Met appartement', counts.with_apt],
+                ['without_apt', 'Zonder appartement', counts.without_apt],
+                ['archived', 'Archief', counts.archived ?? 0],
+              ].map(([value, label, count]) => (
+                <button key={value} type="button" onClick={() => setFilter(value)}
+                  data-testid={`tenant-filter-${value}`} aria-pressed={filter === value}
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition active:scale-[0.98] ${
+                    filter === value
+                      ? 'bg-gradient-to-r from-[#FF8A2B] to-[#FF5C00] text-white shadow-[0_6px_14px_-8px_rgba(255,92,0,0.8)]'
+                      : 'border border-slate-100 bg-white text-slate-600 shadow-[0_4px_12px_-9px_rgba(15,23,42,0.35)] hover:bg-slate-50'
+                  }`}>
+                  {label}
+                  <span className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${filter === value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                    {count}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {backfillBanner}
+            {tenantResults}
+          </section>
+        </>
+      ) : tenantResults}
 
       {sharedModals}
     </div>
@@ -5044,7 +5052,7 @@ const SAAS_MOBILE_DOCK_IDS = ['companies', 'saas_invoices'];
 function SaasConsoleDock({ tab, tabs, onChange }) {
   const byId = Object.fromEntries(tabs.map((item) => [item.id, item]));
   return (
-    <nav className="saas-console-dock fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)]"
+    <nav className="saas-console-dock fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] xl:hidden"
       style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 8px)' }}
       aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-dock">
       {SAAS_DOCK_IDS.filter((id) => byId[id]).map((id) => {
@@ -5073,6 +5081,29 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
         <MoreHorizontal className="h-5 w-5 sm:h-6 sm:w-6" />
         <span className="w-full truncate">Meer</span>
       </button>
+    </nav>
+  );
+}
+
+function SaasConsoleDesktopDock({ tab, tabs, onChange }) {
+  return (
+    <nav className="saas-console-desktop-dock fixed inset-x-0 bottom-0 z-40 mx-auto hidden max-w-[1920px] items-stretch gap-1 rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] xl:flex"
+      aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-desktop-dock">
+      {tabs.filter((item) => item.id !== 'saas_settings').map((item) => {
+        const Icon = item.icon;
+        const selected = item.id === tab;
+        return (
+          <button key={item.id} type="button" onClick={() => onChange(item.id)}
+            data-testid={`desktop-tab-${item.id}`} aria-current={selected ? 'page' : undefined}
+            title={item.label}
+            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1.5 py-3 text-center text-[11px] font-bold transition ${
+              selected ? 'bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-md' : 'text-[#1B2A5C] hover:bg-orange-50'
+            }`}>
+            <Icon className="h-4 w-4 shrink-0" strokeWidth={selected ? 2.5 : 2} />
+            <span className="min-w-0 truncate">{item.label}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -5221,7 +5252,7 @@ function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount,
 }
 
 function SaasConsoleDesktopTopbar({
-  user, tab, tabs, companySearchQuery, onCompanySearchChange, companyStatusFilter, onCompanyStatusChange,
+  user, tab, tabs, onChange, companySearchQuery, onCompanySearchChange, companyStatusFilter, onCompanyStatusChange,
   onCreateCompany, onRefreshCompanies, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan,
 }) {
   const current = tabs.find((item) => item.id === tab);
@@ -5307,6 +5338,15 @@ function SaasConsoleDesktopTopbar({
           <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]" />
           <span className="text-xs font-bold text-slate-700">{user?.name || user?.email || 'Superadmin'}</span>
         </div>
+        <button type="button" onClick={() => onChange('saas_settings')}
+          data-testid="saas-desktop-settings" aria-label="Instellingen" title="Instellingen"
+          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+            tab === 'saas_settings'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+          }`}>
+          <SettingsIcon className="h-5 w-5" />
+        </button>
       </div>
     </header>
   );
@@ -5594,7 +5634,7 @@ export default function AdminDashboard() {
             invoiceTopbarRef={setInvoiceMobileTopbar}
             onCreatePlan={() => setPlansCreateRequest((request) => request + 1)}
           /><SaasConsoleDesktopTopbar
-            user={user} tab={tab} tabs={tabs} companySearchQuery={companySearchQuery}
+            user={user} tab={tab} tabs={tabs} onChange={handleSetTab} companySearchQuery={companySearchQuery}
             companyStatusFilter={companyStatusFilter}
             onCompanySearchChange={setCompanySearchQuery}
             onCompanyStatusChange={setCompanyStatusFilter}
@@ -5607,10 +5647,8 @@ export default function AdminDashboard() {
           /></>
           : <><MobileTopLogo user={user} activeCompany={activeCompany} /><DesktopTopBar user={user} activeCompany={activeCompany} tab={tab} tabs={tabs} onManual={() => setManualOpen(true)} /></>}
         <ImpersonationBanner />
-        {!isSaasConsole && <CompanySupportNotice />}
         <TrialBanner />
-        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F1F2F4] md:pb-24' : ''}`}
-          style={isSaasConsole ? { paddingBottom: 'calc(10rem + env(safe-area-inset-bottom, 0px))' } : undefined}>
+        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F1F2F4] saas-console-main' : ''}`}>
           <div className={isSaasConsole ? 'w-full max-w-[1920px] mx-auto' : ''}>
           {isSaasConsole && activeCompanyId && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3"
@@ -5676,6 +5714,7 @@ export default function AdminDashboard() {
       </div>
       {!isSaasConsole && <MobileTabBar active={tab} onChange={handleSetTab} tabs={tabs} user={user}
         onOpenMenu={() => setDrawerOpen(true)} badgeCount={badgeCount} />}
+      {isSaasConsole && <SaasConsoleDesktopDock tab={tab} tabs={tabs} onChange={handleSetTab} />}
       {!isSaasConsole && <MobileSheet open={drawerOpen} onClose={() => setDrawerOpen(false)}
         active={tab} onChange={handleSetTab} onLogout={doLogout}
         onManual={() => setManualOpen(true)}

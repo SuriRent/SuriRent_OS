@@ -340,7 +340,7 @@ function PricingSection({ onDemo, onWhatsApp, onRegister, editMode }) {
           { name: 'Starter', price: formatAmount(3000, language), sub: 'SRD / maand',
             desc: 'Voor kleinere vastgoedbeheerders.',
             features: ['Kiosk terminal', 'WhatsApp & E-mail'],
-            cta: 'Start trial' },
+            cta: 'Kies Starter' },
           { name: 'Professional', price: formatAmount(5000, language), sub: 'SRD / maand', highlight: true,
             desc: 'Voor grotere vastgoedbeheerders met Stripe- en Mopé-betalingen, stroombeheer en een eigen website en domein.',
             features: ['Alles uit Starter', 'Stripe betalingen', 'Mopé betalingen', 'Stroombeheer', 'White-label branding',
@@ -1613,7 +1613,7 @@ export default function MarketingLandingV2() {
   };
 
   const [registerOpen, setRegisterOpen] = useState(false);
-  // Wanneer bezoeker op een plan-CTA klikt (Start trial / Demo aanvragen)
+  // Wanneer bezoeker op een plan-CTA klikt
   // dragen we de plan-id door naar de register-wizard zodat het pakket
   // meteen voorgeselecteerd staat op stap 4.
   const [registerPlan, setRegisterPlan] = useState(null);

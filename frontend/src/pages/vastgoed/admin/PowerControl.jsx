@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Zap, Home, Power, Check, Loader2, X, AlertCircle } from 'lucide-react';
+import { Zap, Home, Power, Check, Loader2, X, AlertCircle, Search } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 
 function PowerTile({ device, unlinked = false }) {
@@ -155,7 +155,7 @@ export function ApartmentPower({ apartmentId, onClose, orangeMode = false }) {
 }
 
 // Stroom bedienen per appartement: kies een tegel, zet de schakelaar aan of uit.
-export default function PowerControl({ kiosk = false, orangeMode = false }) {
+export default function PowerControl({ kiosk = false, embedded = false, orangeMode = false }) {
   const [devices, setDevices] = useState([]);
   const connectivityCache = useRef(new Map());
   const [apts, setApts] = useState([]);
@@ -163,6 +163,8 @@ export default function PowerControl({ kiosk = false, orangeMode = false }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     const [d, a] = await Promise.all([api.get('/power/devices'), api.get('/apartments')]);
@@ -214,6 +216,96 @@ export default function PowerControl({ kiosk = false, orangeMode = false }) {
   const light = kiosk ? 'text-white' : 'text-slate-900';
 
   if (loading) return <div className="py-16 flex justify-center"><Loader2 className={`w-8 h-8 animate-spin ${kiosk ? 'text-white' : 'text-orange-500'}`} /></div>;
+  if (embedded) {
+    const activeCount = devices.filter((d) => d.on === true).length;
+    const offCount = devices.filter((d) => d.on === false).length;
+    const attentionCount = devices.filter((d) => d.online === false || d.on == null).length + free.length;
+    const n = query.trim().toLowerCase();
+    const matches = (item) => !n || `${item.apartment_number || item.number || ''} ${item.tenant_name || ''}`.toLowerCase().includes(n);
+    const visibleDevices = devices.filter((d) => matches(d) && (
+      filter === 'all' || (filter === 'on' && d.on === true) || (filter === 'off' && d.on === false)
+      || (filter === 'attention' && (d.online === false || d.on == null))
+    ));
+    const visibleFree = free.filter((a) => matches(a) && (filter === 'all' || filter === 'attention'));
+    const filters = [
+      { id: 'all', label: 'Alle', count: devices.length + free.length },
+      { id: 'on', label: 'Aan', count: activeCount },
+      { id: 'off', label: 'Uit', count: offCount },
+      { id: 'attention', label: 'Aandacht', count: attentionCount },
+    ];
+    return (
+      <div className="space-y-4" data-testid="power-control">
+        <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+          data-testid="power-list-panel">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="font-black tracking-tight text-slate-900">Stroom per appartement</h2>
+              <p className="text-sm text-slate-500">Bekijk de status en bedien schakelaars</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+              data-testid="power-list-count">{visibleDevices.length + visibleFree.length} appartementen</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {devices.length > 0 && (
+              <>
+                <button type="button" disabled={busy} onClick={() => all(true)} data-testid="power-all-on"
+                  className="h-10 flex-1 min-w-[130px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50">
+                  <Power className="w-4 h-4" /> Alles aan
+                </button>
+                <button type="button" disabled={busy} onClick={() => all(false)} data-testid="power-all-off"
+                  className="h-10 flex-1 min-w-[130px] px-3 rounded-xl bg-red-500 hover:bg-red-600 text-white font-bold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50">
+                  <Power className="w-4 h-4" /> Alles uit
+                </button>
+              </>
+            )}
+          </div>
+          {err && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{err}</div>}
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar" data-testid="power-filter-bar">
+            {filters.map(({ id, label, count }) => (
+              <button key={id} type="button" onClick={() => setFilter(id)} data-testid={`power-filter-${id}`}
+                className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold transition ${
+                  filter === id ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}>
+                {label}<span className="ml-1.5 opacity-80">{count}</span>
+              </button>
+            ))}
+          </div>
+          <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+            <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="Zoek appartement of huurder…" data-testid="power-search" aria-label="Zoek stroomstatus"
+              className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+            {query && <button type="button" onClick={() => setQuery('')} aria-label="Zoekopdracht wissen"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <X className="h-4 w-4" />
+            </button>}
+          </div>
+          {visibleDevices.length + visibleFree.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">
+              {devices.length + free.length === 0 ? 'Geen appartementen gevonden.' : 'Geen appartementen gevonden met deze filters.'}
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 md:gap-3" data-testid="power-tiles">
+              {visibleDevices.map((d) => (
+                <button key={d.id} type="button" onClick={() => setOpen(d)} data-testid={`power-tile-${d.id}`}
+                  aria-label={`${d.apartment_number}, ${d.tenant_name || 'Geen huurder'}, stroom ${d.on === true ? 'aan' : d.on === false ? 'uit' : 'onbekend'}. Open bediening.`}
+                  className="rounded-2xl border-0 bg-transparent p-0 text-left shadow-none transition active:scale-[0.98] hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">
+                  <PowerTile device={d} />
+                </button>
+              ))}
+              {visibleFree.map((a) => (
+                <div key={a.id} data-testid={`power-free-${a.id}`}>
+                  <PowerTile device={{ apartment_number: a.number }} unlinked />
+                </div>
+              ))}
+            </div>
+          )}
+          {free.length > 0 && <p className="text-xs text-slate-500">Appartementen zonder gekoppelde schakelaar staan als ‘Niet gekoppeld’ weergegeven.</p>}
+        </section>
+        {open && <SwitchDialog dev={open} onClose={() => setOpen(null)} onChanged={load} orangeMode={orangeMode} />}
+      </div>
+    );
+  }
   return (
     <div className={kiosk ? 'px-3 sm:px-4 pt-3 pb-32 md:pb-28' : 'space-y-4'} data-testid="power-control">
       <div className="flex flex-wrap items-center gap-2 mb-3">

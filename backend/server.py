@@ -76,10 +76,13 @@ from auth_utils import (  # noqa: E402
     _client_ip, extract_token,
 )
 from saas_invoicing import (
+    activate_company_after_saas_payment,
     append_company_invoice_charge,
+    apply_scheduled_plan_change,
+    company_plan_for_period,
     apply_saas_plan_payment,
-    consolidate_all_company_invoices,
-    consolidate_company_invoices,
+    find_open_company_invoice,
+    register_invoice_financial_activity,
     remove_unpaid_invoice_charge,
     update_invoice_paid_amount,
 )
@@ -89,11 +92,11 @@ from saas_billing_calendar import (
     saas_invoice_amount as _saas_invoice_amount,
     saas_invoice_cycle_fields as _saas_invoice_cycle_fields,
     saas_invoice_due_date as _saas_invoice_due_date,
-    saas_next_renewal as _saas_next_renewal,
     monthly_billing_period as _monthly_billing_period,
     next_monthly_invoice_date as _next_monthly_invoice_date,
     fixed_monthly_invoice_date as _fixed_monthly_invoice_date,
     fixed_monthly_billing_period as _fixed_monthly_billing_period,
+    immediate_monthly_invoice_period as _immediate_monthly_invoice_period,
     first_monthly_invoice_after_trial as _first_monthly_invoice_after_trial,
     invoice_covers_period as _invoice_covers_period,
     invoice_fully_covers_period as _invoice_fully_covers_period,
@@ -155,17 +158,50 @@ async def _bootstrap_superadmin_pin(user_id: str, pin: Optional[str]) -> bool:
 # Auth Dependencies
 # =====================================================================
 def _billing_restriction_detail(access: dict) -> dict:
+    if access["status"] == "pending_payment":
+        message = "Betaal de eerste factuur om uw abonnement en beheerfuncties te activeren."
+    else:
+        message = "De proefperiode en respijtperiode zijn verlopen. Activeer een abonnement om beheerfuncties te hervatten."
     return {
         "code": "billing_restricted",
         "status": access["status"],
-        "message": "De proefperiode en respijtperiode zijn verlopen. Activeer een abonnement om beheerfuncties te hervatten.",
+        "message": message,
         "restricted_at": access["restricted_at"],
     }
 
 
-def _billing_request_is_allowed(request: Request) -> bool:
+def _billing_request_is_allowed(request: Request, status: Optional[str] = None) -> bool:
     path = request.url.path
     method = request.method.upper()
+    if status == "pending_payment":
+        if path.startswith("/api/saas-uni5pay/") and method in {"GET", "POST"}:
+            return True
+        if path == "/api/saas-stripe/public-config" and method == "GET":
+            return True
+        if path in {
+            "/api/saas-stripe/create-intent",
+            "/api/saas-stripe/intent-save-card",
+            "/api/billing/me/bank-invoice",
+            "/api/billing/me/bank-confirm",
+        } and method == "POST":
+            return True
+        if path == "/api/auth/me" and method == "GET":
+            return True
+        if path == "/api/auth/logout" and method == "POST":
+            return True
+        if path == "/api/auth/personal-pin/status" and method == "GET":
+            return True
+        if path == "/api/auth/personal-pin/setup" and method == "POST":
+            return True
+        return method == "GET" and path in {
+            "/api/billing/me",
+            "/api/billing/me/invoices",
+            "/api/billing/me/payments",
+            "/api/billing/me/plans",
+            "/api/billing/me/autopay",
+            "/api/billing/bank-details",
+            "/api/companies/me/profile",
+        }
     if path.startswith("/api/billing/"):
         return True
     if path == "/api/auth/me" and method == "GET":
@@ -205,7 +241,7 @@ async def _enforce_user_billing_access(user: dict, request: Request) -> dict:
     user["_billing_access_restricted"] = access["access_restricted"]
     user["_billing_grace_days_left"] = access["grace_days_left"]
     user["_billing_restricted_at"] = access["restricted_at"]
-    if access["access_restricted"] and not _billing_request_is_allowed(request):
+    if access["access_restricted"] and not _billing_request_is_allowed(request, access["status"]):
         raise HTTPException(status_code=402, detail=_billing_restriction_detail(access))
     return user
 
@@ -280,6 +316,7 @@ async def get_current_user(request: Request) -> dict:
         user["name"] = (_co or {}).get("landlord_name") or (_co or {}).get("name") or user.get("name")
     if payload.get("staff"):
         user["staff"] = True
+        user["kiosk_account_id"] = payload.get("kiosk_account_id")
         if payload.get("act_name"):
             user["name"] = payload["act_name"]
     # Impersonation context carried via JWT payload
@@ -382,7 +419,8 @@ async def get_kiosk_session(request: Request) -> dict:
     access = await _company_billing_access(payload["company_id"])
     if access["access_restricted"] and not _kiosk_billing_request_is_allowed(request):
         raise HTTPException(status_code=402, detail=_billing_restriction_detail(access))
-    return {"company_id": payload.get("company_id"), "type": "kiosk"}
+    return {"company_id": payload.get("company_id"), "type": "kiosk",
+            "account_id": payload.get("account_id")}
 
 
 def _kiosk_billing_request_is_allowed(request: Request) -> bool:
@@ -391,7 +429,10 @@ def _kiosk_billing_request_is_allowed(request: Request) -> bool:
     path = request.url.path
     if path == "/api/kiosk/nfc-lookup":
         return True
-    if path in {"/api/kiosk/payments", "/api/kiosk/stripe/intent", "/api/kiosk/bank-details/share"}:
+    if path in {
+        "/api/kiosk/payments", "/api/kiosk/stripe/intent", "/api/kiosk/uni5pay/request",
+        "/api/kiosk/bank-details/share",
+    }:
         return True
     if re.fullmatch(r"/api/kiosk/payment-plans/[^/]+/installments/[^/]+/pay", path):
         return True
@@ -442,12 +483,15 @@ BACKUP_EXTRA_COLLECTIONS = {
     "tenant_notes": "id", "fines": "id", "power_devices": "id", "power_log": "id",
     "kiosk_pins": "company_id", "kiosk_printers": "id", "kiosk_id_owners": "kiosk_id",
     "kiosk_emp_state": "emp_key", "kiosk_stripe_payments": "id", "kiosk_mope_payments": "id",
-    "kiosk_print_log": "id",
+    "rent_checkouts": "id",
+    "kiosk_print_log": "id", "kiosk_uni5pay_payments": "id",
     "bank_statements": "id", "landing_assets": "id", "audit_log": "id",
     "notifications": "id", "fcm_tokens": "id", "sent_invoice_reminders": "invoice_id",
     "kiosk_devices_seen": "key",
     "subscription_invoices": "id", "subscription_payments": "id",
     "saas_payment_requests": "id", "saas_payment_plans": "id", "saas_stripe_transactions": "id",
+    "saas_uni5pay_transactions": "id",
+    "saas_mope_transactions": "id",
     "sent_upcoming_invoice_reminders": ("invoice_id", "days_bucket"),
     "sent_trial_warnings": "_key",
 }
@@ -464,6 +508,7 @@ BACKUP_COMPANY_KEEP = {"id", "slug", "billing_status", "plan_id", "plan", "next_
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     superadmin_pin = _validated_superadmin_pin(os.environ.get("SUPERADMIN_PIN"))
+    await _customer_display_routes.make_pairings_permanent()
     # ---------- Indexes ----------
     # Hot-path indexes voor snelle queries op alle collecties die de
     # app gebruikt. Worden bij elke startup idempotent gegarandeerd.
@@ -486,6 +531,12 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index([("company_id", 1), ("status", 1), ("paid_at", -1)])
     await db.payments.create_index("invoice_id")
     await db.payments.create_index("id")
+    await db.payments.create_index("rent_checkout_id", unique=True, sparse=True)
+    await db.rent_checkouts.create_index("id", unique=True)
+    await db.rent_checkouts.create_index("token_hash", unique=True)
+    await db.rent_checkouts.create_index([("status", 1), ("last_checked", 1)])
+    await db.rent_checkouts.create_index([("status", 1), ("live_update_sent", 1), ("last_checked", 1)])
+    await db.rent_checkouts.create_index([("company_id", 1), ("tenant_id", 1)])
     await db.invoices.create_index([("company_id", 1), ("status", 1)])
     await db.invoices.create_index([("company_id", 1), ("created_at", -1)])
     await db.apartments.create_index([("company_id", 1), ("status", 1)])
@@ -531,15 +582,18 @@ async def lifespan(app: FastAPI):
     await db.landing_assets.create_index("company_id")
     await db.landing_assets.create_index([("company_id", 1), ("scope", 1)])
     await db.subscription_invoices.create_index([("status", 1), ("period_end", 1)])
-    consolidated = await consolidate_all_company_invoices(db)
-    if consolidated:
-        print(f"[startup] consolidated SaaS invoices for {consolidated} companies")
     await db.subscription_invoices.create_index(
-        "company_id", unique=True, partialFilterExpression={"master_invoice": True},
-        name="one_master_saas_invoice_per_company",
+        [("company_id", 1), ("charge_key", 1)], unique=True,
+        partialFilterExpression={"invoice_schema": "period", "charge_key": {"$type": "string"}},
+        name="unique_separate_saas_invoice_charge",
     )
     await db.subscription_payments.create_index("company_id")
     await db.subscription_payments.create_index([("company_id", 1), ("paid_at", -1)])
+    await db.saas_uni5pay_transactions.create_index("mcht_order_no", unique=True)
+    await db.kiosk_uni5pay_payments.create_index("id", unique=True)
+    await db.kiosk_uni5pay_payments.create_index("mcht_order_no", unique=True)
+    await db.kiosk_uni5pay_payments.create_index([("company_id", 1), ("tenant_id", 1)])
+    await db.saas_mope_transactions.create_index("payment_request_id", unique=True)
     await db.landing_assets.create_index("id", unique=True)
     await db.saas_payment_plans.create_index([("company_id", 1), ("created_at", -1)])
     await db.contracts.create_index("company_id")
@@ -672,7 +726,7 @@ async def lifespan(app: FastAPI):
     # Gedeelde kiosk-PIN is afgeschaft: alleen persoonlijke medewerker-PINs.
     await db.kiosk_pins.delete_many({})
     await db.settings.delete_one({"_id": "kiosk"})
-    # Klantenscherm is verwijderd — opgeslagen schermstatus opruimen.
+    # Verouderde, niet-gekoppelde klantenschermstatus opruimen.
     await db.customer_display.drop()
 
     # --- Idempotent re-seed of demo tenant Jan de Vries PIN (avoid drift) ---
@@ -701,7 +755,7 @@ async def lifespan(app: FastAPI):
         import asyncio as _aio
         _auto_invoice_task_handle = _aio.create_task(_auto_invoice_loop())
 
-    # --- Start demo-omgeving reset loop (elke 30 minuten) ---
+    # --- Start demo-omgeving reset loop (elke 24 uur) ---
     _demo_reset_task_handle = None
     if os.environ.get("DISABLE_DEMO_RESET") != "1":
         import asyncio as _aio2
@@ -777,7 +831,14 @@ async def lifespan(app: FastAPI):
     except Exception as _e:  # noqa: BLE001
         print(f"[startup] borgverrekening backfill failed: {_e}")
 
+    from routes.rent_checkout import poll_pending
+    rent_checkout_task = asyncio.create_task(poll_pending())
     yield
+    rent_checkout_task.cancel()
+    try:
+        await rent_checkout_task
+    except asyncio.CancelledError:
+        pass
     if _reminder_task_handle:
         _reminder_task_handle.cancel()
     if _overdue_task_handle:
@@ -1141,6 +1202,7 @@ async def _live_sync_broadcast(request: Request, call_next):
             "/api/tenants/ocr-id-card",
             # Kiosk high-frequency / auth endpoints — GEEN broadcast:
             "/api/kiosk/employee-verify",         # PIN check, geen data-mutatie
+            "/api/kiosk/customer-displays",       # schermstatus, geen administratie-mutatie
         )
         if any(path.startswith(s) for s in skip):
             return response
@@ -1311,6 +1373,30 @@ def _detect_country_currency(phone: str) -> tuple:
     return "SR", "SRD"
 
 
+async def _require_registration_payment_method() -> None:
+    from routes.saas_stripe import _active_cfg as stripe_active_config
+    from routes.saas_uni5pay import _active_config as uni5pay_active_config
+    from routes.saas_mope import _active_config as mope_active_config
+
+    uni5pay_enabled = (await uni5pay_active_config())["enabled"]
+    stripe_enabled = (await stripe_active_config())["enabled"]
+    mope_enabled = (await mope_active_config())["enabled"]
+    settings = await db.saas_settings.find_one(
+        {"id": SAAS_SETTINGS_ID}, {"_id": 0, "banking": 1},
+    ) or {}
+    banking = settings.get("banking") or {}
+    bank_enabled = bool(
+        (banking.get("bank_name") or os.environ.get("BILLING_BANK_NAME") or "").strip()
+        and (banking.get("account_name") or os.environ.get("BILLING_ACCOUNT_NAME") or "").strip()
+        and (banking.get("account_number") or os.environ.get("BILLING_ACCOUNT_NUMBER") or "").strip()
+    )
+    if not (uni5pay_enabled or stripe_enabled or mope_enabled or bank_enabled):
+        raise HTTPException(
+            status_code=503,
+            detail="Er is momenteel geen betaalmethode beschikbaar voor registratie. Probeer het later opnieuw.",
+        )
+
+
 @api.post("/auth/register")
 async def register(body: RegisterIn, request: Request, response: Response):
     email = body.email.lower().strip()
@@ -1320,9 +1406,14 @@ async def register(body: RegisterIn, request: Request, response: Response):
     personal_pin = (body.personal_pin or "").strip()
     if personal_pin and (not personal_pin.isdigit() or len(personal_pin) != 4):
         raise HTTPException(status_code=400, detail="Persoonlijke PIN moet uit precies 4 cijfers bestaan")
+    if not (body.company_name or "").strip():
+        raise HTTPException(status_code=400, detail="Bedrijfsnaam is verplicht om een abonnement te registreren.")
 
     company_id = None
     company_payload = None
+    selected_plan = None
+    registration_invoice = None
+    self_serve_company = False
 
     # Self-serve onboarding: when company_name is provided, create a new tenant.
     if (body.company_name or "").strip():
@@ -1330,6 +1421,11 @@ async def register(body: RegisterIn, request: Request, response: Response):
         selected_plan = await _fetch_plan_by_id(body.plan or "starter")
         if not selected_plan or selected_plan.get("active") is False:
             raise HTTPException(status_code=400, detail="Gekozen abonnement is niet beschikbaar")
+        if float(selected_plan.get("amount") or 0) <= 0:
+            raise HTTPException(status_code=400, detail="Kies een betaald abonnement om te registreren.")
+        if (selected_plan.get("currency") or "SRD").upper() != "SRD":
+            raise HTTPException(status_code=400, detail="Nieuwe registraties zijn momenteel alleen beschikbaar in SRD.")
+        await _require_registration_payment_method()
         # Slug moet expliciet worden opgegeven — geen auto-generatie meer op
         # basis van bedrijfsnaam. Frontend valideert al maar backend valideert
         # opnieuw zodat een direct-API-call niet omzeild kan worden.
@@ -1358,7 +1454,6 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 detail=f"Slug '{slug}' is al in gebruik. Kies een andere naam.",
             )
         now = now_utc()
-        starts_trial = float(selected_plan.get("amount") or 0) > 0
         # Explicit country choice overrides phone-based detection
         if body.country == "NL":
             country, currency = "NL", "EUR"
@@ -1366,12 +1461,17 @@ async def register(body: RegisterIn, request: Request, response: Response):
             country, currency = "SR", "SRD"
         else:
             country, currency = _detect_country_currency(body.telefoon)
+        if country != "SR" or currency != "SRD":
+            raise HTTPException(
+                status_code=400,
+                detail="Nieuwe registraties zijn momenteel alleen beschikbaar voor Suriname (SRD).",
+            )
         c = {
             "id": new_id(),
             "name": body.company_name.strip(),
             "slug": slug,
             "plan": body.plan or "starter",  # selected package
-            "billing_status": "trial" if starts_trial else "active",
+            "billing_status": "pending_payment",
             "telefoon": (body.telefoon or "").strip(),
             "address": (body.address or "").strip(),
             "owner_email": email,
@@ -1379,24 +1479,28 @@ async def register(body: RegisterIn, request: Request, response: Response):
             "currency": currency,
             "created_at": iso(now),
         }
-        if starts_trial:
-            c["trial_started_at"] = iso(now)
-            c["trial_ends_at"] = iso(now + timedelta(days=14))
         await db.companies.insert_one(c)
         company_id = c["id"]
-        company_payload = {k: c[k] for k in ("id", "slug", "name", "plan")}
-        await _notify_superadmins(
-            "new_customers", "Nieuwe klant geregistreerd",
-            f"{c['name']} heeft zich aangemeld voor SuriRent.",
-            {"kind": "saas_new_customer", "url": "/admin/companies"},
-        )
-
-    else:
-        # Backwards compat: join the default company when company_name is omitted.
-        default = await db.companies.find_one({"slug": DEFAULT_COMPANY_SLUG}, {"_id": 0})
-        if default:
-            company_id = default["id"]
-            company_payload = {k: default[k] for k in ("id", "slug", "name", "plan")}
+        self_serve_company = True
+        from routes.saas_stripe import _invoice_operation
+        try:
+            registration_invoice = await _ensure_open_invoice_for_company(c, email)
+            async with _invoice_operation([registration_invoice]):
+                await register_invoice_financial_activity(db, [registration_invoice["id"]])
+                await db.companies.update_one(
+                    {"id": company_id},
+                    {"$set": {"pending_invoice_id": registration_invoice["id"]}},
+                )
+        except ValueError as exc:
+            await db.companies.delete_one({"id": company_id})
+            raise HTTPException(status_code=409, detail=str(exc))
+        except Exception:
+            await db.companies.delete_one({"id": company_id})
+            raise
+        c["pending_invoice_id"] = registration_invoice["id"]
+        company_payload = {
+            k: c[k] for k in ("id", "slug", "name", "plan", "billing_status", "pending_invoice_id")
+        }
 
     if company_payload and company_id:
         company_payload["limits"] = await _resolve_company_limits(company_id)
@@ -1418,7 +1522,23 @@ async def register(body: RegisterIn, request: Request, response: Response):
     if personal_pin:
         user_doc["personal_pin_hash"] = hash_password(personal_pin)
         user_doc["personal_pin_set_at"] = registered_at
-    await db.users.insert_one(user_doc)
+    try:
+        await db.users.insert_one(user_doc)
+    except Exception:
+        if self_serve_company:
+            await db.subscription_invoices.delete_one({
+                "id": registration_invoice["id"],
+                "company_id": company_id,
+                "status": "open",
+            })
+            await db.companies.delete_one({"id": company_id})
+        raise
+    if self_serve_company:
+        await _notify_superadmins(
+            "new_customers", "Nieuwe klant geregistreerd",
+            f"{company_payload['name']} heeft zich aangemeld voor SuriRent.",
+            {"kind": "saas_new_customer", "url": "/admin/companies"},
+        )
     token = create_token({
         "sub": user_doc["id"], "email": email, "type": "access",
         "company_id": company_id, "role": "admin",
@@ -1431,11 +1551,12 @@ async def register(body: RegisterIn, request: Request, response: Response):
     # Welcome email — best-effort, never fails registration
     if company_payload:
         try:
+            c = await db.companies.find_one({"id": company_id}, {"_id": 0}) or {}
             from email_service import send_email as _send_smtp, send_platform_email, wrap_template
             app_url = (os.environ.get("APP_PUBLIC_URL") or "https://app.surirent.sr").rstrip("/")
             slug = c.get("slug")
             login_query_url = f"{app_url}/login?c={slug}"
-            plan_info = PLAN_PRICES.get(c.get("plan", "starter"), PLAN_PRICES["starter"])
+            plan_info = selected_plan or PLAN_PRICES.get(c.get("plan", "starter"), PLAN_PRICES["starter"])
             pin_row = ""
             sub_block = ""
             # Generate the onboarding PDF + inline QR for the email body
@@ -1469,8 +1590,8 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 onboarding_pdf_bytes = None
             content = f"""
                 <h1>Welkom bij SuriRent!</h1>
-                <p>Uw eigen Vastgoed omgeving is aangemaakt voor
-                  <strong>{company_payload['name']}</strong>. U kunt direct inloggen op uw persoonlijke link:</p>
+                <p>Uw SuriRent-omgeving is aangemaakt voor
+                  <strong>{company_payload['name']}</strong>. Voltooi de eerste Uni5Pay+-betaling om het abonnement en de beheerfuncties te activeren:</p>
                 <p><a href="{login_query_url}" style="display:inline-block;background:#FF5C00;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;">Open mijn omgeving</a></p>
                 <p style="font-size:12px;color:#64748b;word-break:break-all;">{login_query_url}</p>
                 {qr_block}
@@ -1487,7 +1608,7 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 <table class="kv">
                   <tr><td>Pakket</td><td>{plan_info['name']}</td></tr>
                   <tr><td>Prijs</td><td>{plan_info['currency']} {int(plan_info['amount']):,} / {_plan_interval_label(plan_info)}</td></tr>
-                  <tr><td>Proefperiode</td><td>14 dagen gratis</td></tr>
+                  <tr><td>Activering</td><td>Voltooi de Uni5Pay+-betaling om uw abonnement te activeren.</td></tr>
                 </table>
 
                 <p style="margin-top:18px;">📎 <strong>Bijgevoegd</strong>: een PDF welkomstpakket met alle inloggegevens, QR-code en installatie-instructies voor iOS en Android. Print of bewaar 'm voor uw administratie.</p>
@@ -1560,7 +1681,11 @@ async def login(body: LoginIn, request: Request, response: Response):
     if user.get("company_id"):
         c = await db.companies.find_one({"id": user["company_id"]}, {"_id": 0})
         if c:
-            company = {k: c[k] for k in ("id", "slug", "name", "plan")}
+            company = {
+                k: c[k] for k in (
+                    "id", "slug", "name", "plan", "billing_status", "pending_invoice_id",
+                ) if k in c
+            }
             company["limits"] = await _resolve_company_limits(user["company_id"])
     return {
         "token": token,
@@ -1599,7 +1724,7 @@ async def logout(request: Request, response: Response):
 
 
 # ============================================================
-# DEMO LOGIN — gedeelde demo-omgeving die elke 30 minuten wordt
+# DEMO LOGIN — gedeelde demo-omgeving die elke 24 uur wordt
 # ============================================================
 # gereset. Bedrijven kunnen hier inloggen om alle features te testen
 # zonder een eigen account aan te maken. Reset wordt uitgevoerd door
@@ -1611,6 +1736,13 @@ async def logout(request: Request, response: Response):
 DEMO_EMAIL = os.environ.get("DEMO_EMAIL", "demo@surirent.sr")
 DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "demo1234")  # noqa: S105 — publieke demo
 DEMO_COMPANY_SLUG = os.environ.get("DEMO_COMPANY_SLUG", "demo")
+DEMO_RESET_INTERVAL_SECONDS = 24 * 60 * 60
+
+
+def _is_demo_account(user: dict) -> bool:
+    return user.get("is_demo") is True or (
+        (user.get("email") or "").strip().casefold() == DEMO_EMAIL.strip().casefold()
+    )
 
 
 # ============================================================
@@ -1884,6 +2016,8 @@ async def superadmin_pin_login(body: _SuperadminPinLoginIn, request: Request, re
 @api.post("/auth/personal-pin/setup")
 async def personal_pin_setup(body: _PinSetupIn, user=Depends(get_current_user)):
     """Stel of update de persoonlijke 4-cijferige PIN van de huidige gebruiker."""
+    if _is_demo_account(user):
+        raise HTTPException(status_code=403, detail="Voor een demo-account kan geen persoonlijke PIN worden ingesteld.")
     pin = (body.pin or "").strip()
     if not pin.isdigit() or len(pin) != 4:
         raise HTTPException(status_code=400, detail="PIN moet uit precies 4 cijfers bestaan")
@@ -1934,9 +2068,13 @@ async def personal_pin_login(body: _PinLoginIn, request: Request, response: Resp
         await _require_plan_feature(cid, "allow_kiosk", "Kiosk terminal")
         emp = await db.employees.find_one({"id": u.get("employee_id"), "company_id": cid}, {"_id": 0, "id": 1, "name": 1}) or {}
         c = await db.companies.find_one({"id": cid}, {"_id": 0, "id": 1, "slug": 1, "name": 1})
-        ktoken = create_token({"sub": "kiosk", "type": "kiosk", "company_id": cid}, KIOSK_TOKEN_MIN)
+        ktoken = create_token({"sub": "kiosk", "type": "kiosk", "company_id": cid,
+                               "account_id": f"employee:{emp['id']}" if emp else f"user:{u['id']}"}, KIOSK_TOKEN_MIN)
         _set_access_cookie(response, ktoken, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
-        staff = await _staff_admin_token(cid, response, emp.get("name") or u.get("name", "")) or {}
+        staff = await _staff_admin_token(
+            cid, response, emp.get("name") or u.get("name", ""),
+            f"employee:{emp['id']}" if emp else f"user:{u['id']}",
+        ) or {}
         return {"kiosk": True, "token": ktoken, "company": c, "admin_token": staff.get("admin_token"),
                 "employee": {"id": emp.get("id"), "name": emp.get("name") or u.get("name", ""), "pin": pin},
                 "user": {"email": u["email"], "name": u.get("name", ""), "role": "kiosk"}}
@@ -1958,7 +2096,10 @@ async def personal_pin_login(body: _PinLoginIn, request: Request, response: Resp
 async def personal_pin_status(user=Depends(get_current_user)):
     """Frontend gebruikt dit om te checken of PIN al ingesteld is."""
     u = await db.users.find_one({"id": user["id"]}, {"_id": 0, "personal_pin_hash": 1})
-    return {"has_pin": bool(u and u.get("personal_pin_hash"))}
+    return {
+        "has_pin": bool(u and u.get("personal_pin_hash")),
+        "setup_allowed": not _is_demo_account(user),
+    }
 
 
 @api.post("/auth/demo-login")
@@ -1992,6 +2133,7 @@ async def demo_login(response: Response):
     }, ACCESS_MIN)
     kiosk_token = create_token({
         "sub": "kiosk", "type": "kiosk", "company_id": company["id"],
+        "account_id": f"user:{user['id']}",
     }, KIOSK_TOKEN_MIN)
     _set_access_cookie(response, token)
     _set_access_cookie(response, kiosk_token, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
@@ -2002,7 +2144,7 @@ async def demo_login(response: Response):
         "password": DEMO_PASSWORD,
         "company": {k: company.get(k) for k in ("id", "slug", "name")},
         "is_demo": True,
-        "message": "Demo-omgeving wordt elke 30 minuten gereset",
+        "message": "Demo-omgeving wordt elke 24 uur gereset",
     }
 
 
@@ -2142,7 +2284,11 @@ async def me(user=Depends(get_current_user)):
     if active_id:
         c = await db.companies.find_one({"id": active_id}, {"_id": 0})
         if c:
-            company = {k: c[k] for k in ("id", "slug", "name", "plan")}
+            company = {
+                k: c[k] for k in (
+                    "id", "slug", "name", "plan", "billing_status", "pending_invoice_id",
+                ) if k in c
+            }
             company["limits"] = await _resolve_company_limits(active_id)
             # Expose de onboarding-flag zodat de frontend na reload nog
             # steeds weet dat er een "Kies uw portalnaam" modal moet komen.
@@ -2155,6 +2301,7 @@ async def me(user=Depends(get_current_user)):
         }
         if user.get("staff"):
             token_payload["staff"] = True
+            token_payload["kiosk_account_id"] = user.get("kiosk_account_id")
             if user.get("name"):
                 token_payload["act_name"] = user["name"]
         result["access_token"] = create_token(token_payload, ACCESS_MIN)
@@ -2167,6 +2314,48 @@ async def me(user=Depends(get_current_user)):
 class GoogleCallbackIn(BaseModel):
     session_id: str
     company_slug: Optional[str] = None  # scope naar deze company als opgegeven
+    plan: Optional[str] = None
+
+
+async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str) -> dict:
+    await _seed_plan_catalog()
+    plan = await _fetch_plan_by_id(plan_id)
+    if not plan or plan.get("active") is False:
+        raise HTTPException(status_code=400, detail="Gekozen abonnement is niet beschikbaar")
+    if float(plan.get("amount") or 0) <= 0 or (plan.get("currency") or "SRD").upper() != "SRD":
+        raise HTTPException(status_code=400, detail="Google-registratie vereist een betaald SRD-abonnement.")
+    await _require_registration_payment_method()
+
+    company = {
+        "id": new_id(),
+        "slug": slug,
+        "name": name,
+        "plan": plan_id,
+        "billing_status": "pending_payment",
+        "owner_email": email,
+        "country": "SR",
+        "currency": "SRD",
+        "needs_onboarding": True,
+        "created_at": iso(now_utc()),
+    }
+    await db.companies.insert_one(company)
+    from routes.saas_stripe import _invoice_operation
+    try:
+        invoice = await _ensure_open_invoice_for_company(company, email)
+        async with _invoice_operation([invoice]):
+            await register_invoice_financial_activity(db, [invoice["id"]])
+            await db.companies.update_one(
+                {"id": company["id"]},
+                {"$set": {"pending_invoice_id": invoice["id"]}},
+            )
+    except ValueError as exc:
+        await db.companies.delete_one({"id": company["id"]})
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception:
+        await db.companies.delete_one({"id": company["id"]})
+        raise
+    company["pending_invoice_id"] = invoice["id"]
+    return company
 
 
 @api.post("/auth/google/callback")
@@ -2230,21 +2419,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
             while await db.companies.find_one({"slug": slug}, {"_id": 1}):
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
-            new_company_id = new_id()
-            await db.companies.insert_one({
-                "id": new_company_id,
-                "slug": slug,
-                "name": name,
-                "plan": "starter",
-                "billing_status": "trial",
-                "trial_started_at": iso(now_utc()),
-                "trial_ends_at": iso(now_utc() + timedelta(days=14)),
-                "owner_email": email,
-                # Markeer als auto-generated zodat de frontend na de
-                # Google-callback een "Kies uw portalnaam" modal opent.
-                "needs_onboarding": True,
-                "created_at": iso(now_utc()),
-            })
+            company = await _create_google_pending_company(
+                name, email, slug, body.plan or "starter",
+            )
+            new_company_id = company["id"]
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
                 f"{name or email} heeft zich aangemeld via Google.",
@@ -2271,21 +2449,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
             while await db.companies.find_one({"slug": slug}, {"_id": 1}):
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
-            company_id = new_id()
-            await db.companies.insert_one({
-                "id": company_id,
-                "slug": slug,
-                "name": name,
-                "plan": "starter",
-                "billing_status": "trial",
-                "trial_started_at": iso(now_utc()),
-                "trial_ends_at": iso(now_utc() + timedelta(days=14)),
-                "owner_email": email,
-                # Nieuwe Google user zonder eigen bedrijfsnaam gekozen —
-                # frontend toont "Kies uw portalnaam" modal na de callback.
-                "needs_onboarding": True,
-                "created_at": iso(now_utc()),
-            })
+            company = await _create_google_pending_company(
+                name, email, slug, body.plan or "starter",
+            )
+            company_id = company["id"]
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
                 f"{name or email} heeft zich aangemeld via Google.",
@@ -2344,8 +2511,14 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
     needs_onb = False
     cid_final = user_doc.get("company_id")
     if cid_final:
-        co = await db.companies.find_one({"id": cid_final}, {"_id": 0, "needs_onboarding": 1})
+        co = await db.companies.find_one(
+            {"id": cid_final},
+            {"_id": 0, "id": 1, "slug": 1, "name": 1, "plan": 1,
+             "billing_status": 1, "pending_invoice_id": 1, "needs_onboarding": 1},
+        )
         needs_onb = bool(co and co.get("needs_onboarding"))
+    else:
+        co = None
     return {
         "user_id": user_doc.get("user_id") or user_doc.get("id"),
         "access_token": create_token({
@@ -2357,6 +2530,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         "email": email, "name": name, "picture": picture,
         "role": user_doc.get("role", "admin"),
         "needs_onboarding": needs_onb,
+        "company": co,
     }
 
 
@@ -2433,17 +2607,17 @@ PLAN_PRICES = {
                 "features": ["Kiosk terminal", "WhatsApp & E-mail"],
                 "limits": {
                     "max_apartments": 100, "max_tenants": 100, "max_locations": 2, "max_employees": 5,
-                    "allow_kiosk": True, "allow_ocr": True, "allow_power": False, "allow_stripe": False, "allow_mope": False,
+                    "allow_kiosk": True, "allow_ocr": True, "allow_power": False, "allow_stripe": False, "allow_mope": False, "allow_uni5pay": False,
                     "allow_branding": False, "allow_custom_domain": False,
                     "allow_marketing_site": False, "allow_backup": True,
                 }},
     "professional": {"name": "Professional", "amount": 5000, "currency": "SRD", "interval": "month",
                      "description": "Voor grotere vastgoedbeheerders met Stripe- en Mopé-betalingen, stroombeheer en een eigen website en domein.",
-                     "features": ["Alles uit Starter", "Stripe betalingen", "Mopé betalingen", "Stroombeheer", "White-label branding",
+                     "features": ["Alles uit Starter", "Stripe betalingen", "Mopé betalingen", "Uni5Pay+ betalingen", "Stroombeheer", "White-label branding",
                                   "Eigen domein", "Marketing website", "Prioriteit support"],
                      "limits": {
                          "max_apartments": 500, "max_tenants": 500, "max_locations": 10, "max_employees": 25,
-                         "allow_kiosk": True, "allow_ocr": True, "allow_power": True, "allow_stripe": True, "allow_mope": True,
+                         "allow_kiosk": True, "allow_ocr": True, "allow_power": True, "allow_stripe": True, "allow_mope": True, "allow_uni5pay": True,
                          "allow_branding": True, "allow_custom_domain": True,
                          "allow_marketing_site": True, "allow_backup": True,
                      }},
@@ -2453,7 +2627,7 @@ PLAN_PRICES = {
 # Default limits voor plans die nog geen "limits" veld hebben (legacy DB rows).
 DEFAULT_PLAN_LIMITS = {
     "max_apartments": 50, "max_tenants": 50, "max_locations": 1, "max_employees": 3,
-    "allow_kiosk": False, "allow_ocr": False, "allow_power": False, "allow_stripe": False, "allow_mope": False,
+    "allow_kiosk": False, "allow_ocr": False, "allow_power": False, "allow_stripe": False, "allow_mope": False, "allow_uni5pay": False,
     "allow_branding": False, "allow_custom_domain": False,
     "allow_marketing_site": False, "allow_backup": False,
 }
@@ -2485,6 +2659,8 @@ async def _resolve_company_limits(company_id: str) -> dict:
         )
     if "allow_mope" not in plan_limits:
         limits["allow_mope"] = plan_id in ("professional", "lifetime")
+    if "allow_uni5pay" not in plan_limits:
+        limits["allow_uni5pay"] = plan_id in ("professional", "lifetime")
     if "allow_stripe" not in plan_limits:
         limits["allow_stripe"] = plan_id in ("professional", "lifetime")
     for feature in ("allow_custom_domain", "allow_marketing_site"):
@@ -2581,6 +2757,8 @@ async def _seed_plan_catalog():
                         )
                     if "allow_mope" not in existing_limits:
                         updates["limits.allow_mope"] = pdata.get("limits", {}).get("allow_mope", False)
+                    if "allow_uni5pay" not in existing_limits:
+                        updates["limits.allow_uni5pay"] = pdata.get("limits", {}).get("allow_uni5pay", False)
                     if "allow_stripe" not in existing_limits:
                         updates["limits.allow_stripe"] = pdata.get("limits", {}).get("allow_stripe", False)
                     for feature in ("allow_custom_domain", "allow_marketing_site"):
@@ -2607,6 +2785,8 @@ async def _seed_plan_catalog():
                     migrated_features.append("Mopé betalingen")
                 if pid == "professional" and "Stripe betalingen" not in migrated_features:
                     migrated_features.append("Stripe betalingen")
+                if pid == "professional" and "Uni5Pay+ betalingen" not in migrated_features:
+                    migrated_features.append("Uni5Pay+ betalingen")
                 if migrated_features != existing_features:
                     updates["features"] = migrated_features
                 if pid == "professional" and existing.get("description") in (
@@ -2642,6 +2822,7 @@ async def _seed_plan_catalog():
                 {"limits.allow_custom_domain": {"$exists": False}},
                 {"limits.allow_marketing_site": {"$exists": False}},
                 {"limits.allow_mope": {"$exists": False}},
+                {"limits.allow_uni5pay": {"$exists": False}},
                 {"limits.allow_stripe": {"$exists": False}},
             ]},
             {"_id": 0, "id": 1, "limits": 1},
@@ -2655,6 +2836,8 @@ async def _seed_plan_catalog():
                 )
             if "allow_mope" not in legacy_limits:
                 feature_updates["limits.allow_mope"] = legacy_id in ("professional", "lifetime")
+            if "allow_uni5pay" not in legacy_limits:
+                feature_updates["limits.allow_uni5pay"] = legacy_id in ("professional", "lifetime")
             if "allow_stripe" not in legacy_limits:
                 feature_updates["limits.allow_stripe"] = legacy_id in ("professional", "lifetime")
             for feature in ("allow_custom_domain", "allow_marketing_site"):
@@ -2785,7 +2968,7 @@ async def superadmin_wipe_all_companies(
     # 2) Scoped collections — alles verwijderen waar company_id NIET in demo_ids
     scoped_collections = [
         "ai_sessions", "apartments", "audit_log", "bank_statements",
-        "cash_book", "company_settings", "contracts", "customer_display",
+        "cash_book", "company_settings", "contracts", "customer_display", "customer_displays",
         "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld",
         "kiosk_pins", "landing_leads", "locations", "maintenance",
         "payment_plan_installments", "payment_plans", "payments", "push_subs",
@@ -2914,6 +3097,7 @@ async def billing_me(user=Depends(get_current_user)):
     if not cid:
         return {"status": "none"}
     c = await db.companies.find_one({"id": cid}, {"_id": 0}) or {}
+    c = await apply_scheduled_plan_change(db, c, now_utc())
     plan_id = c.get("plan", "starter")
     plan = await _plan_for_company(plan_id, c)
     access = billing_access_state(c)
@@ -2954,6 +3138,7 @@ async def billing_me(user=Depends(get_current_user)):
         "company_name": c.get("name"),
         "pending_plan_id": pending_plan_id,
         "pending_plan": pending_plan,
+        "pending_plan_effective_at": c.get("pending_plan_effective_at"),
         "pending_invoice": pending_invoice,
         "renews_at": c.get("subscription_renews_at") or c.get("next_billing_date"),
         "next_billing_date": c.get("next_billing_date"),
@@ -2996,10 +3181,10 @@ async def _remove_pending_plan_charge(company: dict) -> None:
             await remove_unpaid_invoice_charge(db, invoice_id, charge_key)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
-    if invoice_id:
+    if invoice_id or company.get("pending_plan"):
         await db.companies.update_one(
             {"id": company["id"]},
-            {"$unset": {"pending_invoice_id": "", "pending_charge_key": "", "pending_plan": ""}},
+            {"$unset": {"pending_invoice_id": "", "pending_charge_key": "", "pending_plan": "", "pending_plan_effective_at": ""}},
         )
 
 
@@ -3007,16 +3192,15 @@ async def _remove_pending_plan_charge(company: dict) -> None:
 async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
     """Customer-driven plan upgrade/downgrade.
 
-    Creates an invoice for the new plan and sets pending_plan on the company.
-    The actual plan switch happens only after a superadmin registers payment
-    for that invoice. Uitzondering: als het nieuwe plan gratis is (bedrag = 0)
-    wordt de switch DIRECT effectief — geen factuur nodig."""
+    Monthly upgrades invoice the prorated price difference and activate after
+    payment. Monthly downgrades start next month without an additional charge."""
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf")
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    c = await apply_scheduled_plan_change(db, c, now_utc())
     old = c.get("plan", "starter")
     new_plan = body.plan
     # Valideer dat het gekozen plan bestaat en actief is in de catalog.
@@ -3025,6 +3209,11 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail=f"Onbekend pakket '{new_plan}'")
     if target_doc.get("active") is False:
         raise HTTPException(status_code=400, detail="Dit pakket is niet meer beschikbaar")
+    if new_plan == c.get("pending_plan") and c.get("pending_plan_effective_at"):
+        return {
+            "ok": True, "plan": old, "pending_plan": new_plan,
+            "effective": "next_renewal", "effective_at": c["pending_plan_effective_at"],
+        }
     if new_plan == c.get("pending_plan") and c.get("pending_invoice_id"):
         existing_pending = await db.subscription_invoices.find_one(
             {"id": c["pending_invoice_id"], "company_id": cid}, {"_id": 0},
@@ -3043,7 +3232,42 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
                 "message": "De openstaande pakketwijziging is geannuleerd."}
 
     new_price = await _plan_for_company(new_plan, c)
+    old_price = await _plan_for_company(old, c)
     now = now_utc()
+    monthly_change = (
+        str(new_price.get("interval") or "month").lower() == "month"
+        and str(old_price.get("interval") or "month").lower() == "month"
+    )
+    price_difference = float(new_price.get("amount") or 0) - float(old_price.get("amount") or 0)
+    if monthly_change and new_price["currency"] != old_price["currency"]:
+        raise HTTPException(status_code=409, detail="Pakketwijzigingen tussen verschillende valuta vereisen handmatige verwerking")
+    if monthly_change and c.get("billing_status") != "trial" and price_difference < 0:
+        effective_at = iso(_plan_period_end(old_price, now) + timedelta(days=1))
+        await _remove_pending_plan_charge(c)
+        await db.companies.update_one({"id": cid}, {"$set": {
+            "pending_plan": new_plan, "pending_plan_effective_at": effective_at,
+            "plan_change_requested_at": iso(now),
+        }})
+        await db.audit_log.insert_one({
+            "id": new_id(), "type": "plan_downgrade_scheduled",
+            "actor": user.get("email"), "company_id": cid,
+            "from_plan": old, "to_plan": new_plan, "effective_at": effective_at, "at": iso(now),
+        })
+        return {
+            "ok": True, "plan": old, "pending_plan": new_plan,
+            "effective": "next_renewal", "effective_at": effective_at,
+        }
+    if monthly_change and (c.get("billing_status") == "trial" or price_difference == 0):
+        await _remove_pending_plan_charge(c)
+        await db.companies.update_one({"id": cid}, {"$set": {
+            "plan": new_plan, "plan_changed_at": iso(now),
+        }})
+        await db.audit_log.insert_one({
+            "id": new_id(), "type": "plan_change_immediate",
+            "actor": user.get("email"), "company_id": cid,
+            "from_plan": old, "to_plan": new_plan, "at": iso(now),
+        })
+        return {"ok": True, "plan": new_plan, "effective": "immediate"}
 
     # Gratis plan → direct activeren zonder factuur.
     if float(new_price.get("amount") or 0) <= 0:
@@ -3061,7 +3285,7 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         return {"ok": True, "plan": new_plan, "effective": "immediate",
                 "message": f"Uw abonnement is omgezet naar {new_price.get('name') or new_plan}."}
 
-    # Create an open invoice for the new plan (customer must pay this to activate)
+    # Keep the original subscription invoice; only bill the upgrade difference.
     period_start = _plan_period_start(target_doc, now)
     period_end = _plan_period_end(target_doc, period_start)
     inv = {
@@ -3069,44 +3293,45 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
         "company_id": cid,
         "company_name": c.get("name", ""),
         "plan": new_plan,
-        "amount": _saas_invoice_amount(target_doc, new_price["amount"], period_start, period_end),
+        "amount": _saas_invoice_amount(target_doc, price_difference if monthly_change else new_price["amount"], period_start, period_end),
         "currency": new_price["currency"],
         "status": "open",
         "kind": "plan_change",
         "from_plan": old,
+        "price_difference": price_difference if monthly_change else None,
         "period_start": iso(period_start),
         "period_end": iso(period_end) if period_end else None,
-        "due_date": _saas_invoice_due_date(now),
+        "due_date": _saas_invoice_due_date(
+            period_end + timedelta(days=1)
+            if str(target_doc.get("interval") or "month").lower() == "month" else now
+        ),
         "created_at": iso(now),
         "created_by": user.get("email"),
         **_saas_invoice_cycle_fields(target_doc),
     }
-    charge_key = f"plan-change:{new_plan}:{now.date().isoformat()}"
-    if c.get("pending_plan") and c.get("pending_invoice_id"):
+    charge_key = f"plan-change-difference:{old}:{new_plan}:{now.date().isoformat()}"
+    if c.get("pending_plan"):
         await _remove_pending_plan_charge(c)
+    from routes.saas_stripe import _invoice_operation
     try:
         inv, created = await append_company_invoice_charge(db, inv, charge_key)
+        async with _invoice_operation([inv]):
+            await register_invoice_financial_activity(db, [inv["id"]])
+            await db.companies.update_one({"id": cid}, {"$set": {
+                "pending_plan": new_plan,
+                "pending_invoice_id": inv["id"],
+                "pending_charge_key": charge_key,
+                "plan_change_requested_at": iso(now),
+            }})
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     if not created:
-        await db.companies.update_one({"id": cid}, {"$set": {
-            "pending_plan": new_plan,
-            "pending_invoice_id": inv["id"],
-            "pending_charge_key": charge_key,
-            "plan_change_requested_at": iso(now),
-        }})
         return {
             "ok": True, "plan": old, "pending_plan": new_plan,
             "invoice": inv, "effective": "after_payment",
             "message": "Deze pakketwijziging staat al op de factuur.",
         }
 
-    await db.companies.update_one({"id": cid}, {"$set": {
-        "pending_plan": new_plan,
-        "pending_invoice_id": inv["id"],
-        "pending_charge_key": charge_key,
-        "plan_change_requested_at": iso(now),
-    }})
     await db.audit_log.insert_one({
         "id": new_id(), "type": "plan_change_requested",
         "actor": user.get("email"), "company_id": cid,
@@ -3115,7 +3340,7 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
     return {
         "ok": True, "plan": old, "pending_plan": new_plan, "invoice": inv,
         "effective": "after_payment",
-        "message": f"Maak {new_price['currency']} {new_price['amount']:,} over om over te stappen naar {new_price['name']}.".replace(",", "."),
+        "message": f"Betaal de pakketwijzigingsfactuur om over te stappen naar {new_price['name']}.",
     }
 
 
@@ -3164,10 +3389,14 @@ async def billing_bank_details():
     Reads from saas_settings first, falls back to env vars."""
     doc = await db.saas_settings.find_one({"id": SAAS_SETTINGS_ID}, {"_id": 0}) or {}
     b = (doc.get("banking") or {}) if doc else {}
+    bank_name = b.get("bank_name") or os.environ.get("BILLING_BANK_NAME") or ""
+    account_name = b.get("account_name") or os.environ.get("BILLING_ACCOUNT_NAME") or ""
+    account_number = b.get("account_number") or os.environ.get("BILLING_ACCOUNT_NUMBER") or ""
     return {
-        "bank_name": b.get("bank_name") or os.environ.get("BILLING_BANK_NAME", "DSB Bank N.V."),
-        "account_name": b.get("account_name") or os.environ.get("BILLING_ACCOUNT_NAME", "SuriRent N.V."),
-        "account_number": b.get("account_number") or os.environ.get("BILLING_ACCOUNT_NUMBER", "12.34.56.789"),
+        "enabled": bool(bank_name.strip() and account_name.strip() and account_number.strip()),
+        "bank_name": bank_name or "DSB Bank N.V.",
+        "account_name": account_name or "SuriRent N.V.",
+        "account_number": account_number or "12.34.56.789",
         "swift": b.get("swift") or os.environ.get("BILLING_SWIFT", "DSBBSRPA"),
         "reference_template": "ABONNEMENT — <BEDRIJF> — <PERIODE>",
         "currency": "SRD",
@@ -3345,14 +3574,11 @@ async def billing_me_checkout_options(user=Depends(get_current_user)):
 
 
 async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
-    """Find an open invoice for this company; if none, create one for the current plan
-    (so a customer in trial / expired state can pay even before any invoice was issued).
+    """Find an open invoice or create an invoice for the current plan.
     Invoice is denominated in the company's display currency (SRD for SR, EUR for NL)."""
     cid = c["id"]
-    try:
-        inv = await consolidate_company_invoices(db, cid)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    c = await apply_scheduled_plan_change(db, c, now_utc())
+    inv = await find_open_company_invoice(db, cid)
     if inv and inv.get("status") in {"open", "overdue"}:
         return inv
     plan_id = c.get("plan", "starter")
@@ -3361,7 +3587,9 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
     interval = str((plan or {}).get("interval") or "month").lower()
     next_invoice_at = None
     if interval == "month":
-        if c.get("trial_ends_at") and not c.get("subscription_started_at"):
+        if c.get("billing_status") == "pending_payment" and not c.get("subscription_started_at"):
+            period_start_dt, period_end_dt, next_invoice_at = _immediate_monthly_invoice_period(now)
+        elif c.get("trial_ends_at") and not c.get("subscription_started_at"):
             try:
                 trial_ends_at = datetime.fromisoformat(
                     str(c["trial_ends_at"]).replace("Z", "+00:00"),
@@ -3399,6 +3627,10 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
             period_start_dt, period_end_dt = _fixed_monthly_billing_period(renews_at)
             next_invoice_at = _fixed_monthly_invoice_date(renews_at, include_current=False)
         due_date = _saas_invoice_due_date(period_end_dt + timedelta(days=1))
+        billed_plan_id = company_plan_for_period(c, period_start_dt)
+        if billed_plan_id != plan_id:
+            plan_id = billed_plan_id
+            plan = await _plan_for_company(plan_id, c)
         amount = float(plan.get("amount") or 0)
     else:
         period_start = c.get("subscription_renews_at") or iso(now)
@@ -3484,8 +3716,28 @@ async def _record_saas_payment_manual(
     `saas_payment_requests` + `subscription_payments` aan en activeert het
     bedrijf wanneer auto-goedgekeurd. Idempotent op invoice_id wanneer al
     betaald."""
+    from routes.saas_stripe import _invoice_operation
+    async with _invoice_operation([invoice]):
+        return await _create_saas_payment_records(
+            invoice=invoice, company=company, amount=amount, currency=currency,
+            method=method, reference=reference, statement_id=statement_id,
+            ocr_meta=ocr_meta, auto_approved=auto_approved, approved_by=approved_by,
+            plan_id=plan_id, installment_seq=installment_seq,
+        )
+
+
+async def _create_saas_payment_records(
+    *, invoice: dict, company: dict, amount: float, currency: str,
+    method: str, reference: str, statement_id: Optional[str],
+    ocr_meta: Optional[dict], auto_approved: bool, approved_by: str,
+    plan_id: Optional[str] = None, installment_seq: Optional[int] = None,
+) -> dict:
     if invoice.get("status") == "paid":
         return {"already_paid": True, "invoice_id": invoice["id"]}
+    try:
+        await register_invoice_financial_activity(db, [invoice["id"]])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     now = now_utc()
     paid_at = iso(now)
     pr_id = new_id()
@@ -3689,20 +3941,25 @@ async def billing_me_bank_confirm(
     installment_plan_id = installment_plan.get("id") if next_installment and installment_plan else None
     installment_seq = next_installment.get("seq") if next_installment else None
 
-    # Sla statement op
-    asset_id = new_id()
-    await db.bank_statements.insert_one({
-        "id": asset_id,
-        "filename": file.filename or f"saas-afschrift-{asset_id}",
-        "content_type": ctype,
-        "data_b64": base64.b64encode(raw).decode("ascii"),
-        "size": len(raw),
-        "company_id": cid,
-        "kind": "saas_billing",
-        "invoice_id": inv["id"],
-        "uploaded_at": iso(now_utc()),
-        "uploaded_by": user.get("email"),
-    })
+    from routes.saas_stripe import _invoice_operation
+    async with _invoice_operation([inv]):
+        try:
+            await register_invoice_financial_activity(db, [inv["id"]])
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        asset_id = new_id()
+        await db.bank_statements.insert_one({
+            "id": asset_id,
+            "filename": file.filename or f"saas-afschrift-{asset_id}",
+            "content_type": ctype,
+            "data_b64": base64.b64encode(raw).decode("ascii"),
+            "size": len(raw),
+            "company_id": cid,
+            "kind": "saas_billing",
+            "invoice_id": inv["id"],
+            "uploaded_at": iso(now_utc()),
+            "uploaded_by": user.get("email"),
+        })
 
     # OCR + match-check synchroon — gebruiker krijgt direct feedback.
     ocr_meta: dict = {}
@@ -3772,38 +4029,11 @@ async def _activate_company_after_saas_payment(
     plan_in_payment: Optional[str] = None,
     invoice: Optional[dict] = None,
 ):
-    """Shared post-payment routine: bumps company to active + applies pending plan."""
-    c = await db.companies.find_one({"id": company_id}, {"_id": 0}) or {}
-    now = now_utc()
-    pending = c.get("pending_plan")
-    apply_pending = bool(
-        pending and pending != c.get("plan")
-        and (not plan_in_payment or plan_in_payment == pending)
+    """Activate the paid invoice without reverting a newer subscription."""
+    await activate_company_after_saas_payment(
+        db, company_id, now_utc(), _fetch_plan_by_id,
+        plan_in_payment=plan_in_payment, invoice=invoice,
     )
-    target_plan = pending if apply_pending else (plan_in_payment or c.get("plan"))
-    plan = await _fetch_plan_by_id(target_plan) if target_plan else None
-    renews_at = _saas_next_renewal(plan, invoice, now)
-    update = {
-        "billing_status": "active",
-        "subscription_started_at": c.get("subscription_started_at") or iso(now),
-    }
-    unset = {"expired_at": ""}
-    if renews_at:
-        update["subscription_renews_at"] = iso(renews_at)
-    else:
-        unset["subscription_renews_at"] = ""
-    if apply_pending:
-        update["plan"] = pending
-        update["pending_plan"] = None
-        update["pending_invoice_id"] = None
-        update["pending_charge_key"] = None
-        update["plan_changed_at"] = iso(now)
-    elif plan_in_payment and plan_in_payment != c.get("plan"):
-        update["plan"] = plan_in_payment
-    update_doc = {"$set": update}
-    if unset:
-        update_doc["$unset"] = unset
-    await db.companies.update_one({"id": company_id}, update_doc)
 
 
 async def _send_saas_payment_email(company: dict, amount: float, currency: str, method: str, invoice_id: str):
@@ -5926,11 +6156,16 @@ async def activate_subscription(cid: str, user=Depends(require_role("superadmin"
                 } if next_invoice_at else {}),
             }
             try:
-                inv, _ = await append_company_invoice_charge(
+                inv, created = await append_company_invoice_charge(
                     db, inv, f"activation:{now.date().isoformat()}",
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc))
+            if not created and inv.get("status") == "paid":
+                await _activate_company_after_saas_payment(cid, plan_in_payment=plan_id, invoice=inv)
+                return {"ok": True, "invoice": inv}
+            amount = float(inv.get("balance_due", float(inv.get("amount") or 0) - float(inv.get("paid_amount") or 0)))
+            currency = (inv.get("currency") or currency).upper()
         await _record_saas_payment_manual(
             invoice=inv,
             company=c,
@@ -7047,8 +7282,12 @@ async def admin_open_kiosk(
         allowed = {user.get("company_id"), user.get("active_company_id"), company_id_of(user), *(user.get("company_ids") or [])}
         if cid not in allowed and (c.get("contact_email") or "").lower() != (user.get("email") or "").lower():
             raise HTTPException(status_code=403, detail="Geen toegang tot dit bedrijf")
+    account_id = user.get("kiosk_account_id") if user.get("staff") else f"user:{user['id']}"
+    if not account_id:
+        raise HTTPException(401, "Log opnieuw in met uw eigen medewerkeraccount.")
     token = create_token({
         "sub": "kiosk", "type": "kiosk", "company_id": cid,
+        "account_id": account_id,
     }, KIOSK_TOKEN_MIN)
     _set_access_cookie(response, token, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
     return {
@@ -7057,7 +7296,7 @@ async def admin_open_kiosk(
     }
 
 
-async def _staff_admin_token(cid: str, response: Response, act_name: str = "") -> Optional[dict]:
+async def _staff_admin_token(cid: str, response: Response, act_name: str = "", account_id: str = "") -> Optional[dict]:
     """Beheer-token voor een kiosk-medewerker: werkt als de eigenaar van het bedrijf,
     gemarkeerd met staff=True zodat de kiosk de Instellingen verbergt."""
     u = await db.users.find_one(
@@ -7069,6 +7308,7 @@ async def _staff_admin_token(cid: str, response: Response, act_name: str = "") -
         return None
     atoken = create_token({
         "sub": u["id"], "email": u["email"], "type": "access", "staff": True, "act_name": (act_name or "")[:80],
+        "kiosk_account_id": account_id,
         "company_id": u.get("company_id"), "role": u.get("role", "admin"),
     }, ACCESS_MIN)
     _set_access_cookie(response, atoken)
@@ -7138,9 +7378,12 @@ async def kiosk_pin(body: PinIn, request: Request, response: Response):
         c = await db.companies.find_one({"id": cid}, {"_id": 0}) if cid else None
         token = create_token({
             "sub": "kiosk", "type": "kiosk", "company_id": cid,
+            "account_id": f"employee:{matched_emp['id']}",
         }, KIOSK_TOKEN_MIN)
         _set_access_cookie(response, token, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
-        staff = await _staff_admin_token(cid, response, matched_emp.get("name", "")) or {}
+        staff = await _staff_admin_token(
+            cid, response, matched_emp.get("name", ""), f"employee:{matched_emp['id']}",
+        ) or {}
         return {
             "token": token,
             "company": c and {k: c[k] for k in ("id", "slug", "name")},
@@ -7905,6 +8148,13 @@ async def tenant_portal_payment_methods(tenant=Depends(get_tenant_session)):
                 methods.append({"id": "mope", "label": "Mopé", "sub": "Scan de QR-code en betaal met Mopé"})
         except Exception as e:  # noqa: BLE001
             print(f"[tenant-portal] mope config lezen mislukt: {e}")
+    if await _company_has_plan_feature(company_id, "allow_uni5pay"):
+        config = _company_uni5pay_routes._active(await _company_uni5pay_routes._config(company_id))
+        if config["enabled"]:
+            methods.extend([
+                {"id": "uni5pay_qr", "label": "Uni5Pay+ QR", "sub": "Scan de QR-code met uw banking app"},
+                {"id": "uni5pay_link", "label": "Uni5Pay+", "sub": "Direct online betalen via Uni5Pay"},
+            ])
     return {"methods": methods}
 
 
@@ -8258,7 +8508,7 @@ class TenantMaintenanceIn(BaseModel):
 class TenantPaymentIn(BaseModel):
     amount: float
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
-    method: Literal["contant", "bank", "pin", "creditcard", "mope"] = "contant"
+    method: Literal["contant", "bank", "pin", "creditcard", "mope", "uni5pay_qr", "uni5pay_link"] = "contant"
     category: Literal["huur", "servicekosten", "borg", "boete", "internet", "overig", "vooruitbetaling"] = "huur"
     period_month: Optional[int] = None
     period_year: Optional[int] = None
@@ -8266,6 +8516,7 @@ class TenantPaymentIn(BaseModel):
     invoice_id: Optional[str] = None
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
     # Bankoverschrijving-velden (alleen relevant als method == "bank")
     bank_country: Optional[Literal["SR", "NL"]] = None
     bank_statement_id: Optional[str] = None  # asset-id van geüpload afschrift
@@ -8718,6 +8969,10 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
         )
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=tenant["company_id"],
+        tenant_id=tenant["id"], amount=body.amount, currency=body.currency,
+    )
     pin = PaymentIn(
         tenant_id=tenant["id"],
         apartment_id=tenant.get("apartment_id"),
@@ -8731,6 +8986,7 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
         received_by=tenant.get("name") or "Huurder Kiosk",
         stripe_payment_intent_id=body.stripe_payment_intent_id,
         mope_payment_request_id=body.mope_payment_request_id,
+        uni5pay_transaction_id=body.uni5pay_transaction_id,
     )
     payment_status = "pending_approval" if (needs_proof or body.method == "pin") else "approved"
     doc = await _create_payment_doc(
@@ -9868,9 +10124,14 @@ async def request_tenant_signature(tenant_id: str, body: SignatureRequestIn,
         f"Deze link is 24 uur geldig.\n\n"
         f"— {brand_name}"
     )
-    sms_msg = f"Uw handtekening is gevraagd. Teken binnen 24 uur: {sign_url}"
-    if body.message:
-        sms_msg = f"{body.message.strip()}\n{sms_msg}"
+    async def send_signature_sms():
+        tenant_label = await _tenant_sms_identity(t, cid)
+        sms_msg = f"Teken binnen 24u: {sign_url} ({tenant_label})"
+        if body.message:
+            sms_msg = f"{body.message.strip()}\n{sms_msg}"
+        await _send_company_sms(
+            cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek", max_segments=2,
+        )
 
     # Probeer WhatsApp eerst (indien gekozen); fallback naar SMS.
     from messente_service import send_whatsapp, send_sms, MessenteError
@@ -9880,13 +10141,13 @@ async def request_tenant_signature(tenant_id: str, body: SignatureRequestIn,
             await send_whatsapp(messente_cfg, phone, msg)
             used_channel = "whatsapp"
         else:
-            await _send_company_sms(cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek")
+            await send_signature_sms()
             used_channel = "sms"
     except MessenteError as e:
         # Val terug op SMS wanneer WhatsApp faalde (bv. niet gejoinde sandbox).
         if body.channel == "whatsapp":
             try:
-                await _send_company_sms(cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek")
+                await send_signature_sms()
                 used_channel = "sms"
             except MessenteError as e2:
                 raise HTTPException(status_code=502, detail=f"Zowel WhatsApp als SMS faalden: {e2}") from e2
@@ -10831,7 +11092,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         # deze auto-create zou de Facturen-pagina leeg blijven en geen
         # audit-trail hebben. We maken alleen een factuur wanneer er een
         # duidelijke periode is (expliciet in body of afgeleid van paid_at).
-        if matched_invoice is None and apt_id:
+        if matched_invoice is None and apt_id and not explicit_invoice_ids:
             # Bepaal de periode: expliciet uit body → anders uit huidige datum.
             _now = now_utc()
             period_m = body.period_month or _now.month
@@ -10883,6 +11144,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         "method": body.method,
         "stripe_payment_intent_id": getattr(body, "stripe_payment_intent_id", None),
         "mope_payment_request_id": getattr(body, "mope_payment_request_id", None),
+        "uni5pay_transaction_id": getattr(body, "uni5pay_transaction_id", None),
         "category": body.category,
         "period_month": body.period_month or (matched_invoice or {}).get("period_month"),
         "period_year": body.period_year or (matched_invoice or {}).get("period_year"),
@@ -10905,9 +11167,14 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     # `invoice_ids` mee voor de doelmaand, of de factuur wordt auto-created)
     # loopt het bedrag door de reguliere allocatie hieronder — de overflow-
     # logica zet dan zelf `credit_remaining` als er nog iets overblijft.
-    if body.category == "vooruitbetaling" and status == "approved" and not matched_invoice:
+    # Zijn expliciet geselecteerde huurfacturen intussen voldaan, dan blijft
+    # ook die betaling krediet in plaats van een nieuwe factuur te maken.
+    if (status == "approved" and not matched_invoice
+            and (body.category == "vooruitbetaling" or (body.category == "huur" and explicit_invoice_ids))):
         doc["credit_remaining"] = float(body.amount or 0)
         doc["credit_applied_at"] = None
+        if body.category == "huur":
+            doc["credit_origin"] = "overflow"
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
     await db.payments.insert_one(doc)
@@ -10991,6 +11258,42 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     if status == "approved":
         await _reconcile_power_after_payment(doc.get("company_id"))
     return doc
+
+
+async def _book_rent_checkout(checkout: dict) -> dict:
+    from routes.rent_checkout import _invoices
+
+    existing = await db.payments.find_one(
+        {"rent_checkout_id": checkout["id"], "company_id": checkout["company_id"]}, {"_id": 0},
+    )
+    if existing:
+        raise HTTPException(409, "Deze online huurbetaling vereist controle voordat zij opnieuw wordt verwerkt.")
+    invoices = await _invoices(checkout["invoice_ids"], checkout["company_id"], checkout["tenant_id"])
+    amount = checkout["amount_cents"] / 100
+    metadata = {"rent_checkout_id": checkout["id"]}
+    if not any(row["remaining_amount"] > 0 for row in invoices):
+        metadata.update({"credit_remaining": amount, "credit_origin": "overflow"})
+    method = checkout["method"]
+    body = PaymentIn(
+        tenant_id=checkout["tenant_id"], amount=amount, currency=checkout["currency"],
+        method=method, invoice_ids=checkout["invoice_ids"], category="huur",
+        received_by="Online huur-checkout", note="Online betaald via beveiligde huur-betaallink",
+        stripe_payment_intent_id=checkout["provider_id"] if method in {"creditcard", "ideal"} else None,
+        mope_payment_request_id=checkout["provider_id"] if method == "mope" else None,
+        uni5pay_transaction_id=checkout["provider_id"] if method == "uni5pay_link" else None,
+    )
+    payment = await _create_payment_doc(
+        body, company_id=checkout["company_id"], approved_by="Online huur-checkout",
+        bank_statement_metadata=metadata,
+    )
+    stored = await db.payments.find_one(
+        {"id": payment["id"], "company_id": checkout["company_id"]}, {"_id": 0},
+    )
+    allocated = sum(float(item["amount"]) for item in (stored or {}).get("allocations", []))
+    credit = float((stored or {}).get("credit_remaining") or 0)
+    if abs(allocated + credit - amount) >= 0.005:
+        raise HTTPException(502, "De ontvangen betaling is nog niet volledig aan de huurfacturen toegewezen.")
+    return payment
 
 
 @api.get("/payments", response_model=List[PaymentOut])
@@ -11456,6 +11759,10 @@ async def create_payment(body: PaymentIn, user=Depends(get_current_user)):
         )
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=cid,
+        tenant_id=body.tenant_id, amount=body.amount, currency=body.currency,
+    )
     doc = await _create_payment_doc(body, cid, approved_by=user.get("name") or user.get("email"))
     enriched = await _enrich_payment(doc)
     await _kiosk_overview_invalidate(cid, doc.get("tenant_id"))
@@ -13026,36 +13333,62 @@ async def _kiosk_ws_admin(ws: WebSocket, cid: str, channel: str):
         _kb_unsubscribe(channel, queue)
 
 
+async def _kiosk_active_receipt_period(company_id: str) -> dict:
+    """Keep kiosk receipts on the latest rent period with an invoice in the system."""
+    invoices = await db.invoices.find(
+        {"company_id": company_id, "status": {"$nin": ["cancelled", "archived"]},
+         "kind": {"$in": [None, "huur"]}, "period_month": {"$ne": None},
+         "period_year": {"$ne": None}},
+        {"_id": 0, "period_month": 1, "period_year": 1},
+    ).sort([("period_year", -1), ("period_month", -1)]).to_list(1)
+    if invoices:
+        month = int(invoices[0]["period_month"])
+        year = int(invoices[0]["period_year"])
+    else:
+        today = now_utc()
+        month, year = today.month, today.year
+
+    start = datetime(year, month, 1, tzinfo=timezone.utc)
+    end = (
+        datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+        if month == 12 else datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    )
+    return {"$or": [
+        {"period_month": month, "period_year": year},
+        {"period_month": None, "period_year": None,
+         "paid_at": {"$gte": start.isoformat(), "$lt": end.isoformat()}},
+    ]}
+
+
 @api.get("/kiosk/print-log")
-async def kiosk_print_log(since: str, employee: Optional[str] = None, _session=Depends(get_kiosk_session)):
-    """Bonnen van vandaag: alle kiosk-betalingen van de medewerker (ook als hij
-    offline printte) + door hem geprinte bonnen, met 'al geprint door beheerder'-status."""
+async def kiosk_print_log(since: Optional[str] = None, employee: Optional[str] = None,
+                          _session=Depends(get_kiosk_session)):
+    """Bonnen van de actuele huurperiode, totdat er een factuur voor de volgende periode is."""
     cid = _session["company_id"]
-    pq = {"company_id": cid, "kiosk_employee_id": {"$ne": None}, "paid_at": {"$gte": since}}
-    lq = {"company_id": cid, "printed_at": {"$gte": since}}
-    if employee:
-        pq["kiosk_employee_id"] = employee
-        lq["emp_key"] = employee
+    period_filter = await _kiosk_active_receipt_period(cid)
+    pq = {"company_id": cid, **period_filter}
     pay_proj = {"_id": 0, "id": 1, "receipt_number": 1, "amount": 1, "currency": 1, "tenant_id": 1,
                 "method": 1, "status": 1, "paid_at": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1,
-                "bank_country": 1, "bank_statement_id": 1}
-    pays, logs = await asyncio.gather(
-        db.payments.find(pq, pay_proj).to_list(1000),
-        db.kiosk_print_log.find(lq, {"_id": 0}).to_list(1000),
-    )
-    have = {p["id"] for p in pays}
-    extra = [l["payment_id"] for l in logs if l["payment_id"] not in have]
-    if extra:
-        pays += await db.payments.find({"id": {"$in": extra}, "company_id": cid}, pay_proj).to_list(1000)
+                "apartment_id": 1, "bank_country": 1, "bank_statement_id": 1}
+    pays = await db.payments.find(pq, pay_proj).to_list(1000)
     # Admin-print-status ook voor betalingen zonder print-event.
     all_logs = {l["payment_id"]: l for l in await db.kiosk_print_log.find(
         {"company_id": cid, "payment_id": {"$in": [p["id"] for p in pays]}}, {"_id": 0}).to_list(2000)}
-    t_by = await _by_id("tenants", [p.get("tenant_id") for p in pays], {"name": 1})
+    t_by = await _by_id("tenants", [p.get("tenant_id") for p in pays], {"name": 1, "apartment_id": 1})
+    apt_ids = [
+        p.get("apartment_id") or t_by.get(p.get("tenant_id"), {}).get("apartment_id")
+        for p in pays
+    ]
+    apt_by = await _by_id("apartments", apt_ids, {"number": 1})
     out = []
     for p in pays:
         l = all_logs.get(p["id"]) or {}
-        if l.get("hidden_at"):
+        if l.get("hidden_at") or not (p.get("kiosk_employee_id") or l.get("emp_key")):
             continue
+        if employee and employee not in (p.get("kiosk_employee_id"), l.get("emp_key")):
+            continue
+        tenant = t_by.get(p.get("tenant_id"), {})
+        apartment_id = p.get("apartment_id") or tenant.get("apartment_id")
         out.append({
             "id": p["id"], "payment_id": p["id"],
             "emp_key": p.get("kiosk_employee_id") or l.get("emp_key"),
@@ -13063,31 +13396,42 @@ async def kiosk_print_log(since: str, employee: Optional[str] = None, _session=D
             "printed_at": l.get("printed_at") or p.get("paid_at"),
             "employee_printed": bool(l.get("printed_at")),
             "admin_printed_at": l.get("admin_printed_at"),
-            "payment": {**p, "tenant_name": t_by.get(p.get("tenant_id"), {}).get("name")},
+            "payment": {
+                **p,
+                "tenant_name": tenant.get("name"),
+                "apartment_number": apt_by.get(apartment_id, {}).get("number"),
+            },
         })
     out.sort(key=lambda r: r["printed_at"] or "", reverse=True)
     return out
 
 
 @api.get("/kiosk/print-log/count")
-async def kiosk_print_log_count(since: str, _session=Depends(get_kiosk_session)):
-    return {"count": len(await kiosk_print_log(since=since, employee=None, _session=_session))}
+async def kiosk_print_log_count(since: Optional[str] = None, _session=Depends(get_kiosk_session)):
+    return {"count": len(await kiosk_print_log(employee=None, _session=_session))}
 
 
 
 @api.get("/kiosk/print-log/employees")
-async def kiosk_print_log_employees(since: str, _session=Depends(get_kiosk_session)):
-    """Medewerkers met bonnen vandaag (ook als ze nu offline zijn)."""
+async def kiosk_print_log_employees(since: Optional[str] = None, _session=Depends(get_kiosk_session)):
+    """Medewerkers met bonnen in de actieve huurperiode (ook als ze nu offline zijn)."""
     cid = _session["company_id"]
-    rows = await db.payments.aggregate([
-        {"$match": {"company_id": cid, "kiosk_employee_id": {"$ne": None}, "paid_at": {"$gte": since}}},
-        {"$group": {"_id": "$kiosk_employee_id", "name": {"$first": "$kiosk_employee_name"}}},
-    ]).to_list(200)
-    logs = await db.kiosk_print_log.aggregate([
-        {"$match": {"company_id": cid, "printed_at": {"$gte": since}}},
-        {"$group": {"_id": "$emp_key", "name": {"$first": "$employee_name"}}},
-    ]).to_list(200)
-    emps = {r["_id"]: r.get("name") or "Medewerker" for r in logs + rows if r["_id"]}
+    period_filter = await _kiosk_active_receipt_period(cid)
+    pays = await db.payments.find(
+        {"company_id": cid, **period_filter},
+        {"_id": 0, "id": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1},
+    ).to_list(1000)
+    logs = await db.kiosk_print_log.find(
+        {"company_id": cid, "payment_id": {"$in": [p["id"] for p in pays]}},
+        {"_id": 0, "payment_id": 1, "emp_key": 1, "employee_name": 1},
+    ).to_list(2000)
+    logs_by_payment = {log["payment_id"]: log for log in logs}
+    emps = {}
+    for payment in pays:
+        log = logs_by_payment.get(payment["id"]) or {}
+        key = payment.get("kiosk_employee_id") or log.get("emp_key")
+        if key:
+            emps[key] = payment.get("kiosk_employee_name") or log.get("employee_name") or "Medewerker"
     return [{"key": k, "name": v} for k, v in sorted(emps.items(), key=lambda x: x[1])]
 
 
@@ -13153,6 +13497,12 @@ async def kiosk_create_payment(
         employee_id = None
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=cid,
+        tenant_id=body.tenant_id, amount=body.amount, currency=body.currency,
+    )
+    if body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        employee_id = None
     # Als een kiosk-medewerker is opgegeven → betaling gaat in pending_approval.
     # Beheerder ziet het en moet handtekening zetten om te bevestigen.
     # Zonder employee_id → klassieke directe boeking (legacy gedrag).
@@ -13912,8 +14262,12 @@ async def kiosk_whatsapp_receipt(payment_id: str, _session=Depends(get_kiosk_ses
 
     if has_sms:
         try:
-            sms_msg = await _receipt_sms(cid, payment_id, p_enriched["currency"], p_enriched["amount"])
-            await _send_company_sms(cid, cfg, to, sms_msg, "Betaalbewijs")
+            tenant_label = await _tenant_sms_identity(tenant, cid)
+            sms_msg = await _receipt_sms(
+                cid, payment_id, p_enriched["currency"], p_enriched["amount"],
+                tenant_label=tenant_label, max_segments=2,
+            )
+            await _send_company_sms(cid, cfg, to, sms_msg, "Betaalbewijs", max_segments=2)
             return {"sent": True, "channel": "sms", "to": to}
         except (MessenteError, HTTPException) as e:
             print(f"[kiosk-messente] sms failed payment={payment_id} err={e}")
@@ -14363,7 +14717,7 @@ def _receipt_fonts(rcfg: dict) -> tuple:
 
 _PRINT_METHOD_LABELS = {"cash": "Contant", "contant": "Contant", "bank": "Bankoverschrijving",
                         "card": "PIN", "creditcard": "Creditcard", "ideal": "iDEAL",
-                        "mope": "Mopé", "other": "Anders"}
+                        "mope": "Mopé", "uni5pay_qr": "Uni5Pay+ QR", "uni5pay_link": "Uni5Pay+", "other": "Anders"}
 
 
 async def _financial_receipt_data(tenant_id: str, session: dict, force_ktp: bool = False, opts: Optional[dict] = None) -> dict:
@@ -15138,6 +15492,7 @@ def _render_receipt_html_thermal(*, h, cb_paid, receipt_number, paid_at,
     method_label = {
         "cash": "CONTANT", "contant": "CONTANT", "bank": "OVERSCHRIJVING",
         "card": "PIN", "creditcard": "CREDITCARD", "ideal": "IDEAL", "mope": "MOPÉ",
+        "uni5pay_qr": "UNI5PAY+ QR", "uni5pay_link": "UNI5PAY+",
         "other": "ANDERS",
     }.get(method, (method or "").upper() or "—")
     outstanding_txt = (
@@ -16876,7 +17231,7 @@ async def _auto_invoice_loop():
 
 # ============================================================
 # DEMO ENVIRONMENT — gedeeld bedrijf met voorgevulde testdata,
-# automatisch gereset elke 30 minuten zodat bezoekers altijd
+# automatisch gereset elke 24 uur zodat bezoekers altijd
 # een schone, herkenbare staat zien.
 # ============================================================
 async def _ensure_demo_company() -> dict:
@@ -16898,7 +17253,7 @@ async def _ensure_demo_company() -> dict:
             "branding": {
                 "app_name": "Demo Vastgoed",
                 "primary_color": "#FF5C00",
-                "tagline": "Demo-omgeving — reset elke 30 min",
+                "tagline": "Demo-omgeving — reset elke 24 uur",
             },
             "bank_account_sr": "DSB Bank — 11.22.33.444 (Demo BV)",
             "demo_visits": 0,
@@ -16908,9 +17263,11 @@ async def _ensure_demo_company() -> dict:
     has_tenants = await db.tenants.count_documents({"company_id": cid})
     if not has_tenants:
         await _seed_demo_data(cid)
-    if c.get("plan") != "professional":
-        c["plan"] = "professional"
-        await db.companies.update_one({"id": cid}, {"$set": {"plan": "professional"}})
+    if (c.get("branding") or {}).get("tagline") == "Demo-omgeving — reset elke 30 min":
+        c["branding"]["tagline"] = "Demo-omgeving — reset elke 24 uur"
+        await db.companies.update_one(
+            {"id": cid}, {"$set": {"branding.tagline": c["branding"]["tagline"]}},
+        )
     if has_tenants and await db.apartments.count_documents({"company_id": cid}) < 20:
         await _demo_reset_tick()
     return c
@@ -16929,9 +17286,7 @@ async def _seed_demo_data(cid: str):
         {"id": loc_a_id, "company_id": cid, "name": "Hoofdvestiging — Paramaribo",
          "address": "Henck Arronstraat 1, Paramaribo", "is_demo": True, "created_at": iso_now},
     ])
-    # 5 appartementen — ALLE zijn bezet (Studio 1 + Penthouse zijn later
-    # in deze seed gekoppeld aan Kevin resp. Anisha; hun `tenant_id`
-    # wordt hieronder bijgewerkt na huurders-insert).
+    # Twintig appartementen; Roy en Dennis worden hieronder als vertrokken geseed.
     apts = []
     for i, (nr, rent, loc) in enumerate([
         ("HUIS 1A", 6000, loc_a_id), ("HUIS 1B", 5500, loc_a_id),
@@ -16954,8 +17309,7 @@ async def _seed_demo_data(cid: str):
             "is_demo": True, "created_at": iso(now_utc()),
         })
     await db.apartments.insert_many(apts)
-    # 5 huurders met contract — één per appartement zodat er geen
-    # "beschikbaar" appartement meer zichtbaar is in de demo.
+    # Een huurder en contract per appartement, inclusief twee vertrekvoorbeelden.
     tenants_data = [
         ("Jan Pieterse", "+597 8801001", "jan@demo.sr", apts[0], 1234, "male"),
         ("Marlies Sewdien", "+597 8801002", "marlies@demo.sr", apts[1], 5678, "female"),
@@ -17217,7 +17571,7 @@ async def _seed_demo_data(cid: str):
         "created_at": iso_now, "is_demo": True,
     })
     await db.payment_plan_installments.insert_many([
-        {"id": str(uuid.uuid4()), "plan_id": plan_id, "sequence": i + 1,
+        {"id": str(uuid.uuid4()), "company_id": cid, "plan_id": plan_id, "sequence": i + 1,
          "amount": 1500, "due_date": (now + timedelta(days=15 * (i + 1))).date().isoformat(),
          "status": "pending", "is_demo": True}
         for i in range(2)
@@ -17237,7 +17591,7 @@ async def _seed_demo_data(cid: str):
         })
         inst_amt = round(prent * 3 / 4)
         await db.payment_plan_installments.insert_many([
-            {"id": str(uuid.uuid4()), "plan_id": plan2_id, "sequence": i + 1,
+            {"id": str(uuid.uuid4()), "company_id": cid, "plan_id": plan2_id, "sequence": i + 1,
              "amount": inst_amt,
              "due_date": (now + timedelta(days=30 * (i - 1))).date().isoformat(),
              "status": "paid" if i == 0 else "pending", "is_demo": True}
@@ -17355,6 +17709,59 @@ async def _seed_demo_data(cid: str):
          "created_at": iso_now, "is_demo": True}
         for (t, apt, title, desc, status, priority) in maintenance_seeds
     ])
+    await _seed_demo_departures(cid, tenants, apts, deposits, invoices_to_insert, iso_now)
+
+
+async def _seed_demo_departures(cid, tenants, apartments, deposits, invoices, at):
+    """Bewaar de demo-vertrekken, zonder SMS, pushberichten of kasuitgave."""
+    for index, damage in ((2, 4000), (7, 0)):
+        tenant, apartment, deposit = tenants[index], apartments[index], deposits[index]
+        rows = sorted(
+            [inv for inv in invoices if inv["tenant_id"] == tenant["id"]],
+            key=lambda inv: (inv["period_year"], inv["period_month"]),
+        )
+        arrears_items = [{
+            "invoice_id": inv["id"],
+            "label": f"Huur {_MONTHS_NL[inv['period_month']]} {inv['period_year']}",
+            "amount": round(max(inv["amount_due"] - inv["paid_amount"], 0), 2),
+        } for inv in rows if inv["amount_due"] > inv["paid_amount"]]
+        arrears = sum(item["amount"] for item in arrears_items)
+        calc = _settle_deposit(deposit["amount"], damage, arrears)
+        amount = min(deposit["amount"], arrears)
+        pid, receipt = new_id(), f"D-BORG-{index + 1:02d}"
+        await db.payments.insert_one({
+            "id": pid, "company_id": cid, "tenant_id": tenant["id"], "apartment_id": apartment["id"],
+            "amount": amount, "currency": "SRD", "method": "borgverrekening", "category": "huur",
+            "note": "Verrekend met borg bij vertrek", "approved_by": "Demo Beheerder",
+            "settled_labels": [item["label"] for item in arrears_items],
+            "receipt_number": receipt, "paid_at": at, "created_at": at, "status": "approved", "is_demo": True,
+        })
+        await _allocate_payment_to_invoices(
+            [item["invoice_id"] for item in arrears_items], amount, pid,
+            paid_at=at, method="borgverrekening", receipt_number=receipt,
+        )
+        await db.deposits.update_one({"id": deposit["id"], "company_id": cid}, {"$set": {
+            "status": "partial", **calc, "deduction_damage": damage, "deduction_arrears": arrears,
+            "damage_items": [{"description": "schade", "amount": damage}] if damage else [],
+            "arrears_items": arrears_items, "refund_note": "", "refunded_at": at, "move_out": True,
+        }})
+        await db.contracts.update_many({"tenant_id": tenant["id"], "company_id": cid}, {"$set": {
+            "active": False, "status": "ended", "end_date": at[:10],
+        }})
+        await db.apartments.update_one({"id": apartment["id"], "company_id": cid}, {"$set": {
+            "status": "vacant", "tenant_id": None,
+        }})
+        async for inv in db.invoices.find({"tenant_id": tenant["id"], "company_id": cid}, {"_id": 0}):
+            fields = {"archived": True, "archived_at": at}
+            if inv["status"] in _UNPAID_STATUSES:
+                fields.update({"status": "archived", "status_before_archive": inv["status"]})
+            await db.invoices.update_one({"id": inv["id"], "company_id": cid}, {"$set": fields})
+        await db.tenants.update_one({"id": tenant["id"], "company_id": cid}, {"$set": {
+            "status": "archived", "archived_at": at, "move_out_date": at[:10],
+            "archived_apartment_id": apartment["id"], "archived_apartment_number": apartment["number"],
+            "apartment_id": None, "outstanding_after_move_out": calc["amount_due"],
+            "currency_at_move_out": "SRD", "move_out_deposit_id": deposit["id"],
+        }})
 
 
 async def _demo_reset_tick():
@@ -17366,7 +17773,7 @@ async def _demo_reset_tick():
         "tenants", "apartments", "locations", "contracts", "invoices",
         "payments", "payment_plans", "payment_plan_installments", "deposits",
         "employees", "cash_book", "maintenance", "kasgeld", "kasgeld_entries",
-        "fines", "notifications", "kiosk_sessions", "power_devices", "power_log",
+        "fines", "notifications", "kiosk_sessions", "power_devices", "power_log", "rent_checkouts", "customer_displays",
     ]
     for coll in collections:
         try:
@@ -17379,21 +17786,24 @@ async def _demo_reset_tick():
 
 
 def _demo_next_reset_ts() -> float:
-    """Volgende reset-moment: elk heel/half uur (UTC), onafhankelijk van opstarttijd."""
+    """Volgende reset-moment: dagelijks om 00:00 UTC, onafhankelijk van opstarttijd."""
     import time
     now = time.time()
-    return (int(now // 1800) + 1) * 1800
+    return (int(now // DEMO_RESET_INTERVAL_SECONDS) + 1) * DEMO_RESET_INTERVAL_SECONDS
 
 
 @api.get("/public/demo-reset-info")
 async def demo_reset_info():
     import time
     nxt = _demo_next_reset_ts()
-    return {"seconds_left": max(0, int(nxt - time.time())), "interval_minutes": 30}
+    return {
+        "seconds_left": max(0, int(nxt - time.time())),
+        "interval_minutes": DEMO_RESET_INTERVAL_SECONDS // 60,
+    }
 
 
 async def _demo_reset_loop():
-    """Achtergrond-loop: reset demo-omgeving elke 30 minuten (op :00 en :30)."""
+    """Achtergrond-loop: reset demo-omgeving elke 24 uur (om 00:00 UTC)."""
     import asyncio
     import time
     try:
@@ -18111,36 +18521,177 @@ async def tenant_move_out(tenant_id: str, body: MoveOutIn, user=Depends(require_
 
 @api.get("/tenants/archived")
 async def list_archived_tenants(user=Depends(get_current_user)):
-    return await db.tenants.find({**scope(user), "status": "archived"},
+    return await db.tenants.find({**scope(user), "status": {"$in": ["archived", "deleting"]}},
                                  {"_id": 0, "pin_hash": 0}).sort("archived_at", -1).to_list(1000)
 
 
 class SettleDebtIn(BaseModel):
-    method: Literal["contant", "pin", "bank"]
+    method: Literal["contant", "bank", "creditcard", "ideal", "mope", "uni5pay_qr", "uni5pay_link"]
     operator_name: Optional[str] = None
+    stripe_payment_intent_id: Optional[str] = None
+    mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
+
+
+class WriteOffDebtIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+    expected_amount: float = Field(gt=0, allow_inf_nan=False)
+
+
+@api.get("/kiosk/debt-payment-options")
+async def archived_debt_payment_options(_session=Depends(get_kiosk_session)):
+    return {"online_supported": True}
+
+
+@api.post("/tenants/{tenant_id}/write-off-debt")
+async def write_off_archived_debt(tenant_id: str, body: WriteOffDebtIn,
+                                  user=Depends(require_role("admin", "superadmin", "boekhouder"))):
+    if user.get("staff"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder of boekhouder mag restschuld afboeken")
+    if not user.get("active_company_id"):
+        raise HTTPException(status_code=400, detail="Selecteer eerst een bedrijf")
+    reason = body.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="Een reden voor de afboeking is verplicht")
+    query = {"id": tenant_id, **scope(user), "status": "archived"}
+    t = await db.tenants.find_one(query, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Gearchiveerde huurder niet gevonden")
+    if t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze restschuld loopt een online betaling. Wacht op de betaalstatus.")
+    due = round(float(t.get("outstanding_after_move_out") or 0), 2)
+    if due <= 0 or due != round(body.expected_amount, 2):
+        raise HTTPException(status_code=409, detail="De restschuld is gewijzigd, betaald of al afgeboekt. Vernieuw het overzicht.")
+    entry = {
+        "id": new_id(), "amount": due, "currency": t.get("currency_at_move_out") or "SRD",
+        "reason": reason, "created_at": iso(now_utc()), "created_by": user["id"],
+        "created_by_name": user.get("name") or user.get("email") or "Beheerder",
+        "apartment_number": t.get("archived_apartment_number"), "move_out_date": t.get("move_out_date"),
+    }
+    # Het auditspoor en de resterende vordering wijzigen samen, zonder kas- of betaalboeking.
+    result = await db.tenants.update_one({
+        **query, "outstanding_after_move_out": t.get("outstanding_after_move_out"),
+        "move_out_deposit_id": t.get("move_out_deposit_id"),
+        "currency_at_move_out": t.get("currency_at_move_out"),
+        "debt_checkout_reservation": {"$exists": False},
+    }, {
+        "$set": {"outstanding_after_move_out": 0},
+        "$push": {"debt_write_offs": entry},
+    })
+    if not result.modified_count:
+        raise HTTPException(status_code=409, detail="De restschuld is ondertussen gewijzigd. Vernieuw het overzicht.")
+    return {"ok": True, "write_off": entry}
+
+
+async def _consume_archived_debt_payment(body: SettleDebtIn, tenant: dict, amount: float, currency: str):
+    stripe_method = body.method in ("creditcard", "ideal")
+    if body.stripe_payment_intent_id and not stripe_method:
+        raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Stripe-betaling")
+    if body.mope_payment_request_id and body.method != "mope":
+        raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    if body.uni5pay_transaction_id and body.method not in _company_uni5pay_routes.PAYMENT_METHODS:
+        raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Uni5Pay-betaling")
+    cid = tenant["company_id"]
+    if stripe_method:
+        if not body.stripe_payment_intent_id:
+            raise HTTPException(status_code=400, detail="Creditcard/iDEAL vereist een voltooide Stripe-betaling")
+        tx = await db.kiosk_stripe_payments.find_one({
+            "payment_intent_id": body.stripe_payment_intent_id, "company_id": cid,
+            "tenant_id": tenant["id"],
+        }, {"_id": 0})
+        if (not tx or tx.get("currency") != currency or round(float(tx.get("amount") or 0), 2) != amount
+                or tx.get("method") != ("card" if body.method == "creditcard" else "ideal")):
+            raise HTTPException(status_code=400, detail="De Stripe-betaling komt niet overeen met deze restschuld")
+        await _company_stripe_routes.consume_kiosk_stripe_payment(cid, body.stripe_payment_intent_id)
+    elif body.method == "mope":
+        if not body.mope_payment_request_id:
+            raise HTTPException(status_code=400, detail="Mopé vereist een voltooid betaalverzoek")
+        await _company_mope_routes.consume_mope_payment(
+            body.mope_payment_request_id, company_id=cid, tenant_id=tenant["id"], amount=amount, currency=currency,
+        )
+    elif body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        if not body.uni5pay_transaction_id:
+            raise HTTPException(status_code=400, detail="Uni5Pay vereist een voltooide betaling")
+        await _company_uni5pay_routes.consume_uni5pay_payment(
+            body.uni5pay_transaction_id, method=body.method, company_id=cid,
+            tenant_id=tenant["id"], amount=amount, currency=currency,
+        )
 
 
 @api.post("/kiosk/tenants/{tenant_id}/settle-debt")
 async def kiosk_settle_archived_debt(tenant_id: str, body: SettleDebtIn, _session=Depends(get_kiosk_session)):
-    cid = _session["company_id"]
+    return await _settle_archived_debt(tenant_id, body, _session["company_id"])
+
+
+async def _book_debt_checkout(checkout: dict) -> dict:
+    proof_field = {
+        "creditcard": "stripe_payment_intent_id", "ideal": "stripe_payment_intent_id",
+        "mope": "mope_payment_request_id", "uni5pay_link": "uni5pay_transaction_id",
+    }[checkout["method"]]
+    result = await _settle_archived_debt(
+        checkout["tenant_id"],
+        SettleDebtIn(method=checkout["method"], **{proof_field: checkout["provider_id"]}),
+        checkout["company_id"], checkout=checkout,
+    )
+    return {"id": result["payment_id"], "receipt_number": result["receipt_number"]}
+
+
+async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *, checkout: Optional[dict] = None):
+    proof_field = {
+        "creditcard": "stripe_payment_intent_id", "ideal": "stripe_payment_intent_id",
+        "mope": "mope_payment_request_id", "uni5pay_qr": "uni5pay_transaction_id", "uni5pay_link": "uni5pay_transaction_id",
+    }.get(body.method)
+    if proof_field and getattr(body, proof_field):
+        previous = await db.payments.find_one({
+            "company_id": cid, "tenant_id": tenant_id, "kind": "restschuld", "status": "approved",
+            "method": body.method, proof_field: getattr(body, proof_field),
+        }, {"_id": 0})
+        if previous:
+            return {"ok": True, "payment_id": previous["id"], "receipt_number": previous["receipt_number"],
+                    "amount": previous["amount"], "currency": previous["currency"]}
     t = await db.tenants.find_one({"id": tenant_id, "company_id": cid, "status": "archived"}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Gearchiveerde huurder niet gevonden")
     due = round(float(t.get("outstanding_after_move_out") or 0), 2)
     if due <= 0:
         raise HTTPException(status_code=400, detail="Geen restschuld openstaand")
-    claim = await db.tenants.update_one({"id": tenant_id, "outstanding_after_move_out": t.get("outstanding_after_move_out")},
-                                        {"$set": {"outstanding_after_move_out": 0, "debt_settled_at": iso(now_utc())}})
-    if not claim.modified_count:
-        raise HTTPException(status_code=409, detail="Restschuld is al betaald")
     cur = t.get("currency_at_move_out") or "SRD"
-    pid, rno, paid_at = new_id(), await _next_receipt_number(), iso(now_utc())
+    reservation = checkout["id"] if checkout else {"$exists": False}
+    if checkout:
+        if (t.get("move_out_deposit_id") != checkout.get("move_out_deposit_id")
+                or cur != checkout["currency"] or round(due * 100) != checkout["amount_cents"]):
+            raise HTTPException(status_code=409, detail="Deze betaling hoort niet bij de huidige restschuld.")
+    elif t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze restschuld loopt een online betaling. Wacht op de betaalstatus.")
+    pid, paid_at = new_id(), iso(now_utc())
+    claim = await db.tenants.update_one({"id": tenant_id, "company_id": cid, "status": "archived",
+                                        "outstanding_after_move_out": t.get("outstanding_after_move_out"),
+                                        "move_out_deposit_id": t.get("move_out_deposit_id"),
+                                        "debt_checkout_reservation": reservation},
+                                        {"$set": {"outstanding_after_move_out": 0, "debt_settled_at": paid_at,
+                                                  "debt_collection_id": pid}})
+    if not claim.modified_count:
+        raise HTTPException(status_code=409, detail="Restschuld is gewijzigd, betaald of afgeboekt")
+    try:
+        await _consume_archived_debt_payment(body, t, due, cur)
+    except Exception:
+        await db.tenants.update_one({
+            "id": tenant_id, "company_id": cid, "status": "archived", "debt_collection_id": pid,
+            "move_out_deposit_id": t.get("move_out_deposit_id"), "outstanding_after_move_out": 0,
+        }, {"$set": {"outstanding_after_move_out": due}, "$unset": {"debt_settled_at": "", "debt_collection_id": ""}})
+        raise
+    rno = await _next_receipt_number()
     await db.payments.insert_one({
         "id": pid, "company_id": cid, "tenant_id": tenant_id, "apartment_id": t.get("archived_apartment_id"),
         "amount": due, "currency": cur, "method": body.method, "category": "huur",
         "note": "Restschuld na vertrek", "receipt_number": rno, "paid_at": paid_at, "created_at": paid_at,
         "status": "approved", "kind": "restschuld",
-        "kiosk_employee_name": (body.operator_name or "").strip()[:80] or None, "approved_by": "Kiosk",
+        "rent_checkout_id": checkout["id"] if checkout else None,
+        "stripe_payment_intent_id": body.stripe_payment_intent_id,
+        "mope_payment_request_id": body.mope_payment_request_id,
+        "uni5pay_transaction_id": body.uni5pay_transaction_id,
+        "kiosk_employee_name": (body.operator_name or "").strip()[:80] or None,
+        "approved_by": "Online betaallink" if checkout else "Kiosk",
     })
     # Restanten van gearchiveerde facturen afboeken (oudste eerst).
     left = due
@@ -18173,10 +18724,21 @@ async def archived_tenant_invoices(tenant_id: str, user=Depends(get_current_user
 
 @api.delete("/tenants/{tenant_id}/permanent")
 async def delete_archived_tenant(tenant_id: str, user=Depends(require_role("admin", "superadmin"))):
-    t = await db.tenants.find_one({"id": tenant_id, **scope(user), "status": "archived"}, {"_id": 0})
+    t = await db.tenants.find_one({"id": tenant_id, **scope(user), "status": {"$in": ["archived", "deleting"]}}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Alleen gearchiveerde huurders kunnen permanent verwijderd worden")
+    if t.get("debt_write_offs"):
+        raise HTTPException(status_code=409, detail="Deze huurder heeft afboekingen. De boekhoudhistorie moet behouden blijven.")
+    if t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze huurder loopt een online betaling. Wacht op de betaalstatus.")
     cid = t["company_id"]
+    claim = await db.tenants.update_one({
+        "id": tenant_id, "company_id": cid, "status": {"$in": ["archived", "deleting"]},
+        "debt_write_offs.0": {"$exists": False},
+        "debt_checkout_reservation": {"$exists": False},
+    }, {"$set": {"status": "deleting"}})
+    if not claim.matched_count:
+        raise HTTPException(status_code=409, detail="De huurder is ondertussen gewijzigd. Vernieuw het archief.")
     q = {"company_id": cid, "tenant_id": tenant_id}
     asset_ids = [u.rsplit("/", 1)[-1] for u in (t.get("id_photo_url"), t.get("avatar_url"))
                  if isinstance(u, str) and "/landing/asset/" in u]
@@ -18200,6 +18762,8 @@ async def tenant_reactivate(tenant_id: str, body: ReactivateIn, user=Depends(req
     t = await db.tenants.find_one({"id": tenant_id, **scope(user), "status": "archived"}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Gearchiveerde huurder niet gevonden")
+    if t.get("debt_checkout_reservation"):
+        raise HTTPException(status_code=409, detail="Voor deze huurder loopt een online betaling. Wacht op de betaalstatus.")
     aid = body.apartment_id if "apartment_id" in body.model_fields_set else t.get("archived_apartment_id")
     if aid:
         res = await db.apartments.update_one(
@@ -18208,9 +18772,19 @@ async def tenant_reactivate(tenant_id: str, body: ReactivateIn, user=Depends(req
             {"$set": {"tenant_id": tenant_id, "status": "occupied"}})
         if not res.modified_count:
             raise HTTPException(status_code=409, detail="Appartement is niet meer beschikbaar")
-    await db.tenants.update_one({"id": tenant_id}, {"$set": {
+    result = await db.tenants.update_one({
+        "id": tenant_id, "company_id": t["company_id"], "status": "archived",
+        "debt_checkout_reservation": {"$exists": False},
+    }, {"$set": {
         "status": "active", "apartment_id": aid, "deposit_required": True, "deposit_status": "pending",
         "reactivated_at": iso(now_utc())}, "$unset": {"deposit_id": ""}})
+    if not result.modified_count:
+        if aid:
+            await db.apartments.update_one(
+                {"id": aid, "company_id": t["company_id"], "tenant_id": tenant_id},
+                {"$set": {"tenant_id": None, "status": "vacant"}},
+            )
+        raise HTTPException(status_code=409, detail="De huurder is gewijzigd of er loopt een online betaling. Vernieuw het overzicht.")
     return await _enrich_tenant(await db.tenants.find_one({"id": tenant_id}, {"_id": 0}))
 
 
@@ -21148,7 +21722,7 @@ def _receipt_template(cfg: dict, payment_id: Optional[str], name: str, company: 
 
 
 async def _sms_document_message(company_id: str, document_type: str, document_id: str,
-                                text: str) -> str:
+                                text: str, *, max_segments: int = 1) -> str:
     from urllib.parse import urlsplit
     from messente_service import validate_sms_body
 
@@ -21160,7 +21734,7 @@ async def _sms_document_message(company_id: str, document_type: str, document_id
     token = secrets.token_urlsafe(16)
     url = _public_url(f"/api/r/{token}")
     body = f"{text} {url}"
-    validate_sms_body(body)
+    validate_sms_body(body, max_segments=max_segments)
     await db.sms_receipt_links.insert_one({
         "_id": hashlib.sha256(token.encode("ascii")).hexdigest(),
         "company_id": company_id, "document_type": document_type,
@@ -21170,12 +21744,30 @@ async def _sms_document_message(company_id: str, document_type: str, document_id
     return body
 
 
+async def _tenant_sms_identity(tenant: dict, company_id: str) -> str:
+    name = str(tenant.get("name") or "Huurder").strip()
+    apartment_number = str(tenant.get("apartment_number") or "").strip()
+    apartment_id = tenant.get("apartment_id")
+    if not apartment_number and apartment_id:
+        apartment = await db.apartments.find_one(
+            {"id": apartment_id, "company_id": company_id}, {"_id": 0, "number": 1},
+        )
+        apartment_number = str((apartment or {}).get("number") or "").strip()
+    return f"{name} (app. {apartment_number})" if apartment_number else name
+
+
 async def _receipt_sms(company_id: str, payment_id: str, currency: str, amount: float,
-                       extra: str = "") -> str:
-    text = f"Betaling {currency} {amount:.2f} ontvangen. Bekijk bon:"
+                       extra: str = "", *, tenant_label: Optional[str] = None,
+                       max_segments: int = 1) -> str:
+    text = (
+        f"Betaling {currency} {amount:.2f} ontvangen voor {tenant_label}."
+        if tenant_label else f"Betaling {currency} {amount:.2f} ontvangen."
+    )
     if extra.strip():
         text = f"{extra.strip()}\n{text}"
-    return await _sms_document_message(company_id, "payment", payment_id, text)
+    return await _sms_document_message(
+        company_id, "payment", payment_id, text, max_segments=max_segments,
+    )
 
 
 async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
@@ -21187,22 +21779,27 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
         cfg = await get_company_section(company_id, "messente")
         if not cfg.get("enabled") or not (cfg.get("sms_from") or "").strip():
             raise ValueError("Messente SMS is niet ingeschakeld of de SMS-afzender ontbreekt")
-        text = f"Factuur {invoice['invoice_number']}: {invoice['currency']} {float(invoice['amount']):.2f}. Bekijk factuur:"
-        msg = await _sms_document_message(company_id, "invoice", invoice["id"], text)
-        await _send_company_sms(company_id, cfg, phone, msg, "Nieuwe factuur")
+        tenant_label = await _tenant_sms_identity(tenant, company_id)
+        text = (
+            f"Factuur {invoice['invoice_number']}: {tenant_label}, "
+            f"{invoice['currency']} {float(invoice['amount']):.2f}."
+        )
+        msg = await _sms_document_message(company_id, "invoice", invoice["id"], text, max_segments=2)
+        await _send_company_sms(company_id, cfg, phone, msg, "Nieuwe factuur", max_segments=2)
     except Exception as exc:
         _logging.getLogger("uvicorn.error").warning(
             "Automatische factuur-SMS niet verzonden voor factuur %s: %s", invoice.get("id"), exc,
         )
 
 
-async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purpose: str):
+async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purpose: str,
+                            *, max_segments: int = 1):
     from urllib.parse import urlsplit
     from messente_service import send_sms, _validate_number, validate_sms_body
     from settings_service import encrypt
 
     recipient = _validate_number(to)
-    validate_sms_body(body)
+    validate_sms_body(body, max_segments=max_segments)
     record_id = secrets.token_urlsafe(24)
     base = (os.environ.get("APP_PUBLIC_URL") or "").rstrip("/")
     parsed = urlsplit(base)
@@ -21216,7 +21813,10 @@ async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purp
         "callback_secret": encrypt(cfg.get("api_password")) if callback else None,
     })
     try:
-        result = await send_sms(cfg, recipient, body, dlr_url=callback)
+        send_options = {"dlr_url": callback}
+        if max_segments > 1:
+            send_options["max_segments"] = max_segments
+        result = await send_sms(cfg, recipient, body, **send_options)
     except Exception:
         await db.sms_history.update_one(
             {"_id": record_id, "status": "sending"},
@@ -21289,7 +21889,7 @@ async def sms_history(user=Depends(require_role("admin", "superadmin"))):
 async def _messente_send(cfg: dict, channel: str, to: str, body: str,
                        *, template_kind: Optional[str] = None, variables: Optional[dict] = None,
                        media_url: Optional[str] = None, company_id: Optional[str] = None,
-                       purpose: str = "Bericht"):
+                       purpose: str = "Bericht", max_segments: int = 1):
     from messente_service import send_whatsapp, send_sms, MessenteError
     try:
         if channel == "whatsapp":
@@ -21297,7 +21897,7 @@ async def _messente_send(cfg: dict, channel: str, to: str, body: str,
         elif channel == "sms":
             if not company_id:
                 raise HTTPException(status_code=400, detail="Bedrijf ontbreekt voor SMS-overzicht.")
-            await _send_company_sms(company_id, cfg, to, body, purpose)
+            await _send_company_sms(company_id, cfg, to, body, purpose, max_segments=max_segments)
         else:
             raise HTTPException(status_code=400, detail="Onbekend berichtenkanaal.")
     except MessenteError as e:
@@ -21337,13 +21937,18 @@ async def message_payment_receipt(payment_id: str, body: MessageSendIn, user=Dep
     else:
         from messente_service import MessenteError
         try:
-            msg = await _receipt_sms(company_id_of(user), payment_id, p["currency"], p["amount"], body.message or "")
+            tenant_label = await _tenant_sms_identity(tenant, company_id_of(user))
+            msg = await _receipt_sms(
+                company_id_of(user), payment_id, p["currency"], p["amount"], body.message or "",
+                tenant_label=tenant_label, max_segments=2,
+            )
         except MessenteError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
     await _messente_send(
         cfg, body.channel, to, msg, template_kind=template_kind, variables=variables,
         media_url=_public_url(f"/api/payments/{payment_id}/image"),
         company_id=company_id_of(user), purpose="Betaalbewijs",
+        max_segments=2 if body.channel == "sms" else 1,
     )
     return {"ok": True, "sent_to": to, "channel": body.channel}
 
@@ -21377,9 +21982,12 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
     if body.channel == "sms":
         from messente_service import MessenteError
         try:
+            tenant_label = await _tenant_sms_identity(tenant, company_id_of(user))
             msg = await _sms_document_message(
                 company_id_of(user), "invoice", invoice_id,
-                f"{extra}Factuur {inv['invoice_number']}: {inv['currency']} {invoice_amount:.2f}. Bekijk factuur:",
+                f"{extra}Factuur {inv['invoice_number']}: {tenant_label}, "
+                f"{inv['currency']} {invoice_amount:.2f}.",
+                max_segments=2,
             )
         except MessenteError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
@@ -21389,6 +21997,7 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
             tenant.get("name") or "Huurder", brand_name, f"{inv['currency']} {invoice_amount:.2f}",
             inv["invoice_number"], _public_url(f"/api/invoices/{invoice_id}/image"),
         ),
+        max_segments=2 if body.channel == "sms" else 1,
     )
     return {"ok": True, "sent_to": to, "channel": body.channel}
 
@@ -21402,12 +22011,14 @@ async def tenant_payment_reminder(
     """Stuur een herinnering naar een huurder met een overzicht van ALLE
     openstaande facturen (één bericht met opsomming van maanden + totaal).
 
-    body = {channel: 'whatsapp' | 'sms' | 'email', message?: str}
+    body = {channel: 'whatsapp' | 'sms' | 'email', message?: str, include_payment_link?: bool}
     """
     channel = (body.get("channel") or "whatsapp").lower()
     custom_msg = (body.get("message") or "").strip()
     if channel not in ("whatsapp", "sms", "email"):
         raise HTTPException(status_code=400, detail="Onbekend kanaal")
+    if not isinstance(body.get("include_payment_link", False), bool):
+        raise HTTPException(status_code=400, detail="Ongeldige keuze voor de betaallink")
 
     sc = scope(user)
     tenant = await db.tenants.find_one({"id": tenant_id, **sc}, {"_id": 0})
@@ -21459,6 +22070,19 @@ async def tenant_payment_reminder(
     invs = reminder_invoices
     if not invs:
         raise HTTPException(status_code=400, detail="Deze huurder heeft geen openstaande facturen")
+
+    if channel == "sms" and body.get("include_payment_link", False):
+        from routes.rent_checkout import _send_checkout
+
+        result = await _send_checkout(
+            [invoice["id"] for invoice in invs], company_id_of(user),
+            message_prefix=f"{custom_msg}\n" if custom_msg else "",
+            max_segments=2, purpose="Betalingsherinnering",
+        )
+        return {
+            "sent": True, "channel": "sms", "to": tenant["phone"], "count": len(invs),
+            "expires_at": result["expires_at"], "message": result["message"],
+        }
 
     cur = invs[0].get("currency", "SRD")
     total = round(sum(i["_reminder_outstanding"] for i in invs), 2)
@@ -21526,14 +22150,19 @@ async def tenant_payment_reminder(
         f"Gelieve zo spoedig mogelijk te betalen.\n\n— {brand_name}"
     )
     if channel == "sms":
-        msg = (f"{extra}Herinnering: {len(invs)} openstaande factuur(en), "
-               f"totaal {cur} {total:.2f}. Betaal via de kiosk.")
+        tenant_label = await _tenant_sms_identity(tenant, company_id_of(user))
+        invoice_word = "factuur" if len(invs) == 1 else "facturen"
+        msg = (
+            f"{extra}Herinnering voor {tenant_label}: {len(invs)} openstaande "
+            f"{invoice_word}, totaal {cur} {total:.2f}."
+        )
     await _messente_send(
         cfg, channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Betalingsherinnering",
         variables=whatsapp_variables(
             tenant.get("name") or "Huurder", brand_name, f"{cur} {total:.2f}",
             period_label, _public_url("/kiosk/huurder"),
         ),
+        max_segments=2 if channel == "sms" else 1,
     )
     return {"sent": True, "channel": channel, "to": to, "count": len(invs)}
 
@@ -21595,13 +22224,15 @@ async def message_overdue_reminder(tenant_id: str, body: MessageSendIn, user=Dep
         f"— {brand_name}"
     )
     if body.channel == "sms":
-        msg = f"{extra}Herinnering: {bal['currency']} {bal['balance']:.2f} staat open. Betaal via de kiosk."
+        tenant_label = await _tenant_sms_identity(t, company_id_of(user))
+        msg = f"{extra}Herinnering voor {tenant_label}: {bal['currency']} {bal['balance']:.2f} staat open."
     await _messente_send(
         cfg, body.channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Betalingsherinnering",
         variables=whatsapp_variables(
             t.get("name") or "Huurder", brand_name, f"{bal['currency']} {bal['balance']:.2f}",
             "Openstaand saldo", _public_url("/kiosk/huurder"),
         ),
+        max_segments=2 if body.channel == "sms" else 1,
     )
     return {"ok": True, "sent_to": to, "channel": body.channel}
 
@@ -21948,6 +22579,12 @@ _route_deps.publish_power_cutoff_receipt = _publish_power_cutoff_receipt
 _route_deps.get_overdue_tenants = _company_overdue_tenants
 _route_deps.require_plan_feature = _require_plan_feature
 _route_deps.company_has_plan_feature = _company_has_plan_feature
+_route_deps.enrich_rent_invoices = _enrich_invoices_batch
+_route_deps.book_rent_checkout = _book_rent_checkout
+_route_deps.book_debt_checkout = _book_debt_checkout
+_route_deps.broadcast_company_event = _sse_broadcast
+_route_deps.send_company_sms = _send_company_sms
+_route_deps.get_company_section = get_company_section
 app.include_router(_nfc_routes.router, prefix="/api")
 app.include_router(_saas_ops_routes.router, prefix="/api")
 app.include_router(_superadmin_routes.router, prefix="/api")
@@ -21955,10 +22592,20 @@ app.include_router(_superadmin_routes.router, prefix="/api")
 # SaaS Stripe betalingen — custom PaymentIntent flow (geen hosted checkout)
 from routes import saas_stripe as _saas_stripe_routes  # noqa: E402
 app.include_router(_saas_stripe_routes.router, prefix="/api")
+from routes import saas_uni5pay as _saas_uni5pay_routes  # noqa: E402
+app.include_router(_saas_uni5pay_routes.router, prefix="/api")
+from routes import saas_mope as _saas_mope_routes  # noqa: E402
+app.include_router(_saas_mope_routes.router, prefix="/api")
 from routes import company_stripe as _company_stripe_routes  # noqa: E402
 app.include_router(_company_stripe_routes.router, prefix="/api")
 from routes import company_mope as _company_mope_routes  # noqa: E402
 app.include_router(_company_mope_routes.router, prefix="/api")
+from routes import company_uni5pay as _company_uni5pay_routes  # noqa: E402
+app.include_router(_company_uni5pay_routes.router, prefix="/api")
+from routes import customer_displays as _customer_display_routes  # noqa: E402
+app.include_router(_customer_display_routes.router, prefix="/api")
+from routes import rent_checkout as _rent_checkout_routes  # noqa: E402
+app.include_router(_rent_checkout_routes.router, prefix="/api")
 from routes import power as _power_routes  # noqa: E402
 app.include_router(_power_routes.router, prefix="/api")
 
@@ -22393,7 +23040,7 @@ async def pwa_manifest(request: Request, role: str = "beheer", slug: str | None 
 _plan_core = _build_plan_pay_core(db, _pp_helpers)
 
 
-async def _mope_installment_amount(plan: dict, seq: int, requested_amount: Optional[float]) -> float:
+async def _online_installment_amount(plan: dict, seq: int, requested_amount: Optional[float]) -> float:
     if plan.get("status") != "active":
         raise HTTPException(status_code=400, detail="Regeling is niet actief")
     installment = await db.payment_plan_installments.find_one(
@@ -22432,11 +23079,12 @@ async def tenant_portal_payment_plans(tenant=Depends(get_tenant_session)):
 
 
 class _TenantPayInstallmentIn(BaseModel):
-    method: Literal["contant", "bank", "pin", "creditcard", "mope"] = "contant"
+    method: Literal["contant", "bank", "pin", "creditcard", "mope", "uni5pay_qr", "uni5pay_link"] = "contant"
     note: Optional[str] = ""
     amount: Optional[float] = None
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
 
 
 @app.post("/api/tenant-portal/payment-plans/{plan_id}/installments/{seq}/pay")
@@ -22458,7 +23106,7 @@ async def tenant_portal_pay_installment(
     if body.method == "mope":
         if not body.mope_payment_request_id:
             raise HTTPException(status_code=400, detail="Mopé vereist een voltooid betaalverzoek")
-        amount = await _mope_installment_amount(plan, seq, body.amount)
+        amount = await _online_installment_amount(plan, seq, body.amount)
         from routes.company_mope import consume_mope_payment
         await consume_mope_payment(
             body.mope_payment_request_id, company_id=tenant["company_id"], tenant_id=tenant["id"],
@@ -22467,10 +23115,17 @@ async def tenant_portal_pay_installment(
         body.amount = amount
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
+    if body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        body.amount = await _online_installment_amount(plan, seq, body.amount)
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=tenant["company_id"],
+        tenant_id=tenant["id"], amount=body.amount or 0, currency=plan.get("currency") or "SRD",
+    )
     out = await _plan_core["pay_installment_for"](
         plan, seq,
         method=body.method, amount=body.amount, note=body.note or "",
         mope_payment_request_id=body.mope_payment_request_id,
+        uni5pay_transaction_id=body.uni5pay_transaction_id,
         received_by=tenant.get("name") or "Huurder Kiosk",
         approved_by_label=tenant.get("name") or "Huurder Kiosk",
         status="pending_approval" if body.method == "pin" else "approved",
@@ -22498,12 +23153,13 @@ async def kiosk_tenant_payment_plans(tenant_id: str, _session=Depends(get_kiosk_
 
 
 class _KioskPayInstallmentIn(BaseModel):
-    method: Literal["contant", "bank", "creditcard", "ideal", "mope"] = "contant"
+    method: Literal["contant", "bank", "creditcard", "ideal", "mope", "uni5pay_qr", "uni5pay_link"] = "contant"
     note: Optional[str] = ""
     amount: Optional[float] = None
     employee_id: Optional[str] = None
     employee_pin: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
+    uni5pay_transaction_id: Optional[str] = None
 
 
 @app.post("/api/kiosk/payment-plans/{plan_id}/installments/{seq}/pay")
@@ -22524,7 +23180,7 @@ async def kiosk_pay_installment(
     if body.method == "mope":
         if not body.mope_payment_request_id:
             raise HTTPException(status_code=400, detail="Mopé vereist een voltooid betaalverzoek")
-        amount = await _mope_installment_amount(plan, seq, body.amount)
+        amount = await _online_installment_amount(plan, seq, body.amount)
         from routes.company_mope import consume_mope_payment
         await consume_mope_payment(
             body.mope_payment_request_id, company_id=cid, tenant_id=plan["tenant_id"],
@@ -22534,6 +23190,12 @@ async def kiosk_pay_installment(
     elif body.mope_payment_request_id:
         raise HTTPException(status_code=400, detail="Ongeldige combinatie van methode en Mopé-betaling")
 
+    if body.method in _company_uni5pay_routes.PAYMENT_METHODS:
+        body.amount = await _online_installment_amount(plan, seq, body.amount)
+    await _company_uni5pay_routes.consume_uni5pay_payment(
+        body.uni5pay_transaction_id, method=body.method, company_id=cid,
+        tenant_id=plan["tenant_id"], amount=body.amount or 0, currency=plan.get("currency") or "SRD",
+    )
     kiosk_emp_id, kiosk_emp_name, status = None, None, "approved"
     if body.employee_id:
         emp = await db.employees.find_one(
@@ -22552,6 +23214,7 @@ async def kiosk_pay_installment(
         plan, seq,
         method=body.method, amount=body.amount, note=body.note or "",
         mope_payment_request_id=body.mope_payment_request_id,
+        uni5pay_transaction_id=body.uni5pay_transaction_id,
         received_by=kiosk_emp_name or "Operator Kiosk",
         approved_by_label=kiosk_emp_name or "Operator Kiosk",
         status=status,

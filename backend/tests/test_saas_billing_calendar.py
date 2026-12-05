@@ -10,6 +10,7 @@ from saas_billing_calendar import (
     next_monthly_invoice_date,
     fixed_monthly_invoice_date,
     fixed_monthly_billing_period,
+    immediate_monthly_invoice_period,
     first_monthly_invoice_after_trial,
     invoice_covers_period,
     invoice_fully_covers_period,
@@ -29,6 +30,19 @@ def test_first_month_is_prorated_by_remaining_calendar_days():
     end = plan_period_end({"interval": "month"}, start)
 
     assert saas_invoice_amount({"interval": "month"}, 3000, start, end) == 1600
+
+
+def test_upgrade_difference_does_not_replace_the_base_subscription_charge():
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    end = plan_period_end({"interval": "month"}, start)
+    upgrade = {
+        "kind": "plan_change", "price_difference": 50,
+        "period_start": start.isoformat(), "period_end": end.isoformat(),
+    }
+    assert not invoice_covers_period(upgrade, start, end)
+    assert not invoice_fully_covers_period(upgrade, start, end)
+    assert not invoice_fully_covers_period({"charge_history": [upgrade]}, start, end)
+    assert saas_invoice_amount({"interval": "month"}, 50, end, end) == 1.61
 
 
 def test_quarterly_and_yearly_plans_keep_their_existing_periods():
@@ -74,6 +88,16 @@ def test_fixed_monthly_invoice_covers_its_billed_calendar_month():
     assert december_start == datetime(2026, 12, 1, tzinfo=timezone.utc)
     assert december_end == datetime(2026, 12, 31, tzinfo=timezone.utc)
     assert saas_invoice_due_date(december_end + timedelta(days=1)) == "2027-01-10"
+
+
+def test_signup_invoice_covers_current_month_and_sets_next_renewal():
+    start, end, next_invoice = immediate_monthly_invoice_period(
+        datetime(2026, 12, 2, 14, tzinfo=timezone.utc),
+    )
+
+    assert start == datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert end == datetime(2026, 12, 31, tzinfo=timezone.utc)
+    assert next_invoice == datetime(2027, 1, 28, tzinfo=timezone.utc)
 
 
 def test_first_post_trial_invoice_covers_current_month_and_skips_duplicate_cycle():

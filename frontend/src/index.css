@@ -7,6 +7,185 @@
   --kiosk-cream: #FFF7F0;
 }
 
+@media (min-width: 1024px) {
+  .registration-checkout .registration-payment-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 1fr;
+    align-content: start;
+  }
+  .registration-checkout .registration-payment-option {
+    grid-template-columns: 96px minmax(0, 1fr) 16px;
+    gap: 8px;
+    min-height: 64px;
+    padding: 8px;
+  }
+  .registration-checkout .registration-payment-icon {
+    display: none;
+  }
+  .registration-checkout .registration-payment-title {
+    font-size: 18px;
+    line-height: 22px;
+    overflow-wrap: anywhere;
+  }
+  .registration-checkout .registration-payment-description {
+    font-size: 14px;
+    line-height: 18px;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .registration-checkout .registration-payment-option {
+    grid-template-columns: 76px minmax(0, 1fr) 16px;
+  }
+  .registration-checkout .registration-payment-title {
+    font-size: 16px;
+    line-height: 20px;
+  }
+  .registration-checkout .registration-payment-description {
+    font-size: 12px;
+    line-height: 16px;
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 950px) {
+  .registration-checkout {
+    padding-bottom: max(env(safe-area-inset-bottom), 12px);
+  }
+  .registration-checkout > div > header {
+    margin-bottom: 8px;
+  }
+  .registration-checkout [data-testid="registration-payment-brand"] > div:first-child {
+    width: 40px;
+    height: 40px;
+  }
+  .registration-checkout > div > section {
+    padding: 12px;
+  }
+  .registration-checkout .registration-checkout-progress {
+    margin-bottom: 8px;
+    padding: 6px;
+  }
+  .registration-checkout .registration-checkout-progress li > span:first-child {
+    width: 28px;
+    height: 28px;
+  }
+  .registration-checkout .registration-checkout-progress li > span:last-child > span:first-child {
+    display: none;
+  }
+  .registration-checkout [data-testid="register-step-label"] {
+    margin-bottom: 8px;
+  }
+  .registration-checkout > div > footer {
+    margin-top: 8px;
+  }
+  .registration-checkout .registration-payment-methods {
+    padding: 12px;
+  }
+  .registration-checkout .registration-payment-methods > h2 {
+    font-size: 20px;
+    line-height: 28px;
+  }
+  .registration-checkout .registration-payment-methods > p {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .registration-checkout .registration-payment-options {
+    gap: 6px;
+    margin-top: 12px;
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 740px) {
+  .registration-checkout .registration-payment-option {
+    padding-block: 4px;
+  }
+  .registration-checkout .registration-payment-description {
+    line-height: 16px;
+  }
+}
+
+.kiosk-payment-methods .registration-payment-options {
+  margin-top: 24px;
+  gap: 16px;
+  grid-auto-rows: 1fr;
+}
+
+.kiosk-payment-methods .registration-payment-option {
+  grid-template-columns: 44px 104px minmax(0, 1fr) 20px;
+  gap: 12px;
+  min-height: 96px;
+  padding: 18px 16px;
+  border-radius: 16px;
+}
+
+.kiosk-payment-methods .registration-payment-icon {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.kiosk-payment-methods .registration-payment-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.kiosk-payment-methods .registration-payment-logo > img {
+  height: 32px;
+}
+
+.kiosk-payment-methods .registration-payment-title {
+  font-size: 18px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.kiosk-payment-methods .registration-payment-description {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.kiosk-payment-methods .registration-payment-badge {
+  top: -10px;
+  right: 16px;
+  padding: 4px 10px;
+  font-size: 10px;
+}
+
+@media (max-width: 479px) {
+  .kiosk-payment-methods .registration-payment-option {
+    grid-template-columns: 44px minmax(0, 1fr) 20px;
+    row-gap: 6px;
+  }
+  .kiosk-payment-methods .registration-payment-icon {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .kiosk-payment-methods .registration-payment-logo {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .kiosk-payment-methods .registration-payment-logo + span {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .kiosk-payment-methods .registration-payment-option > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
+
+@media (min-width: 1024px) {
+  .kiosk-payment-methods .registration-payment-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kiosk-payment-methods .registration-payment-option {
+    min-height: 120px;
+    padding-block: 24px;
+  }
+}
+
 /* Subtiele floating animatie voor zwevende notification-cards op landingspagina */
 @keyframes float {
   0%, 100% { transform: translateY(0); }
@@ -689,7 +868,8 @@ html { scroll-behavior: smooth; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-/* Kiosk fullscreen — gebruikt 100svh (small viewport height) per user-spec.
+/* Kiosk fullscreen — basis gebruikt 100svh (small viewport height).
+   De mobiele UI gebruikt hieronder 100dvh om de vaste onderbalk te volgen.
    100svh = de KLEINSTE viewport-hoogte inclusief de Safari werkbalk. Deze
    waarde verandert NOOIT tijdens de sessie, ook niet als de adresbalk
    verschijnt/verdwijnt of het toetsenbord opent. Resultaat: de layout
@@ -702,6 +882,9 @@ html { scroll-behavior: smooth; }
    bottom: 0` exact aan de onderkant blijven plakken. */
 .kiosk-fullscreen {
   position: relative;
+  /* Older Android WebViews do not understand svh/dvh. */
+  min-height: 100vh;
+  height: 100vh;
   min-height: 100svh;
   height: 100svh;
   width: 100%;
@@ -1465,11 +1648,50 @@ body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-standard-f
   box-shadow: 0 14px 34px -16px rgba(15,23,42,0.4) !important;
 }
 @media (max-width: 767px) {
-  .kiosk-ui .kiosk-mobile-has-bar { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px)); }
+  /* Match the fixed dock when Safari's toolbars change after a provider return. */
+  .kiosk-fullscreen.kiosk-ui {
+    min-height: 100dvh;
+    height: 100dvh;
+  }
+  .kiosk-ui .kiosk-mobile-has-bar { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px)); }
   .kiosk-fullscreen .kiosk-content-scroll.kiosk-mobile-tenant-bar {
-    padding-bottom: calc(3.25rem + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: calc(2.75rem + env(safe-area-inset-bottom, 0px)) !important;
   }
   .kiosk-ui [data-testid="kiosk-desktop-header"] { margin: 6px 8px 0; border-radius: 18px; }
+
+  .kiosk-financial-overview .kiosk-overview-panels { overflow-y: auto; }
+  .kiosk-financial-overview .kiosk-overview-details {
+    min-height: 5rem;
+    overflow-y: auto;
+  }
+  .kiosk-overview-details > * { flex-shrink: 0; }
+  .kiosk-financial-overview .kiosk-overview-payment {
+    flex-shrink: 0;
+    min-height: 0;
+    padding: 12px;
+  }
+  .kiosk-financial-overview .kiosk-overview-payment-icon { display: none; }
+  .kiosk-financial-overview .kiosk-overview-payment-amount {
+    margin-bottom: 12px;
+    font-size: clamp(1.5rem, 5vw, 2rem);
+    line-height: 1.15;
+  }
+  .kiosk-overview-payment button { min-height: 44px; }
+
+  /* Keep invoices usable; scroll the card only when the fixed keypad cannot fit. */
+  .kiosk-cashier-pay-select .kiosk-payment-items { overflow-y: auto; }
+  .kiosk-cashier-pay-select [data-testid="pay-invoice-list"] { min-height: 8rem; }
+}
+
+@media (min-width: 520px) and (max-width: 767px) and (max-height: 500px) {
+  .kiosk-overview-panels { flex-direction: row; }
+  .kiosk-financial-overview .kiosk-overview-payment {
+    flex: 1 1 0%;
+    min-width: 0;
+    overflow-y: auto;
+    justify-content: flex-start;
+  }
+  .kiosk-overview-payment > * { flex-shrink: 0; }
 }
 
 /* UI thema mobiel: header zonder zwevende balk, oranje banner die uitvloeit */
@@ -1563,9 +1785,14 @@ body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-standard-f
 .kiosk-ui [data-testid="kiosk-header-company"], .kiosk-ui-hero h2, .kiosk-ui-card p, .kiosk-ui-stat p {
   letter-spacing: 0 !important; font-weight: 800;
 }
-.kiosk-ui [data-testid="kiosk-subscription-bell"] button {
-  width: 46px; height: 46px; border-radius: 9999px; background: #fff !important;
+.kiosk-ui [data-testid="kiosk-subscription-bell"] [data-testid="subscription-bell-btn"] {
+  width: 32px; height: 32px; border-radius: 9999px; background: #fff !important;
   box-shadow: 0 6px 16px -8px rgba(15,23,42,0.4); color: #1B2A5C !important;
+}
+@media (max-width: 767px) {
+  .kiosk-ui [data-testid="kiosk-subscription-bell"] [data-testid="subscription-bell-btn"] {
+    width: 40px; height: 40px;
+  }
 }
 body.kiosk-ui-body nav.kiosk-white-nav, body.kiosk-ui-body [data-testid="kiosk-bottom-bar"] {
   background: #fff !important; border: 0 !important; border-radius: 24px 24px 0 0 !important;
@@ -1671,7 +1898,7 @@ body.kiosk-ui-body nav.kiosk-white-nav button[data-testid="kiosk-ui-bar-back"]:n
     left: 0 !important;
     right: 0 !important;
     bottom: 0 !important;
-    padding: 8px 8px max(env(safe-area-inset-bottom, 0px), 8px) !important;
+    padding: 4px 8px max(env(safe-area-inset-bottom, 0px), 4px) !important;
     background: #FFFFFF !important;
     border: 0;
     border-top: 1px solid #E2E8F2;
@@ -1680,7 +1907,7 @@ body.kiosk-ui-body nav.kiosk-white-nav button[data-testid="kiosk-ui-bar-back"]:n
     backdrop-filter: none;
   }
   body.kiosk-ui-body nav.kiosk-ui-mobile-nav .kiosk-ui-bottom-dock-item {
-    min-height: 48px;
+    min-height: 44px;
     border-radius: 16px;
     color: #1B2A5C !important;
   }
@@ -3987,5 +4214,222 @@ body.kiosk-ui-body nav.kiosk-white-nav button[data-testid="kiosk-ui-bar-back"]:n
   }
   .kiosk-fullscreen.kiosk-white.kiosk-ui .kiosk-ui-apartment-card:focus:not(:focus-visible) {
     outline: none;
+  }
+}
+
+/* Orange combines a light base with orange accents and explicit financial warnings. */
+body.kiosk-ui-body.kiosk-orange-body {
+  --kiosk-orange-chrome: #F6F7FB;
+  --kiosk-orange-control: #FFF1E8;
+  --kiosk-orange-active: #FF5C00;
+  --kiosk-orange-ink: #1B2A5C;
+}
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] {
+  background: #F6F7FB !important;
+  color: var(--kiosk-orange-ink);
+}
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] .kiosk-head-wrap,
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] [data-testid="kiosk-desktop-header"] {
+  background: var(--kiosk-orange-chrome) !important;
+  border: 0 !important;
+  border-bottom: 1px solid #E8ECF2 !important;
+  box-shadow: 0 4px 12px -10px rgba(27, 42, 92, 0.18) !important;
+  backdrop-filter: none !important;
+}
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] .kiosk-chrome .text-white,
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] .kiosk-chrome [class*="text-white/"],
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] [data-testid="kiosk-header-company"],
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] [data-testid="back-to-locations"] {
+  color: var(--kiosk-orange-ink) !important;
+}
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] .kiosk-chrome[data-testid="kiosk-desktop-header"] > div > svg {
+  color: var(--kiosk-orange-active) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(.text-slate-900, .text-slate-800, .text-slate-700) {
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(nav.kiosk-white-nav, nav.kiosk-ui-mobile-nav) {
+  background: var(--kiosk-orange-chrome) !important;
+  border: 0 !important;
+  border-top: 1px solid #E8ECF2 !important;
+  border-radius: 18px 18px 0 0 !important;
+  box-shadow: 0 -4px 16px rgba(27, 42, 92, 0.08) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(nav.kiosk-white-nav, nav.kiosk-ui-mobile-nav) button:not([data-active="true"]) {
+  background: transparent !important;
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(nav.kiosk-white-nav, nav.kiosk-ui-mobile-nav) button:not([data-active="true"]) svg {
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-white-nav button[data-active="true"]:not(.bg-white):not([data-testid="kiosk-mobile-bar-plus"]) {
+  background: var(--kiosk-orange-active) !important;
+  color: #FFFFFF !important;
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-white-nav button[data-active="true"] * {
+  color: #FFFFFF !important;
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-ui-mobile-nav button[data-testid="kiosk-ui-bar-more"] {
+  background: var(--kiosk-orange-active) !important;
+  color: #FFFFFF !important;
+  --tw-ring-color: var(--kiosk-orange-chrome);
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-ui-mobile-nav button[data-testid="kiosk-ui-bar-more"] svg {
+  color: #FFFFFF !important;
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-ui-mobile-nav .kiosk-ui-bottom-dock-item[aria-current="page"] {
+  background: var(--kiosk-orange-active) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 4px 12px rgba(255, 92, 0, 0.2) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-ui-mobile-nav .kiosk-ui-bottom-dock-item[aria-current="page"] * {
+  color: #FFFFFF !important;
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-ui-mobile-nav .kiosk-ui-bottom-dock-item svg.lucide-plus {
+  background: var(--kiosk-orange-chrome) !important;
+  color: var(--kiosk-orange-active) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body nav.kiosk-white-nav .kiosk-ui-bar > span {
+  background: #E8ECF2 !important;
+}
+@media (hover: hover) {
+  body.kiosk-ui-body.kiosk-orange-body :is(nav.kiosk-white-nav, nav.kiosk-ui-mobile-nav) button:not(:disabled):not([data-active="true"]):not([aria-current="page"]):not([data-testid="kiosk-ui-bar-more"]):hover {
+    background: var(--kiosk-orange-control) !important;
+  }
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-theme-page,
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange {
+  background: #F6F7FB !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(.kiosk-theme-header, .ksm-header),
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange > div:first-child {
+  background: #FFFFFF !important;
+  border-color: #E8ECF2 !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(.kiosk-theme-header, .ksm-header) :is(h1, h2, h3, p, .kiosk-theme-title),
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange :is(h3, h4) {
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(.kiosk-theme-header, .ksm-header) :is(button, .bg-orange-100),
+body.kiosk-ui-body.kiosk-orange-body .kiosk-theme-control,
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] :is([data-testid="kiosk-header-settings"], [data-testid="kiosk-printer-lamp"], [data-testid="kiosk-subscription-bell"] button, [data-testid="kiosk-toolbar"]) {
+  background: var(--kiosk-orange-control) !important;
+  border-color: #FED7AA !important;
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-theme-control[aria-pressed="true"] {
+  background: var(--kiosk-orange-active) !important;
+  border-color: var(--kiosk-orange-active) !important;
+  color: #FFFFFF !important;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(.kiosk-theme-header, .ksm-header) svg,
+body.kiosk-ui-body.kiosk-orange-body .kiosk-theme-control svg,
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] :is([data-testid="kiosk-header-settings"], [data-testid="kiosk-printer-lamp"], [data-testid="kiosk-subscription-bell"], [data-testid="kiosk-toolbar"]) :is(button, svg) {
+  color: var(--kiosk-orange-active) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-theme-control[aria-pressed="true"] svg {
+  color: #FFFFFF !important;
+}
+.kiosk-fullscreen.kiosk-white.kiosk-ui[data-color-mode="orange"] .kiosk-chrome button.kiosk-theme-control {
+  box-shadow: inset 0 0 0 1px #FED7AA !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange :is([data-testid^="kiosk-tile-"], [role="menuitem"], .kiosk-add-sheet-footer button, [data-testid="kiosk-add-sheet-close"]) {
+  background: #FFFFFF !important;
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange :is([data-testid^="kiosk-tile-"], [role="menuitem"]) span {
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange button svg {
+  color: var(--kiosk-orange-active) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange :is([data-testid^="kiosk-tile-"], [role="menuitem"]) > span:first-child {
+  background: var(--kiosk-orange-control) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-sheet-orange [role="alert"] {
+  background: #FFFFFF;
+  border-radius: 8px;
+  padding: 8px;
+}
+body.kiosk-ui-body.kiosk-orange-body :is(.kiosk-standard-form, .ksm-root, .kiosk-ui-admin, .ui-modal-root) button:is(.bg-slate-50, .bg-slate-100, .bg-slate-200):not([class*="text-red-"]):not(.kiosk-theme-header button):not(.ksm-header button) {
+  background: #F1F5F9 !important;
+  color: var(--kiosk-orange-ink) !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-financial-line[data-kind="open"] {
+  color: #DC2626 !important;
+}
+body.kiosk-ui-body.kiosk-orange-body .kiosk-financial-line[data-kind="open"] .kiosk-financial-line-icon {
+  background: #FEF2F2 !important;
+  color: #DC2626 !important;
+}
+
+@media (max-width: 767px) {
+  .uni5pay-qr-fullscreen {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    height: 100%;
+    min-height: 480px;
+    max-width: none;
+    border-radius: 0;
+    padding-top: max(env(safe-area-inset-top, 0px), 12px);
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+    box-shadow: none;
+  }
+  .uni5pay-qr-fullscreen .uni5pay-qr-paper {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+  }
+  .uni5pay-qr-fullscreen .uni5pay-qr-window {
+    position: relative;
+    flex: 1;
+    min-height: 120px;
+    margin-top: 12px;
+  }
+  .uni5pay-qr-fullscreen :is([data-testid="uni5pay-qr"], .uni5pay-qr-loading) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    margin: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .kiosk-fullscreen.kiosk-ui :is(.kiosk-head-wrap, [data-testid="kiosk-desktop-header"], .kiosk-ui-mobile-search-controls),
+  .kiosk-fullscreen.kiosk-ui :is([data-testid="kiosk-desktop-header"], .kiosk-ui-mobile-search-controls) :is(button, label, [data-testid="kiosk-toolbar"]) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+  .kiosk-fullscreen.kiosk-ui [data-testid="kiosk-desktop-header"] [data-testid="kiosk-printer-lamp"] > span {
+    box-shadow: 0 0 0 2px #FFFFFF !important;
+  }
+  .kiosk-fullscreen.kiosk-ui :is([data-testid="subscription-bell-btn"], [data-testid="kiosk-printer-lamp"], .kiosk-ui-mobile-search-controls > label.kiosk-theme-control) > svg {
+    width: 20px;
+    height: 20px;
+  }
+  .kiosk-fullscreen.kiosk-ui :is([data-testid="subscription-bell-btn"], [data-testid="kiosk-printer-lamp"], .kiosk-ui-mobile-search-controls > label.kiosk-theme-control) > svg > * {
+    vector-effect: non-scaling-stroke;
+    stroke-width: 2px;
+  }
+
+  /* iOS samples a sticky, opaque top edge to suppress its native PWA blur.
+     Move the safe area into the header without moving its controls. */
+  html.ios-device[data-pwa-standalone="true"] .kiosk-fullscreen.kiosk-white.kiosk-ui .kiosk-content-scroll:has([data-testid="kiosk-desktop-header"]),
+  html.ios-device[data-pwa-standalone="true"] .kiosk-fullscreen.kiosk-white.kiosk-ui .kiosk-head-wrap {
+    padding-top: 0 !important;
+  }
+  html.ios-device[data-pwa-standalone="true"] .kiosk-fullscreen.kiosk-white.kiosk-ui [data-testid="kiosk-desktop-header"] {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    min-height: calc(var(--kiosk-sat) + 58px) !important;
+    padding-top: calc(var(--kiosk-sat) + 6px) !important;
+    background: var(--kiosk-orange-chrome, #FFFFFF) !important;
+    box-shadow: none !important;
   }
 }

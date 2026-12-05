@@ -4,14 +4,22 @@ import { useNavigate } from 'react-router-dom';
 import {
   Building2, Users, Loader2, TrendingUp, Clock, AlertCircle, CheckCircle, XCircle,
   Banknote, Receipt, Search, Mail, Phone, Plus, X, Check, Calendar,
-  Pencil, ArrowRight, Crown, LogIn, CreditCard, ScanLine, FileImage, Download, RefreshCw,
+  Pencil, ArrowRight, Crown, LogIn, CreditCard, ScanLine, FileImage, Download, RefreshCw, Trash2,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
+import { billingInvoiceBalance } from '../../../lib/registration-payment';
+import { billingInvoiceDate, billingInvoiceTitle, billingInvoiceReference, isBillingInvoiceOpen } from '../../../lib/billing-invoices';
 
 const fmt = (n, c = 'SRD') => `${c} ${Number(n || 0).toLocaleString('nl-NL')}`;
 const fmtDate = (s) => s ? new Date(s).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const intervalLabel = (interval) => ({ month: 'maand', quarter: 'kwartaal', year: 'jaar', lifetime: 'eenmalig' }[interval] || interval || 'maand');
+const invoicePeriodStart = (interval, now = new Date()) => {
+  if ((interval || 'month') !== 'month') return now.toISOString().slice(0, 10);
+  return new Date(Date.UTC(
+    now.getUTCFullYear(), now.getUTCMonth() - (now.getUTCDate() < 28 ? 1 : 0), 1,
+  )).toISOString().slice(0, 10);
+};
 const invoicePeriodEnd = (startDate, interval) => {
   const start = new Date(`${startDate}T00:00:00.000Z`);
   if ((interval || 'month') === 'month') {
@@ -23,6 +31,7 @@ const invoicePeriodEnd = (startDate, interval) => {
 };
 
 const STATUS_STYLES = {
+  pending_payment: { label: 'Wacht op betaling', bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-500' },
   trial: { label: 'Proefperiode', bg: 'bg-sky-50', text: 'text-sky-700', dot: 'bg-sky-500' },
   active: { label: 'Actief', bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-500' },
   expired: { label: 'Verlopen', bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-500' },
@@ -106,9 +115,13 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
   const [currency, setCurrency] = useState(selected?.currency || 'SRD');
   const [plan, setPlan] = useState(selected?.plan || 'starter');
   const monthlyPlan = (selected?.plan_interval || 'month') === 'month';
-  const today = new Date().toISOString().slice(0, 10);
-  const [periodStart, setPeriodStart] = useState(today);
-  const [periodEnd, setPeriodEnd] = useState(invoicePeriodEnd(today, selected?.plan_interval));
+  const startDate = invoicePeriodStart(selected?.plan_interval);
+  const [periodStart, setPeriodStart] = useState(startDate);
+  const [periodEnd, setPeriodEnd] = useState(invoicePeriodEnd(startDate, selected?.plan_interval));
+  const periodDate = periodStart ? new Date(`${periodStart}T00:00:00.000Z`) : null;
+  const monthlyDueDate = monthlyPlan && periodDate && !Number.isNaN(periodDate.getTime())
+    ? new Date(Date.UTC(periodDate.getUTCFullYear(), periodDate.getUTCMonth() + 1, 10)).toISOString()
+    : null;
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -118,7 +131,7 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
       setAmount(selected.monthly_amount || 0);
       setCurrency(selected.currency || 'SRD');
       setPlan(selected.plan || 'starter');
-      const start = new Date().toISOString().slice(0, 10);
+      const start = invoicePeriodStart(selected.plan_interval);
       setPeriodStart(start);
       setPeriodEnd(invoicePeriodEnd(start, selected.plan_interval));
     }
@@ -128,13 +141,17 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
     if (!(Number(amount) > 0)) { setErr('Bedrag moet groter dan 0 zijn.'); return; }
     setLoading(true); setErr('');
     try {
-      await api.post('/superadmin/subscription-invoices', {
+      const { data } = await api.post('/superadmin/subscription-invoices', {
         company_id: companyId,
         amount: Number(amount), currency, plan,
         period_start: new Date(periodStart).toISOString(),
         period_end: new Date(periodEnd).toISOString(),
         note: note.trim(),
       });
+      if (data.autopay_result === 'already_exists') {
+        setErr('Deze abonnementsperiode is al gefactureerd. Open de bestaande factuur; er is geen extra bedrag aangemaakt.');
+        return;
+      }
       onSaved();
     } catch (e) { setErr(formatError(e)); }
     finally { setLoading(false); }
@@ -196,9 +213,12 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
                 className="w-full h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-orange-500 outline-none disabled:bg-slate-100 disabled:text-slate-500" />
             </div>
           </div>
+          {monthlyDueDate && <p className="text-sm font-bold text-slate-700" data-testid="new-inv-due-date">
+            Uiterlijk betalen: {billingInvoiceDate(monthlyDueDate)}
+          </p>}
           <p className="text-xs text-slate-500">
             {monthlyPlan
-              ? 'Maandplannen volgen kalendermaanden; de eerste periode wordt naar rato berekend en de volgende start op de 1e.'
+              ? 'Maandfacturen worden op de 28e opgesteld voor die kalendermaand en zijn uiterlijk de 10e van de volgende maand betaalbaar. Standaard is de laatst te factureren maand geselecteerd; een deelmaand wordt naar rato berekend.'
               : 'De factuurperiode volgt het gekozen abonnementsinterval.'}
           </p>
           <div>
@@ -227,7 +247,7 @@ function NewInvoiceModal({ companies, defaultCompanyId, onClose, onSaved }) {
 // NewPaymentPlanModal — Splits factuur / totaalbedrag in N termijnen
 // =====================================================================
 function NewPaymentPlanModal({ companies, invoices, prefillInvoiceId, onClose, onSaved }) {
-  const openInvoices = invoices.filter((i) => !['paid', 'superseded'].includes(i.status));
+  const openInvoices = invoices.filter(isBillingInvoiceOpen);
   const [invoiceId, setInvoiceId] = useState(prefillInvoiceId || (openInvoices[0]?.id || ''));
   const sourceInv = openInvoices.find((i) => i.id === invoiceId);
   const [companyId, setCompanyId] = useState(sourceInv?.company_id || companies[0]?.id || '');
@@ -289,7 +309,7 @@ function NewPaymentPlanModal({ companies, invoices, prefillInvoiceId, onClose, o
               className="w-full h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-orange-500 outline-none bg-white text-sm">
               <option value="">— Geen bron, vrije regeling —</option>
               {openInvoices.map((i) => (
-                <option key={i.id} value={i.id}>{i.company_name} · {fmt(i.amount, i.currency)} · {(i.created_at || '').slice(0, 10)}</option>
+                <option key={i.id} value={i.id}>{i.company_name} · {billingInvoiceTitle(i)} · {billingInvoiceReference(i)} · Open: {fmt(billingInvoiceBalance(i), i.currency)}</option>
               ))}
             </select>
             {invoiceId && <p className="text-xs text-slate-500 mt-1">De bron-factuur wordt vervangen door de N termijnen.</p>}
@@ -737,7 +757,7 @@ export default function Subscriptions({
   ];
   const invoiceFilterOptions = [
     { v: 'all', l: 'Alles', c: scopedInvoices.length },
-    { v: 'open', l: 'Open', c: scopedInvoices.filter((x) => !['paid', 'superseded'].includes(x.status) && !isOverdue(x)).length },
+    { v: 'open', l: 'Open', c: scopedInvoices.filter((x) => isBillingInvoiceOpen(x) && !isOverdue(x)).length },
     { v: 'paid', l: 'Betaald', c: scopedInvoices.filter((x) => x.status === 'paid').length },
     { v: 'overdue', l: 'Vervallen', c: scopedInvoices.filter(isOverdue).length },
   ];
@@ -967,7 +987,8 @@ export default function Subscriptions({
             <InvoiceTopbar value={invFilter} onChange={setInvFilter} options={invoiceFilterOptions} onCreate={() => setShowNewInv(true)} mobile />,
             invoiceMobileTopbar,
           )}
-          <SaasInvoiceList invoices={filterInvoices(scopedInvoices, invFilter)} />
+          <SaasInvoiceList invoices={filterInvoices(scopedInvoices, invFilter)}
+            onDeleted={(id) => { setInvoices((rows) => rows.filter((invoice) => invoice.id !== id)); load(); }} />
         </div>
       )}
 
@@ -1131,7 +1152,7 @@ export default function Subscriptions({
 // Helper: is factuur vervallen? (open + due_date verstreken)
 // =====================================================================
 function isOverdue(inv) {
-  if (['paid', 'superseded'].includes(inv.status)) return false;
+  if (!isBillingInvoiceOpen(inv)) return false;
   if (inv.due_date) {
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Paramaribo' }).format(new Date());
     return String(inv.due_date).slice(0, 10) < today;
@@ -1142,7 +1163,7 @@ function filterInvoices(list, f) {
   if (f === 'all') return list;
   if (f === 'paid') return list.filter((x) => x.status === 'paid');
   if (f === 'overdue') return list.filter(isOverdue);
-  if (f === 'open') return list.filter((x) => !['paid', 'superseded'].includes(x.status) && !isOverdue(x));
+  if (f === 'open') return list.filter((x) => isBillingInvoiceOpen(x) && !isOverdue(x));
   return list;
 }
 function filterPayments(list, f) {
@@ -1212,8 +1233,33 @@ async function emailInvoicePdf(inv) {
   }
 }
 
-function SaasInvoiceList({ invoices }) {
+function SaasInvoiceList({ invoices, onDeleted }) {
   const navigate = useNavigate();
+  const [deleting, setDeleting] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const remove = async (invoice) => {
+    if (deleting) return;
+    if (!window.confirm(
+      `${billingInvoiceReference(invoice)} van ${invoice.company_name || 'dit bedrijf'} definitief verwijderen?\n\n`
+      + `${billingInvoiceTitle(invoice)}\nFactuurbedrag: ${fmt(invoice.amount, invoice.currency)}\n`
+      + `Status: ${invoice.status === 'paid' ? 'Betaald' : 'Open/niet betaald'}\n\n`
+      + 'Ook alle gekoppelde betaalregistraties, Stripe/Uni5Pay/Mope-transacties, betaalverzoeken, bankafschriften en betalingsregelingen worden definitief verwijderd.\n\n'
+      + 'Dit geldt OOK voor gedeelde betaalregistraties van andere SaaS-facturen. Andere facturen zelf blijven staan.\n'
+      + 'Betalingen verdwijnen ook uit de betaalhistorie en kasoverzichten. Dit kan niet ongedaan worden gemaakt.\n'
+      + 'Dit doet GEEN terugbetaling en annuleert GEEN betaling bij de betaalprovider. Het abonnement wordt niet opgezegd.',
+    )) return;
+    setDeleting(invoice.id);
+    setDeleteError('');
+    try {
+      await api.delete(`/superadmin/subscription-invoices/${encodeURIComponent(invoice.id)}`, {
+        params: { delete_payments: true, delete_shared_payments: true },
+      });
+    } catch (error) {
+      setDeleteError(formatError(error, 'Factuur verwijderen mislukt'));
+      return;
+    } finally { setDeleting(''); }
+    onDeleted(invoice.id);
+  };
   if (invoices.length === 0) {
     return (
       <div className="bg-white rounded-2xl p-10 text-center shadow-sm">
@@ -1224,15 +1270,17 @@ function SaasInvoiceList({ invoices }) {
   }
   return (
     <div className="space-y-2">
+      {deleteError && <p role="alert" data-testid="invoice-delete-error"
+        className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{deleteError}</p>}
       {invoices.map((inv) => {
         const overdue = isOverdue(inv);
         const paid = inv.status === 'paid';
-        const superseded = inv.status === 'superseded';
-        const partial = Number(inv.paid_amount || 0) > 0 && !paid;
-        const balanceDue = inv.balance_due ?? Math.max(Number(inv.amount || 0) - Number(inv.paid_amount || 0), 0);
+        const inactiveLabel = { superseded: 'Vervangen', cancelled: 'Geannuleerd', void: 'Ongeldig', archived: 'Gearchiveerd', merged: 'Samengevoegd' }[inv.status];
+        const partial = Number(inv.paid_amount || 0) > 0 && !paid && !inactiveLabel;
+        const balanceDue = billingInvoiceBalance(inv);
         return (
           <div key={inv.id} data-testid={`sub-invoice-${inv.id}`}
-            className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex items-center gap-3 border border-slate-100 transition">
+            className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex flex-wrap sm:flex-nowrap items-center gap-3 border border-slate-100 transition">
             <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
               paid ? 'bg-emerald-50 text-emerald-600'
                 : overdue ? 'bg-red-50 text-red-600'
@@ -1245,22 +1293,22 @@ function SaasInvoiceList({ invoices }) {
                 <p className="font-black text-slate-900 truncate">{inv.company_name}</p>
                 <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
                   paid ? 'bg-emerald-100 text-emerald-700'
-                    : superseded ? 'bg-slate-100 text-slate-600'
+                    : inactiveLabel ? 'bg-slate-100 text-slate-600'
                     : overdue ? 'bg-red-100 text-red-700'
                     : partial ? 'bg-sky-100 text-sky-700'
                     : 'bg-amber-100 text-amber-700'
-                }`}>{paid ? 'Betaald' : superseded ? 'Vervangen' : overdue ? 'Vervallen' : partial ? 'Gedeeltelijk betaald' : 'Open'}</span>
+                }`}>{paid ? 'Betaald' : inactiveLabel || (overdue ? 'Vervallen' : partial ? 'Gedeeltelijk betaald' : 'Open')}</span>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5 font-mono truncate">
-                {(inv.invoice_number || inv.id?.slice(-6) || '').toUpperCase()} · {inv.plan} · {fmtDate(inv.period_start)} → {fmtDate(inv.period_end)}{inv.due_date ? ` · Uiterlijk ${fmtDate(inv.due_date)}` : ''}
+              <p className="mt-1 text-sm font-bold text-slate-700">{billingInvoiceTitle(inv)}</p>
+              <p className="text-xs text-slate-500 mt-0.5 break-words">
+                {billingInvoiceReference(inv)} · {inv.plan} · {billingInvoiceDate(inv.period_start)} t/m {billingInvoiceDate(inv.period_end)}{inv.due_date ? ` · Uiterlijk ${billingInvoiceDate(inv.due_date)}` : ''}
               </p>
             </div>
-            <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
+            <div className="w-full sm:w-auto text-right shrink-0 flex flex-col items-end gap-1.5">
               <p className="text-base font-black text-slate-900 whitespace-nowrap">{fmt(inv.amount, inv.currency)}</p>
-              {balanceDue > 0 && balanceDue < Number(inv.amount || 0) && (
-                <p className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Openstaand: {fmt(balanceDue, inv.currency)}</p>
-              )}
-              <div className="flex gap-1.5">
+              <p className="text-[11px] text-slate-500 whitespace-nowrap">Betaald: {fmt(inv.paid_amount ?? (paid ? inv.amount : Math.max(Number(inv.amount || 0) - balanceDue, 0)), inv.currency)}</p>
+              {isBillingInvoiceOpen(inv) && <p className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Openstaand: {fmt(balanceDue, inv.currency)}</p>}
+              <div className="flex flex-wrap justify-end gap-1.5">
                 <button onClick={() => downloadInvoicePdf(inv)} data-testid={`inv-pdf-${inv.id}`}
                   title="Download PDF"
                   className="text-[10px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded inline-flex items-center gap-1">
@@ -1271,13 +1319,18 @@ function SaasInvoiceList({ invoices }) {
                   className="text-[10px] font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 px-2 py-1 rounded inline-flex items-center gap-1">
                   <Mail className="w-3 h-3" /> Mail
                 </button>
-                {!paid && !superseded && (
+                {isBillingInvoiceOpen(inv) && (
                   <button onClick={() => navigate(`/saas/checkout/${inv.id}`)} data-testid={`inv-card-pay-${inv.id}`}
                     title="Online betalen met kaart (Stripe)"
                     className="text-[10px] font-bold text-[#FF5C00] bg-orange-50 hover:bg-orange-100 px-2 py-1 rounded inline-flex items-center gap-1">
                     <CreditCard className="w-3 h-3" /> Kaart
                   </button>
                 )}
+                <button type="button" onClick={() => remove(inv)} disabled={!!deleting}
+                  data-testid={`inv-delete-${inv.id}`} aria-label={`Factuur ${billingInvoiceReference(inv)} definitief verwijderen`}
+                  className="text-[10px] font-bold text-red-700 bg-red-50 hover:bg-red-100 px-2 py-1 rounded inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed">
+                  {deleting === inv.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />} Verwijderen
+                </button>
               </div>
             </div>
           </div>

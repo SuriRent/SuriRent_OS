@@ -49,15 +49,6 @@ export default function LoginPage() {
   const hasPendingQr = (() => {
     try { return !!sessionStorage.getItem('pending_qr_token'); } catch { return false; }
   })();
-  const pwaResuming = isStandalonePWA() && (
-    loading || !!pwaResumeRole || (!!user && !skipRedirect && !hasPendingQr && searchParams.get('loggedout') !== '1')
-  );
-  useHidePwaSplash(!pwaResuming);
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    window.__pwaSplashHeld = pwaResuming;
-    return () => { window.__pwaSplashHeld = false; };
-  }, [pwaResuming]);
   // Initial view from ?view=admin or ?view=register query string (e.g. when arriving
   // from the Kiosk "Beheerder" button or a marketing CTA). Defaults to PIN keypad.
   const initialView = (() => {
@@ -78,6 +69,15 @@ export default function LoginPage() {
     return 'pin';
   })();
   const [view, setView] = useState(initialView);
+  const pwaResuming = isStandalonePWA() && (
+    loading || (view !== 'register' && (!!pwaResumeRole || (!!user && !skipRedirect && !hasPendingQr && searchParams.get('loggedout') !== '1')))
+  );
+  useHidePwaSplash(!pwaResuming);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    window.__pwaSplashHeld = pwaResuming;
+    return () => { window.__pwaSplashHeld = false; };
+  }, [pwaResuming]);
   const isKioskLogin = (searchParams.get('target') || '').toLowerCase() === 'kiosk';
   // Als de PIN succesvol was gaan we in "authenticating"-mode: we tonen
   // een oranje overlay met het huis-icoon + spinner totdat de navigatie
@@ -208,6 +208,7 @@ export default function LoginPage() {
   // hard refresh kan iOS niet zomaar overrulen — vandaar deze in-app redir.
   useEffect(() => {
     try {
+      if (initialView === 'register') return;
       const path = (window.location.pathname || '').toLowerCase();
       // Alleen op de generieke /login (niet al binnen een /<slug>/login).
       const onPlainLogin = path === '/login' || path === '/login/';
@@ -228,7 +229,7 @@ export default function LoginPage() {
       const next = `/${stored}/login${qs}`;
       window.location.replace(next);
     } catch { /* noop */ }
-  }, []);
+  }, [initialView]);
 
   // Resolve and apply company branding on mount.
   useEffect(() => {
@@ -270,8 +271,8 @@ export default function LoginPage() {
   // If the URL contains an explicit `target`, prefer that over the stored role so
   // the Beheer-shortcut always opens the management-enabled kiosk.
   useEffect(() => {
-    if (pwaResumeRole) navigate(routeForRole(pwaResumeRole), { replace: true });
-  }, [navigate, pwaResumeRole]);
+    if (pwaResumeRole && view !== 'register') navigate(routeForRole(pwaResumeRole), { replace: true });
+  }, [navigate, pwaResumeRole, view]);
 
   // Bij ?loggedout=1 (uit doLogout) → forceer AuthProvider om /auth/me
   // opnieuw op te halen. Als de cookies correct zijn gewist retourneert
@@ -295,13 +296,13 @@ export default function LoginPage() {
   // springen naar admin.
   useEffect(() => {
     if (searchParams.get('loggedout') === '1') return;
-    if (!loading && user && !skipRedirect) {
+    if (!loading && user && !skipRedirect && view !== 'register') {
       let hasPendingQr = false;
       try { hasPendingQr = !!sessionStorage.getItem('pending_qr_token'); } catch { /* ignore */ }
       if (hasPendingQr) return;
       enterKioskAfterLogin(user, { fallback: () => navigate('/admin', { replace: true }), navigate });
     }
-  }, [user, loading, navigate, skipRedirect, searchParams]);
+  }, [user, loading, navigate, skipRedirect, searchParams, view]);
 
   if (pwaResuming) {
     return <div className="min-h-screen" style={{ background: 'transparent' }} />;

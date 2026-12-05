@@ -162,6 +162,8 @@ async def _create_request(
     amount: float,
     currency: str,
     source: str,
+    *,
+    return_url: Optional[str] = None,
 ) -> dict:
     await _deps.require_plan_feature(company_id, "allow_mope", "Mopé-betalingen")
     config = await _config(company_id)
@@ -174,7 +176,7 @@ async def _create_request(
         raise HTTPException(404, "Huurder niet gevonden")
     amount_cents = _amount_to_cents(amount)
     local_id = _deps.new_id()
-    redirect_url = _deps.public_url("/")
+    redirect_url = return_url or _deps.public_url("/")
     if not redirect_url.startswith(("https://", "http://")):
         raise HTTPException(503, "De publieke app-URL is niet ingesteld voor Mopé-betalingen")
     payload = {

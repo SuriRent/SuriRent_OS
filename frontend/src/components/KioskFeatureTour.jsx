@@ -57,14 +57,14 @@ const TOUR_STEPS = [
     target: 'kiosk-popup-inst-backup-title',
   },
   {
-    title: 'Beheer',
-    description: 'In dit menu open je alle beheeronderdelen. Na de rondleiding kun je hem hier opnieuw starten.',
+    title: 'Beheer via Snel toevoegen',
+    description: 'Alle beheeronderdelen staan nu onder Snel toevoegen. Na de rondleiding kun je hem hier opnieuw starten.',
     route: { type: 'admin-menu' },
-    target: 'kiosk-admin-menu-title',
+    target: 'kiosk-sheet-admin-title',
   },
   {
     title: 'Snelle toevoeging onderaan',
-    description: 'De onderste balk geeft snelle acties. Op een telefoon tik je op de grote plus; op een computer staan de acties direct in de balk. De tour wijst hier de plus of de balk aan.',
+    description: 'De onderste balk geeft snelle acties. Op een telefoon tik je op de grote plus; op een computer kies je Snel toevoegen. De tour wijst hier de plus of de balk aan.',
     route: { type: 'home' },
     target: { desktop: 'kiosk-bottom-bar', mobile: 'kiosk-mobile-bottom-bar', smallMobile: 'kiosk-mobile-fab' },
   },
@@ -129,10 +129,10 @@ const TOUR_STEPS = [
     target: 'kasgeld-new-btn',
   },
   {
-    title: 'Beheerder via Snel toevoegen',
-    description: 'Opent het beheermenu met de beheerpagina’s. Kies daar bijvoorbeeld Locaties, Huurders of Instellingen.',
+    title: 'Beheerpagina’s via Snel toevoegen',
+    description: 'Onder Beheer staan de beheerpagina’s, zoals Locaties en Huurders. Instellingen vind je onderaan het menu.',
     route: { type: 'quick-action', key: 'admin' },
-    target: 'kiosk-admin-menu',
+    target: 'kiosk-sheet-admin-title',
   },
   {
     title: 'Uitloggen via Snel toevoegen',
@@ -154,9 +154,9 @@ const TOUR_STEPS = [
   },
   {
     title: 'Weergave aanpassen via Snel toevoegen',
-    description: 'Met deze knop wissel je tussen de witte en oranje kioskweergave. De knop verandert de weergave direct wanneer je erop tikt.',
+    description: 'Met deze knoppen wissel je tussen de witte en oranje kioskweergave. De gekozen modus wordt op dit apparaat bewaard.',
     route: { type: 'quick-sheet' },
-    target: 'kiosk-sheet-theme-toggle',
+    target: 'kiosk-sheet-display-title',
   },
   {
     title: 'Locaties',

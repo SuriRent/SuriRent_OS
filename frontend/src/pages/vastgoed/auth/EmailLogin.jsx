@@ -32,7 +32,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
     try { return localStorage.getItem('saved_login_email') !== null; } catch { return false; }
   });
   const [showForgot, setShowForgot] = useState(false);
-  const [showRegisterWizard, setShowRegisterWizard] = useState(false);
+  const [showRegisterWizard, setShowRegisterWizard] = useState(initialMode === 'register');
   const [name, setName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [telefoon, setTelefoon] = useState('');
@@ -40,14 +40,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
   const [plan, setPlan] = useState('starter');
   // Country selection: '' (auto), 'SR', 'NL', 'OTHER'.
   // Initialized from localStorage.preferred_currency (set by landing page toggle).
-  const [country, setCountry] = useState(() => {
-    try {
-      const pref = (localStorage.getItem('preferred_currency') || '').toUpperCase();
-      if (pref === 'EUR') return 'NL';
-      if (pref === 'SRD') return 'SR';
-    } catch { /* localStorage unavailable */ }
-    return '';
-  });
+  const [country, setCountry] = useState('SR');
   const [plans, setPlans] = useState([]);
   const [bankDetails, setBankDetails] = useState(null);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -60,9 +53,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
   // Build the query that drives the plan-currency on the registration form.
   // Explicit country wins; otherwise the phone is used for auto-detect.
   const planQuery = (() => {
-    if (country === 'NL') return '?currency=EUR';
-    if (country === 'SR') return '?currency=SRD';
-    return telefoon ? `?phone=${encodeURIComponent(telefoon)}` : '';
+    return '?currency=SRD';
   })();
 
   useEffect(() => {
@@ -183,6 +174,8 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
           plan,
           ...(country ? { country } : {}),
         });
+        const invoiceId = result?.company?.pending_invoice_id;
+        if (!invoiceId) throw new Error('De eerste factuur kon niet worden aangemaakt. Neem contact op met support.');
         setPreferredRole('admin');
         // Sla de slug op zodat de "doorgaan" knop direct naar het branded
         // portaal (`/<slug>/admin`) navigeert i.p.v. de generieke `/admin`.
@@ -190,7 +183,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
         const newSlug = result?.company?.slug || '';
         if (newSlug) setRegisteredSlug(newSlug);
         if (onRegistered) onRegistered();
-        setShowSuccess(true);
+        window.location.assign(`/saas/uni5pay/${encodeURIComponent(invoiceId)}?method=link&back=${encodeURIComponent('/admin/mijn_abonnement')}`);
       }
     } catch (err) {
       setError(formatError(err, mode === 'login' ? 'Inloggen mislukt' : 'Registratie mislukt'));
@@ -276,11 +269,11 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
               <span className="text-[#FFE0C2]">SuriRent N.V.</span>
             </h2>
             <p className="mt-6 text-base lg:text-lg text-white/85 leading-relaxed max-w-md">
-              Maak gratis een account aan en ontdek het complete vastgoedplatform voor Suriname.
+              Maak een account aan, kies je pakket en rond direct de betaling af.
             </p>
           </div>
 
-          {/* Glassy "14 Dagen Gratis" card */}
+          {/* Directe betaling bij registratie */}
           <div className="relative z-10 mt-10 lg:mt-12">
             <div className="rounded-2xl border border-white/20 backdrop-blur-sm bg-white/[0.07] p-6">
               <div className="flex items-start gap-4 mb-5">
@@ -288,15 +281,15 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
                   <Sparkles className="w-6 h-6 text-white" />
                 </div>
                 <div>
-                  <p className="text-xl font-black">14 Dagen Gratis!</p>
-                  <p className="text-sm text-white/75 mt-0.5">Geen creditcard nodig</p>
+                  <p className="text-xl font-black">Direct betalen</p>
+                  <p className="text-sm text-white/75 mt-0.5">Toegang na betalingsbevestiging</p>
                 </div>
               </div>
               <ul className="space-y-3 text-sm">
                 {[
-                  'Toegang tot alle modules',
-                  'Onbeperkte gebruikers',
-                  'Volledige functionaliteit',
+                  'Uni5Pay+, Stripe of bankoverschrijving',
+                  'Betaal in SRD',
+                  'Account wordt geactiveerd na betaling',
                 ].map((feat) => (
                   <li key={feat} className="flex items-center gap-3">
                     <span className="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center shrink-0">
@@ -353,7 +346,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
 
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-50 border border-orange-100 mb-5">
             <Sparkles className="w-3.5 h-3.5 text-[#FF5C00]" />
-            <span className="text-[11px] font-extrabold tracking-[0.18em] uppercase text-[#FF5C00]">14 Dagen Gratis</span>
+            <span className="text-[11px] font-extrabold tracking-[0.18em] uppercase text-[#FF5C00]">Direct betalen</span>
           </div>
 
           <h1 className="text-4xl lg:text-5xl font-black text-slate-900 tracking-tight leading-tight">
@@ -450,10 +443,9 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1.5">Land &amp; valuta</label>
-                  <div className="grid grid-cols-2 gap-2" data-testid="country-picker">
+                  <div className="grid grid-cols-1 gap-2" data-testid="country-picker">
                     {[
                       { code: 'SR', flag: '🇸🇷', label: 'Suriname', sub: 'SRD' },
-                      { code: 'NL', flag: '🇳🇱', label: 'Nederland', sub: 'EUR' },
                     ].map((c) => {
                       const sel = country === c.code;
                       return (
@@ -473,7 +465,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1.5">Pakket</label>
                   <div className="grid grid-cols-2 gap-2">
-                    {plans.map((p) => {
+                    {plans.filter((p) => Number(p.amount) > 0).map((p) => {
                       const sel = plan === p.id;
                       return (
                         <button key={p.id} type="button" onClick={() => setPlan(p.id)}
@@ -610,6 +602,9 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
             </div>
           </div>
           <button type="button" onClick={() => {
+              if (mode === 'register') {
+                try { localStorage.setItem('pending_google_registration_plan', plan || 'starter'); } catch { /* ignore */ }
+              }
               const redirectUrl = window.location.origin + '/auth/callback';
               window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
             }}
@@ -649,7 +644,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
       </div>
 
       {showRegisterWizard && (
-        <RegisterModal open={true} onClose={() => setShowRegisterWizard(false)} />
+        <RegisterModal open={true} onClose={() => { setShowRegisterWizard(false); setMode('login'); }} />
       )}
 
       {showForgot && (

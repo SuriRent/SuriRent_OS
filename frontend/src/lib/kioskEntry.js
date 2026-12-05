@@ -1,5 +1,9 @@
 import { api } from './api';
 
+export function personalPinSetupRequired(status) {
+  return status?.has_pin === false && status.setup_allowed !== false;
+}
+
 // Na inloggen: beheerder/boekhouder gaat naar de kiosk in beheerdersmodus; superadmin naar /admin.
 export async function enterKioskAfterLogin(user, { slug = '', fallback, navigate } = {}) {
   const goAdmin = () => (fallback ? fallback() : window.location.assign(slug ? `/${slug}/admin` : '/admin'));
@@ -19,13 +23,13 @@ export async function enterKioskAfterLogin(user, { slug = '', fallback, navigate
   }
 }
 
-// Na e-mail+wachtwoord: eerst verplicht een persoonlijke PIN (behalve superadmin), dan door.
+// Na e-mail+wachtwoord: eerst een persoonlijke PIN, behalve voor demo en superadmin.
 export async function afterPasswordLogin(user, { fallback, onNeedPin, navigate }) {
   const proceed = () => enterKioskAfterLogin(user, { fallback, navigate });
   if (user?.role !== 'superadmin') {
-    let hasPin = true;
-    try { hasPin = !!(await api.get('/auth/personal-pin/status')).data?.has_pin; } catch { /* ignore */ }
-    if (!hasPin) { onNeedPin(proceed); return; }
+    let needsPin = false;
+    try { needsPin = personalPinSetupRequired((await api.get('/auth/personal-pin/status')).data); } catch { /* ignore */ }
+    if (needsPin) { onNeedPin(proceed); return; }
   }
   await proceed();
 }

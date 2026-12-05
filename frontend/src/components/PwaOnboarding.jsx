@@ -42,9 +42,9 @@ export default function PwaOnboarding({ onChoice, primary = '#FF5C00' }) {
       key: 'bedrijf',
       icon: Building2,
       title: 'Ik heb een bedrijf',
-      sub: 'Maak een nieuw account aan en start in 30 seconden',
+      sub: 'Maak een account aan en betaal direct voor je gekozen pakket',
       cta: 'Account aanmaken',
-      badge: '14 dagen gratis',
+      badge: 'Direct betalen',
     },
     {
       key: 'login',

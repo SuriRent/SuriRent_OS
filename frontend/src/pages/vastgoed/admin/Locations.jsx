@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
-import { FxStats, FxTabs, FxSearch, FxRow, FxEmpty } from '../../../components/KioskFx';
+import { FxRow, FxEmpty } from '../../../components/KioskFx';
 import { UiBar, UiHero, UiStat } from '../../../components/KioskInvoicesUi';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
+import ListSkeleton from '../../../components/ListSkeleton';
 import { MapPin, Plus, Pencil, Trash2, X, Check, Loader2, Building2, Image as ImageIcon, Search, ChevronRight, ArrowLeft } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
@@ -354,21 +355,66 @@ export default function Locations({ embedded = false, kioskLayout = false, ui = 
   }
 
   if (embedded) {
-    const totalApts = items.reduce((s, l) => s + (l.apartments_total || 0), 0);
-    const occ = items.reduce((s, l) => s + (l.apartments_occupied || 0), 0);
     return (
       <div className="space-y-4" data-testid="locations-page">
-        <FxStats testId="loc-fx-stats" items={[['Locaties', items.length, 'orange'], ['Appartementen', totalApts, 'slate'], ['Bezet', `${occ} van ${totalApts}`, 'green']]} />
-        <FxTabs testPrefix="loc" value={filter} onChange={setFilter} tabs={[
-          { v: 'all', label: 'Alles', count: counts.all }, { v: 'active', label: 'Actief', count: counts.active }, { v: 'empty', label: 'Leeg', count: counts.empty }]} />
-        <FxSearch value={q} onChange={setQ} placeholder="Zoek locatie of adres…" testId="loc-search" />
-        {loading ? <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 text-[#FF5C00] animate-spin" /></div> : filtered.length === 0 ? <FxEmpty text="Geen locaties gevonden." testId="loc-empty" /> : filtered.map((l) => {
-          const act = (l.apartments_total || 0) > 0;
-          return <FxRow key={l.id} testId={`loc-row-${l.id}`} onClick={() => setDetailId(l.id)} title={l.name} sub={l.address || '—'}
-            photoUrl={l.photo_url}
-            meta={`${l.apartments_total || 0} appartementen`} amount={`${l.apartments_occupied || 0} / ${l.apartments_total || 0} bezet`}
-            status={act ? 'Actief' : 'Leeg'} tone={act ? 'green' : 'slate'} />;
-        })}
+        <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+          data-testid="loc-list-panel">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="font-black tracking-tight text-slate-900">Locaties</h2>
+              <p className="text-sm text-slate-500">Zoek en filter locaties</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+              data-testid="loc-list-count">{filtered.length} {filtered.length === 1 ? 'locatie' : 'locaties'}</span>
+          </div>
+          <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+            <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op locatie of adres"
+              data-testid="loc-search"
+              aria-label="Zoek locatie of adres"
+              className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+            {q && <button type="button" onClick={() => setQ('')} aria-label="Zoekopdracht wissen"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <X className="h-4 w-4" />
+            </button>}
+          </div>
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Filter locaties"
+            data-testid="loc-filter-bar">
+            {[
+              ['all', 'Alles', counts.all],
+              ['active', 'Actief', counts.active],
+              ['empty', 'Leeg', counts.empty],
+            ].map(([value, label, count]) => (
+              <button key={value} type="button" onClick={() => setFilter(value)}
+                data-testid={`loc-filter-${value}`} aria-pressed={filter === value}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition active:scale-[0.98] ${
+                  filter === value
+                    ? 'bg-gradient-to-r from-[#FF8A2B] to-[#FF5C00] text-white shadow-[0_6px_14px_-8px_rgba(255,92,0,0.8)]'
+                    : 'border border-slate-100 bg-white text-slate-600 shadow-[0_4px_12px_-9px_rgba(15,23,42,0.35)] hover:bg-slate-50'
+                }`}>
+                {label}
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${filter === value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                  {count}
+                </span>
+              </button>
+            ))}
+          </div>
+          {loading ? (
+            <ListSkeleton rows={5} testid="locs-skeleton" />
+          ) : filtered.length === 0 ? (
+            <FxEmpty text="Geen locaties gevonden." testId="loc-empty" />
+          ) : (
+            <div className="space-y-2">
+              {filtered.map((l) => {
+                const active = (l.apartments_total || 0) > 0;
+                return <FxRow key={l.id} testId={`loc-row-${l.id}`} onClick={() => setDetailId(l.id)} title={l.name} sub={l.address || '—'}
+                  photoUrl={l.photo_url}
+                  meta={`${l.apartments_total || 0} appartementen`} amount={`${l.apartments_occupied || 0} / ${l.apartments_total || 0} bezet`}
+                  status={active ? 'Actief' : 'Leeg'} tone={active ? 'green' : 'slate'} />;
+              })}
+            </div>
+          )}
+        </section>
         {sharedModals}
       </div>
     );

@@ -25,6 +25,7 @@ const fmtRelative = (iso) => {
 };
 
 const STATUS_PILL = {
+  pending_payment: 'bg-amber-50 text-amber-700 ring-amber-200',
   trial: 'bg-sky-50 text-sky-700 ring-sky-200',
   active: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   expired: 'bg-red-50 text-red-700 ring-red-200',
@@ -32,7 +33,7 @@ const STATUS_PILL = {
   past_due: 'bg-amber-50 text-amber-700 ring-amber-200',
 };
 const STATUS_LABEL = {
-  trial: 'Proef', active: 'Actief', expired: 'Verlopen', cancelled: 'Opgezegd', past_due: 'Open',
+  pending_payment: 'Wacht op betaling', trial: 'Proef', active: 'Actief', expired: 'Verlopen', cancelled: 'Opgezegd', past_due: 'Open',
 };
 const billingLabel = (company) => {
   if (company.access_restricted) return 'Beperkte toegang';
