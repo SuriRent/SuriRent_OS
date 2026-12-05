@@ -4,8 +4,9 @@ import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
+import RegistrationPaymentLayout from '../components/RegistrationPaymentLayout';
 
-export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoStart = false }) {
+export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoStart = false, registrationLinkLayout = false, registrationInvoice }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
@@ -16,6 +17,7 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
   const [error, setError] = useState('');
   const [pdfError, setPdfError] = useState('');
   const started = useRef(false);
+  const styledCheckout = registrationLinkLayout && registrationInvoice && status !== 'paid';
 
   const checkStatus = useCallback(async () => {
     setBusy(true);
@@ -75,9 +77,8 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
     start();
   }, [autoStart, start, transactionId]);
 
-  return (
-    <RegistrationShell phase="payment" step={status === 'paid' ? 6 : 5} onBack={status === 'paid' ? goDone : onBack}>
-      <div className="mx-auto max-w-xl rounded-2xl bg-white p-5 text-center sm:border sm:border-slate-100 sm:p-6">
+  const checkoutContent = (
+    <>
         {status === 'paid' ? <>
           <CheckCircle className="mx-auto mb-4 h-16 w-16 text-emerald-500" />
           <h1 className="mb-2 text-2xl font-black text-slate-900">Betaling gelukt!</h1>
@@ -85,22 +86,34 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
           {pdfError && <p role="alert" className="mb-4 text-sm text-red-700">{pdfError}</p>}
           <button type="button" onClick={goDone} className="h-12 w-full rounded-xl bg-slate-900 font-bold text-white">{embeddedCheckout?.doneLabel || 'Terug naar abonnement'}</button>
         </> : <>
-          <h1 className="mb-2 text-2xl font-black text-slate-900">Betalen met Mopé</h1>
-          <p className="mb-5 text-sm text-slate-600">{transactionId
+          {!styledCheckout && <h1 className="mb-2 text-2xl font-black text-slate-900">Betalen met Mopé</h1>}
+          {(transactionId || !styledCheckout) && <p className="mb-5 text-sm text-slate-600">{transactionId
             ? 'De betaling wordt veilig bij Mopé gecontroleerd.'
-            : 'Je gaat naar de beveiligde betaalpagina van Mopé.'}</p>
+            : 'Je gaat naar de beveiligde betaalpagina van Mopé.'}</p>}
           {error && <p role="alert" className="mb-4 flex items-center justify-center gap-2 text-sm text-red-700"><AlertCircle className="h-4 w-4 shrink-0" />{error}</p>}
           {transactionId ? (
-            <button type="button" onClick={checkStatus} disabled={busy} className="h-12 w-full rounded-xl bg-[#FF5C00] font-bold text-white disabled:opacity-50">
+            <button type="button" onClick={checkStatus} disabled={busy} aria-busy={busy}
+              className={`${styledCheckout ? 'registration-card-submit ' : ''}h-12 w-full rounded-xl bg-[#FF5C00] font-bold text-white disabled:opacity-50`}>
               {busy ? 'Controleren…' : 'Status opnieuw controleren'}
             </button>
           ) : (
-            <button type="button" onClick={start} disabled={busy} className="inline-flex min-h-12 items-center justify-center disabled:opacity-50">
-              {busy ? <Loader2 className="h-7 w-7 animate-spin text-[#FF5C00]" /> : <img src="/payment-logos/mope-orange.png" alt="Betaal met Mopé" className="h-12 w-auto" />}
+            <button type="button" onClick={start} disabled={busy} aria-busy={busy}
+              className={styledCheckout
+                ? 'registration-card-submit inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 font-black text-white disabled:opacity-50'
+                : 'inline-flex min-h-12 items-center justify-center disabled:opacity-50'}>
+              {busy ? <><Loader2 className={`h-7 w-7 shrink-0 animate-spin ${styledCheckout ? 'text-white' : 'text-[#FF5C00]'}`} />{styledCheckout && <span>Mopé-betaling voorbereiden…</span>}</>
+                : styledCheckout ? 'Betalen met Mopé' : <img src="/payment-logos/mope-orange.png" alt="Betaal met Mopé" className="h-12 w-auto" />}
             </button>
           )}
         </>}
-      </div>
+    </>
+  );
+  return (
+    <RegistrationShell phase="payment" step={status === 'paid' ? 6 : 5} onBack={status === 'paid' ? goDone : onBack}>
+      {styledCheckout ? <RegistrationPaymentLayout provider="mope" payment={{
+        invoices: [registrationInvoice], currency: registrationInvoice.currency, total_amount: registrationInvoice.amount,
+      }}>{checkoutContent}</RegistrationPaymentLayout>
+        : <div className="mx-auto max-w-xl rounded-2xl bg-white p-5 text-center sm:border sm:border-slate-100 sm:p-6">{checkoutContent}</div>}
     </RegistrationShell>
   );
 }

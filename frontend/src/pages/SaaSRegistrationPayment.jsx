@@ -9,6 +9,9 @@ import { api, formatError } from '../lib/api';
 import { REGISTRATION_PAYMENT_OPTIONS, billingInvoiceBalance, registrationPaymentEnabled } from '../lib/registration-payment';
 import { kioskCheckoutPaymentPath, kioskCheckoutReturnPath, kioskCheckoutSavedPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
+import CardBrands from '../components/CardBrands';
+import IdealBrand from '../components/IdealBrand';
+import BankBrand from '../components/BankBrand';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import SaaSStripeCheckout from './SaaSStripeCheckout';
 import SaaSUni5PayCheckout from './SaaSUni5PayCheckout';
@@ -51,19 +54,6 @@ function intervalLabel(interval) {
   return 'maand';
 }
 
-function CardBrands({ compact = false }) {
-  return (
-    <span className={`flex max-w-full origin-left items-center gap-x-1 ${compact ? '' : 'flex-wrap gap-y-0.5 sm:gap-x-1.5 xl:[@media(max-height:740px)]:scale-75'}`} aria-label="Visa, Mastercard en UnionPay">
-      <span className={`text-[10px] font-black italic text-[#1434CB] ${compact ? '' : 'sm:text-sm'}`}>VISA</span>
-      <span className={`relative flex h-3 w-5 items-center ${compact ? '' : 'sm:h-5 sm:w-8'}`}>
-        <span className={`absolute left-0 h-3 w-3 rounded-full bg-[#EB001B] ${compact ? '' : 'sm:h-5 sm:w-5'}`} />
-        <span className={`absolute right-0 h-3 w-3 rounded-full bg-[#F79E1B]/95 mix-blend-multiply ${compact ? '' : 'sm:h-5 sm:w-5'}`} />
-      </span>
-      <img src="/payment-logos/unionpay.png" alt="" className={`h-3 w-auto ${compact ? '' : 'sm:h-5'}`} />
-    </span>
-  );
-}
-
 function PaymentBrand({ option, compact = false }) {
   const key = `${option.provider}-${option.method}`;
   if (option.provider === 'uni5pay') {
@@ -76,19 +66,8 @@ function PaymentBrand({ option, compact = false }) {
     return <img src="/payment-logos/mope-orange.png" alt="Betaal met Mopé" className={`h-7 w-auto max-w-full object-contain ${compact ? '' : 'sm:h-10'}`} />;
   }
   if (key === 'stripe-card') return <CardBrands compact={compact} />;
-  if (key === 'stripe-ideal') {
-    return (
-      <span aria-label="iDEAL" className={`flex h-6 items-center rounded border-2 border-slate-900 px-1 text-xs font-black text-slate-900 ${compact ? '' : 'sm:h-8 sm:text-sm'}`}>
-        <span className="mr-0.5">i</span><span className="rounded-r bg-[#E6005C] px-1 text-white">DEAL</span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-1.5 py-1 text-slate-800" aria-label="Bank">
-      <Landmark className={`h-4 w-4 ${compact ? '' : 'sm:h-5 sm:w-5'}`} aria-hidden="true" />
-      <span className={`text-[9px] font-black ${compact ? '' : 'sm:text-xs'}`}>BANK</span>
-    </span>
-  );
+  if (key === 'stripe-ideal') return <IdealBrand compact={compact} />;
+  return <BankBrand compact={compact} />;
 }
 
 function PaymentOption({ option, selected, onSelect, disabled = false, disabledLabel = 'Niet beschikbaar' }) {
@@ -125,6 +104,10 @@ function PaymentModal({ option, amount, currency, paid, onClose, children }) {
   const closeRef = useRef(null);
   const title = OPTION_DETAILS[`${option.provider}-${option.method}`]?.title || option.label || 'Betalen';
   const qrOnly = option.provider === 'uni5pay' && (option.method === 'qr' || option.method === 'hosted-qr') && !paid;
+  const stripeCheckout = option.provider === 'stripe' && ['card', 'ideal'].includes(option.method) && !paid;
+  const styledCheckout = !paid && (stripeCheckout
+    || (['uni5pay', 'mope'].includes(option.provider) && option.method === 'link')
+    || (option.provider === 'bank' && option.method === 'bank'));
 
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -155,15 +138,14 @@ function PaymentModal({ option, amount, currency, paid, onClose, children }) {
 
   return (
     <Modal>
-      <div className="fixed inset-0 z-[9999] isolate flex items-center justify-center p-2 sm:p-6">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
+      <div className="fixed inset-0 z-[9999] isolate flex items-center justify-center bg-slate-950/40 p-2 backdrop-blur sm:p-6">
         <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="registration-payment-modal"
-          className={`relative flex max-h-[calc(100dvh-16px)] w-full flex-col overflow-hidden shadow-[0_32px_120px_-24px_rgba(0,0,0,0.65)] sm:max-h-[calc(100dvh-48px)] ${qrOnly ? 'max-w-sm rounded-[2rem] bg-white' : 'max-w-4xl rounded-3xl border border-white/60 bg-white'}`}>
+          className={`relative flex max-h-[calc(100dvh-16px)] w-full flex-col overflow-hidden shadow-[0_32px_120px_-24px_rgba(0,0,0,0.65)] sm:max-h-[calc(100dvh-48px)] ${qrOnly ? 'max-w-sm rounded-[2rem] bg-white' : styledCheckout ? 'registration-card-payment-modal max-w-6xl' : 'max-w-4xl rounded-3xl border border-white/60 bg-white'}`}>
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
             className={`absolute z-10 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5C00] ${qrOnly ? 'right-2 top-2' : 'right-3 top-3 sm:right-5 sm:top-5'}`}>
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
-          {qrOnly ? <h2 id={titleId} className="sr-only">{title}</h2> : <header className="relative shrink-0 border-b border-orange-100 bg-gradient-to-br from-orange-50 via-white to-orange-50/60 px-5 pb-5 pt-6 sm:px-8 sm:pb-6 sm:pt-8">
+          {qrOnly || styledCheckout ? <h2 id={titleId} className="sr-only">{title}</h2> : <header className="relative shrink-0 border-b border-orange-100 bg-gradient-to-br from-orange-50 via-white to-orange-50/60 px-5 pb-5 pt-6 sm:px-8 sm:pb-6 sm:pt-8">
             <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#FF8A3D] via-[#FF5C00] to-amber-300" />
             <p className="mb-4 flex items-center gap-1.5 pr-10 text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#D94B00]">
               <LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" /> Beveiligd afrekenen
@@ -184,8 +166,8 @@ function PaymentModal({ option, amount, currency, paid, onClose, children }) {
               </div>
             </div>
           </header>}
-          <div className={`min-h-0 overflow-y-auto overscroll-contain ${qrOnly ? '' : 'bg-slate-50/60 p-3 sm:p-6'}`}>{children}</div>
-          {!qrOnly && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-white px-5 py-3 text-[11px] text-slate-500 sm:px-8">
+          <div className={`min-h-0 overflow-y-auto overscroll-contain ${qrOnly ? '' : styledCheckout ? 'registration-card-payment-content' : 'bg-slate-50/60 p-3 sm:p-6'}`}>{children}</div>
+          {!qrOnly && !styledCheckout && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-white px-5 py-3 text-[11px] text-slate-500 sm:px-8">
             <span className="flex items-center gap-1.5"><ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" /> Versleutelde betaling</span>
             <span className="font-bold text-slate-700">SuriRent</span>
           </footer>}
@@ -425,14 +407,18 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     const props = { invoiceId, onBack: backToMethods, onFailure: handleFailure, registration: true };
     if (checkout.provider === 'stripe') {
       const returnUrl = `/saas/registration-payment/${encodeURIComponent(invoiceId)}?provider=stripe&method=${encodeURIComponent(checkout.method)}`;
-      checkoutContent = <SaaSStripeCheckout {...props} method={checkout.method} returnUrl={returnUrl} />;
+      checkoutContent = <SaaSStripeCheckout {...props} method={checkout.method} returnUrl={returnUrl}
+        registrationPaymentLayout={!embedded} />;
     } else if (checkout.provider === 'uni5pay') {
       checkoutContent = <SaaSUni5PayCheckout {...props} method={checkout.method === 'hosted-qr' ? 'link' : checkout.method}
-        showHostedQr={checkout.method === 'hosted-qr'} />;
+        showHostedQr={checkout.method === 'hosted-qr'}
+        registrationLinkLayout={!embedded && checkout.method === 'link'}
+        registrationInvoice={invoice ? { ...invoice, amount } : undefined} />;
     } else if (checkout.provider === 'mope') {
-      checkoutContent = <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} autoStart />;
+      checkoutContent = <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} autoStart
+        registrationLinkLayout={!embedded} registrationInvoice={invoice ? { ...invoice, amount } : undefined} />;
     } else {
-      checkoutContent = <SaaSBankCheckout {...props} />;
+      checkoutContent = <SaaSBankCheckout {...props} registrationPaymentLayout={!embedded} />;
     }
   }
 

@@ -8,11 +8,12 @@ import { createPortal } from 'react-dom';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
-import { Loader2, CheckCircle, AlertCircle, Lock, CreditCard, Landmark } from 'lucide-react';
-import { api } from '../lib/api';
+import { Loader2, CheckCircle, AlertCircle, Lock, CreditCard, Landmark, ChevronRight } from 'lucide-react';
+import { api, fmtMoney } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
+import RegistrationPaymentLayout from '../components/RegistrationPaymentLayout';
 
 const stripeCache = {};
 const getStripe = (pk) => {
@@ -21,6 +22,7 @@ const getStripe = (pk) => {
 };
 
 const METHOD_LABEL = { card: 'Creditcard', ideal: 'iDEAL' };
+const euro = (cents) => (cents / 100).toLocaleString('nl-NL', { style: 'currency', currency: 'EUR' });
 
 async function pollPaid(intentId, tries = 20, expectedInvoiceId) {
   for (let i = 0; i < tries; i++) {
@@ -35,7 +37,7 @@ async function pollPaid(intentId, tries = 20, expectedInvoiceId) {
   return 'timeout';
 }
 
-function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId }) {
+function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId, registrationPaymentLayout = false }) {
   const formId = useId();
   const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
   const stripe = useStripe();
@@ -81,13 +83,15 @@ function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId 
   };
 
   const paymentButton = <button type="submit" form={formId} disabled={!stripe || paying} data-testid="checkout-pay-btn"
-    className="w-full h-14 rounded-2xl bg-[#FF5C00] hover:bg-[#E05200] disabled:bg-slate-300 text-white font-black text-base inline-flex items-center justify-center gap-2 shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] active:scale-[0.98] transition-transform">
+    className={`${registrationPaymentLayout ? 'registration-card-submit ' : ''}w-full h-14 rounded-2xl bg-[#FF5C00] hover:bg-[#E05200] disabled:bg-slate-300 text-white font-black text-base inline-flex items-center justify-center gap-2 shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] active:scale-[0.98] transition-transform`}>
     {paying
       ? (<><Loader2 className="w-5 h-5 animate-spin" /> Betaling verwerken…</>)
-      : (<><Lock className="w-5 h-5" /> Betaal €{(intent.amount_eur_cents / 100).toFixed(2)} met {METHOD_LABEL[intent.method]}</>)}
+      : registrationPaymentLayout
+        ? (<><Lock className="w-5 h-5" /> Betalen · {euro(intent.amount_eur_cents)} <ChevronRight className="w-5 h-5" aria-hidden="true" /></>)
+        : (<><Lock className="w-5 h-5" /> Betaal €{(intent.amount_eur_cents / 100).toFixed(2)} met {METHOD_LABEL[intent.method]}</>)}
   </button>;
   return (
-    <form id={formId} onSubmit={submit} className="space-y-5" data-testid="checkout-form">
+    <form id={formId} onSubmit={submit} className={registrationPaymentLayout ? 'registration-card-form' : 'space-y-5'} data-testid="checkout-form">
       <PaymentElement options={{
         layout: 'tabs',
         defaultValues: { billingDetails: { address: { country: 'SR' } } },
@@ -118,7 +122,7 @@ function SaveCardToggle({ intent }) {
   };
   useEffect(() => { if (params.get('save') === '1') toggle(true); }, []);
   return (
-    <label className={`flex items-start gap-3 rounded-2xl border-2 p-3.5 cursor-pointer transition-colors ${on ? 'border-[#FF5C00] bg-orange-50/60' : 'border-slate-200 hover:border-orange-200'}`}
+    <label className={`checkout-save-card flex items-start gap-3 rounded-2xl border-2 p-3.5 cursor-pointer transition-colors ${on ? 'border-[#FF5C00] bg-orange-50/60' : 'border-slate-200 hover:border-orange-200'}`}
       data-testid="checkout-save-card">
       <input type="checkbox" checked={on} disabled={busy} onChange={(e) => toggle(e.target.checked)}
         className="mt-0.5 w-5 h-5 accent-[#FF5C00]" data-testid="checkout-save-card-input" />
@@ -138,7 +142,7 @@ function Shell({ children, onBack, step, wide = false }) {
   );
 }
 
-export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, returnUrl, registration = false } = {}) {
+export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, returnUrl, registration = false, registrationPaymentLayout = false } = {}) {
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
@@ -243,6 +247,34 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
   }
 
   const MIcon = intent.method === 'ideal' ? Landmark : CreditCard;
+  const styledCheckout = registration && registrationPaymentLayout && ['card', 'ideal'].includes(intent.method);
+  const paymentForm = <Elements stripe={getStripe(intent.publishable_key)} options={{
+    clientSecret: intent.client_secret,
+    locale: 'nl',
+    appearance: {
+      theme: 'flat',
+      variables: {
+        colorPrimary: '#FF5C00', colorBackground: '#FFFFFF', colorText: styledCheckout ? '#0B1B3F' : '#0F172A',
+        colorDanger: '#EF4444', fontFamily: 'Outfit, system-ui, sans-serif', borderRadius: '12px',
+        ...(styledCheckout ? { fontSizeBase: '15px', spacingUnit: '3px' } : {}),
+      },
+      ...(styledCheckout ? { rules: {
+        '.Input': { border: '1px solid #DCE2EC', boxShadow: 'none', padding: '12px' },
+        '.Input:focus': { borderColor: '#FF5C00', boxShadow: '0 0 0 3px rgba(255,92,0,0.12)' },
+        '.Label': { color: '#0B1B3F', fontWeight: '600', marginBottom: '6px' },
+      } } : {}),
+    },
+  }}>
+    <CheckoutForm intent={intent} onDone={() => setDone(true)} onFailure={onFailure} returnUrl={returnUrl}
+      expectedInvoiceId={registration ? invoiceId : undefined} registrationPaymentLayout={styledCheckout} />
+  </Elements>;
+  if (styledCheckout) {
+    return (
+      <Shell step={5} onBack={onBack || (() => navigate(back))} wide>
+        <RegistrationPaymentLayout payment={intent}>{paymentForm}</RegistrationPaymentLayout>
+      </Shell>
+    );
+  }
   return (
     <Shell step={registration ? 5 : undefined} onBack={onBack || (() => navigate(back))} wide>
       <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4">
@@ -280,19 +312,7 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
               <span className="text-[10px] font-black uppercase tracking-widest bg-amber-100 text-amber-800 px-2 py-1 rounded-lg" data-testid="checkout-test-badge">Testmodus</span>
             )}
           </div>
-          <Elements stripe={getStripe(intent.publishable_key)} options={{
-            clientSecret: intent.client_secret,
-            locale: 'nl',
-            appearance: {
-              theme: 'flat',
-              variables: {
-                colorPrimary: '#FF5C00', colorBackground: '#FFFFFF', colorText: '#0F172A',
-                colorDanger: '#EF4444', fontFamily: 'Outfit, system-ui, sans-serif', borderRadius: '12px',
-              },
-            },
-          }}>
-            <CheckoutForm intent={intent} onDone={() => setDone(true)} onFailure={onFailure} returnUrl={returnUrl} expectedInvoiceId={registration ? invoiceId : undefined} />
-          </Elements>
+          {paymentForm}
         </section>
       </div>
     </Shell>

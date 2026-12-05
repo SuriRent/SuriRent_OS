@@ -265,6 +265,26 @@ bij het vergroten of verkleinen van het venster.
 De desktopbetaalstap toont het abonnement compact boven de betaalmethoden,
 met de betaalknop op hetzelfde scherm. De vier betalingszekerheden staan
 linksonder in het welkomstpaneel; op mobiel blijven ze bij de betaalmethoden.
+De creditcardpopup bij registratie toont direct het witte betaalformulier met
+een sluitknop rechtsboven, zonder aparte beveiligingsbanner. Het besteloverzicht
+toont SuriRent-software voor verhuurbeheer en boekhouding in plaats van een
+vastgoedfoto, in de oranje/donkerblauwe huisstijl. Kaartgegevens blijven in Stripe Payment Element;
+de EUR-afrekening, optioneel bewaren van de kaart en serverbevestiging blijven
+behouden. De ingesloten kioskcheckout houdt zijn bestaande indeling.
+De gewone Uni5Pay-betaallink gebruikt dezelfde witte registratiepopup met
+software-overzicht, Uni5Pay-logo en resterend factuurbedrag. De achtergrond
+wordt wazig en gedimd. Het automatisch openen van de externe Uni5Pay-betaalpagina
+en de bestaande servercontrole blijven ongewijzigd; de aparte QR-popup blijft rood.
+Mopé gebruikt bij registratie dezelfde witte popup met het Mopé-logo,
+software-overzicht en resterend factuurbedrag. Het automatisch openen van Mopé,
+de betaalstatuscontrole en de bestaande kioskweergave blijven behouden.
+Ook iDEAL gebruikt dezelfde witte registratiepopup, met iDEAL-branding,
+software-overzicht en de EUR-afrekening. De echte Stripe Payment Element,
+bankdoorverwijzing, retour-URL en serverbevestiging blijven behouden.
+Bankoverschrijving gebruikt eveneens deze popupstijl, met bankgegevens en de
+upload van betaalbewijs rechts en factuur- of termijninformatie links.
+Het getoonde bedrag volgt het bestaande openstaande saldo of de eerstvolgende
+onbetaalde termijn; kopiëren en automatische of handmatige bewijscontrole blijven behouden.
 De aparte keuze **Uni5Pay+ QR-code** toont bij een bijgewerkte backend
 (`hosted_qr_supported`) in de registratiepopup de echte app-QR van dezelfde
 betaallink. De gewone Uni5Pay-betaallink blijft daarnaast beschikbaar.
