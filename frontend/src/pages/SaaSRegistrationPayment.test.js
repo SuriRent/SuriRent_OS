@@ -82,8 +82,22 @@ test('shows the subscription, payment progression, and available methods', async
     expect(host.textContent).toContain('Veilige betaling');
     expect(host.textContent).toContain('Factuur direct');
     expect(host.textContent).toContain('Directe activatie');
+    const sidebar = host.querySelector('[data-testid="register-side"]');
+    const assurances = sidebar.querySelector('[data-testid="registration-sidebar-assurances"]');
+    expect(assurances.textContent).toContain('SSL Beveiligd');
+    expect(assurances.textContent).toContain('Veilige betaling');
+    expect(assurances.textContent).toContain('Factuur direct');
+    expect(assurances.textContent).toContain('Directe activatie');
+    expect(sidebar.textContent).not.toContain('Alle rechten voorbehouden');
+    expect(host.querySelector('[data-testid="registration-payment"] [data-testid="registration-payment-assurances"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="registration-payment-uni5pay-link"]').getAttribute('aria-pressed')).toBe('true');
     expect(host.querySelector('[data-testid="registration-payment-uni5pay-qr"]')).toBeNull();
+    const hostedQr = host.querySelector('[data-testid="registration-payment-uni5pay-hosted-qr"]');
+    expect(hostedQr.textContent).toContain('Uni5Pay+ QR-code');
+    expect(hostedQr.disabled).toBe(true);
+    expect(hostedQr.textContent).toContain('Backendupdate vereist');
+    await act(async () => hostedQr.click());
+    expect(host.querySelector('[data-testid="registration-payment-uni5pay-link"]').getAttribute('aria-pressed')).toBe('true');
     const card = host.querySelector('[data-testid="registration-payment-stripe-card"]');
     expect(card.querySelector('[aria-label="Visa, Mastercard en UnionPay"] img').getAttribute('src')).toBe('/payment-logos/unionpay.png');
     expect(host.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
@@ -94,6 +108,7 @@ test('shows the subscription, payment progression, and available methods', async
     const options = Array.from(dsb.parentElement.children, (element) => element.dataset.testid);
     expect(options).toEqual([
       'registration-payment-uni5pay-link',
+      'registration-payment-uni5pay-hosted-qr',
       'registration-payment-dsb-epay',
       'registration-payment-mope-link',
       'registration-payment-stripe-card',

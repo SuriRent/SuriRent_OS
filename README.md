@@ -255,6 +255,27 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 - De Nginx-configuratie staat in `frontend/nginx.conf`; de multi-stage Docker-build staat in `Dockerfile`.
 - Voer voor backendtests vanuit `backend/` `pytest` uit. Sommige integratie- en regressietests vereisen een bereikbare testdatabase en aanvullende omgevingsvariabelen.
 
+### Registratie
+
+De registratie gebruikt op desktop (vanaf 1024 px) een splitscherm met het
+welkomstpaneel links en de registratiekaart rechts. Alle zes stappen blijven
+behouden: Bedrijf, Persoon, Account, Pakket, Betaling en Activatie. Op mobiel
+blijft de compacte indeling behouden. Dezelfde formulierstatus wordt gebruikt
+bij het vergroten of verkleinen van het venster.
+De desktopbetaalstap toont het abonnement compact boven de betaalmethoden,
+met de betaalknop op hetzelfde scherm. De vier betalingszekerheden staan
+linksonder in het welkomstpaneel; op mobiel blijven ze bij de betaalmethoden.
+De aparte keuze **Uni5Pay+ QR-code** toont bij een bijgewerkte backend
+(`hosted_qr_supported`) in de registratiepopup de echte app-QR van dezelfde
+betaallink. De gewone Uni5Pay-betaallink blijft daarnaast beschikbaar.
+Zonder backendupdate staat de QR-keuze uit met **Backendupdate vereist**.
+Voor de QR wordt alleen
+die publieke betaalpagina gelezen; er wordt geen aparte QR-betaling aangemaakt.
+De verificatie blijft via `transaction_verify_link` lopen. Als de providerpagina
+wijzigt of de QR niet kan worden gelezen, verschijnt een foutmelding met een link
+naar dezelfde betaling. Oudere backends en de kiosk houden hun bestaande
+doorverwijzing.
+
 ### Medewerkerkiosk op kleine schermen
 
 Op smalle schermen gebruikt het financieel overzicht een compact betaalpaneel.

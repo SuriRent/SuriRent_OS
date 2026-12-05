@@ -67,11 +67,11 @@ function Flag({ lang }) {
   );
 }
 
-function LangSwitch({ lang, setLang }) {
+export function RegistrationLanguageSwitch({ lang, setLang, testId = 'register-lang-toggle' }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
-      <button type="button" onClick={() => setOpen((o) => !o)} data-testid="register-lang-toggle"
+      <button type="button" onClick={() => setOpen((o) => !o)} data-testid={testId}
         className="h-12 px-4 rounded-2xl bg-white shadow-[0_6px_18px_-10px_rgba(11,27,63,0.35)] flex items-center gap-2.5 text-sm font-bold" style={{ color: NAVY }}>
         <Flag lang={lang} />{lang.toUpperCase()}<ChevronDown className="w-4 h-4" />
       </button>
@@ -130,14 +130,22 @@ function Stepper({ step, labels }) {
   );
 }
 
-function SidePanel({ t }) {
+function SidePanel({ t, footer }) {
+  useEffect(() => {
+    if (document.getElementById('caveat-font')) return;
+    const link = document.createElement('link');
+    link.id = 'caveat-font';
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap';
+    document.head.appendChild(link);
+  }, []);
   return (
-    <aside className="relative w-[420px] xl:w-[460px] shrink-0 overflow-hidden text-white flex flex-col px-14 pt-24 pb-10 [@media(max-height:820px)]:pt-10 [@media(max-height:820px)]:pb-5 [@media(max-height:680px)]:px-10" data-testid="register-side">
+    <aside className={`${footer ? 'registration-sidebar-with-footer' : ''} relative w-[420px] xl:w-[460px] shrink-0 overflow-hidden text-white flex flex-col px-14 pt-24 pb-10 [@media(max-height:820px)]:pt-10 [@media(max-height:820px)]:pb-5 [@media(max-height:680px)]:px-10`} data-testid="register-side">
       <img src={SIDE_BG} alt="" className="absolute inset-0 w-full h-full object-cover" />
       <div className="absolute inset-0" style={{ background: 'linear-gradient(160deg, rgba(11,27,63,0.97) 0%, rgba(11,27,63,0.88) 45%, rgba(11,27,63,0.55) 100%)' }} />
       <div className="absolute -top-20 -left-20 w-40 h-40 bg-[#FF5C00] rotate-45" />
       <div className="absolute -bottom-32 -right-16 w-[380px] h-[170px] rounded-[50%] bg-gradient-to-r from-[#FF5C00] to-[#FF8A3D] opacity-90 blur-[2px]" />
-      <div className="relative flex-1 flex flex-col">
+      <div className="registration-sidebar-copy relative flex-1 flex flex-col">
         <div>
           <div className="flex items-center gap-3">
             <span className="w-14 h-14 rounded-2xl bg-[#FF5C00] p-2.5 shadow-lg ring-2 ring-white/90"><img src="/kiosk-icons/mark-white.png" alt="" className="w-full h-full" /></span>
@@ -148,7 +156,7 @@ function SidePanel({ t }) {
         <p className="mt-10 [@media(max-height:820px)]:mt-5 text-2xl font-bold">{t.welcomeAt}</p>
         <p className="text-5xl [@media(max-height:820px)]:text-4xl font-black tracking-tight">Suri<span className="text-[#FF8A3D]">Rent</span></p>
         <p className="mt-4 [@media(max-height:820px)]:mt-2 text-[15px] text-white/85 leading-relaxed max-w-[300px]">{t.tagline}</p>
-        <div className="mt-8 [@media(max-height:820px)]:mt-4 space-y-4 [@media(max-height:820px)]:space-y-2.5">
+        <div className="registration-sidebar-features mt-8 [@media(max-height:820px)]:mt-4 space-y-4 [@media(max-height:820px)]:space-y-2.5">
           {t.feats.map((f, i) => {
             const I = FEAT_ICONS[i];
             return (
@@ -159,13 +167,18 @@ function SidePanel({ t }) {
             );
           })}
         </div>
-        <div className="mt-8 [@media(max-height:820px)]:mt-4 [@media(max-height:680px)]:hidden -rotate-[8deg] origin-left text-[#FF8A3D] text-[30px] leading-[1.15]" style={{ fontFamily: "'Caveat', cursive", fontWeight: 600 }}>
+        <div className="registration-sidebar-script mt-8 [@media(max-height:820px)]:mt-4 [@media(max-height:680px)]:hidden -rotate-[8deg] origin-left text-[#FF8A3D] text-[30px] leading-[1.15]" style={{ fontFamily: "'Caveat', cursive", fontWeight: 600 }}>
           <div>{t.script[0]}</div><div className="pl-2">{t.script[1]}</div>
         </div>
-        <p className="mt-auto pt-8 text-[11px] text-white/70"><b className="text-white">SuriRent</b> &nbsp;© {new Date().getFullYear()}. {t.rights}</p>
+        {footer ? <div className="registration-sidebar-footer mt-auto">{footer}</div>
+          : <p className="mt-auto pt-8 text-[11px] text-white/70"><b className="text-white">SuriRent</b> &nbsp;© {new Date().getFullYear()}. {t.rights}</p>}
       </div>
     </aside>
   );
+}
+
+export function RegistrationSidePanel({ lang = 'nl', footer }) {
+  return <SidePanel t={T[lang === 'en' ? 'en' : 'nl']} footer={footer} />;
 }
 
 export default function DesktopRegisterWizard({ onClose, initialPlan }) {
@@ -173,13 +186,6 @@ export default function DesktopRegisterWizard({ onClose, initialPlan }) {
   const [lang, setLangState] = useState(() => { try { return localStorage.getItem('register_lang') || 'nl'; } catch { return 'nl'; } });
   const setLang = (l) => { setLangState(l); try { localStorage.setItem('register_lang', l); } catch { /* ignore */ } };
   const t = T[lang];
-  useEffect(() => {
-    if (document.getElementById('caveat-font')) return;
-    const l = document.createElement('link');
-    l.id = 'caveat-font'; l.rel = 'stylesheet';
-    l.href = 'https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap';
-    document.head.appendChild(l);
-  }, []);
   const { next } = w;
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Enter' && e.target?.tagName === 'INPUT') next(); };
@@ -211,7 +217,7 @@ export default function DesktopRegisterWizard({ onClose, initialPlan }) {
               <span className="text-[40px] [@media(max-height:820px)]:text-3xl font-black tracking-tight" style={{ color: NAVY }}>Suri<span className="text-[#FF5C00]">Rent</span></span>
             </div>
             <div className="flex items-center gap-3">
-              <div className="[@media(max-height:820px)]:scale-90 origin-right"><LangSwitch lang={lang} setLang={setLang} /></div>
+              <div className="[@media(max-height:820px)]:scale-90 origin-right"><RegistrationLanguageSwitch lang={lang} setLang={setLang} /></div>
               <button type="button" onClick={onClose} data-testid="register-close" aria-label={t.close}
                 className="w-12 h-12 [@media(max-height:820px)]:w-10 [@media(max-height:820px)]:h-10 rounded-full bg-white shadow-[0_6px_18px_-10px_rgba(11,27,63,0.35)] flex items-center justify-center" style={{ color: NAVY }}><X className="w-5 h-5" /></button>
             </div>

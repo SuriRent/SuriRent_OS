@@ -151,6 +151,10 @@ test('bank transfer details open without leaving registration', async () => {
 });
 
 test('Uni5Pay link starts only after Pay without another confirmation in the popup', async () => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/saas-uni5pay/public-config'
+    ? Promise.resolve({ data: { enabled: true, methods: ['link'], hosted_qr_supported: true } })
+    : originalGet(path));
   api.post.mockImplementation(() => new Promise(() => {}));
   const { host, cleanup } = await setup();
   try {
@@ -166,6 +170,68 @@ test('Uni5Pay link starts only after Pay without another confirmation in the pop
     });
     expect(api.post).toHaveBeenCalledTimes(1);
   } finally { await cleanup(); }
+});
+
+test.each([true, false])('the hosted-link QR stays in the red popup with a same-payment fallback (QR available: %s)', async (qrAvailable) => {
+  jest.useFakeTimers();
+  const paymentLink = 'https://payment.uni5pay.sr/link-123';
+  const qrImage = 'data:image/png;base64,AA==';
+  const payment = {
+    transaction_id: 'tx-hosted', method: 'link', payment_link: paymentLink,
+    qr_image: qrAvailable ? qrImage : null, qr_error: qrAvailable ? null : 'De QR-code kon niet worden gelezen.',
+    amount: '3000.00', currency: 'SRD', mode: 'test',
+    deep_link: 'uni5pay+://payment?qrcode=000201TEST',
+    invoice_ids: [invoice.id],
+  };
+  const originalGet = api.get.getMockImplementation();
+  const statusRequest = jest.fn()
+    .mockResolvedValueOnce({ data: { ...payment, status: 'pending' } })
+    .mockResolvedValueOnce({ data: { ...payment, status: 'pending' } })
+    .mockResolvedValue({ data: { ...payment, status: 'paid' } });
+  api.get.mockImplementation((path) => {
+    if (path === '/saas-uni5pay/public-config') return Promise.resolve({ data: {
+      enabled: true, methods: ['link'], hosted_qr_supported: true,
+    } });
+    if (path === '/saas-uni5pay/payment-status/tx-hosted') return statusRequest();
+    return originalGet(path);
+  });
+  api.post.mockResolvedValue({ data: payment });
+  const { host, cleanup } = await setup();
+  try {
+    const qrOption = host.querySelector('[data-testid="registration-payment-uni5pay-hosted-qr"]');
+    expect(qrOption.disabled).toBe(false);
+    expect(qrOption.textContent).toContain('Scan en betaal met de Uni5Pay-app');
+    await act(async () => qrOption.click());
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.querySelector('iframe')).toBeNull();
+    expect(dialog.querySelector('[data-testid="uni5pay-hosted-fallback"]').getAttribute('href')).toBe(paymentLink);
+    expect(api.post).toHaveBeenCalledWith('/saas-uni5pay/create-payment', {
+      method: 'link', display_qr: true, return_to: '/saas/registration-payment/invoice-123', invoice_id: invoice.id,
+    });
+    expect(dialog.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
+    if (qrAvailable) {
+      const qr = dialog.querySelector('[data-testid="uni5pay-qr"]');
+      expect(qr.getAttribute('src')).toBe(qrImage);
+      expect(dialog.querySelector('a[href^="uni5pay+://"]').getAttribute('href')).toBe(payment.deep_link);
+      expect(dialog.textContent).toContain('Betaal SRD 3000.00');
+      await act(async () => jest.advanceTimersByTime(3000));
+      expect(dialog.querySelector('[data-testid="uni5pay-qr"]')).toBe(qr);
+      expect(dialog.querySelector('[data-testid="uni5pay-success"]')).toBeNull();
+      await act(async () => jest.advanceTimersByTime(3000));
+      expect(dialog.querySelector('[data-testid="uni5pay-success"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
+    } else {
+      expect(dialog.querySelector('[role="alert"]').textContent).toContain('De QR-code kon niet worden gelezen');
+      expect(host.querySelector('[data-testid="registration-progress-step-5"]').getAttribute('aria-current')).toBe('step');
+    }
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
 });
 
 test('kiosk Uni5Pay sends a direct kiosk callback without relying on saved browser storage', async () => {
