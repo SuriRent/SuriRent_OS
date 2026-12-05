@@ -9,6 +9,7 @@ import { openWhatsApp } from '../../../../lib/external-link';
 import { SendDialog } from '../../../../components/EmailDialog';
 import PaidHistorySection from './PaidHistorySection';
 import QuickPayModal from './QuickPayModal';
+import RentCheckoutSmsDialog from '../../../../components/RentCheckoutSmsDialog';
 
 // =====================================================================
 // InvoiceDetailPage — 1:1 gestileerd zoals PaymentDetail:
@@ -33,6 +34,7 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
   // laat bedrag beginnen bij 0 zodat admin zelf toetst.
   const [quickPayAll, setQuickPayAll] = useState(false);
   const [sendInv, setSendInv] = useState(null);
+  const [sendCheckout, setSendCheckout] = useState(false);
   const tenant = tenants.find((t) => t.id === g.tenant_id) || {};
   const [applyingCredit, setApplyingCredit] = useState(false);
   const [rebalancing, setRebalancing] = useState(false);
@@ -453,6 +455,11 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
           <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Acties</h2>
         </div>
         <div className="p-4">
+          {openCount > 0 && <button type="button" onClick={() => setSendCheckout(true)} disabled={!hasPhone}
+            className="mb-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-orange-200 px-4 py-3 text-sm font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-40"
+            title={hasPhone ? 'Stuur een persoonlijke link om huur online te betalen' : 'Huurder heeft geen telefoonnummer'}>
+            <MessageCircle className="h-4 w-4" /> SMS-betaallink versturen
+          </button>}
           <button
             type="button"
             onClick={() => setShowHistoryPage(true)}
@@ -482,6 +489,8 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
           tegoeden) is verplaatst naar de eigen Acties-kaart hierboven. */}
 
       {/* QuickPay modal */}
+      {sendCheckout && <RentCheckoutSmsDialog invoices={[...overdue, ...current]} phone={tenant.phone}
+        onClose={() => setSendCheckout(false)} />}
       {quickPayInv && (
         <QuickPayModal
           invoice={quickPayInv}

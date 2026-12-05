@@ -50,6 +50,52 @@ De backend draait bewust met één worker: achtergrondtaken en PIN-throttling ge
 - `SUPERADMIN_PIN` is optioneel en wordt alleen gebruikt om een ontbrekende superadmin-pincode eenmalig in te stellen. De PIN wordt gehasht opgeslagen; een bestaande PIN wordt nooit overschreven. Verwijder de variabele uit Coolify nadat de eerste start met succes is afgerond. Als de database al een PIN-hash bevat, wordt deze variabele genegeerd.
 - De standaard databasenaam is `vastgoed_kiosk`; die naam staat ook in `.env.example`.
 - De Compose-configuratie schakelt het opnieuw instellen van de demo-PIN en de periodieke demo-reset uit.
+- Als de demo-reset is ingeschakeld, wordt de demo elke 24 uur om 00:00 UTC teruggezet naar de standaard testgegevens. De timer toont uren, minuten en seconden.
+- Het gedeelde demo-account (`is_demo` of het ingestelde `DEMO_EMAIL`) krijgt geen persoonlijke-PIN-setup bij inloggen of in de PWA. Het opslaan van een persoonlijke PIN is voor dit account uitgeschakeld; gewone accounts behouden hun PIN-setup.
+
+### Maandelijkse pakketwijzigingen
+
+Bij een upgrade wordt alleen het prijsverschil voor de resterende kalenderdagen
+(inclusief de aanvraagdag) gefactureerd. Het hogere pakket wordt actief na volledige
+betaling van de wijzigingsfactuur; de oorspronkelijke abonnementsfactuur blijft staan.
+Een downgrade wordt ingepland op de eerste dag van de volgende maand en maakt geen
+extra factuur aan. Dit geldt ook voor een downgrade naar een gratis maandpakket.
+Tijdens de proefperiode verandert een maandpakket direct, zonder wijzigingsfactuur.
+De dagelijkse factuurtaak en het abonnementsoverzicht verwerken ingegane downgrades.
+Andere factuurintervallen behouden hun bestaande betaalgestuurde wijzigingsproces.
+
+Reguliere maandfacturen worden op de 28e opgesteld voor die kalendermaand, met de
+10e van de volgende maand als betaaldeadline. Een handmatige maandfactuur kiest
+standaard de laatst verstreken 28e-cyclus: op 4 december dus november, op
+28 december december. De deadline volgt altijd de factuurperiode, ook bij late
+aanmaak en maandelijkse pakketwijzigingen; e-mails en PDFs vermelden diezelfde datum.
+Eerste registratie- en pakketwijzigingsfacturen kunnen direct worden aangemaakt
+volgens het bestaande activeringsproces. Kwartaal- en jaarfacturatie zijn ongewijzigd.
+
+Superadmins kunnen een afzonderlijke onbetaalde handmatige maandfactuur corrigeren
+via `PATCH /superadmin/subscription-invoices/{id}`, met `expected_amount`, het
+gecorrigeerde totaal `amount`, `period_start` en `reason`. Betalingsregistraties en
+dubbele maandfacturen blokkeren de correctie. Het factuur-ID en bestaande
+betaalpogingen blijven behouden; de wijziging wordt op de factuur en in de auditlog
+vastgelegd. Een eventueel nog lopende betaling telt alleen voor het oorspronkelijke
+providerbedrag mee, niet automatisch voor het nieuwe factuurtotaal.
+
+Het kioskoverzicht toont de volgende nieuwe factuurdatum: kalendermaanden met een
+bestaande maandfactuur worden in de weergave overgeslagen, ook als die factuur nog
+openstaat. De ingangsdatum van een pakketwijziging en de betaaldeadline van bestaande
+facturen blijven afzonderlijk zichtbaar; de facturatieplanning zelf wordt niet gewijzigd.
+
+Betalen vanuit de kiosk gebruikt op mobiel een schermvullend venster en vanaf
+768 pixels een gecentreerde popup met achtergrondoverlay. Beide hebben ruime
+keuzekaarten voor de betaalmethoden en een vaste betaalactie onderaan.
+De vier informatieblokken blijven op de gewone registratiepagina staan,
+maar worden in deze popup niet getoond. De oorspronkelijke kiosk-URL wordt per
+factuur in sessieopslag bewaard, zodat ook een betaling na opnieuw kiezen van een
+betaalmethode teruggaat naar de kiosk in plaats van naar het abonnementenbeheer.
+Uni5Pay gebruikt vanuit deze popup rechtstreeks de oorspronkelijke kiosk-route
+als callback, met de factuur en transactie in de URL. Hierdoor werkt terugkeren
+ook zonder de oorspronkelijke browser-sessieopslag, bijvoorbeeld na een betaling
+vanuit de lokale frontend. De betaalstatus wordt alsnog bij de backend gecontroleerd.
 
 ### Omgevingsvariabelen
 
@@ -95,6 +141,62 @@ Vul placeholders met eigen waarden in voordat je deployt. Zet geen productiegehe
 | `PLATFORM_FROM_EMAIL` | Nee | Afzenderadres voor platformmails. |
 
 Optionele integraties zijn niet bruikbaar totdat ze correct zijn geconfigureerd. Instellingen voor klantgebonden e-mail- en andere integraties kunnen daarnaast in de applicatie worden ingesteld.
+
+Uni5Pay+ voor SaaS-abonnementen wordt ingesteld onder **Admin → SaaS-instellingen**; test- en live-API-keys worden versleuteld opgeslagen. De checkout ondersteunt een Uni5Pay-hosted betaallink en directe QR-betaling, alleen in SRD. Facturen worden pas betaald gemarkeerd nadat de backend status, bedrag en valuta server-side bij Uni5Pay heeft geverifieerd. Hiervoor moeten `APP_PUBLIC_URL` en de publieke `/api`-route bereikbaar zijn voor Uni5Pay. Dit schakelt geen Uni5Pay-betaalflow voor huurders of kioskbetalingen in.
+
+Retourneert Uni5Pay bij een directe QR-betaling alleen `PAID`, zonder `extOrderNo`, `amount` en `currency`, dan blijft automatische verwerking geblokkeerd. De melding waarschuwt om niet opnieuw te betalen; laat Uni5Pay de ontbrekende verificatiegegevens bevestigen. Dit geldt ook voor directe QR-betalingen in kiosks.
+
+Mopé voor registratiebetalingen wordt afzonderlijk ingesteld onder **Admin → SaaS-instellingen** met het live webshoptoken van het SuriRent-bedrijfsaccount. Hiervoor moet Hakrinbank de webshopfunctie activeren; het token wordt versleuteld opgeslagen. Testtokens worden geweigerd, zodat gesimuleerde betalingen geen echte abonnementen activeren. Configureer `APP_PUBLIC_URL` als publieke HTTPS-origin en geef de webhook-URL uit de instellingen aan Mopé door. Bij terugkeer of een webhook controleert de backend het betaalverzoek, bedrag en valuta bij Mopé voordat de factuur wordt verwerkt. Deze instelling staat los van Mopé voor huurders en kiosks.
+
+In de kiosk staan alle beheeronderdelen onder **Snel toevoegen → Beheer**; de hamburgerknop links is verwijderd. Op mobiel opent de plus het menu, op desktop de knop **Snel toevoegen** in de onderbalk. Handleiding, NFC en Kasgeld staan bij de snelle acties; de rondleiding staat bij Beheer. De bestaande rol- en pakketrechten blijven gelden.
+
+De mobiele onderbalk is compact, met knoppen van minimaal 44 px hoog en behoud van de veilige ruimte voor de thuisknop. De mobiele kiosk volgt de actuele schermhoogte, ook als de Safari-werkbalk na terugkeer van een betaalprovider verandert, zodat er geen lege strook boven de onderbalk ontstaat. De desktopbalk blijft ongewijzigd.
+
+Het financiële overzicht gebruikt op mobiel korte labels, zoals **Achterst. (2 mnd.)** en **Maandhuur · dec 2026**, met het bedrag ernaast. Op desktop blijven de volledige omschrijvingen staan.
+
+Op het mobiele scherm **Wat wilt u betalen?** staat het numpad altijd open. Alleen de lijst met achterstallige huur, huidige maand en termijnen scrolt; het numpad en de betaalknop blijven op hun plek boven de onderste menubalk.
+
+Vanuit het financiële overzicht kan een beheerder of boekhouder met **Verhuizing starten** de bestaande vertrekprocedure openen voor de geselecteerde huurder. Vertrekdatum, openstaande facturen, borg en schade worden eerst getoond; afrekenen vereist een afzonderlijke definitieve bevestiging. Na afronden keert de kiosk terug naar de vernieuwde appartementenselectie.
+
+Blijft na de verhuizing een restschuld over, dan opent **Restschuld innen** direct vanaf de borgafrekening de bestaande betaalprocedure, zonder omweg via het archief. Openen registreert nog geen betaling; **Betaling ontvangen** bevestigt de gekozen betaalmethode. Annuleren keert terug naar de borgafrekening en de restschuld blijft openstaan. Borgverrekening verlaagt de huurschuld maar verandert het kasgeldsaldo niet: het betreft al ontvangen borg, geen nieuwe kasbeweging. Alleen een daadwerkelijke borgterugbetaling wordt als kasuitgave geboekt.
+
+Voor betalingen op een later moment staat **Restschulden** rechtstreeks op het kiosk-startscherm (bij zowel locaties als appartementen), zichtbaar voor beheerders en boekhouders. Dit overzicht toont alleen vertrokken huurders met een openstaande restschuld. Zoek op naam of vorig appartement en kies **Innen**; na het afronden van de betaling wordt de lijst vernieuwd.
+
+Beheerders en boekhouders kunnen daar ook **Afboeken als oninbaar** kiezen. Een reden en een afzonderlijke definitieve bevestiging zijn verplicht. De backend controleert het getoonde bedrag en legt de volledige afboeking samen met bedrag, valuta, datum en verantwoordelijke atomair bij de huurder vast; gelijktijdig innen of nogmaals afboeken kan niet dezelfde restschuld verwerken. Er ontstaat geen betaling of kasuitgave en facturen worden niet als betaald gemarkeerd. De huurder verdwijnt uit de actieve restschuldenlijst; de afboeking blijft zichtbaar bij de facturen/historie in het huurdersarchief. Huurders met afboekingen kunnen niet permanent worden verwijderd. Afboeken is geen juridische kwijtschelding. Deze actie vereist de bijbehorende backendroute `POST /api/tenants/{tenant_id}/write-off-debt`.
+
+**Restschuld innen** gebruikt dezelfde betaalmethodeconfiguratie en online betaalvensters als gewone kioskbetalingen: contant en bankoverschrijving zijn standaard; Stripe, Mopé en Uni5Pay+ verschijnen alleen wanneer ingeschakeld en toegestaan voor het bedrijf. Uni5Pay+ is alleen beschikbaar voor SRD. Een losse optie Pinnen wordt niet meer aangeboden. Online betalingen worden pas na providerverificatie geboekt, gekoppeld aan huurder, bedrag, valuta en betaalreferentie. Bij een mislukte boeking kan dezelfde bevestigde betaling opnieuw worden verwerkt zonder een nieuwe betaling te starten. Een ontbrekende nieuwe backend (`GET /api/kiosk/debt-payment-options`) blokkeert het starten van online restschuldbetalingen, zodat de frontend nooit eerst geld laat betalen dat een oude backend niet kan verwerken.
+
+Met **SMS-betaallink** in **Restschuld innen** kan een beheerder of boekhouder na bevestiging een persoonlijke betaallink sturen naar het opgeslagen telefoonnummer. Hiervoor zijn bedrijfs-SMS en een online betaalmethode nodig. Verzenden registreert geen betaling; de link blijft zeven dagen geldig en gebruikt alleen de ingestelde online providers. De link hoort bij dit specifieke vertrek en wordt onbruikbaar na heractivering, verwijderen of een ander vertrek. Betaalde of afgeboekte restschuld kan niet nogmaals via de link worden betaald. Zodra een link een online betaling start, blokkeert een reservering gelijktijdige linkbetalingen, handmatige inning, afboeking, heractivering en verwijderen. Een onzekere betaalstatus blijft ter controle geblokkeerd; betaal niet opnieuw. Bij onzekere SMS-verzending moet eerst de SMS-geschiedenis worden gecontroleerd. De backendroute `POST /api/tenants/{tenant_id}/debt-checkout/sms` en de bijbehorende checkoutverwerking moeten zijn uitgerold.
+
+Elke nieuwe demo en demo-reset bevat dezelfde twee restschulden: **Roy van der Berg, HUIS 2C: SRD 1.000** (SRD 3.000 huurachterstand + SRD 4.000 schade - SRD 6.000 borg) en **Dennis Linger, HUIS 3A: SRD 9.000** (SRD 15.000 huurachterstand - SRD 6.000 borg). Hun woningen zijn vrij, contracten beëindigd en facturen gearchiveerd; borgverrekening is geen kasuitgave. Roys oude betalingsregeling is via de borgverrekening afgerond. Demo-betaallinks worden bij een reset verwijderd; er worden geen SMS-berichten verstuurd tijdens het seeden.
+
+Onder **Snel toevoegen → Weergave** kiest u **White modus** of **Orange modus**. Orange combineert de lichte basis van White met oranje accenten: een witte of lichtgrijze achtergrond, een boven- en onderbalk in `#F6F7FB`, een oranje logo-icoon en donkerblauwe tekst. Het geselecteerde navigatietabblad is feloranje. Betaalknoppen zijn feloranje met witte tekst; achterstallige huur wordt rood weergegeven. Dit palet geldt ook voor het snelmenu en de beheerpagina's; popupkoppen, kaarten en invoervelden blijven wit. De keuze wordt op dit apparaat bewaard en geldt op mobiel en desktop; White blijft de standaard.
+
+De demotimer is verborgen; automatisch herladen na een demo-reset blijft actief. De mobiele onderbalk bij het financiële overzicht toont geen **Meer**-knop. **Snel toevoegen** blijft bereikbaar vanuit het appartementenselectiescherm.
+
+De mobiele bovenbalk en zoek-/filterbediening gebruiken geen glaseffecten of zachte slagschaduwen, ook niet via Safari's `-webkit-backdrop-filter`. Filter-, bonprinter- en krooniconen zijn 20 px met een vaste lijndikte van 2 px. De statuskleuren van de bonprinter blijven behouden.
+
+In het abonnementsvenster via de kroon staat **Pakket upgraden of downgraden** in **Huidig pakket**. **Betalen** blijft onderaan het venster zichtbaar terwijl de pakket- en factuurgegevens erboven scrollen. Bij meerdere openstaande facturen kiest u in de onderbalk welke factuur u wilt betalen.
+
+Bij **Hoe wilt u betalen?** staan de beschikbare betaalmethoden gecentreerd, ook als alleen contant beschikbaar is. Bankoverschrijving wordt hier niet aangeboden. Ingeschakelde online betaalmethoden sluiten automatisch op deze indeling aan. **Uni5Pay+ QR** opent direct de rode QR-kaart; tijdens het ophalen staat de laadindicator in diezelfde kaart. Op mobiel vult de kaart het scherm, met ruimte voor de veilige schermranden; op desktop blijft dit een popup. De betaling wordt pas verwerkt na een bevestigde betaalstatus.
+
+Bij **Uni5Pay+** (betaallink), **Mopé** en **Stripe/iDEAL** blijft de kiosk zichtbaar terwijl de provider de betaallink aanmaakt. Daarna opent direct de echte betaalpagina in een nieuw venster, zonder leeg of tijdelijk tussenscherm. Mobiele browsers kunnen dit automatisch openen blokkeren; in dat geval verschijnt een melding met een handmatige betaallink. Stripe-creditcard toont direct het betaalformulier; kaartinvoer en betaalbevestiging blijven nodig. Mislukte aanvragen openen geen betaalvenster en worden nooit als betaald verwerkt.
+
+Op iPhone gebruikt de geïnstalleerde kiosk-PWA een ondoorzichtige, sticky bovenbalk aan de bovenrand van het scherm. Dit is een compatibiliteitsmaatregel tegen de native iOS-scrollrandvervaging, die ook zonder CSS-blur kan verschijnen ([WebKit 329103](https://bugs.webkit.org/show_bug.cgi?id=329103)). De bestaande posities en safe-area-afstanden blijven behouden; gewone browsertabs en desktop gebruiken hun bestaande indeling.
+
+De beheerpagina's binnen de kiosk tonen geen bovenste statistiekkaarten, op mobiel en desktop. Kasgeld is de uitzondering: daar blijven de saldokaarten voor SRD, USD en EUR zichtbaar. Zoekvelden, filters, lijsten en aanmaakknoppen blijven beschikbaar. Statistieken op het gewone beheerdersdashboard blijven ongewijzigd.
+
+In kioskbeheer opent het abonnementsicoon het abonnementsoverzicht, op mobiel schermvullend. **Pakket upgraden of downgraden** opent de bestaande pakketkeuze binnen de kiosk; een wijziging vereist nog steeds bevestiging. **Betalen** bij een abonnementsfactuur opent alleen de bestaande SaaS-betaalmethoden en betaalknop als popup, zonder het abonnementsoverzicht links. Ook deze popup is op mobiel schermvullend. Betaalkeuze, foutmeldingen en bevestiging blijven binnen de kiosk. Voor een externe betaalpagina of bankautorisatie kan de provider tijdelijk overnemen. Hetzelfde tabblad bewaart de kioskcontext in sessieopslag en heropent bij terugkeer de popup met de bestaande transactie, zonder een nieuwe betaling te starten. Alleen de serverbevestiging bepaalt of de factuur betaald is; na bevestiging of sluiten worden de abonnementsmeldingen vernieuwd.
+
+Nieuwe abonnementsperiodes krijgen een afzonderlijke factuur met een eigen referentie, maand/jaar, periode, vervaldatum en betaalstatus. Factureren van dezelfde abonnementsmaand via automatisch factureren, handmatig factureren of activering maakt geen dubbele maandfactuur aan. Een pakketwijziging krijgt een aparte factuur; nieuwe bedragen worden nooit bij een bestaande of betaalde factuur opgeteld. De bestaande facturatiekalender blijft behouden.
+
+Bestaande verzamelfacturen blijven als **Historische verzamelfactuur** beschikbaar, met behoud van bedragen, betalingen, referenties en betalingsregelingen. Een nog open pakketwijziging op zo'n historische factuur moet eerst worden afgehandeld voordat die door een andere wijziging kan worden vervangen; het historische factuurbedrag wordt niet automatisch herschreven. Ook bij herstart worden facturen niet meer samengevoegd. Een reeds in de historie gefactureerde abonnementsmaand wordt niet opnieuw aangemaakt. Nieuwe facturen gebruiken een unieke combinatie van bedrijf en facturatiecode; de database-index hiervoor wordt bij startup aangemaakt zonder historische facturen te wijzigen.
+
+Superadmins kunnen een open of betaalde SaaS-factuur **samen met alle gekoppelde betaalregistraties definitief verwijderen**, na bevestiging van factuurreferentie, bedrijf, periode, bedrag en de gevolgen. De UI stuurt hiervoor `delete_payments=true` en `delete_shared_payments=true` mee. Dit verwijdert ook gedeelde Stripe/Uni5Pay/Mope-transacties in SuriRent, betaalverzoeken, bankafschriften, betalingsregelingen en de SaaS-betaalregistraties die eraan gekoppeld zijn. Ook samengevoegde historische verwijzingen naar de geselecteerde factuur worden verwijderd. Bijbehorende betalingen verdwijnen daardoor uit de betaalhistorie en kasoverzichten, ook wanneer ze bij andere SaaS-facturen horen. Andere facturen zelf en hun bedragen/betaalstatus blijven behouden; verwijzingen naar een verwijderde gedeelde betalingsregeling worden losgekoppeld. Dit is geen archivering, terugbetaling of annulering bij de betaalprovider; een reeds uitgegeven betaallink kan daar nog geldig zijn. Het abonnement, automatische betalingen voor toekomstige facturen en de facturatiekalender worden niet opgezegd; alleen een pakketwijziging die nog op de verwijderde factuur wacht wordt losgekoppeld. Bedrijfsaccounts en huuradministratie worden niet gewist. Een bankafschrift dat in de huuradministratie wordt gebruikt blijft daarvoor bewaard, zonder verwijzing naar de verwijderde SaaS-factuur.
+
+De bevestiging waarschuwt expliciet voor gedeelde betaalgegevens van andere SaaS-facturen. Zonder `delete_shared_payments=true` weigert de API het verwijderen van gedeelde gegevens nog steeds; zonder `delete_payments=true` blijft de eerdere conservatieve API-beveiliging gelden. Factuurverwijdering en financiële schrijfacties gebruiken per-factuur databasevergrendelingen, ook over meerdere app-workers en voor andere facturen waarvan gedeelde betaalgegevens worden verwijderd. Tijdens een lopende verwerking moet de superadmin het daarna opnieuw proberen. Een gedeeltelijk mislukte verwijdering bewaart de identificaties voor herhaalbare opschoning en blokkeert nieuwe betaalverwerking op de betrokken facturen tot de opschoning voltooid is. Bij een achtergebleven vergrendeling na procesuitval moet een beheerder eerst vaststellen dat de betreffende verwerking niet meer loopt. De verwijderpoging en de aantallen verwijderde registraties worden gelogd, zonder de volledige betaalgegevens als archief te bewaren.
+
+Het abonnementsoverzicht toont per factuur het factuurbedrag, betaald en openstaand. **Totaal openstaand** telt alleen de afzonderlijke open saldi op, per valuta; dit is geen nieuwe factuur. Betaalde facturen blijven in de kiosk onder **Betaalde facturen** beschikbaar. Achterstand gaat pas in na de vervaldatum volgens Surinaamse tijd, niet enkele dagen na de start van de factuurperiode. De registratiecheckout rekent alleen het openstaande factuurbedrag af (`balance_due`, anders het factuurtotaal min `paid_amount`), niet opnieuw het volledige totaal na een deelbetaling. Dit sluit aan op het bedrag dat de backend aan de betaalprovider doorgeeft.
 
 Messente-SMS'jes zijn beperkt tot één segment: maximaal 160 GSM-septetten (sommige tekens tellen dubbel) of 70 UTF-16-code-eenheden. Betaalbewijzen gebruiken een korte link die 30 dagen geldig is; hiervoor moet `APP_PUBLIC_URL` een publiek bereikbare HTTPS-origin zijn. Te lange berichten worden niet verzonden.
 
@@ -152,6 +254,185 @@ De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deplo
 - De applicatie-healthcheck staat op `https://<jouw-domein>/api/health`.
 - De Nginx-configuratie staat in `frontend/nginx.conf`; de multi-stage Docker-build staat in `Dockerfile`.
 - Voer voor backendtests vanuit `backend/` `pytest` uit. Sommige integratie- en regressietests vereisen een bereikbare testdatabase en aanvullende omgevingsvariabelen.
+
+### Registratie
+
+De registratie gebruikt op desktop (vanaf 1024 px) een splitscherm met het
+welkomstpaneel links en de registratiekaart rechts. Alle zes stappen blijven
+behouden: Bedrijf, Persoon, Account, Pakket, Betaling en Activatie. Op mobiel
+blijft de compacte indeling behouden. Dezelfde formulierstatus wordt gebruikt
+bij het vergroten of verkleinen van het venster.
+De desktopbetaalstap toont het abonnement compact boven de betaalmethoden,
+met de betaalknop op hetzelfde scherm. De vier betalingszekerheden staan
+linksonder in het welkomstpaneel; op mobiel blijven ze bij de betaalmethoden.
+De creditcardpopup bij registratie toont direct het witte betaalformulier met
+een sluitknop rechtsboven, zonder aparte beveiligingsbanner. Het besteloverzicht
+toont SuriRent-software voor verhuurbeheer en boekhouding in plaats van een
+vastgoedfoto, in de oranje/donkerblauwe huisstijl. Kaartgegevens blijven in Stripe Payment Element;
+de EUR-afrekening, optioneel bewaren van de kaart en serverbevestiging blijven
+behouden. De ingesloten kioskcheckout houdt zijn bestaande indeling.
+De gewone Uni5Pay-betaallink gebruikt dezelfde witte registratiepopup met
+software-overzicht, Uni5Pay-logo en resterend factuurbedrag. De achtergrond
+wordt wazig en gedimd. Het automatisch openen van de externe Uni5Pay-betaalpagina
+en de bestaande servercontrole blijven ongewijzigd; de aparte QR-popup blijft rood.
+Mopé gebruikt bij registratie dezelfde witte popup met het Mopé-logo,
+software-overzicht en resterend factuurbedrag. Het automatisch openen van Mopé,
+de betaalstatuscontrole en de bestaande kioskweergave blijven behouden.
+Ook iDEAL gebruikt dezelfde witte registratiepopup, met iDEAL-branding,
+software-overzicht en de EUR-afrekening. De echte Stripe Payment Element,
+bankdoorverwijzing, retour-URL en serverbevestiging blijven behouden.
+Bankoverschrijving gebruikt eveneens deze popupstijl, met bankgegevens en de
+upload van betaalbewijs rechts en factuur- of termijninformatie links.
+Het getoonde bedrag volgt het bestaande openstaande saldo of de eerstvolgende
+onbetaalde termijn; kopiëren en automatische of handmatige bewijscontrole blijven behouden.
+De aparte keuze **Uni5Pay+ QR-code** toont bij een bijgewerkte backend
+(`hosted_qr_supported`) in de registratiepopup de echte app-QR van dezelfde
+betaallink. De gewone Uni5Pay-betaallink blijft daarnaast beschikbaar.
+Zonder backendupdate staat de QR-keuze uit met **Backendupdate vereist**.
+Voor de QR wordt alleen
+die publieke betaalpagina gelezen; er wordt geen aparte QR-betaling aangemaakt.
+De verificatie blijft via `transaction_verify_link` lopen. Als de providerpagina
+wijzigt of de QR niet kan worden gelezen, verschijnt een foutmelding met een link
+naar dezelfde betaling. Oudere backends en de kiosk houden hun bestaande
+doorverwijzing.
+
+### Medewerkerkiosk op kleine schermen
+
+Op smalle schermen gebruikt het financieel overzicht een compact betaalpaneel.
+De knop **Volgende** blijft boven de vaste onderbalk; lange financiele details
+scrollen binnen hun eigen paneel. Op zeer lage schermen kan ook de
+factuurselectiekaart scrollen, zodat facturen en het bedragtoetsenbord bereikbaar
+blijven zonder de knoppen te verkleinen. Dit werkt ook in de Android-APK;
+oudere WebViews krijgen een viewport-hoogtefallback.
+
+### Gekoppeld klantenscherm
+
+Open in de medewerkerkiosk **Snel toevoegen > Klantenscherm** en maak een koppeling
+met een herkenbare kassanaam. Open de link in een apart venster op een tweede
+Windows-monitor, of scan de koppel-QR met de eigen klanttablet. De beperkte vaste
+koppeling hoort bij het ingelogde account en bedrijf, niet bij het apparaat of
+browsertabblad; deel deze niet met huurders. Dezelfde beheerder of kioskmedewerker
+krijgt op ieder apparaat automatisch dezelfde koppeling terug. De laatst geopende
+kiosk neemt het klantenscherm over; het vorige apparaat stopt met publiceren en
+ontvangt geen nieuwe betaalkeuzes. Andere accounts houden hun eigen klantenscherm.
+Bij overname wordt het vorige huurderscherm gewist en volgt het klantenscherm de
+nieuwe kiosk. Er wordt geen betaalverzoek gekopieerd of opnieuw gestart.
+De koppeling blijft geldig totdat het account deze vanuit de actieve kiosk intrekt. Het
+klantenscherm bewaart de toegang in de browser, ook na opnieuw openen. Houd het
+kassavenster open voor live synchronisatie. Gebruik HTTPS buiten de lokale
+ontwikkelomgeving.
+
+Bestaande, tabbladgebonden koppelingen worden eenmalig aan het account gekoppeld
+wanneer de oorspronkelijke kiosk met de update wordt geopend. De bestaande
+klanttabletlink blijft daarbij ongewijzigd. Een oude medewerkersessie zonder
+eenduidige accountidentiteit moet eerst opnieuw inloggen. Nieuwe koppelingen worden
+meteen op accountniveau opgeslagen; een unieke database-index voorkomt dubbele
+koppelingen bij gelijktijdig aanmaken. De klanttablet-token is versleuteld opgeslagen
+om dezelfde link op een ander apparaat te kunnen tonen, naast de verificatiehash.
+
+Het scherm toont eerst **Welkom bij [bedrijfsnaam]**, daarna het financiële
+overzicht, de live factuurselectie en het gekozen bedrag. Bij de betaalkeuze kan
+de huurder zelf een beschikbare betaalmethode kiezen. De medewerkerkiosk maakt
+het betaalverzoek aan en deelt alleen het bijbehorende QR-/betaalscherm; de
+klanttablet ontvangt geen kiosk-login, PIN, beheergegevens of algemene API-toegang.
+Kaartgegevens worden op het klantenscherm via Stripe ingevoerd, niet bij de kassa.
+De schermen synchroniseren via de backend, ook tussen verschillende apparaten.
+Het klantenscherm gebruikt overal de naam van het gekoppelde bedrijf. De
+schermvullende kioskweergave sluit aan op de huurderskiosk: een oranje achtergrond,
+witte afgeronde kaarten, donkere tekst en dezelfde typografie. Financieel overzicht
+en te betalen bedrag staan op grote schermen naast elkaar, op kleinere schermen
+compact boven elkaar. Bedrag, betaalkeuze en navigatie blijven bereikbaar zonder
+een scrollende hoofdpagina. Het overzicht gebruikt het actuele kassabedrag en
+verzint geen maandhuur of servicekosten die niet zijn doorgegeven. Facturen tonen
+echte vervaldata, achterstand en komende termijnen; vorige/volgende-knoppen
+maken alle posten bereikbaar als ze niet tegelijk passen. Een factuur aantikken
+opent alleen de details, niet een nieuwe selectie of betaling. Tijdens betalen
+kan de klant facturen bekijken en terugkeren naar hetzelfde betaalverzoek.
+Kaartinvoer krijgt de volledige werkruimte; uitsluitend het beveiligde
+Stripe-invoerveld kan intern scrollen als de provider extra invoer vereist.
+Externe bankpagina's hebben hun eigen indeling. De klant kan niet uitloggen uit
+de kassa of huurdersportaalfuncties zoals onderhoud en geschiedenis openen.
+
+Alleen de medewerker bevestigt ontvangen contant geld. Online betaling wordt
+door de bestaande providercontrole geverifieerd en door de kiosk geboekt; pas
+daarna verschijnt op beide schermen de ontvangstbevestiging. Een klantkeuze is
+geen betaalbevestiging. Een gesloten of ontkoppeld scherm annuleert geen al
+aangemaakt betaalverzoek. Bij verbindingsverlies verdwijnen klantgegevens van het
+klantenscherm; betaal niet opnieuw wanneer een betaling mogelijk al is uitgevoerd.
+De bestaande beperking bij onvolledige Uni5Pay-QR-verificatie blijft van kracht.
+
+Hiervoor moeten **zowel frontend als backend** worden uitgerold. De nieuwe routes
+staan in `backend/routes/customer_displays.py`; de backend bewaart een verificatiehash
+en een versleutelde kopie van het koppelgeheim, en begrenst klantcommando's tot de actuele betaalkeuze. Bij opstarten
+verwijdert de backend de oude vervaldatum van bestaande koppelingen, zodat ook die
+niet meer automatisch verlopen. Al eerder verwijderde koppelingen moeten opnieuw
+worden aangemaakt. Schermstatus veroorzaakt geen administratieve live-refresh/broadcast.
+
+### Uni5Pay+ voor kiosks
+
+Onder **Instellingen > Betaalmethoden > Uni5Pay+ (QR & betaallink)** koppelt elk
+bedrijf zijn eigen test- en live-API-key. Begin in testmodus; lege sleutelvelden
+behouden de opgeslagen, versleutelde sleutels. De SaaS-koppeling van de
+superadmin blijft hiervan gescheiden.
+
+De pakketlimiet `allow_uni5pay` bepaalt de beschikbaarheid, standaard bij
+Professional en Lifetime. Na activering verschijnen QR en betaallink in beide
+kiosks bij SRD-betalingen. **Uni5Pay+ QR** maakt een hosted betaallink aan en toont
+de echte Uni5Pay-app-QR daarvan direct in de rode popup, ook op het gekoppelde
+klantenscherm. De QR-keuze verschijnt pas als de backend `hosted_qr_supported`
+meldt. Dit gebruikt niet de oude directe `qrcode_get`-route.
+Kan de QR niet worden opgehaald, dan blijft dezelfde betaling bewaard en toont
+de popup een foutmelding en de oorspronkelijke betaalpagina als alternatief;
+het klantenscherm toont dan een camera-QR naar diezelfde betaalpagina.
+QR-betalingen behouden boekingsmethode `uni5pay_qr`, maar worden bij de provider
+gecontroleerd via `transaction_verify_link`. Bestaande directe QR-transacties
+blijven via hun oorspronkelijke route controleerbaar; onvolledige bevestigingen
+blijven geblokkeerd.
+De server verifieert bedrag, valuta en transactie
+bij Uni5Pay voordat de betaling of termijn wordt geboekt. Stel een publieke
+HTTPS-origin in via `APP_PUBLIC_URL` voor terugkeer en statusnotificaties.
+
+De Uni5Pay+-betaallink opent in een apart tabblad. Bij terugkeer sluit dit
+betaalvenster automatisch, zodat de oorspronkelijke kiosk de bestaande betaling
+kan afronden. Blokkeert de browser automatisch sluiten, dan opent de gewone kiosk
+of huurderskiosk opnieuw. De retourroute zelf bevestigt of boekt geen betaling;
+dat blijft afhankelijk van de geverifieerde betaalstatus.
+
+### Huur betalen via SMS
+
+Open het factuuroverzicht van een huurder en kies **SMS-betaallink versturen**.
+Selecteer de openstaande facturen en bevestig verzending naar het opgeslagen
+telefoonnummer. Het bedrijf moet SMS-verzending en minstens een gelicentieerde
+online betaalmethode hebben ingesteld. De SMS-afleverstatus staat in de bestaande
+SMS-geschiedenis; aangeboden betekent niet automatisch afgeleverd.
+Ook **Betalingsherinnering > SMS** voegt standaard een persoonlijke betaallink
+toe voor de openstaande, niet-toekomstige facturen uit die herinnering. De optie
+kan worden uitgeschakeld voor een gewone herinnerings-sms. Een actieve online
+betaalmethode is nodig voor de link; inclusief eventuele extra tekst blijft het
+bericht beperkt tot twee SMS-delen. WhatsApp, e-mail en automatische herinneringen
+blijven ongewijzigd.
+
+De persoonlijke `/huur/<token>`-link is zeven dagen geldig en vereist geen login.
+Hij biedt de bedrijfseigen Mopé-, Uni5Pay+-betaallink-, creditcard- en
+iDEAL-koppelingen aan, voor zover geactiveerd. Stripe rekent om naar EUR volgens
+de bestaande bedrijfskoppeling; de huurfactuur behoudt haar oorspronkelijke valuta.
+Directe Uni5Pay-QR wordt hier niet aangeboden zolang volledige verificatie ontbreekt.
+De SaaS-betaalaccounts van de superadmin worden niet gebruikt.
+
+Alleen een server-side bevestigde providerbetaling wordt op de geselecteerde
+huurfacturen geboekt. De achtergrondcontrole loopt ook door nadat de browser is
+gesloten. Dubbele aanvragen hervatten dezelfde betaling; overlappende links kunnen
+niet tegelijk dezelfde facturen betalen. Een intussen elders voldaan bedrag blijft
+huurderskrediet. Na verwerking toont de checkout het bonnummer en een afdrukbaar
+betaalbewijs. Bij onzekere creatie of verwerking blokkeert de checkout nieuwe
+betalingen en vraagt zij om controle door de verhuurder; betaal dan niet opnieuw.
+Test- en livemodus volgen de bestaande bedrijfsinstellingen.
+
+Na een volledig geboekte betaling ontvangen kiosk, beheer en huurdersportaal
+direct een live-ververssignaal via de bestaande bedrijfskanalen. Mislukte
+live-updates worden opnieuw geprobeerd zonder de betaling opnieuw te boeken.
+De achtergrondcontrole wacht vijf seconden tussen rondes en controleert maximaal
+vijf checkouts tegelijk, zodat een trage provider niet alle andere controles blokkeert.
 
 ## Mappenstructuur
 

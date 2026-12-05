@@ -584,7 +584,7 @@ zichtbaar direct boven het toetsenbord, alleen body scrollt.
 ## 3rd Party Integrations
 - **Twilio** (WhatsApp/SMS) — user API key
 - **SMTP Email** — user API key
-- **Uni5Pay** (Payments, MOCKED) — user API key
+- **Uni5Pay+** (SaaS-subscription payments only) — encrypted test/live API keys in SaaS settings; SRD QR and hosted-link checkout with server-side transaction verification. Rental-tenant and kiosk gateway flows remain removed.
 - **Gemini 2.5 Flash** (OCR bankafschriften) — Emergent LLM key
 - **Google Auth** — Emergent integrations
 

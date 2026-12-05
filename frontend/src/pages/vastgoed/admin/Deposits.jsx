@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
-import { FxStats, FxTabs, FxSearch, FxRow, FxEmpty } from '../../../components/KioskFx';
+import { FxRow, FxEmpty } from '../../../components/KioskFx';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
-import { Plus, X, Check, Loader2, ShieldCheck, FileText, Trash2, ChevronRight, ArrowLeft } from 'lucide-react';
+import { Plus, X, Check, Loader2, ShieldCheck, FileText, Trash2, ChevronRight, ArrowLeft, Search } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
@@ -287,23 +287,56 @@ export default function Deposits({ embedded = false }) {
         const rows = items.filter((d) => (fxTab === 'all' || (fxTab === 'held' ? d.status === 'held' : d.status !== 'held'))
           && (!n || `${d.tenant_name || ''} ${d.apartment_number || ''}`.toLowerCase().includes(n)));
         const TONE = { held: 'orange', refunded: 'green', partial: 'blue' };
+        const tabs = [
+          { v: 'all', label: 'Alle', count: items.length },
+          { v: 'held', label: 'Ontvangen', count: held.length },
+          { v: 'closed', label: 'Afgehandeld', count: items.length - held.length },
+        ];
         return (
           <>
-            <FxStats testId="dep-fx-stats" items={[
-              ['Ontvangen', held.length, 'orange'],
-              ['In beheer', fmtMoney(held.reduce((s, d) => s + Number(d.amount || 0), 0), items[0]?.currency), 'green'],
-              ['Afgehandeld', items.length - held.length, 'slate']]} />
-            <FxTabs testPrefix="dep" value={fxTab} onChange={setFxTab} tabs={[
-              { v: 'all', label: 'Alle', count: items.length }, { v: 'held', label: 'Ontvangen', count: held.length }, { v: 'closed', label: 'Afgehandeld', count: items.length - held.length }]} />
-            <FxSearch value={fxQ} onChange={setFxQ} placeholder="Zoek huurder of appartement…" testId="dep-search" />
-            {rows.length === 0 ? <FxEmpty text="Geen borgen gevonden." testId="deposits-empty" /> : rows.map((d) => {
-              const st = DEPOSIT_STATUS[d.status] || DEPOSIT_STATUS.held;
-              const meta = d.status !== 'held' && d.amount_due > 0 ? `Nog te betalen: ${fmtMoney(d.amount_due, d.currency)}`
-                : d.status !== 'held' && d.refund_amount != null ? `Terugbetaald: ${fmtMoney(d.refund_amount, d.currency)}` : d.receipt_no || undefined;
-              return <FxRow key={d.id} testId={`dep-row-${d.id}`} tenantId={d.tenant_id} onClick={() => setDetail(d)}
-                title={d.apartment_number || 'Geen appartement'} sub={d.tenant_name || 'Onbekende huurder'} meta={meta}
-                amount={fmtMoney(d.amount, d.currency)} status={st.label} tone={TONE[d.status] || 'orange'} />;
-            })}
+            <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+              data-testid="deposits-list-panel">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-black tracking-tight text-slate-900">Borg</h2>
+                  <p className="text-sm text-slate-500">Beheer ontvangen en afgehandelde borgen</p>
+                </div>
+                <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
+                  data-testid="dep-list-count">{rows.length} {rows.length === 1 ? 'borg' : 'borgen'}</span>
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar" data-testid="dep-filter-bar">
+                {tabs.map(({ v, label, count }) => (
+                  <button key={v} type="button" onClick={() => setFxTab(v)} data-testid={`dep-filter-${v}`}
+                    className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold transition ${
+                      fxTab === v ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}>
+                    {label}<span className="ml-1.5 opacity-80">{count}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+                <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+                <input value={fxQ} onChange={(e) => setFxQ(e.target.value)}
+                  placeholder="Zoek huurder of appartement…" data-testid="dep-search" aria-label="Zoek borgen"
+                  className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+                {fxQ && <button type="button" onClick={() => setFxQ('')} aria-label="Zoekopdracht wissen"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  <X className="h-4 w-4" />
+                </button>}
+              </div>
+              {rows.length === 0 ? <FxEmpty text={items.length ? 'Geen borgen gevonden.' : 'Geen borgen.'} testId="deposits-empty" /> : (
+                <div className="space-y-2">
+                  {rows.map((d) => {
+                    const st = DEPOSIT_STATUS[d.status] || DEPOSIT_STATUS.held;
+                    const meta = d.status !== 'held' && d.amount_due > 0 ? `Nog te betalen: ${fmtMoney(d.amount_due, d.currency)}`
+                      : d.status !== 'held' && d.refund_amount != null ? `Terugbetaald: ${fmtMoney(d.refund_amount, d.currency)}` : d.receipt_no || undefined;
+                    return <FxRow key={d.id} testId={`dep-row-${d.id}`} tenantId={d.tenant_id} onClick={() => setDetail(d)}
+                      title={d.apartment_number || 'Geen appartement'} sub={d.tenant_name || 'Onbekende huurder'} meta={meta}
+                      amount={fmtMoney(d.amount, d.currency)} status={st.label} tone={TONE[d.status] || 'orange'} />;
+                  })}
+                </div>
+              )}
+            </section>
           </>
         );
       })()}

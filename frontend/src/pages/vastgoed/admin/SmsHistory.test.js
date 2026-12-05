@@ -30,3 +30,28 @@ test('toont afleverstatus en ververst het SMS-overzicht', async () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+test('kiosk toont geen statistiekkaarten en behoudt statusfilters', async () => {
+  api.get.mockResolvedValue({ data: [
+    { id: 'delivered', purpose: 'Factuur', to: '+5971111111', status: 'DELIVRD' },
+    { id: 'failed', purpose: 'Herinnering', to: '+5972222222', status: 'UNDELIV' },
+  ] });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory embedded />));
+    expect(host.querySelector('[data-testid="sms-fx-stats"]')).toBeNull();
+    expect(host.querySelector('[data-testid="sms-list-panel"]')).not.toBeNull();
+    expect(host.textContent).toContain('+5971111111');
+    expect(host.textContent).toContain('+5972222222');
+    await act(async () => host.querySelector('[data-testid="sms-filter-issues"]').click());
+    expect(host.textContent).not.toContain('+5971111111');
+    expect(host.textContent).toContain('+5972222222');
+    expect(host.querySelector('[data-testid="sms-refresh"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});

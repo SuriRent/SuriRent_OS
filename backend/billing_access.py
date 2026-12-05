@@ -26,13 +26,14 @@ def billing_access_state(company, now=None):
     trial_ends_at = _parse_datetime(company.get("trial_ends_at"))
     expiry_at = _parse_datetime(company.get("expired_at"))
     status = str(company.get("billing_status") or ("trial" if trial_ends_at else "active")).lower()
+    pending_payment = status == "pending_payment"
 
     if status == "trial" and trial_ends_at and trial_ends_at <= now:
         status = "expired"
 
     anchor = trial_ends_at or expiry_at
     restricted_at = anchor + timedelta(days=TRIAL_GRACE_DAYS) if status == "expired" and anchor else None
-    restricted = bool(restricted_at and now >= restricted_at)
+    restricted = pending_payment or bool(restricted_at and now >= restricted_at)
     grace_days_left = (
         max(0, ceil((restricted_at - now).total_seconds() / 86400))
         if restricted_at and not restricted

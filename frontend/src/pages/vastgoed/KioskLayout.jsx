@@ -8,21 +8,25 @@ import { useBrandedNavigate } from '../../lib/branded-nav';
 import { publicMarketingUrl } from '../../lib/env';
 import { motion } from 'framer-motion';
 import {
-  Search, Menu as MenuIcon, ScanLine,
+  Search, ScanLine,
   Building2, ArrowRight, ArrowLeft, Banknote, Receipt, LogOut, MapPin,
   Check, Loader2, Home, X, Wallet, FileText, AlertCircle, Coins,
-  Smartphone, CreditCard, ShieldCheck, Clock as ClockIcon, Printer, Download,
+  Smartphone, QrCode, CreditCard, ShieldCheck, Clock as ClockIcon, Printer, Download,
   User, UserRound, Settings as SettingsIcon, Hash, CheckCircle, Calendar,
   MessageCircle, StickyNote, Trash2, Pencil, Plus, Mic, ChevronLeft, ChevronRight,
   UserPlus, Wrench, Nfc, Camera, Upload, ArrowUpRight, ArrowDownLeft, ChevronDown,
-  Landmark as LandmarkIcon, Users, Database, FileSignature,   Wifi, Sparkles, Zap,
-  BookOpen, SlidersHorizontal, LayoutGrid,
+  Landmark as LandmarkIcon, Users, Database, FileSignature,   Sparkles, Zap,
+  BookOpen, SlidersHorizontal, LayoutGrid, Monitor,
 } from 'lucide-react';
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
 import { resolveLogoUrl } from '../../lib/branding';
 import { idOcrProviderLabel, postIdOcr } from '../../lib/idOcr';
-import { StripePayElements } from '../../components/StripePayElements';
+import { KioskMopePanel, KioskStripePanel } from '../../components/KioskOnlinePaymentPanels';
+import { useKioskPaymentMethods } from '../../lib/kiosk-payment-methods';
+import { customerDisplayState, useCashierDisplay } from '../../lib/customer-display';
+import CustomerDisplayControls from '../../components/CustomerDisplayControls';
+import KioskUni5PayPanel from '../../components/KioskUni5PayPanel';
 import { QRCodeSVG } from 'qrcode.react';
 import { playSuccessPing, playErrorBuzz } from '../../lib/tap-sounds';
 import {
@@ -46,6 +50,7 @@ const KioskSettingsPage = lazy(() => import('./admin/KioskSettingsPage'));
 import { FxStats, FxTabs, FxRow, FxEmpty, FxIconBtn, KioskFxCtx } from '../../components/KioskFx';
 import KioskManual from '../../components/KioskManual';
 import { KioskDepositModal } from '../../components/KioskDepositModal';
+import { OutstandingDebtsModal, TenantMoveOutModal } from '../../components/TenantMoveOut';
 import SubscriptionBell from '../../components/SubscriptionBell';
 import { availableInstellingenSections } from './admin/instellingenSections';
 import InvoiceForm from './admin/invoices/InvoiceForm';
@@ -63,10 +68,8 @@ import { KasgeldReceiptScreen } from '../../components/KasgeldReceipt';
 import { NfcLinkModal } from '../../components/NfcLinkModal';
 import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
-import { KioskBankTransferModal } from '../../components/KioskBankTransferModal';
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
-import CompanySupportNotice from '../../components/CompanySupportNotice';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
 import { buildNfcPayment } from '../../lib/kiosk-nfc-payment';
 import { buildConfirmPayment, canChangeConfirmAmount, parseConfirmAmount } from '../../lib/kiosk-confirm-payment';
@@ -181,13 +184,9 @@ function MobileAddFab({ onOpen }) {
 // Apartment select (with optional inline location picker when ≥2 locations)
 // =====================================================================
 // Desktop-kop: logo + bedrijfsnaam, locatie · "Kies uw appartement", rechts huurders + beheer.
-const KioskThemeCtx = createContext({ toggle: () => {}, isUi: true, isAdmin: false });
-
-// Beheerder-menu (dropdown) in de desktop-kop.
-const ADMIN_MENU_ITEMS = [
-  { id: 'nfc', label: 'NFC-tag', Icon: Wifi, onClick: () => navAdmin('nfc', 'admin') },
-  { id: 'kasgeld', label: 'Kasgeld', Icon: Wallet, onClick: () => window.dispatchEvent(new CustomEvent('go-tab', { detail: 'kasgeld' })) },
-];
+const KioskThemeCtx = createContext({
+  isUi: true, isAdmin: false, colorMode: 'white', setColorMode: () => {}, colorModeError: '',
+});
 
 const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen', 'regelingen', 'borg', 'notificaties'];
 
@@ -200,6 +199,7 @@ function requestedAdminStep() {
 
 // Menu: telefoon = volledig scherm (zoals het + menu), desktop/iPad = popup in het midden.
 function KioskMenuPanel({ title, Icon, items, onClose, testId, wide = false }) {
+  const { colorMode } = useContext(KioskThemeCtx);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -209,8 +209,8 @@ function KioskMenuPanel({ title, Icon, items, onClose, testId, wide = false }) {
     <div className="fixed inset-0 z-[120] flex md:items-center md:justify-center md:p-6 md:bg-black/40 md:backdrop-blur-md animate-in fade-in duration-150"
       onClick={onClose} data-testid={`${testId}-overlay`}>
       <div onClick={(e) => e.stopPropagation()} role="menu" data-testid={testId}
-        className={`w-full h-full md:h-auto md:max-h-[85dvh] ${wide ? 'md:max-w-5xl' : 'md:max-w-4xl'} md:rounded-3xl md:overflow-hidden bg-orange-500 md:bg-white flex flex-col md:shadow-2xl animate-in md:zoom-in-95 duration-150 kiosk-sheet-white`}>
-        <div className="flex-none flex items-center justify-between px-4 md:px-6 md:border-b md:border-slate-100"
+        className={`w-full h-full md:h-auto md:max-h-[85dvh] ${wide ? 'md:max-w-5xl' : 'md:max-w-4xl'} md:rounded-3xl md:overflow-hidden bg-orange-500 md:bg-white flex flex-col md:shadow-2xl animate-in md:zoom-in-95 duration-150 ${colorMode === 'orange' ? 'kiosk-sheet-orange' : 'kiosk-sheet-white'}`}>
+        <div className="kiosk-theme-header flex-none flex items-center justify-between px-4 md:px-6 md:border-b md:border-slate-100"
           style={{ paddingTop: 'max(var(--kiosk-sat), 16px)', paddingBottom: 12 }}>
           <div className="flex items-center gap-2">
             <div className="w-10 h-10 rounded-xl bg-white/20 md:bg-orange-100 flex items-center justify-center">
@@ -281,14 +281,14 @@ function useAdminRole(isAdmin) {
   return role;
 }
 
-// Abonnement-bel (zelfde als beheeromgeving) — opent Mijn abonnement als kiosk-popup.
+// Abonnementsbetalingen blijven in een popup binnen de kiosk.
 function KioskBell() {
   const { isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(isAdmin);
   if (!isAdmin || !role || role === 'boekhouder' || role === 'superadmin' || role === 'staff') return null;
   return (
     <div className="kiosk-bell shrink-0" data-testid="kiosk-subscription-bell">
-      <SubscriptionBell compact backPath="/kiosk" onOpenSub={() => navAdmin('inst-abonnement')} />
+      <SubscriptionBell compact checkoutInPopup />
     </div>
   );
 }
@@ -314,50 +314,6 @@ function KioskSettingsMenu() {
       </button>
       {open && <KioskMenuPanel wide title="Instellingen" Icon={SettingsIcon} items={items} onClose={close} testId="kiosk-settings-menu" />}
     </>
-  );
-}
-
-function KioskAdminMenu({ returnTo }) {
-  const { isAdmin } = useContext(KioskThemeCtx);
-  const { activeCompany } = useAuth();
-  const [open, setOpen] = useState(false);
-  const role = useAdminRole(isAdmin);
-  const close = useCallback(() => setOpen(false), []);
-  useMenuReopen('admin', setOpen);
-  if (!isAdmin) return null;
-  const items = [
-    {
-      id: 'manual', label: 'Handleiding', Icon: BookOpen, testid: 'kiosk-admin-menu-manual',
-      onClick: () => window.dispatchEvent(new CustomEvent('kiosk-manual-open')),
-    },
-    ...Object.keys(KIOSK_ADMIN_PAGES)
-      .filter((id) => id !== 'instellingen' && id !== 'overzicht')
-      .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
-      .filter((id) => id !== 'stroom' || activeCompany?.limits?.allow_power === true)
-      .map((id) => ({
-        id, label: KIOSK_ADMIN_PAGES[id].label, Icon: KIOSK_ADMIN_PAGES[id].Icon,
-        testid: `kiosk-admin-menu-${id}`,
-        onClick: () => navAdmin(id, 'admin', returnTo),
-      })),
-    ...ADMIN_MENU_ITEMS.map((m) => ({
-      ...m,
-      testid: `kiosk-admin-menu-${m.id}`,
-      ...(m.id === 'nfc' ? { onClick: () => navAdmin('nfc', 'admin', returnTo) } : {}),
-    })),
-    ...(role === 'admin' ? [{
-      id: 'tour', label: 'Rondleiding starten', Icon: Sparkles, testid: 'kiosk-admin-menu-tour',
-      onClick: () => window.dispatchEvent(new CustomEvent('kiosk-tour-start')),
-    }] : []),
-  ];
-  return (
-    <div className="relative shrink-0">
-      <button type="button" onClick={() => setOpen(true)} aria-expanded={open} aria-label="Beheermenu"
-        data-testid="kiosk-admin-menu-btn"
-        className="w-10 h-10 rounded-full flex items-center justify-center text-white transition-colors bg-white/15 hover:bg-white/25">
-        <MenuIcon className="w-5 h-5" strokeWidth={2.4} />
-      </button>
-      {open && <KioskMenuPanel wide title="Beheer" Icon={MenuIcon} items={items} onClose={close} testId="kiosk-admin-menu" />}
-    </div>
   );
 }
 
@@ -412,7 +368,7 @@ function UiLocMenu({ opts, wrapClass, children, menuAlign = 'center' }) {
 function DesktopKioskHeader({
   currentLocation, currentStep, currentLocationId, totalGroups, onLocations, onAdmin, onSearch, locOpts,
   searchValue, onSearchChange,
-  currentApartment, tenant, title = 'Kies uw appartement', hideAdminMenu = false, compactBranding = false,
+  currentApartment, tenant, title = 'Kies uw appartement', compactBranding = false,
 }) {
   let company = null;
   try { company = JSON.parse(localStorage.getItem('kiosk_company') || 'null'); } catch { /* ignore */ }
@@ -425,11 +381,6 @@ function DesktopKioskHeader({
   return (
     <div className={`kiosk-chrome flex items-center ${compactBranding ? 'gap-2 pl-2 pr-2 py-1.5' : 'gap-3 md:gap-6 pl-2 pr-2 py-2 md:py-3 md:min-h-[7vh]'}`}
       data-testid="kiosk-desktop-header">
-      {!hideAdminMenu && <KioskAdminMenu returnTo={{
-        step: currentStep || 'select',
-        location: currentLocationId || null,
-        apartment: currentApartment || null,
-      }} />}
       <div className={`flex items-center ${compactBranding ? 'min-w-0 flex-1 gap-1.5' : 'min-w-0 flex-1 gap-2 md:gap-3 md:flex-none md:shrink-0'}`}>
         {logoUrl
           ? <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1">
@@ -752,7 +703,7 @@ function UiHero({ apartments, locationName, locOpts, companySlug, isAdmin, compa
       {locationName && (() => {
         const pill = (onClick) => (
           <button type="button" onClick={onClick} data-testid="kiosk-ui-location-pill"
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/85 px-4 py-1.5 text-[13px] font-bold text-[#1B2A5C] shadow-[0_10px_24px_-16px_rgba(15,23,42,0.55)] backdrop-blur-xl max-w-full">
+            className="kiosk-theme-control inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/85 px-4 py-1.5 text-[13px] font-bold text-[#1B2A5C] shadow-[0_10px_24px_-16px_rgba(15,23,42,0.55)] backdrop-blur-xl max-w-full">
             <MapPin className="w-4 h-4 text-[#FF5C00] shrink-0" /><span className="truncate">{locationName}</span><ChevronDown className="w-4 h-4 shrink-0" />
           </button>
         );
@@ -826,7 +777,7 @@ function UiLocationPicker({ locationName, locOpts }) {
   const pill = (onClick) => (
     <button type="button" onClick={onClick} title={locationName}
       aria-label={`Locatie: ${locationName}`} data-testid="kiosk-ui-location-pill"
-      className="inline-flex h-10 sm:h-12 shrink-0 items-center gap-1 sm:gap-1.5 rounded-xl sm:rounded-2xl bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-bold text-[#1B2A5C] shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)]">
+      className="kiosk-theme-control inline-flex h-10 sm:h-12 shrink-0 items-center gap-1 sm:gap-1.5 rounded-xl sm:rounded-2xl bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-bold text-[#1B2A5C] shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)]">
       <MapPin className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#FF5C00]" />
       <span>Locatie</span>
       <ChevronDown className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-slate-400" />
@@ -894,11 +845,13 @@ function KioskApartmentOpenAmount({ apartment }) {
 }
 
 function ApartmentSelect({
-  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch,
+  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts,
   selectedLocationId, onLocationSelectionChange,
   hasAdminAccess = false, onEnableNfc, webNfcStatus,
 }) {
   const { isUi, isAdmin } = useContext(KioskThemeCtx);
+  const role = useAdminRole(hasAdminAccess);
+  const canCollectDebt = hasAdminAccess && ['admin', 'superadmin', 'boekhouder'].includes(role);
   const [uiQ, setUiQ] = useState('');
   const [isDesk, setIsDesk] = useState(() => window.matchMedia('(min-width: 768px)').matches);
   useEffect(() => {
@@ -1015,6 +968,17 @@ function ApartmentSelect({
     return !term || searchText.toLowerCase().includes(term);
   });
   const shown = filtered;
+  const debtShortcut = canCollectDebt && (
+    <div className="shrink-0 px-1 py-2">
+      <button type="button" onClick={onOutstandingDebts} data-testid="kiosk-outstanding-debts"
+        className="kiosk-theme-control flex w-full min-h-11 items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 hover:bg-orange-50">
+        <Wallet className="w-5 h-5 shrink-0 text-[#FF5C00]" />
+        <span>Restschulden</span>
+        <span className="hidden sm:inline text-xs font-normal text-slate-500">Vertrokken huurders</span>
+        <ArrowRight className="w-4 h-4 shrink-0 ml-auto" />
+      </button>
+    </div>
+  );
 
   // ----- Location picker view -----
   if (showLocationPicker) {
@@ -1028,6 +992,7 @@ function ApartmentSelect({
         <div className="kiosk-chrome md:hidden px-2 pt-1 pb-2 flex items-center justify-between gap-2">
           <span className="text-xl font-black text-white tracking-tight">Kies een locatie</span>
         </div>
+        {debtShortcut}
         <div className="flex-1 min-h-0 overflow-auto pb-32 md:pb-28">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 px-1 sm:px-2 max-w-5xl mx-auto pt-2">
             {locations.map((loc) => {
@@ -1098,13 +1063,13 @@ function ApartmentSelect({
       </div>
 
       {isUi && (
-        <div className="md:hidden flex items-center gap-1.5 px-1 pt-1.5 pb-2 sm:gap-2 sm:px-2">
+        <div className="kiosk-ui-mobile-search-controls md:hidden flex items-center gap-1.5 px-1 pt-1.5 pb-2 sm:gap-2 sm:px-2">
           <label className="flex-1 min-w-0 h-10 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4">
             <Search className="w-4 h-4 sm:w-5 sm:h-5 text-[#1B2A5C] shrink-0" />
             <input value={uiQ} onChange={(e) => setUiQ(e.target.value)} placeholder="Zoek huurder of appartement..." aria-label="Zoek huurder, appartement of locatie" data-testid="kiosk-ui-search"
               className="w-full min-w-0 bg-transparent outline-none text-[13px] sm:text-sm text-slate-800 placeholder:text-slate-400" />
           </label>
-          <label className="relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center justify-center text-[#1B2A5C]">
+          <label className="kiosk-theme-control relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center justify-center text-[#1B2A5C]">
             <SlidersHorizontal className="w-4 h-4 sm:w-5 sm:h-5" />
             <select value={uiFilter} onChange={(e) => setUiFilter(e.target.value)} aria-label="Filter" data-testid="kiosk-ui-filter"
               className="absolute inset-0 opacity-0 w-full h-full">
@@ -1117,13 +1082,14 @@ function ApartmentSelect({
           />
         </div>
       )}
+      {debtShortcut}
       {isUi && isDesk && (
         <div className="flex items-center gap-2 overflow-x-auto px-1 pt-2 pb-1" role="group"
           aria-label="Filter appartementen" data-testid="kiosk-desktop-filter">
           {UI_FILTERS.map((filter) => (
             <button key={filter.id} type="button" onClick={() => setUiFilter(filter.id)}
               aria-pressed={uiFilter === filter.id} data-testid={`kiosk-desktop-filter-${filter.id}`}
-              className={`shrink-0 rounded-full border px-4 py-2 text-sm font-bold transition-colors ${
+              className={`kiosk-theme-control shrink-0 rounded-full border px-4 py-2 text-sm font-bold transition-colors ${
                 uiFilter === filter.id
                   ? 'border-white bg-white text-[#F26A00] shadow-sm'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -1615,13 +1581,16 @@ function OverviewTenantPhoto({ src, name, testid = 'overview-tenant-photo', vari
   );
 }
 
-function TenantOverview({ apartment, onBack, onPay }) {
+function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview }) {
+  const { isAdmin } = useContext(KioskThemeCtx);
+  const role = useAdminRole(isAdmin);
+  const canMoveOut = isAdmin && ['admin', 'superadmin', 'boekhouder'].includes(role);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [showHistory, setShowHistory] = useState(false);
-  const [showFine, setShowFine] = useState(false);
   const [dueReminder, setDueReminder] = useState(null);
+  useEffect(() => { onDisplayOverview?.(data ? buildPaymentOverview(data) : null); }, [data, onDisplayOverview]);
 
   const reload = useCallback((fresh = false) => {
     if (!apartment?.tenant_id) return;
@@ -1712,8 +1681,6 @@ function TenantOverview({ apartment, onBack, onPay }) {
   const paymentOverview = buildPaymentOverview(data);
   const totalDue = paymentOverview.total_due;
   const allPaid = totalDue <= 0;
-  const fineInvoices = [...openInvoices, ...currentInvoices]
-    .filter((invoice) => Number(invoice.outstanding || 0) > 0.005);
   actRef.current = {
     pay: () => onPay(paymentOverview),
     history: () => setShowHistory(true),
@@ -1764,13 +1731,18 @@ function TenantOverview({ apartment, onBack, onPay }) {
     ...(openRent > 0 ? [{
       key: 'open',
       label: openLabel,
+      mobileLabel: monthsCovered > 0 ? `Achterst. (${monthsCovered} mnd.)` : 'Achterst. huur',
       value: openRent,
       icon: Wallet,
       highlight: true,
       sub: openSub,
       fineBreakdown: fineBreakdown(openInvoices),
     }] : []),
-    { key: 'rent', label: currentMonthLabel, value: currentMonthAmount, icon: Home,
+    { key: 'rent', label: currentMonthLabel,
+      mobileLabel: currentInvoice && currentInvoice.period_month
+        ? `Maandhuur · ${MONTHS_NL[currentInvoice.period_month - 1].slice(0, 3)} ${currentInvoice.period_year}`
+        : 'Maandhuur',
+      value: currentMonthAmount, icon: Home,
       fineBreakdown: fineBreakdown(currentInvoices.length ? currentInvoices : (currentInvoice ? [currentInvoice] : [])),
       sub: currentInvoice && currentInvoice.due_date
         ? `Vervalt ${new Date(currentInvoice.due_date).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })}`
@@ -1797,16 +1769,16 @@ function TenantOverview({ apartment, onBack, onPay }) {
   ];
 
   return (
-    <div className="h-full bg-orange-500 flex flex-col pt-[1.5vh] md:pt-0" style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }}>
+    <div className="kiosk-financial-overview h-full bg-orange-500 flex flex-col pt-[1.5vh] md:pt-0" style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }}>
       <div className="kiosk-chrome md:hidden flex items-center justify-between flex-wrap gap-2 px-1 sm:px-2 py-2">
         <button onClick={onBack} data-testid="overview-back"
-          className="flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
+          className="kiosk-theme-control flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
           <ArrowLeft className="w-4 h-4" /> <span className="text-xs sm:text-sm">Terug</span>
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3">
-        <div className="bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col p-4 sm:p-5 min-w-0">
+      <div className="kiosk-overview-panels flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3">
+        <div className="kiosk-overview-details bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col p-4 sm:p-5 min-w-0">
           <div className="flex items-center justify-between mb-3 gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <OverviewTenantPhoto src={apartment?.tenant_avatar_url || tenant.avatar_url || apartment?.tenant_id_photo_url} name={tenant.name} />
@@ -1841,10 +1813,10 @@ function TenantOverview({ apartment, onBack, onPay }) {
                 : it.muted ? 'text-slate-400'
                 : 'text-slate-900';
               return (
-                <div key={it.key} className={`py-2.5 px-1 ${klass}`}>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                <div key={it.key} data-kind={it.key} className={`kiosk-financial-line py-2.5 px-1 ${klass}`}>
+                  <div className="flex items-center justify-between gap-2 md:gap-0">
+                    <div className="flex flex-1 md:flex-initial items-center gap-2.5 min-w-0">
+                      <div className={`kiosk-financial-line-icon w-7 h-7 shrink-0 rounded-lg flex items-center justify-center ${
                         it.highlight ? 'bg-orange-100 text-orange-500'
                           : it.info ? 'bg-blue-50 text-blue-500'
                           : it.muted ? 'bg-slate-50 text-slate-300'
@@ -1853,7 +1825,12 @@ function TenantOverview({ apartment, onBack, onPay }) {
                         <Icon className="w-3.5 h-3.5" />
                       </div>
                       <div className="min-w-0">
-                        <p className={`text-sm ${it.highlight ? 'font-extrabold' : 'font-semibold'}`}>{it.label}</p>
+                        <p className={`text-sm ${it.highlight ? 'font-extrabold' : 'font-semibold'}`}>
+                          {it.mobileLabel ? <>
+                            <abbr title={it.label} className="no-underline md:hidden">{it.mobileLabel}</abbr>
+                            <span className="hidden md:inline">{it.label}</span>
+                          </> : it.label}
+                        </p>
                         {it.sub && <p className="text-[10px] mt-0.5">{it.sub}</p>}
                         {it.fineBreakdown?.map(({ id, text }) => (
                           <p key={id} className="text-xs font-semibold text-amber-700 mt-0.5">{text}</p>
@@ -1861,7 +1838,7 @@ function TenantOverview({ apartment, onBack, onPay }) {
                         {it.info && <p className="text-[9px] mt-0.5 italic text-blue-400">informatief — telt niet mee</p>}
                       </div>
                     </div>
-                    <p className={`font-bold text-sm sm:text-base ${it.highlight ? 'font-extrabold' : ''}`}>{fmtMoney(it.value, cur)}</p>
+                    <p className={`shrink-0 whitespace-nowrap font-bold text-sm sm:text-base md:shrink ${it.highlight ? 'font-extrabold' : ''}`}>{fmtMoney(it.value, cur)}</p>
                   </div>
                 </div>
               );
@@ -1871,9 +1848,16 @@ function TenantOverview({ apartment, onBack, onPay }) {
             <p className="font-bold text-slate-900 text-sm sm:text-base">Totaal openstaand</p>
             <p className="text-lg sm:text-xl font-extrabold text-slate-900" data-testid="overview-total">{fmtMoney(totalDue, cur)}</p>
           </div>
+          {canMoveOut && (
+            <button type="button" onClick={() => onMoveOut({ ...tenant, apartment_number: apt.number, currency: cur })}
+              data-testid="overview-move-out"
+              className="kiosk-theme-control mt-3 w-full min-h-11 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-sm flex items-center justify-center gap-2">
+              <LogOut className="w-4 h-4" /> Verhuizing starten
+            </button>
+          )}
         </div>
 
-        <div className="bg-white rounded-2xl md:flex-[2] flex flex-col items-center justify-center text-center p-6 sm:p-8 min-h-[260px]">
+        <div className="kiosk-overview-payment bg-white rounded-2xl md:flex-[2] flex flex-col items-center justify-center text-center p-6 sm:p-8 min-h-[260px]">
           {allPaid ? (
             <>
               {isNewTenant ? (
@@ -1900,7 +1884,7 @@ function TenantOverview({ apartment, onBack, onPay }) {
                   );
                   return (
                 <>
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
+                  <div className="kiosk-overview-payment-icon w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
                     <Home className="w-8 h-8 sm:w-9 sm:h-9 text-orange-500" />
                   </div>
                   <p className="text-xs sm:text-sm font-bold uppercase tracking-widest text-orange-600">Welkom {tenant.name.split(' ')[0]}</p>
@@ -1922,7 +1906,7 @@ function TenantOverview({ apartment, onBack, onPay }) {
                 })()
               ) : (
                 <>
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-emerald-100 flex items-center justify-center mb-3">
+                  <div className="kiosk-overview-payment-icon w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-emerald-100 flex items-center justify-center mb-3">
                     <Check className="w-8 h-8 sm:w-10 sm:h-10 text-emerald-600" />
                   </div>
                   <p className="text-xs sm:text-sm font-bold uppercase tracking-widest text-emerald-700">Alles voldaan</p>
@@ -1947,11 +1931,11 @@ function TenantOverview({ apartment, onBack, onPay }) {
             </>
           ) : (
             <>
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
+              <div className="kiosk-overview-payment-icon w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-orange-100 flex items-center justify-center mb-3">
                 <Wallet className="w-7 h-7 sm:w-9 sm:h-9 text-orange-500" />
               </div>
               <p className="text-xs sm:text-sm font-bold uppercase tracking-widest text-slate-400">Te betalen</p>
-              <p className="text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight mt-1 mb-6">{fmtMoney(totalDue, cur)}</p>
+              <p className="kiosk-overview-payment-amount text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight mt-1 mb-6">{fmtMoney(totalDue, cur)}</p>
               <button onClick={() => onPay(paymentOverview)}
                 data-testid="overview-pay-btn"
                 className="w-full max-w-xs bg-orange-500 hover:bg-orange-600 text-white text-base sm:text-lg font-bold rounded-xl flex items-center justify-center gap-2 transition py-3 sm:py-3.5 active:scale-[0.98]">
@@ -1959,27 +1943,10 @@ function TenantOverview({ apartment, onBack, onPay }) {
               </button>
             </>
           )}
-          {fineInvoices.length > 0 && (
-            <button type="button" onClick={() => setShowFine(true)} data-testid="overview-create-fine-btn"
-              className="mt-3 w-full max-w-xs bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold rounded-xl border border-amber-200 flex items-center justify-center gap-2 py-2.5 text-sm">
-              <AlertCircle className="w-4 h-4" /> Boete aanmaken
-            </button>
-          )}
         </div>
       </div>
 
       {showHistory && <PaymentHistoryModal tenant={tenant} apartment={apt} onClose={() => setShowHistory(false)} />}
-      {showFine && (
-        <CreateInvoiceFineModal
-          tenant={tenant}
-          invoices={fineInvoices}
-          onClose={() => setShowFine(false)}
-          onCreated={() => {
-            setShowFine(false);
-            window.dispatchEvent(new CustomEvent('kiosk-overview-invalidate', { detail: { tenant_id: tenant.id } }));
-          }}
-        />
-      )}
       {dueReminder && (
         <ReminderPopup
           tenantId={tenant.id}
@@ -1992,81 +1959,6 @@ function TenantOverview({ apartment, onBack, onPay }) {
           }} />
       )}
     </div>
-  );
-}
-
-function CreateInvoiceFineModal({ tenant, invoices, onClose, onCreated }) {
-  const [invoiceId, setInvoiceId] = useState('');
-  const [amount, setAmount] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const invoice = invoices.find((item) => item.id === invoiceId);
-  const save = async (event) => {
-    event.preventDefault();
-    const numericAmount = Number(amount);
-    if (saving) return;
-    if (!invoice || !Number.isFinite(numericAmount) || numericAmount < 0.01) {
-      setError('Selecteer een factuur en vul een geldig boetebedrag in.');
-      return;
-    }
-    setSaving(true);
-    setError('');
-    try {
-      await api.post(`/kiosk/tenants/${tenant.id}/invoices/${invoice.id}/fines`, { amount: numericAmount });
-      onCreated();
-    } catch (e) {
-      setError(formatError(e, 'Boete aanmaken is niet gelukt.'));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const invoiceLabel = (item) => {
-    const period = item.period_month ? `${MONTHS_NL[item.period_month - 1]} ${item.period_year}` : '';
-    const bucket = item.bucket === 'overdue' ? 'Achterstallig' : 'Huidige periode';
-    return [item.invoice_number, period, bucket, fmtMoney(item.outstanding, item.currency)].filter(Boolean).join(' · ');
-  };
-  return createPortal(
-    <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-      data-testid="create-invoice-fine-modal">
-      <form onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="create-invoice-fine-title"
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-6">
-        <div className="flex items-start justify-between gap-3 mb-5">
-          <div>
-            <h2 id="create-invoice-fine-title" className="text-xl font-black text-slate-900">Boete aanmaken</h2>
-            <p className="text-sm text-slate-500 mt-1">{tenant.name}</p>
-          </div>
-          <button type="button" onClick={onClose} disabled={saving} aria-label="Sluiten"
-            className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-        <label className="block text-sm font-bold text-slate-700 mb-1.5" htmlFor="fine-invoice">Factuur</label>
-        <select id="fine-invoice" value={invoiceId} onChange={(event) => setInvoiceId(event.target.value)} disabled={saving} required
-          data-testid="fine-invoice-select"
-          className="w-full h-12 px-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800">
-          <option value="" disabled>Kies een open factuur</option>
-          {invoices.map((item) => <option key={item.id} value={item.id}>{invoiceLabel(item)}</option>)}
-        </select>
-        <label className="block text-sm font-bold text-slate-700 mt-4 mb-1.5" htmlFor="fine-amount">
-          Boetebedrag {invoice?.currency ? `(${invoice.currency})` : ''}
-        </label>
-        <input id="fine-amount" type="number" min="0.01" step="0.01" inputMode="decimal" required
-          value={amount} onChange={(event) => setAmount(event.target.value)} disabled={saving}
-          data-testid="fine-amount-input" placeholder="0,00"
-          className="w-full h-12 px-3 rounded-xl border border-slate-200 text-lg font-bold text-slate-900" />
-        <p className="text-xs text-slate-500 mt-2">De boete wordt aan de factuur toegevoegd en meegenomen in het openstaande saldo.</p>
-        {error && <p role="alert" className="text-sm text-red-600 mt-3">{error}</p>}
-        <div className="flex gap-3 mt-5">
-          <button type="button" onClick={onClose} disabled={saving}
-            className="flex-1 h-11 rounded-xl bg-slate-100 text-slate-700 font-bold disabled:opacity-50">Annuleren</button>
-          <button type="submit" disabled={saving || !invoiceId}
-            className="flex-1 h-11 rounded-xl bg-[#FF5C00] text-white font-bold disabled:opacity-50">
-            {saving ? 'Opslaan…' : 'Boete toevoegen'}
-          </button>
-        </div>
-      </form>
-    </div>,
-    document.body,
   );
 }
 
@@ -2383,7 +2275,7 @@ const PAY_ITEMS_TEMPLATE = [
   { id: 'boete', label: 'Boetes', icon: AlertCircle, desc: 'Openstaande boetes' },
 ];
 
-function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
+function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout = false }) {
   const { tenant, apartment: apt, balance, total_due, isAdvance = false,
     prefill_advance_amount: prefillAdvance = 0,
     open_invoices: openInvoices = [], open_invoices_total: openInvoicesTotal = 0,
@@ -2418,9 +2310,6 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
   // deze doorgeeft — huurder ziet direct het correcte bedrag en kan
   // desgewenst nog aanpassen.
   const [custom, setCustom] = useState(prefillAdvance > 0 ? String(prefillAdvance.toFixed(2)) : '');
-  // Ander bedrag / keypad is standaard OPEN op mobiel zodat de huurder direct
-  // een bedrag kan invoeren zonder eerst op "Ander bedrag invoeren" te klikken.
-  const [showMobileKeypad, setShowMobileKeypad] = useState(false);
   const [planInstallments, setPlanInstallments] = useState([]);
   // Set van invoice-ids die door een actieve regeling gedekt worden. Deze
   // facturen filteren we uit `openInvoices`/`currentInvoices` zodat "Alles
@@ -2536,6 +2425,20 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
         amount: Number(amounts[key] || 0),
       })),
     ];
+  const displaySelection = JSON.stringify({
+    tenant_id: tenant.id, amount: Number(activeAmount || 0),
+    lines: hasCustom ? posSummaryItems.map((item) => ({ ...item, selected: true })) : [
+      ...allInvoicesLookup.map((invoice) => ({
+        key: invItemKey(invoice), label: invoice.description || `Huur ${invoice.period_month || ''} ${invoice.period_year || ''}`.trim(),
+        amount: Number(invoice.outstanding || 0), selected: selected.has(invItemKey(invoice)),
+      })),
+      ...planInstallments.map((item) => ({
+        key: planItemKey(item), label: `Regeling · termijn ${item.seq}`, amount: item.amount,
+        selected: selected.has(planItemKey(item)),
+      })),
+    ],
+  });
+  useEffect(() => { onDisplaySelection?.(JSON.parse(displaySelection)); }, [displaySelection, onDisplaySelection]);
 
   const buildDescription = () => {
     const labels = [];
@@ -2702,10 +2605,10 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
   };
 
   return (
-    <div className={posLayout ? 'kiosk-pos-pay-select' : 'h-full bg-orange-500 flex flex-col px-3 sm:px-6 pt-2 md:pt-3'}>
+    <div className={posLayout ? 'kiosk-pos-pay-select' : 'kiosk-cashier-pay-select h-full min-h-0 overflow-hidden bg-orange-500 flex flex-col px-3 sm:px-6 pt-2 md:pt-3'}>
       {!posLayout && <div className="kiosk-chrome md:hidden flex items-center justify-between flex-wrap gap-2 py-2">
         <button onClick={onBack} data-testid="payselect-back-btn"
-          className="flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
+          className="kiosk-theme-control flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
           <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" /> <span className="text-xs sm:text-sm">Terug</span>
         </button>
         <span className="text-sm sm:text-base font-semibold text-white">{isAdvance ? 'Vooruitbetaling registreren' : 'Wat wilt u betalen?'}</span>
@@ -2719,7 +2622,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
         ? `kiosk-pos-payment-body${hasPayableItems ? '' : ' kiosk-pos-payment-body-empty'}`
         : 'flex-1 flex flex-col md:flex-row gap-2 sm:gap-3 min-h-0 pb-2'}>
         {/* LEFT — Payment items */}
-        <div className="bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col min-w-0 p-2 sm:p-3">
+        <div className="kiosk-payment-items bg-white rounded-2xl flex-1 md:flex-[3] flex flex-col min-w-0 min-h-0 overflow-hidden p-2 sm:p-3">
           <div className="hidden md:flex items-center gap-3 px-1 pb-3 mb-2 border-b border-slate-100" data-testid="payselect-tenant">
             <OverviewTenantPhoto src={tenant.avatar_url} name={tenant.name} />
             <div className="min-w-0">
@@ -2730,7 +2633,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
           </div>
           {(enabled.length > 1 || planInstallments.length > 0) && (
             <button onClick={selectAll} data-testid="pay-select-all"
-              className={`w-full flex items-center justify-between rounded-lg border-2 transition px-2.5 py-2 sm:px-3 sm:py-2.5 mb-1.5 ${
+              className={`w-full shrink-0 flex items-center justify-between rounded-lg border-2 transition px-2.5 py-2 sm:px-3 sm:py-2.5 mb-1.5 ${
                 allSelected ? 'bg-orange-50 border-orange-400' : 'bg-white border-slate-200 hover:border-orange-300'
               }`}>
               <div className="flex items-center gap-2">
@@ -2753,9 +2656,9 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
               ONDER de "Alles betalen" knop, zodat die altijd zichtbaar
               bovenaan blijft en de maanden/termijnen daaronder scrollen.
               De lichte achtergrond + border visualiseert het scroll-vak.
-              De knoppen ("Direct betalen" / "Regeling afspreken") én het
-              "Ander bedrag" numpad blijven altijd zichtbaar daaronder. */}
-          <div className="flex flex-col gap-1 sm:gap-1.5 flex-1 min-h-0 overflow-y-auto bg-slate-50/60 border border-slate-100 rounded-xl p-1.5">
+              Op lage mobiele schermen kan ook de kaart scrollen, zodat
+              de lijst en het vaste numpad niet worden afgeknipt. */}
+          <div data-testid="pay-invoice-list" className="flex flex-col gap-1 sm:gap-1.5 flex-1 min-h-0 overflow-y-auto [&>*]:shrink-0 bg-slate-50/60 border border-slate-100 rounded-xl p-1.5">
             {!hasPayableItems && (
               <div className="kiosk-pos-invoice-empty">
                 <Receipt className="h-8 w-8" />
@@ -3014,7 +2917,7 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
 
           {!posLayout && (
             <button onClick={handleNext} disabled={!canProceed} data-testid="payment-next-btn"
-              className="w-full bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-3 sm:py-3.5 mt-1.5 text-sm sm:text-base font-bold">
+              className="w-full shrink-0 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-3 sm:py-3.5 mt-1.5 text-sm sm:text-base font-bold">
               <span>Direct betalen — {fmt(activeAmount)}</span> <ArrowRight className="w-5 h-5" />
             </button>
           )}
@@ -3025,55 +2928,34 @@ function PaySelect({ overview, onBack, onConfirm, posLayout = false }) {
           {(selectedInvItems.length > 0 || selectedSynCurrent > 0) && !isAdvance && (
             <button onClick={() => setPlanModalOpen(true)}
               data-testid="payment-plan-arrange-btn"
-              className="w-full bg-white border-2 border-orange-300 hover:border-orange-500 text-orange-600 hover:bg-orange-50 rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-2.5 mt-1.5 text-sm font-bold">
+              className="w-full shrink-0 bg-white border-2 border-orange-300 hover:border-orange-500 text-orange-600 hover:bg-orange-50 rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-2.5 mt-1.5 text-sm font-bold">
               <Calendar className="w-4 h-4" /> <span>Regeling afspreken — {fmt(selectedInvTotal + selectedSynCurrent)}</span>
             </button>
           )}
 
-          {/* Mobile keypad — de toggle-bar ("Ander bedrag · Sluiten") blijft
-              ALTIJD zichtbaar; alleen het numpad-grid en het bedragdisplay
-              worden onder de bar in-/uitgevouwen. Extra bottom-padding met
-              safe-area zodat de 7/8/9/0 rij niet onder de iOS home-indicator
-              of Android navigatiebalk verdwijnt. */}
-          <div className="md:hidden mt-1.5 bg-white border border-slate-200 rounded-xl overflow-hidden"
-            style={{ paddingBottom: showMobileKeypad ? 'max(env(safe-area-inset-bottom, 0px), 12px)' : '0px' }}>
-            {/* Toggle-bar — altijd zichtbaar, click schakelt het numpad */}
-            <button
-              type="button"
-              onClick={() => {
-                setShowMobileKeypad((v) => {
-                  const next = !v;
-                  if (!next) setCustom('');
-                  return next;
-                });
-              }}
-              data-testid="mobile-custom-toggle"
-              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm hover:bg-slate-50 transition">
+          {/* Alleen de facturenlijst scrolt; het numpad blijft onderaan staan. */}
+          <div data-testid="mobile-custom-keypad" className="md:hidden shrink-0 mt-1.5 bg-white border border-slate-200 rounded-xl overflow-hidden"
+            style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}>
+            <div className="w-full flex items-center gap-2 px-3 py-2.5 text-sm">
               <span className="flex items-center gap-2 text-slate-700 font-medium">
                 <Hash className="w-4 h-4" />
                 Ander bedrag ({cur})
               </span>
-              <span className="text-xs text-slate-500 font-semibold">
-                {showMobileKeypad ? 'Sluiten' : 'Openen'}
-              </span>
-            </button>
+            </div>
 
-            {/* Numpad-paneel — opent/sluit zonder de toggle-bar te verbergen */}
-            {showMobileKeypad && (
-              <div className="border-t border-slate-100 p-2.5">
-                <div className={`border-2 rounded-lg text-center py-2 mb-2 ${hasCustom ? 'bg-orange-50 border-orange-300' : 'bg-slate-50 border-slate-200'}`}>
-                  <span className={`font-mono font-extrabold text-xl ${hasCustom ? 'text-orange-600' : 'text-slate-300'}`}>{cur} {custom || '0.00'}</span>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {['1','2','3','DEL','4','5','6','.','7','8','9','0'].map((k) => (
-                    <button key={k} onClick={() => press(k)} data-testid={`mobile-key-${k}`}
-                      className={`rounded-lg font-bold transition active:scale-95 h-10 text-base ${
-                        k === 'DEL' ? 'bg-red-50 text-red-500 text-xs' : 'bg-slate-50 text-slate-900 hover:bg-orange-50 hover:text-orange-600 border border-slate-100'
-                      }`}>{k}</button>
-                  ))}
-                </div>
+            <div className="border-t border-slate-100 p-2.5">
+              <div className={`border-2 rounded-lg text-center py-2 mb-2 ${hasCustom ? 'bg-orange-50 border-orange-300' : 'bg-slate-50 border-slate-200'}`}>
+                <span className={`font-mono font-extrabold text-xl ${hasCustom ? 'text-orange-600' : 'text-slate-300'}`}>{cur} {custom || '0.00'}</span>
               </div>
-            )}
+              <div className="grid grid-cols-4 gap-1">
+                {['1','2','3','DEL','4','5','6','.','7','8','9','0'].map((k) => (
+                  <button key={k} onClick={() => press(k)} data-testid={`mobile-key-${k}`}
+                    className={`rounded-lg font-bold transition active:scale-95 h-10 text-base ${
+                      k === 'DEL' ? 'bg-red-50 text-red-500 text-xs' : 'bg-slate-50 text-slate-900 hover:bg-orange-50 hover:text-orange-600 border border-slate-100'
+                    }`}>{k}</button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -3358,43 +3240,52 @@ function PlanArrangedReceipt({ plan, currency, tenant, onClose }) {
 }
 
 // =====================================================================
-// Method select — Contant / Bankoverschrijving
+// Method select
 // =====================================================================
-function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false }) {
+function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentView, customerCommand, posLayout = false }) {
   const { tenant, apartment: apt } = overview;
   const cur = payload.currency || 'SRD';
-  const [stripeCfg, setStripeCfg] = useState(null);
   const [stripeMethod, setStripeMethod] = useState(null);
   const [mopeOpen, setMopeOpen] = useState(false);
-  const [bankOpen, setBankOpen] = useState(false);
+  const [uni5payMethod, setUni5PayMethod] = useState(null);
+  const [customerInitiated, setCustomerInitiated] = useState(false);
+  const handledCommand = useRef(null);
+  const { methods, loading: methodsLoading, error: methodsError } = useKioskPaymentMethods(cur);
   const pick = (m) => {
+    if (m.v !== 'contant') onPaymentView?.({ kind: 'loading', method: m.v });
     if (m.stripe) setStripeMethod(m.stripe);
     else if (m.v === 'mope') setMopeOpen(true);
-    else if (m.v === 'bank') setBankOpen(true);
+    else if (m.uni5pay) setUni5PayMethod(m.uni5pay);
     else onConfirm({ ...payload, method: m.v });
   };
-  useEffect(() => { api.get('/kiosk/stripe/config').then(({ data }) => setStripeCfg(data)).catch(() => {}); }, []);
-  const [mopeEnabled, setMopeEnabled] = useState(false);
-  useEffect(() => { api.get('/kiosk/mope/config').then(({ data }) => setMopeEnabled(!!data.enabled)).catch(() => {}); }, []);
-  const methods = [
-    { v: 'contant', l: 'Contant', sub: 'Betaal met contant geld', icon: Banknote, accent: 'emerald' },
-    { v: 'bank', l: 'Bankoverschrijving', sub: 'Overboeking naar bankrekening', icon: CreditCard, accent: 'blue' },
-    ...(stripeCfg?.enabled && stripeCfg.methods.includes('card') ? [{ v: 'creditcard', l: 'Creditcard', sub: 'Direct betalen op dit scherm', icon: CreditCard, accent: 'orange', stripe: 'card' }] : []),
-    ...(stripeCfg?.enabled && stripeCfg.methods.includes('ideal') ? [{ v: 'ideal', l: 'iDEAL', sub: 'Direct naar uw bank', icon: LandmarkIcon, accent: 'pink', stripe: 'ideal' }] : []),
-    ...(mopeEnabled ? [{ v: 'mope', l: 'Mopé', sub: 'Scan de QR-code en betaal met Mopé', icon: Wallet, accent: 'orange' }] : []),
-  ];
-  const methodCards = methods.map((m) => {
-    const Icon = m.icon;
+  useEffect(() => {
+    if (!customerCommand || handledCommand.current === customerCommand.id || methodsLoading) return;
+    const method = methods.find((item) => item.v === customerCommand.method && item.v !== 'bank');
+    if (!method || stripeMethod || mopeOpen || uni5payMethod) return;
+    handledCommand.current = customerCommand.id;
+    setCustomerInitiated(true);
+    pick(method);
+  }, [customerCommand, methodsLoading, methods, stripeMethod, mopeOpen, uni5payMethod]);
+  const closePayment = (close) => {
+    onPaymentView?.({
+      kind: 'error', method: uni5payMethod ? `uni5pay_${uni5payMethod}` : mopeOpen ? 'mope' : stripeMethod === 'ideal' ? 'ideal' : 'creditcard',
+      message: 'De medewerker heeft het betaalvenster gesloten. Heeft u al betaald? Betaal niet opnieuw en meld dit aan de medewerker.',
+    });
+    setCustomerInitiated(false);
+    close();
+  };
+  const methodCards = methods.filter((m) => m.v !== 'bank').map((m) => {
+    const Icon = { contant: Banknote, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
     return (
-      <button key={m.v} onClick={() => pick(m)} data-testid={`method-${m.v}`}
-        className={posLayout ? 'kiosk-pos-method-card' : 'bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 hover:scale-[1.02] sm:hover:scale-[1.03] active:scale-[0.98] transition sm:aspect-[3/4] shadow-2xl'}>
+      <button key={m.v} onClick={() => { setCustomerInitiated(false); pick(m); }} data-testid={`method-${m.v}`}
+        className={posLayout ? 'kiosk-pos-method-card' : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 hover:scale-[1.02] sm:hover:scale-[1.03] active:scale-[0.98] transition sm:aspect-[3/4] shadow-2xl'}>
         <div className={`w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 ${
           m.accent === 'red' ? 'bg-red-50 text-red-500' : m.accent === 'orange' ? 'bg-orange-50 text-[#FF5C00]' : m.accent === 'pink' ? 'bg-pink-50 text-[#CC0066]' : 'bg-emerald-50 text-emerald-500'
         }`}>
           <Icon className="w-7 h-7 sm:w-10 sm:h-10" />
         </div>
         <div className="min-w-0 flex-1 sm:flex-none">
-          <p className="text-lg sm:text-2xl font-extrabold text-slate-900">{m.l}</p>
+          <p className="break-words text-lg sm:text-2xl font-extrabold text-slate-900">{m.l}</p>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5 sm:mt-1">{m.sub}</p>
         </div>
         <ArrowRight className="w-5 h-5 text-slate-300 sm:hidden ml-auto shrink-0" />
@@ -3406,7 +3297,7 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
     <div className={posLayout ? 'kiosk-pos-method' : 'h-full bg-orange-500 flex flex-col'} style={posLayout ? undefined : { padding: '1.5vh 1.5vw 0' }}>
       {!posLayout && <div className="kiosk-chrome flex md:grid md:grid-cols-3 items-center justify-between flex-wrap gap-2 px-1 sm:px-2 py-2">
         <button onClick={onBack} data-testid="method-back"
-          className="md:hidden flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
+          className="kiosk-theme-control md:hidden flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
           <ArrowLeft className="w-4 h-4" /> <span className="text-xs sm:text-sm">Terug</span>
         </button>
         <span className="text-sm sm:text-base font-semibold text-white md:col-start-2 md:text-center">
@@ -3417,7 +3308,7 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
           <p className="text-[10px] sm:text-xs opacity-70">Appt. {apt.number}</p>
         </div>
       </div>}
-      <div className={posLayout ? 'kiosk-pos-method-content' : 'flex-1 min-h-0 flex items-center justify-center pb-6 overflow-auto'}>
+      <div className={posLayout ? 'kiosk-pos-method-content' : 'flex-1 min-h-0 pb-6 overflow-y-auto'}>
         {posLayout ? (
           <div className="kiosk-pos-method-panel">
             <header className="kiosk-pos-stage-summary">
@@ -3439,154 +3330,27 @@ function MethodSelect({ payload, overview, onBack, onConfirm, posLayout = false 
             <div className="kiosk-pos-method-grid">{methodCards}</div>
           </div>
         ) : (
-          <div className={`grid grid-cols-1 gap-3 sm:gap-4 w-full px-2 ${methods.length > 2 ? 'sm:grid-cols-2 lg:grid-cols-4 max-w-6xl' : 'sm:grid-cols-3 max-w-4xl'}`}>
+          <div data-testid="kiosk-method-options" className="mx-auto flex min-h-full w-full max-w-6xl flex-wrap content-center justify-center gap-3 px-2 sm:gap-4">
             {methodCards}
           </div>
         )}
       </div>
-      {bankOpen && (
-        <KioskBankTransferModal amount={payload.amount} currency={cur}
-          description={[`Appt. ${apt.number}`, tenant.name, payload.note].filter(Boolean).join(' – ')}
-          onClose={() => setBankOpen(false)}
-          onDone={() => { setBankOpen(false); onConfirm({ ...payload, method: 'bank' }); }} />
-      )}
+      {methodsLoading && <p className="p-3 text-sm text-slate-500">Betaalmethoden laden...</p>}
+      {methodsError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{formatError(methodsError, 'Betaalmethoden konden niet worden geladen.')}</p>}
+      {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod} autoOpen={!customerInitiated} onPaymentView={onPaymentView}
+        onClose={() => closePayment(() => setUni5PayMethod(null))}
+        onPaid={(id) => onConfirm({ ...payload, method: `uni5pay_${uni5payMethod}`, uni5pay_transaction_id: id, uni5pay_paid: true })} />}
       {stripeMethod && (
-        <KioskStripePanel payload={payload} method={stripeMethod} tenantName={tenant.name}
-          onClose={() => setStripeMethod(null)}
+        <KioskStripePanel payload={payload} method={stripeMethod} tenantName={tenant.name} autoOpen={!customerInitiated} customerCheckout={customerInitiated} onPaymentView={onPaymentView}
+          onClose={() => closePayment(() => setStripeMethod(null))}
           onPaid={(pi) => onConfirm({ ...payload, method: stripeMethod === 'ideal' ? 'ideal' : 'creditcard', stripe_payment_intent_id: pi, stripe_paid: true })} />
       )}
       {mopeOpen && (
-        <KioskMopePanel payload={payload} tenantName={tenant.name}
-          onClose={() => setMopeOpen(false)}
+        <KioskMopePanel payload={payload} tenantName={tenant.name} autoOpen={!customerInitiated} onPaymentView={onPaymentView}
+          onClose={() => closePayment(() => setMopeOpen(false))}
           onPaid={(paymentId) => onConfirm({ ...payload, method: 'mope', mope_payment_request_id: paymentId, mope_paid: true })} />
       )}
     </div>
-  );
-}
-
-function KioskMopePanel({ payload, tenantName, onClose, onPaid }) {
-  const [request, setRequest] = useState(null);
-  const [error, setError] = useState('');
-  const currency = payload.currency || 'SRD';
-
-  useEffect(() => {
-    let stopped = false;
-    let timer;
-    const poll = async (paymentId) => {
-      try {
-        const { data } = await api.get(`/kiosk/mope/status/${paymentId}`);
-        if (stopped) return;
-        if (data.status === 'paid') {
-          stopped = true;
-          playSuccessPing();
-          onPaid(paymentId);
-          return;
-        }
-        if (data.status === 'expired') {
-          setError('Dit Mopé-betaalverzoek is verlopen. Sluit dit venster en probeer opnieuw.');
-          return;
-        }
-      } catch {
-        if (stopped) return;
-      }
-      if (!stopped) timer = setTimeout(() => poll(paymentId), 2500);
-    };
-    api.post('/kiosk/mope/request', {
-      tenant_id: payload.tenant_id, amount: payload.amount, currency,
-    }).then(({ data }) => {
-      if (stopped) return;
-      setRequest(data);
-      poll(data.payment_id);
-    }).catch((e) => {
-      if (!stopped) setError(formatError(e, 'Kon het Mopé-betaalverzoek niet starten'));
-    });
-    return () => { stopped = true; if (timer) clearTimeout(timer); };
-  }, []);
-
-  return createPortal(
-    <div className="fixed inset-0 z-[80] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" data-testid="kiosk-mope-panel">
-      <div className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] overflow-auto shadow-2xl p-6 text-center">
-        <div className="flex items-start justify-between gap-3 mb-4 text-left">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Mopé · {tenantName}</p>
-            <p className="text-2xl font-black text-slate-900">{fmtMoney(payload.amount, currency)}</p>
-          </div>
-          <button onClick={onClose} data-testid="kiosk-mope-close" className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X className="w-5 h-5 text-slate-600" /></button>
-        </div>
-        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl p-3 mb-3" data-testid="kiosk-mope-error">{error}</p>}
-        {!request && !error && <div className="py-12 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>}
-        {request && !error && (
-          <>
-            <div className="inline-block p-4 bg-white rounded-2xl border-2 border-slate-200">
-              <QRCodeSVG value={request.url} size={240} />
-            </div>
-            <p className="text-sm font-bold text-slate-900 mt-4">Scan de QR-code met de Mopé-app</p>
-            <p className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Wachten op bevestiging van Mopé…</p>
-            <a href={request.url} target="_blank" rel="noreferrer" className="mt-4 block text-sm font-bold text-[#FF5C00] underline">Open Mopé-betaallink</a>
-            <p className="text-[11px] text-slate-400 mt-3">Het verzoek blijft maximaal 24 uur actief. Sluiten annuleert het niet; betaal niet nadat u dit venster hebt gesloten.</p>
-          </>
-        )}
-        <button onClick={onClose} data-testid="kiosk-mope-cancel" className="mt-6 w-full h-12 rounded-2xl bg-slate-100 text-slate-700 font-bold">Sluiten</button>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-// Stripe betalen in de Kiosk: direct de betaalpagina (kaart op scherm, iDEAL via bankpagina).
-function KioskStripePanel({ payload, method, tenantName, onClose, onPaid }) {
-  const [intent, setIntent] = useState(null);
-  const [err, setErr] = useState('');
-  const cur = payload.currency || 'SRD';
-  const openBank = (u) => { const w = window.open(u, '_blank'); if (!w) window.location.assign(u); };
-  useEffect(() => {
-    api.post('/kiosk/stripe/intent', { tenant_id: payload.tenant_id, amount: payload.amount, currency: cur, method, origin: window.location.origin })
-      .then(({ data }) => { setIntent(data); if (data.redirect_url) openBank(data.redirect_url); })
-      .catch((e) => setErr(formatError(e)));
-  }, []);
-  useEffect(() => {
-    if (!intent) return undefined;
-    let stop = false;
-    const tick = async () => {
-      try {
-        const { data } = await api.get(`/kiosk/stripe/status/${intent.payment_intent_id}`);
-        if (data.status === 'paid' && !stop) { stop = true; playSuccessPing(); onPaid(intent.payment_intent_id); return; }
-        if (data.status === 'failed' && !stop) setErr('Betaling mislukt of geannuleerd — probeer opnieuw.');
-      } catch { /* opnieuw */ }
-      if (!stop) setTimeout(tick, 2000);
-    };
-    tick();
-    return () => { stop = true; };
-  }, [intent]);
-  const eur = intent ? `€${(intent.amount_eur_cents / 100).toFixed(2)}` : '';
-  return createPortal(
-    <div className="fixed inset-0 z-[80] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" data-testid="kiosk-stripe-panel">
-      <div className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] overflow-auto shadow-2xl p-6">
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-slate-400">{method === 'ideal' ? 'iDEAL' : 'Creditcard'} · {tenantName}</p>
-            <p className="text-2xl font-black text-slate-900">{fmtMoney(payload.amount, cur)} {eur && <span className="text-base font-bold text-[#FF5C00]">({eur})</span>}</p>
-          </div>
-          <button onClick={onClose} data-testid="kiosk-stripe-close" className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X className="w-5 h-5 text-slate-600" /></button>
-        </div>
-        {err && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl p-3 mb-3" data-testid="kiosk-stripe-error">{err}</p>}
-        {!err && !intent && <div className="py-12 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>}
-        {intent && intent.redirect_url && (
-          <div className="text-center py-4" data-testid="kiosk-stripe-ideal">
-            <p className="text-sm font-bold text-slate-900">Rond de betaling af op de iDEAL-pagina</p>
-            <p className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Wacht op betaling…</p>
-            <button onClick={() => openBank(intent.redirect_url)} data-testid="kiosk-stripe-ideal-open"
-              className="mt-4 w-full h-14 rounded-2xl bg-[#CC0066] hover:bg-[#B3005A] text-white font-black">Open iDEAL-betaalpagina</button>
-          </div>
-        )}
-        {intent && !intent.redirect_url && (
-          <StripePayElements publishableKey={intent.publishable_key} clientSecret={intent.client_secret} amountLabel={eur}
-            returnUrl={`${window.location.origin}/betalen/${intent.token}`} onPaid={() => {}} />
-        )}
-        {intent?.mode === 'test' && <p className="text-[10px] text-center font-bold uppercase tracking-widest text-amber-600 mt-4">Testmodus</p>}
-      </div>
-    </div>,
-    document.body,
   );
 }
 
@@ -3594,7 +3358,7 @@ function KioskStripePanel({ payload, method, tenantName, onClose, onPaid }) {
 // Confirm + Receipt
 // =====================================================================
 // APK print-bridge: alleen binnen de Android-APK (ReactNativeWebView) actief.
-const METHOD_LABELS = { contant: 'Contant', bank: 'Bankoverschrijving', creditcard: 'Creditcard', ideal: 'iDEAL', mope: 'Mopé' };
+const METHOD_LABELS = { contant: 'Contant', bank: 'Bankoverschrijving', creditcard: 'Creditcard', ideal: 'iDEAL', mope: 'Mopé', uni5pay_qr: 'Uni5Pay+ QR', uni5pay_link: 'Uni5Pay+' };
 const fmtPrintDate = (d) => {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -3619,6 +3383,7 @@ async function sendApkPrint(data, paymentId) {
 function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = false }) {
   const { tenant, apartment: apt } = overview;
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
   const [err, setErr] = useState('');
   const [amount, setAmount] = useState(Number(payload.amount || 0));
   const [showAmountEditor, setShowAmountEditor] = useState(false);
@@ -3627,8 +3392,10 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
   const canEditAmount = canChangeConfirmAmount(payload);
   const confirmPayload = buildConfirmPayment(payload, amount);
 
-  useEffect(() => { if (payload.stripe_paid || payload.mope_paid) submit(); }, []);
+  useEffect(() => { if (payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid) submit(); }, []);
   const submit = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true); setErr('');
     try {
       const planItems = confirmPayload.plan_items || [];
@@ -3639,6 +3406,7 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
           method: confirmPayload.method,
           amount: pi.amount,
           mope_payment_request_id: confirmPayload.mope_payment_request_id,
+          uni5pay_transaction_id: confirmPayload.uni5pay_transaction_id,
           note: `Operator Kiosk — termijn ${pi.seq}`,
         });
         planReceipt = planReceipt || pr?.data?.receipt_number || pr?.data?.payment?.receipt_number || '';
@@ -3668,7 +3436,7 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
       // Overige toestellen: KT-V520 via WebSocket + Bluetooth print de succespagina automatisch.
       onSuccess(data);
     } catch (e) { setErr(formatError(e)); playErrorBuzz(); }
-    finally { setLoading(false); }
+    finally { submitting.current = false; setLoading(false); }
   };
   const confirmPeriod = confirmPayload.period_month && confirmPayload.period_year
     ? `${MONTHS_NL[confirmPayload.period_month - 1]} ${confirmPayload.period_year}` : '';
@@ -3680,7 +3448,7 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
     <div className={posLayout ? 'kiosk-pos-confirm' : 'h-full bg-orange-500 flex flex-col'} style={posLayout ? undefined : { padding: '1.5vh 1.5vw 0' }}>
       {!posLayout && <div className="kiosk-chrome flex md:grid md:grid-cols-3 items-center justify-between flex-wrap gap-2 px-1 sm:px-2 py-2">
         <button onClick={onBack} data-testid="confirm-back"
-          className="md:hidden flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
+          className="kiosk-theme-control md:hidden flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
           <ArrowLeft className="w-4 h-4" /> <span className="text-xs sm:text-sm">Terug</span>
         </button>
         <span className="text-sm sm:text-base font-semibold text-white md:col-start-2 md:text-center">Bevestig betaling</span>
@@ -4891,7 +4659,7 @@ function KioskApartmentsPanel({ onBack, onNewApartment, reloadKey, onChanged }) 
       style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }} data-testid="kiosk-apartments-panel">
       <div className="kiosk-chrome md:hidden flex items-center justify-between flex-wrap gap-2 px-1 sm:px-2 py-2 shrink-0">
         <button onClick={onBack} data-testid="apartments-panel-back"
-          className="flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2 active:scale-95 transition">
+          className="kiosk-theme-control flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2 active:scale-95 transition">
           <ArrowLeft className="w-4 h-4" /> <span className="text-xs sm:text-sm">Terug</span>
         </button>
         <div className="text-right text-white">
@@ -6131,14 +5899,18 @@ function TenantInfoModal({ apartment, mode, onClose }) {
   );
 }
 
-const UI_NEW_PAGES = ['onderhoud', 'werknemers', 'notificaties', 'borg'];
+const UI_NEW_PAGES = ['onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'];
 const UI_ADMIN_STEPS = ['facturen', 'locaties', 'huurders', 'appartementen', 'contracten', 'betalingen', 'regelingen', ...UI_NEW_PAGES].map((x) => `admin:${x}`);
 
-function KioskUiPageShell({ children, testId }) {
-  useWhitePageBehindModal(767);
+function KioskUiPageShell({ children, testId, fixedAction = false }) {
+  const panelRef = useRef(null);
+  const { colorMode } = useContext(KioskThemeCtx);
+  useVisualViewportPosition(panelRef, 768);
+  useWhitePageBehindModal(767, colorMode === 'white');
   return createPortal((
-    <div className="fixed inset-0 z-[120] overflow-x-hidden overflow-y-auto overscroll-contain bg-[#F4F6FB]" style={{ WebkitOverflowScrolling: 'touch', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }} data-testid={testId}>
-      <div className="kiosk-ui w-full overflow-x-hidden">{children}</div>
+    <div className="fixed inset-0 z-[120] overflow-hidden overscroll-contain bg-[#F4F6FB]" data-testid={testId}>
+      <div ref={panelRef} className={`kiosk-ui kiosk-theme-page h-full w-full ${fixedAction ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto'}`}
+        style={fixedAction ? undefined : { WebkitOverflowScrolling: 'touch', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>{children}</div>
     </div>
   ), document.body);
 }
@@ -6146,11 +5918,21 @@ function KioskUiPageShell({ children, testId }) {
 function KioskUiAdminStep({ id, onBack, children }) {
   const meta = KIOSK_ADMIN_PAGES[id] || {};
   const Page = meta.Page;
+  const newItemFixed = ['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'borg'].includes(id);
+  const pageLabel = id === 'regelingen' ? 'Regelingen' : meta.label || id;
+  const pageSubtitle = id === 'regelingen' ? 'Beheer betalingsregelingen'
+    : id === 'facturen' ? 'Facturen per huurder'
+      : id === 'onderhoud' ? 'Onderhoudstickets beheren'
+      : id === 'werknemers' ? 'Werknemers en loonstroken beheren'
+        : id === 'notificaties' ? 'Pushmeldingen en gekoppelde apparaten'
+          : id === 'sms' ? 'Bezorgstatus van verzonden berichten'
+            : id === 'borg' ? 'Ontvangen en afgehandelde borgen beheren'
+              : id === 'stroom' ? 'Beheer de stroom per appartement' : undefined;
   return (
-    <KioskUiPageShell testId={`kiosk-popup-${id}`}>
-      <KioskUiAdminPage title={meta.label || id} label={meta.label || id} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={id === 'appartementen'} onBack={onBack}
-        onClose={id === 'appartementen' ? onBack : undefined} testId={`kiosk-ui-${id}`}>
-        {children || (Page ? <Page embedded /> : null)}
+    <KioskUiPageShell testId={`kiosk-popup-${id}`} fixedAction={newItemFixed}>
+      <KioskUiAdminPage title={meta.label || id} label={pageLabel} subtitle={pageSubtitle} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={newItemFixed} onBack={onBack}
+      onClose={['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'].includes(id) ? onBack : undefined} testId={`kiosk-ui-${id}`}>
+        {children || (Page ? (id === 'facturen' ? <Page embedded ui onBack={onBack} /> : <Page embedded />) : null)}
       </KioskUiAdminPage>
     </KioskUiPageShell>
   );
@@ -6159,8 +5941,9 @@ function KioskUiAdminStep({ id, onBack, children }) {
 function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, wide = false, tall = false, xwide = false, fullscreenMobile = false }) {
   const [host, setHost] = useState(null);
   const modalRef = useRef(null);
+  const { colorMode } = useContext(KioskThemeCtx);
   useVisualViewportPosition(modalRef, fullscreenMobile ? 768 : 640);
-  useWhitePageBehindModal(fullscreenMobile ? 767 : 639);
+  useWhitePageBehindModal(fullscreenMobile ? 767 : 639, colorMode === 'white');
   return createPortal((
     <div
       className={`keyboard-opaque-backdrop fixed inset-0 z-[120] overflow-hidden bg-white ${fullscreenMobile ? 'md:bg-black/50 md:backdrop-blur-md md:flex md:items-center md:justify-center md:p-4' : 'sm:bg-black/50 sm:backdrop-blur-md sm:flex sm:items-center sm:justify-center sm:p-4'} kiosk-modal-white`}
@@ -6172,7 +5955,7 @@ function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testI
           : `${tall ? 'sm:h-[88dvh]' : 'sm:h-auto'} ${xwide ? 'sm:max-w-[42rem] lg:max-w-5xl' : wide ? 'sm:max-w-[42rem]' : 'sm:max-w-md'} sm:max-h-[90dvh] sm:rounded-2xl sm:static sm:inset-auto`} bg-white flex flex-col overflow-hidden`}
         data-testid={`${testId}-form`}>
         <ModalHostContext.Provider value={tall ? host : null}>
-        <div className="kiosk-modal-head flex-none flex items-center justify-between gap-3 px-5 pb-4 bg-white border-b border-slate-100"
+        <div className="kiosk-modal-head kiosk-theme-header flex-none flex items-center justify-between gap-3 px-5 pb-4 bg-white border-b border-slate-100"
           style={{ paddingTop: 'max(var(--kiosk-sat), 16px)' }}>
           <div className="flex min-w-0 items-center gap-3">
             <div className="w-14 h-14 shrink-0 rounded-2xl bg-orange-100 flex items-center justify-center">
@@ -6615,21 +6398,32 @@ function AddMaintenanceModal({ onClose, onSaved, initialApartmentId = '' }) {
 // en donkere titeltekst. Vervangt de multi-kleur pastel-tegels.
 // =====================================================================
 function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess = false }) {
-  // Snel-aanmaak tegels (zelfde set als de desktop-balk). Kiosk-niveau
-  // acties (Kasgeld, Beheerder, Uit) worden onder de grid als compacte
-  // knopbalk gerenderd, NIET als cards.
+  const role = useAdminRole(hasAdminAccess);
+  const { colorMode, setColorMode, colorModeError } = useContext(KioskThemeCtx);
   const tiles = [
     { key: 'manual',       label: 'Handleiding',       Icon: BookOpen },
+    { key: 'customer-display', label: 'Klantenscherm', Icon: Monitor },
     { key: 'tenant',      label: 'Nieuwe huurder',    Icon: UserPlus },
     { key: 'apartment',   label: 'Nieuw appartement', Icon: Home },
     { key: 'location',    label: 'Nieuwe locatie',    Icon: MapPin },
     { key: 'contract',    label: 'Nieuw contract',    Icon: FileText },
     { key: 'invoice',     label: 'Nieuwe factuur',    Icon: Receipt },
     { key: 'payments',    label: 'Betalingen inzien', Icon: Banknote },
-    { key: 'maintenance', label: 'Onderhoud',         Icon: Wrench },
+    { key: 'maintenance', label: 'Onderhoud melden',  Icon: Wrench },
     { key: 'nfc',         label: 'NFC-tag koppelen',  Icon: Nfc },
+    { key: 'kasgeld',     label: 'Kasgeld',           Icon: Wallet },
     ...(hasPowerAccess ? [{ key: 'stroom', label: 'Stroom', Icon: Zap }] : []),
   ];
+  const adminTiles = hasAdminAccess && role ? [
+    ...Object.keys(KIOSK_ADMIN_PAGES)
+      .filter((id) => id !== 'instellingen' && id !== 'overzicht')
+      .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
+      .filter((id) => id !== 'stroom' || hasPowerAccess)
+      .map((id) => ({
+        key: `admin:${id}`, label: KIOSK_ADMIN_PAGES[id].label, Icon: KIOSK_ADMIN_PAGES[id].Icon,
+      })),
+    ...(role === 'admin' ? [{ key: 'tour', label: 'Rondleiding starten', Icon: Sparkles }] : []),
+  ] : [];
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -6637,7 +6431,7 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
   }, [onClose]);
   return createPortal((
     <div
-      className={`keyboard-opaque-backdrop kiosk-add-sheet-overlay fixed inset-0 z-[120] bg-orange-500 flex flex-col animate-in fade-in duration-150 kiosk-sheet-white`}
+      className={`keyboard-opaque-backdrop kiosk-add-sheet-overlay fixed inset-0 z-[120] bg-orange-500 flex flex-col animate-in fade-in duration-150 ${colorMode === 'orange' ? 'kiosk-sheet-orange' : 'kiosk-sheet-white'}`}
       data-testid="kiosk-add-sheet-overlay">
       <div className="flex-none flex items-center justify-between px-4"
         style={{
@@ -6655,19 +6449,42 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
           <X className="w-6 h-6 text-white" strokeWidth={2.5} />
         </button>
       </div>
-      <div className="kiosk-add-sheet-scroll px-4 pt-1">
-        <div className="grid grid-cols-2 gap-3">
-          {tiles.map((t) => (
-            <button key={t.key} onClick={() => onPick(t.key)}
-              data-testid={`kiosk-tile-${t.key}`}
-              className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-white/95 active:bg-white shadow-lg py-6 px-3 transition active:scale-95 min-h-[130px]">
-              <span className="w-14 h-14 rounded-2xl bg-orange-100 flex items-center justify-center">
-                <t.Icon className="w-7 h-7 text-orange-600" strokeWidth={2} />
-              </span>
-              <span className="text-sm font-black text-slate-900 leading-tight text-center">{t.label}</span>
-            </button>
-          ))}
-        </div>
+      <div className="kiosk-add-sheet-scroll px-4 pt-1 pb-4">
+        <section aria-labelledby="kiosk-sheet-display-title" className="mb-5">
+          <h4 id="kiosk-sheet-display-title" className="mb-3 text-sm font-black text-slate-700">Weergave</h4>
+          <div role="group" aria-label="Kleurmodus" className="grid max-w-md grid-cols-2 gap-3">
+            {['white', 'orange'].map((mode) => (
+              <button key={mode} type="button" onClick={() => setColorMode(mode)}
+                data-testid={`kiosk-color-mode-${mode}`} aria-pressed={colorMode === mode}
+                className={`kiosk-theme-control flex min-h-11 items-center gap-2 rounded-xl border-2 px-3 py-2 text-sm font-bold ${
+                  colorMode === mode ? 'border-orange-500 bg-orange-50 text-orange-800' : 'border-slate-200 bg-white text-slate-700'
+                }`}>
+                <span aria-hidden="true" className={`h-5 w-5 shrink-0 rounded-full border border-slate-300 ${mode === 'orange' ? 'bg-[#FF5C00]' : 'bg-white'}`} />
+                {mode === 'orange' ? 'Orange modus' : 'White modus'}
+                {colorMode === mode && <Check className="ml-auto h-4 w-4 shrink-0" aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+          {colorModeError && <p role="alert" className="mt-2 text-sm text-red-700">{colorModeError}</p>}
+        </section>
+        {[{ id: 'quick', label: 'Snelle acties', tiles }, ...(adminTiles.length ? [{ id: 'admin', label: 'Beheer', tiles: adminTiles }] : [])].map((group) => (
+          <section key={group.id} aria-labelledby={`kiosk-sheet-${group.id}-title`} className="mb-5">
+            <h4 id={`kiosk-sheet-${group.id}-title`} data-testid={`kiosk-sheet-${group.id}-title`}
+              className="mb-3 text-sm font-black text-slate-700">{group.label}</h4>
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              {group.tiles.map((t) => (
+                <button key={t.key} onClick={() => onPick(t.key)}
+                  data-testid={`kiosk-tile-${t.key.replace(':', '-')}`}
+                  className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-white/95 active:bg-white shadow-lg py-6 px-3 transition active:scale-95 min-h-[130px]">
+                  <span className="w-14 h-14 rounded-2xl bg-orange-100 flex items-center justify-center">
+                    <t.Icon className="w-7 h-7 text-orange-600" strokeWidth={2} />
+                  </span>
+                  <span className="text-sm font-black text-slate-900 leading-tight text-center">{t.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
       </div>
 
       <div className="kiosk-add-sheet-footer flex-none px-4 pt-2"
@@ -6765,7 +6582,6 @@ export default function KioskLayout() {
     window.addEventListener('kiosk-power-cutoff-receipt', printPowerCutoffReceipt);
     return () => window.removeEventListener('kiosk-power-cutoff-receipt', printPowerCutoffReceipt);
   }, []);
-  const [supportActive, setSupportActive] = useState(false);
   // Start direct op de appartementkeuze.
   const [step, setStep] = useState(() => {
     const isDemoLaunch = new URLSearchParams(window.location.search).get('demo') === '1';
@@ -6776,10 +6592,38 @@ export default function KioskLayout() {
   const demoSession = useRef(new URLSearchParams(window.location.search).get('demo') === '1');
   const [apartment, setApartment] = useState(null);
   const [tenantModal, setTenantModal] = useState(null);
+  const [moveOutTenant, setMoveOutTenant] = useState(null);
+  const [outstandingDebtsOpen, setOutstandingDebtsOpen] = useState(false);
   const [overview, setOverview] = useState(null);
   const [paymentPayload, setPaymentPayload] = useState(null);
   const [paymentResult, setPaymentResult] = useState(null);
   const [company, setCompany] = useState(getKioskCompany());
+  const [displayControlsOpen, setDisplayControlsOpen] = useState(false);
+  const [displayOverview, setDisplayOverview] = useState(null);
+  const [displaySelection, setDisplaySelection] = useState(null);
+  const [displayPayment, setDisplayPayment] = useState(null);
+  const displayMethods = useKioskPaymentMethods(paymentPayload?.currency || 'SRD');
+  useEffect(() => { if (step !== 'method') setDisplayPayment(null); }, [step]);
+  const [colorMode, setColorModeState] = useState(() => {
+    try {
+      return localStorage.getItem('kiosk_color_mode') === 'orange' ? 'orange' : 'white';
+    } catch (error) {
+      console.warn('[kiosk-theme] Opgeslagen kleurmodus kon niet worden gelezen:', error);
+      return 'white';
+    }
+  });
+  const [colorModeError, setColorModeError] = useState('');
+  const setColorMode = useCallback((mode) => {
+    setColorModeState(mode);
+    try {
+      localStorage.setItem('kiosk_color_mode', mode);
+      setColorModeError('');
+    } catch (error) {
+      console.error('[kiosk-theme] Kleurmodus opslaan mislukt:', error);
+      setColorModeError('De modus is toegepast, maar kan niet op dit apparaat worden opgeslagen.');
+    }
+  }, []);
+  const orangePrimary = company?.branding?.primary_color || '#FF5C00';
   const [nfcToast, setNfcToast] = useState(null); // {kind:'ok'|'err', msg}
   const [nfcLink, setNfcLink] = useState(null); // {uid} → koppelscherm open
   const [webNfcStatus, setWebNfcStatus] = useState('idle');
@@ -6830,6 +6674,10 @@ export default function KioskLayout() {
   }, []);
   // Modals voor snel aanmaken vanuit de Kiosk (alle beheerder-shortcuts)
   const [showAddSheet, setShowAddSheet] = useState(false);
+  useMenuReopen('admin', setShowAddSheet);
+  const [selectedLocationId, setSelectedLocationId] = useState(() => {
+    try { return sessionStorage.getItem('kiosk_sel_loc') || null; } catch { return null; }
+  });
   const [manualOpen, setManualOpen] = useState(false);
   const [showAddTenant, setShowAddTenant] = useState(false);
   const [showAddApartment, setShowAddApartment] = useState(false);
@@ -6917,9 +6765,14 @@ export default function KioskLayout() {
   }, []);
   const handleSheetPick = useCallback((key) => {
     setShowAddSheet(false);
+    if (key.startsWith('admin:')) {
+      navAdmin(key.slice(6), 'admin', { step, location: selectedLocationId, apartment });
+      return;
+    }
     // Kleine delay zodat de sheet-close animatie niet clashet met modal-open
     setTimeout(() => {
       if (key === 'tenant') setShowAddTenant(true);
+      else if (key === 'customer-display') setDisplayControlsOpen(true);
       else if (key === 'apartment') setShowAddApartment(true);
       else if (key === 'location') setShowAddLocation(true);
       else if (key === 'contract') setShowAddContract(true);
@@ -6932,10 +6785,11 @@ export default function KioskLayout() {
       else if (key === 'nfc') setNfcLink({ uid: '' });
       else if (key === 'settings') window.dispatchEvent(new CustomEvent('kiosk-open-menu', { detail: 'settings' }));
       else if (key === 'manual') setManualOpen(true);
+      else if (key === 'tour') window.dispatchEvent(new CustomEvent('kiosk-tour-start'));
       else if (key === 'admin') { if (localStorage.getItem('admin_token') || localStorage.getItem('kiosk_admin_cookie') === '1') window.dispatchEvent(new CustomEvent('kiosk-open-menu', { detail: 'admin' })); else adminRef.current?.(); }
       else if (key === 'exit') exitRef.current?.();
     }, 100);
-  }, []);
+  }, [step, selectedLocationId, apartment]);
   useEffect(() => {
     const openManual = () => setManualOpen(true);
     window.addEventListener('kiosk-manual-open', openManual);
@@ -6972,14 +6826,6 @@ export default function KioskLayout() {
     if (new URLSearchParams(window.location.search).get('admin') === 'nfc') setNfcLink({ uid: '' });
   }, [navigate]);
 
-  // Tijdens kiosk-modus moet body/root in PWA standalone ORANJE zijn (zodat
-  // het iPhone-home-indicator gebied en eventuele 1px doorlek aan de notch
-  // de huisstijl-kleur tonen, niet wit). De Admin gebruikt wit. We schakelen
-  // door middel van een body-class die alleen in standalone PWA effect heeft,
-  // EN we zetten body/html bg direct in style. Voor kiosk gebruiken we WIT
-  // omdat de vaste witte FAB-menubalk onderaan staat — zo krijgen we nooit
-  // een oranje strook onder de FAB bij iOS PWA viewport-drift.
-  // .kiosk-fullscreen zelf heeft orange bg (#FF5C00) en dekt de rest af.
   useEffect(() => {
     const root = document.documentElement;
     const isAndroid = /Android/i.test(navigator.userAgent || '');
@@ -6990,40 +6836,38 @@ export default function KioskLayout() {
   }, []);
   const isUi = true;
   useEffect(() => {
-    const bg = '#F6F7FB';
-    document.documentElement.style.backgroundColor = bg;
-    document.body.style.backgroundColor = bg;
-    document.body.classList.add('kiosk-white-body');
-    document.body.classList.add('kiosk-ui-body');
-    setIosStatusBar(bg);
-  }, []);
-  useEffect(() => {
-    const BODY_BG = '#F6F7FB';
     const html = document.documentElement;
     const body = document.body;
     const previousOverflow = { html: html.style.overflow, body: body.style.overflow };
+    const prevHtmlBg = html.style.backgroundColor;
+    const prevBodyBg = body.style.backgroundColor;
+    const prevPrimary = body.style.getPropertyValue('--kiosk-orange-primary');
     html.style.overflow = 'hidden';
     body.style.overflow = 'hidden';
     html.scrollTop = 0;
     body.scrollTop = 0;
-    document.body.classList.add('kiosk-mode');
-    const prevHtmlBg = html.style.backgroundColor;
-    const prevBodyBg = body.style.backgroundColor;
-    html.style.backgroundColor = BODY_BG;
-    body.style.backgroundColor = BODY_BG;
-    // iPhone-PWA: statusbalk effen oranje achter klok/batterij (zoals Expo Go).
-    setIosStatusBar(BODY_BG);
+    body.classList.add('kiosk-mode', 'kiosk-ui-body');
     return () => {
       setIosStatusBar('#F7F8FA');
       body.classList.remove('kiosk-mode');
-      body.classList.remove('kiosk-white-body', 'kiosk-ui-body');
+      body.classList.remove('kiosk-white-body', 'kiosk-orange-body', 'kiosk-ui-body');
       html.style.backgroundColor = prevHtmlBg;
       body.style.backgroundColor = prevBodyBg;
+      if (prevPrimary) body.style.setProperty('--kiosk-orange-primary', prevPrimary);
+      else body.style.removeProperty('--kiosk-orange-primary');
       html.style.overflow = previousOverflow.html;
       body.style.overflow = previousOverflow.body;
     };
   }, []);
-
+  useEffect(() => {
+    const bg = '#F6F7FB';
+    document.documentElement.style.backgroundColor = bg;
+    document.body.style.backgroundColor = bg;
+    document.body.style.setProperty('--kiosk-orange-primary', orangePrimary);
+    document.body.classList.toggle('kiosk-white-body', colorMode === 'white');
+    document.body.classList.toggle('kiosk-orange-body', colorMode === 'orange');
+    setIosStatusBar(bg);
+  }, [colorMode, orangePrimary]);
 
   // ===================================================================
   // NFC TAP-LISTENER (USB HID-kaartlezer)
@@ -7235,13 +7079,12 @@ export default function KioskLayout() {
   };
 
 
-  const themeCtx = useMemo(() => ({ isUi: true, toggle: () => {}, isAdmin: hasAdminAccess }), [hasAdminAccess]);
+  const themeCtx = useMemo(() => ({
+    isUi: true, isAdmin: hasAdminAccess, colorMode, setColorMode, colorModeError,
+  }), [hasAdminAccess, colorMode, setColorMode, colorModeError]);
   // Vorig/volgend scherm voor de pijlen in de menubalk (alleen stabiele schermen).
   const hist = useRef({ list: [], i: -1 });
   const [, setHistTick] = useState(0);
-  const [selectedLocationId, setSelectedLocationId] = useState(() => {
-    try { return sessionStorage.getItem('kiosk_sel_loc') || null; } catch { return null; }
-  });
   useEffect(() => {
     try {
       localStorage.removeItem('kiosk_alternate_layout');
@@ -7386,7 +7229,7 @@ export default function KioskLayout() {
     && (step === 'kasgeld' || (step.startsWith('admin:') && UI_ADMIN_STEPS.includes(step)));
   const showTopHead = step !== 'check' && step !== 'select' && !isMobileUiPage
     && !(isMobileViewport && step.startsWith('admin:') && !(isUi && UI_ADMIN_STEPS.includes(step)));
-  useWhitePageBehindModal(767, step.startsWith('admin:'));
+  useWhitePageBehindModal(767, colorMode === 'white' && step.startsWith('admin:'));
   useEffect(() => {
     const onNav = (e) => {
       if (e.detail === 'admin:facturen') {
@@ -7401,7 +7244,7 @@ export default function KioskLayout() {
       }
       else if (typeof e.detail === 'string' && e.detail.startsWith('admin:inst-') && window.innerWidth >= 768) {
         const requestedSection = e.detail.slice(11);
-        const sectionId = requestedSection === 'stripe' || requestedSection === 'mope'
+        const sectionId = requestedSection === 'stripe' || requestedSection === 'mope' || requestedSection === 'uni5pay'
           ? 'betaalmethoden' : requestedSection;
         if (availableInstellingenSections(activeCompany?.limits).some((s) => s.id === sectionId)) {
           setAdminPopup(null);
@@ -7469,7 +7312,7 @@ export default function KioskLayout() {
     };
     window.addEventListener('kiosk-tour-navigate', onTourNavigate);
     return () => window.removeEventListener('kiosk-tour-navigate', onTourNavigate);
-  }, []);
+  }, [handleSheetPick]);
   const pickSearched = (a) => {
     setSearchOpen(false);
     prefetchOverview(a?.tenant_id);
@@ -7520,25 +7363,32 @@ export default function KioskLayout() {
     }
   }, [step, apartment]);
 
+  const displayBlocked = showAddSheet || adminPopup || showAddTenant || showAddApartment
+    || showAddLocation || showAddContract || showAddInvoice || showPaymentsViewer || showAddMaintenance
+    || moveOutTenant || outstandingDebtsOpen || showInvoicesModal || searchOpen || depositFor
+    || contractFor || nfcLink || phoneScanOpen || manualOpen || displayControlsOpen;
+  const customerDisplay = useCashierDisplay(customerDisplayState({
+    step: displayBlocked ? 'select' : step, apartment,
+    overview: step === 'overview' ? displayOverview : overview,
+    selection: displaySelection, payload: paymentPayload, payment: displayPayment,
+    result: paymentResult, methods: displayMethods.loading || displayMethods.error ? [] : displayMethods.methods,
+  }), company?.id || '');
+
   return (
     <KioskThemeCtx.Provider value={themeCtx}>
     <ImpersonationBanner />
-    <div className="kiosk-fullscreen kiosk-white bg-white kiosk-ui" data-testid="kiosk-root" data-theme="ui">
-      {!user?.original_user_id && user?.role !== 'superadmin' && (
-        <div
-          className={`absolute inset-x-0 top-0 z-[120] ${supportActive ? 'block' : 'hidden'}`}
-          style={{ height: 'calc(var(--kiosk-sat) + 2.75rem)', paddingTop: 'var(--kiosk-sat)' }}
-        >
-          <CompanySupportNotice kiosk onActiveChange={setSupportActive} />
-        </div>
-      )}
+    <div className="kiosk-fullscreen kiosk-white bg-white kiosk-ui" data-testid="kiosk-root" data-theme="ui"
+      data-color-mode={colorMode} style={{ '--kiosk-orange-primary': orangePrimary }}>
+      {customerDisplay.takenOver && <div role="status" className="pointer-events-none fixed left-1/2 top-3 z-[10000] w-max max-w-[90vw] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-3 text-center text-sm font-bold text-white shadow-lg">
+        Uw klantenscherm is overgenomen op een ander apparaat. Dit apparaat stuurt geen updates meer.
+      </div>}
       <KioskLiveStatus isAdmin={hasAdminAccess} onHome={step === 'select'} />
-      {manualOpen && <KioskManual onClose={() => setManualOpen(false)} />}
+      {manualOpen && <KioskManual whiteBackground={colorMode === 'white'} onClose={() => setManualOpen(false)} />}
       {/* NFC SCAN TOAST — alleen op het apartement-picker scherm, en alleen
           zichtbaar wanneer er daadwerkelijk een scan-resultaat is (success of
           error). De statische "tap hint" is weggehaald op verzoek. */}
       {nfcLink && (
-        <NfcLinkModal uid={nfcLink.uid} onClose={() => { setNfcLink(null); returnToMenu(); }}
+        <NfcLinkModal uid={nfcLink.uid} whiteBackground={colorMode === 'white'} onClose={() => { setNfcLink(null); returnToMenu(); }}
           onLinked={(data) => {
             setNfcLink(null); menuOrigin = null;
             if (data?.apartment) {
@@ -7566,7 +7416,7 @@ export default function KioskLayout() {
         </div>
       )}
       {showTopHead && (
-        <div ref={headRef} className="kiosk-head-wrap absolute inset-x-0 z-10" style={{ top: supportActive ? 'calc(var(--kiosk-sat) + 2.75rem)' : 0, padding: 'var(--kiosk-sat) 1.5vw 0' }}>
+        <div ref={headRef} className="kiosk-head-wrap absolute inset-x-0 z-10" style={{ top: 0, padding: 'var(--kiosk-sat) 1.5vw 0' }}>
           <DesktopKioskHeader title={STEP_TITLES[step]} currentStep={step}
             currentLocationId={selectedLocationId} currentApartment={apartment}
             totalGroups={1} onAdmin={adminMode}
@@ -7578,7 +7428,7 @@ export default function KioskLayout() {
       )}
       <motion.div key={step} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }}
           className={`absolute inset-0 overflow-y-auto overflow-x-hidden mobile-safe-bottom kiosk-content-scroll ${showTopHead ? 'kiosk-has-head' : ''} ${showDesktopBar ? '' : 'kiosk-no-bar'} ${showMobileKioskBar ? 'kiosk-mobile-has-bar' : ''} ${tenantBar ? 'kiosk-mobile-tenant-bar' : ''}`}
-          style={{ paddingTop: supportActive ? 'calc(var(--kiosk-sat) + 2.75rem)' : 'var(--kiosk-sat)', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
+          style={{ paddingTop: 'var(--kiosk-sat)', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
           {step === 'check' && (
             <div className="h-full bg-orange-500 flex flex-col items-center justify-center gap-4 px-6 text-center">
               {demoLoginError ? (
@@ -7602,6 +7452,7 @@ export default function KioskLayout() {
               onAdminAll={adminMode}
               onKasgeld={() => setStep('kasgeld')}
               onSearch={() => setSearchOpen(true)}
+              onOutstandingDebts={() => setOutstandingDebtsOpen(true)}
               onExit={exit} />
           )}
           {step === 'admin:appartementen' && hasAdminAccess && (
@@ -7616,7 +7467,7 @@ export default function KioskLayout() {
           )}
           {step === 'admin:locaties' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiPageShell testId="kiosk-popup-locaties"><Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}><KioskFxCtx.Provider value><KIOSK_ADMIN_PAGES.locaties.Page embedded ui onBack={goBack} /></KioskFxCtx.Provider></Suspense></KioskUiPageShell> : <KioskAdminPopup id="locaties" Shell={KioskModalShell} onClose={goBack} />)
+              ? (isUi ? <KioskUiAdminStep id="locaties" onBack={goBack} /> : <KioskAdminPopup id="locaties" Shell={KioskModalShell} onClose={goBack} />)
               : <KioskAdminPopup id="locaties" Shell={KioskModalShell} onClose={goBack} />
           )}
           {step === 'admin:contracten' && hasAdminAccess && (
@@ -7636,7 +7487,7 @@ export default function KioskLayout() {
           )}
           {step === 'admin:facturen' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiPageShell testId="kiosk-popup-facturen"><Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}><KioskFxCtx.Provider value><KIOSK_ADMIN_PAGES.facturen.Page embedded ui onBack={goBack} /></KioskFxCtx.Provider></Suspense></KioskUiPageShell> : <KioskAdminPopup id="facturen" Shell={KioskModalShell} onClose={goBack} />)
+              ? (isUi ? <KioskUiAdminStep id="facturen" onBack={goBack} /> : <KioskAdminPopup id="facturen" Shell={KioskModalShell} onClose={goBack} />)
               : <KioskAdminPopup id="facturen" Shell={KioskModalShell} onClose={goBack} />
           )}
           {step === 'admin:bon' && hasAdminAccess && (
@@ -7661,7 +7512,7 @@ export default function KioskLayout() {
           )}
           {step === 'kasgeld' && (
             isMobileViewport && isUi ? (
-              <KioskUiPageShell testId="kiosk-popup-kasgeld">
+              <KioskUiPageShell testId="kiosk-popup-kasgeld" fixedAction>
                 <KioskUiAdminPage title="Kasgeld" label="Kasgeld" subtitle="Kasoverzicht en mutaties"
                   Icon={Wallet} newItem={UI_NEW.kasgeld} newItemFixed onClose={goBack} testId="kiosk-ui-kasgeld">
                   <div className="kiosk-ui w-full overflow-x-hidden"><KasgeldPanel embedded ui /></div>
@@ -7682,7 +7533,7 @@ export default function KioskLayout() {
           )}
           {step === 'stroom' && hasAdminAccess && hasPowerAccess && (
             isMobileViewport && isUi ? (
-              <KioskUiAdminStep id="stroom" onBack={goBack}><PowerControl /></KioskUiAdminStep>
+              <KioskUiAdminStep id="stroom" onBack={goBack}><PowerControl embedded /></KioskUiAdminStep>
             ) : (
             <div className="h-full overflow-y-auto bg-orange-500 kiosk-admin-skin" data-testid="kiosk-stroom">
               <PowerControl kiosk />
@@ -7691,14 +7542,17 @@ export default function KioskLayout() {
           )}
           {step === 'overview' && apartment && (
             <TenantOverview key={apartment.id} apartment={apartment} onBack={reset}
+              onDisplayOverview={setDisplayOverview}
+              onMoveOut={setMoveOutTenant}
               onPay={(d) => { setOverview(d); setStep('pay'); }} />
           )}
           {step === 'pay' && overview && (
-            <PaySelect overview={overview} onBack={() => setStep('overview')}
+            <PaySelect overview={overview} onBack={() => setStep('overview')} onDisplaySelection={setDisplaySelection}
               onConfirm={(p) => { setPaymentPayload(p); setStep('method'); }} />
           )}
           {step === 'method' && paymentPayload && overview && (
             <MethodSelect payload={paymentPayload} overview={overview} onBack={() => setStep('pay')}
+              customerCommand={customerDisplay.command} onPaymentView={setDisplayPayment}
               onConfirm={(p) => { setPaymentPayload(p); setStep('confirm'); }} />
           )}
           {step === 'confirm' && paymentPayload && overview && (
@@ -7720,8 +7574,22 @@ export default function KioskLayout() {
       {/* Snelle aanmaak modals — beschikbaar vanaf de Kiosk desktop-bar.
           De mobile "+" FAB + Snel Toevoegen sheet zijn verwijderd (user
           request 2026-02-22 — werkten niet naar behoren op iOS PWA). */}
+      {displayControlsOpen && <CustomerDisplayControls display={customerDisplay} onClose={() => setDisplayControlsOpen(false)} />}
       {searchOpen && (
         <KioskTenantSearch onClose={() => setSearchOpen(false)} onPick={pickSearched} />
+      )}
+      {outstandingDebtsOpen && hasAdminAccess && (
+        <OutstandingDebtsModal onClose={() => setOutstandingDebtsOpen(false)} />
+      )}
+      {moveOutTenant && hasAdminAccess && (
+        <TenantMoveOutModal tenant={moveOutTenant}
+          onClose={() => setMoveOutTenant(null)}
+          onDone={() => {
+            setMoveOutTenant(null);
+            invalidateKioskSelect();
+            setApartmentsReloadKey((k) => k + 1);
+            reset();
+          }} />
       )}
       {phoneScanOpen && <PhoneIdScan onClose={() => setPhoneScanOpen(false)} CameraModal={IdScanCameraModal} />}
       {scanToast && (
@@ -7819,12 +7687,13 @@ export default function KioskLayout() {
           direct onder document.body te mounten met safe-area padding; het
           `KioskAddSheet` opent fullscreen zodat het keyboard-shift probleem
           niet meer speelt. */}
-      {showMobileKioskBar && !tenantBar && !keyboardOpen && <div className={`${isUi ? 'md:hidden h-16' : 'hidden min-[390px]:block md:hidden h-14'}`} aria-hidden="true" />}
+      {showMobileKioskBar && !tenantBar && !keyboardOpen && <div className={`${isUi ? 'md:hidden h-[52px]' : 'hidden min-[390px]:block md:hidden h-14'}`} aria-hidden="true" />}
       {tenantBar && !keyboardOpen && !showAddSheet && createPortal((
         <nav data-testid="kiosk-mobile-tenant-bar" aria-label="Appartement acties"
-          className="kiosk-white-nav md:hidden fixed bottom-0 left-0 right-0 z-[109] h-[52px] overflow-hidden border-t border-slate-200 bg-white shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.15)]"
+          className="kiosk-white-nav md:hidden fixed bottom-0 left-0 right-0 z-[109] h-11 overflow-hidden border-t border-slate-200 bg-white shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.15)]"
           style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', boxSizing: 'content-box' }}>
-          <div className={`grid h-full w-full ${hasPowerAccess ? 'grid-cols-6' : 'grid-cols-5'} items-stretch px-1`}>
+          <div className="grid h-full w-full items-stretch px-1"
+            style={{ gridTemplateColumns: `repeat(${5 + Number(hasPowerAccess)}, minmax(0, 1fr))` }}>
             {tenantBarItems.filter(({ id }) => !['overview', 'close', 'info'].includes(id)).map(({ id, label, icon: Icon, onClick }) => {
               const active = (id === 'pay' && step !== 'overview') || id === tenantModal;
               return (
@@ -7840,14 +7709,14 @@ export default function KioskLayout() {
         </nav>
       ), document.body)}
       {showMobileKioskBar && !tenantBar && !keyboardOpen && !showAddSheet && isUi && createPortal((
-        <nav data-testid="kiosk-mobile-bottom-bar" className="kiosk-ui-mobile-nav md:hidden fixed bottom-0 inset-x-0 z-[109] bg-white rounded-t-[26px] shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] px-2 pt-2"
-          style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 8px)' }}>
+        <nav data-testid="kiosk-mobile-bottom-bar" className="kiosk-ui-mobile-nav md:hidden fixed bottom-0 inset-x-0 z-[109] bg-white rounded-t-[26px] shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] px-2 pt-1"
+          style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 4px)' }}>
           <div className="grid grid-cols-5 items-stretch">
             {[
               { id: 'loc', label: 'Locatie', Icon: MapPin, fn: () => setShowAddLocation(true) },
               { id: 'apt', label: 'Appartement', Icon: Building2, fn: () => setShowAddApartment(true) },
               { id: 'more', action: true },
-              { id: 'ten', label: 'Huurder', Icon: UserPlus, fn: () => setShowAddTenant(true) },
+              { id: 'ten', label: 'Huurder', Icon: UserRound, fn: () => setShowAddTenant(true) },
               { id: 'kasgeld', label: 'Kasgeld', Icon: Database, on: step === 'kasgeld', fn: () => setStep('kasgeld') },
             ].map(({ id, label, Icon, on, fn, action }) => action ? (
               <button key={id} type="button" onClick={() => setShowAddSheet(true)}
@@ -7859,12 +7728,10 @@ export default function KioskLayout() {
             ) : (
               <button key={id} type="button" onClick={fn} data-testid={`kiosk-ui-bar-${id}`}
                 aria-current={on ? 'page' : undefined}
-                className={`kiosk-ui-bottom-dock-item flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 mx-0.5 min-w-0 active:scale-95 transition ${on ? 'kiosk-ui-bottom-dock-active bg-gradient-to-b from-[#FF8A2B] to-[#FF5C00] text-white shadow-md' : 'text-[#1B2A5C]'}`}>
+                className={`kiosk-ui-bottom-dock-item flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1 mx-0.5 min-w-0 active:scale-95 transition ${on ? 'kiosk-ui-bottom-dock-active bg-gradient-to-b from-[#FF8A2B] to-[#FF5C00] text-white shadow-md' : 'text-[#1B2A5C]'}`}>
                 <span className="relative inline-flex">
                   <Icon className="w-5 h-5" strokeWidth={2} />
-                  {(id === 'loc' || id === 'apt') && (
-                    <Plus className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-white text-[#FF5C00]" strokeWidth={3} />
-                  )}
+                  <Plus className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-white text-[#FF5C00]" strokeWidth={3} />
                 </span>
                 <span className="text-[9px] font-semibold leading-tight text-center">{label}</span>
               </button>
@@ -7932,13 +7799,18 @@ export default function KioskLayout() {
                 <span className="text-[11px] lg:text-sm font-bold leading-tight">Terug</span>
               </button>
             ) : <KioskHistBtn dir="back" disabled={!canBack} onClick={goBack} white />}
+            <button type="button" onClick={() => setShowAddSheet(true)} data-testid="kiosk-add-sheet-btn-desktop"
+              aria-label="Snel toevoegen" aria-expanded={showAddSheet}
+              className="shrink-0 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 px-2 text-[#FF5C00] bg-orange-50 hover:bg-orange-100 active:scale-95">
+              <Plus className="w-6 h-6" strokeWidth={2.4} />
+              <span className="text-[10px] lg:text-[11px] xl:text-sm font-semibold">Snel toevoegen</span>
+            </button>
             {(tenantBar ? tenantBarItems : [
               { id: 'company-overview', label: 'Overzicht', icon: LayoutGrid, testid: 'kiosk-company-overview-btn', onClick: () => openOnly('company-overview') },
               { id: 'locations', label: 'Locaties', icon: MapPin, testid: 'kiosk-add-location-btn-desktop', onClick: () => openOnly('add-location') },
               { id: 'apartments', label: 'Appartementen', icon: isUi ? Building2 : Home, testid: 'kiosk-add-apartment-btn-desktop', onClick: () => openOnly('add-apartment') },
               { id: 'tenants', label: 'Huurders', icon: Users, testid: 'kiosk-add-tenant-btn-desktop', onClick: () => openOnly('add-tenant') },
               { id: 'invoices', label: 'Facturen', icon: FileSignature, testid: 'kiosk-add-invoice-btn-desktop', onClick: () => openOnly('add-invoice') },
-              ...(hasAdminAccess && user?.role !== 'boekhouder' ? [{ id: 'bankreconciliation', label: 'Bankreconciliatie', icon: LandmarkIcon, testid: 'kiosk-bank-reconciliation-btn-desktop', onClick: () => { openOnly(null); setStep('admin:bankreconciliatie'); } }] : []),
               { id: 'maintenance', label: 'Onderhoud', icon: Wrench, testid: 'kiosk-add-maintenance-btn-desktop', onClick: () => openOnly('add-maintenance') },
               { id: 'kasgeld', label: 'Kasgeld', icon: Database, testid: 'kiosk-kasgeld-btn-desktop', onClick: () => { openOnly(null); setStep('kasgeld'); } },
               ...(hasPowerAccess ? [{ id: 'stroom', label: 'Stroom', icon: Zap, testid: 'kiosk-stroom-btn-desktop', onClick: () => { openOnly(null); setStep('stroom'); } }] : []),
@@ -7946,7 +7818,6 @@ export default function KioskLayout() {
             ]).map(({ id, label, icon: Icon, testid, onClick }) => {
               const active = (id === 'kasgeld' && step === 'kasgeld') || (id === 'stroom' && step === 'stroom')
                 || (id === 'company-overview' && showCompanyOverview)
-                || (id === 'bankreconciliation' && step === 'admin:bankreconciliatie')
                 || (tenantBar && ((id === 'overview' && step === 'overview' && !tenantModal) || (id === 'pay' && step !== 'overview') || (id === tenantModal)));
               return (
                 <Fragment key={id}>

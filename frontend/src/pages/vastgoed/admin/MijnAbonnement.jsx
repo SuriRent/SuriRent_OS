@@ -1,13 +1,15 @@
 ﻿import { useState, useEffect, useCallback, useRef } from 'react';
 import { readSeed, writeSeed } from '../../../lib/swr';
 import {
-  CheckCircle2, AlertCircle, ArrowUp, ArrowDown, Loader2, Landmark, Banknote, Copy, Check,
-  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown,
+  CheckCircle2, AlertCircle, Loader2, Landmark, Banknote, Copy, Check,
+  Upload, FileCheck2, ScanLine, CreditCard, Receipt, ShieldAlert, Crown, Building2, ArrowRight,
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { useAuth } from '../../../lib/auth';
+import { billingInvoiceBalance } from '../../../lib/registration-payment';
+import { billingInvoiceDate, billingInvoicePeriod, billingInvoiceTitle, billingInvoiceReference, billingOpenInvoiceTotals, isBillingInvoiceOpen } from '../../../lib/billing-invoices';
 
 const fmt = (n, c = 'SRD') => {
   const cur = (c || 'SRD').toUpperCase();
@@ -15,14 +17,14 @@ const fmt = (n, c = 'SRD') => {
   return `${cur} ${Number(n || 0).toLocaleString('nl-NL')}`;
 };
 const fmtDate = (s) => s ? new Date(s).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : 'â€”';
-const isOpen = (i) => !['paid', 'superseded', 'cancelled', 'void'].includes(i.status);
+const isOpen = isBillingInvoiceOpen;
 const intervalLabel = (interval) => ({
   quarter: 'kwartaal',
   year: 'jaar',
   lifetime: 'eenmalig',
   once: 'eenmalig',
 }[interval] || 'maand');
-const METHOD_LABEL = { creditcard: 'Creditcard', ideal: 'iDEAL', bank: 'Bank', stripe: 'Stripe', contant: 'Contant' };
+const METHOD_LABEL = { creditcard: 'Creditcard', ideal: 'iDEAL', bank: 'Bank', stripe: 'Stripe', contant: 'Contant', uni5pay: 'Uni5Pay+' };
 const CARD = 'bg-white rounded-2xl border border-slate-200 shadow-sm';
 
 function StatusPill({ tone, children }) {
@@ -39,18 +41,18 @@ function StatusPill({ tone, children }) {
   );
 }
 
-function PayButtons({ invoiceId, onPay, size = 'lg' }) {
+function PayButtons({ invoiceId, onPay, size = 'lg', disabled = false }) {
   const base = size === 'lg' ? 'h-11 px-5 rounded-xl text-sm' : 'h-8 px-2.5 rounded-lg text-[11px]';
   const ic = size === 'lg' ? 'w-4 h-4' : 'w-3.5 h-3.5';
   const suffix = size === 'lg' ? '' : `-${invoiceId}`;
   const prefix = size === 'lg' ? 'saas-pay' : 'my-invoice';
   return (
     <div className="flex gap-2">
-      <button onClick={() => onPay(invoiceId, 'card')} data-testid={size === 'lg' ? 'saas-pay-card-btn' : `${prefix}-card${suffix}`}
+      <button disabled={disabled} onClick={() => onPay(invoiceId, 'card')} data-testid={size === 'lg' ? 'saas-pay-card-btn' : `${prefix}-card${suffix}`}
         className={`${base} bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold inline-flex items-center justify-center gap-1.5 shadow-[0_10px_25px_-8px_rgba(255,92,0,0.5)] active:scale-[0.98] transition-transform`}>
         <CreditCard className={ic} /> Creditcard
       </button>
-      <button onClick={() => onPay(invoiceId, 'ideal')} data-testid={size === 'lg' ? 'saas-pay-ideal-btn' : `${prefix}-ideal${suffix}`}
+      <button disabled={disabled} onClick={() => onPay(invoiceId, 'ideal')} data-testid={size === 'lg' ? 'saas-pay-ideal-btn' : `${prefix}-ideal${suffix}`}
         className={`${base} bg-white border-2 border-[#CC0066]/25 hover:border-[#CC0066] text-[#CC0066] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform`}>
         <Landmark className={ic} /> iDEAL
       </button>
@@ -58,7 +60,7 @@ function PayButtons({ invoiceId, onPay, size = 'lg' }) {
   );
 }
 
-function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay }) {
+function PayBanner({ me, openInvoices, stripeOn, uni5payOn, bankOn, onPayMany, onUni5PayMany, onBankPay }) {
   const [sel, setSel] = useState(() => new Set(openInvoices.map((i) => i.id)));
   const key = openInvoices.map((i) => i.id).join(',');
   useEffect(() => { setSel(new Set(openInvoices.map((i) => i.id))); }, [key]);
@@ -74,9 +76,10 @@ function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay })
     );
   }
   const chosen = openInvoices.filter((i) => sel.has(i.id));
-  const total = chosen.reduce((s, i) => s + Number(i.amount || 0), 0);
+  const totals = billingOpenInvoiceTotals(chosen);
+  const mixedCurrencies = totals.length > 1;
   const cur = openInvoices[0].currency;
-  const urgent = me.status === 'expired' || openInvoices.length > 1;
+  const urgent = ['expired', 'pending_payment'].includes(me.status) || openInvoices.length > 1;
   const toggle = (id) => setSel((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allOn = chosen.length === openInvoices.length;
   return (
@@ -88,9 +91,15 @@ function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay })
         </span>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-black text-slate-900">
-            {me.status === 'expired' ? 'Uw abonnement is verlopen' : openInvoices.length > 1 ? `${openInvoices.length} facturen staan open` : 'Openstaande factuur'}
+            {me.status === 'pending_payment'
+              ? 'Betaal om uw abonnement te activeren'
+              : me.status === 'expired' ? 'Uw abonnement is verlopen' : openInvoices.length > 1 ? `${openInvoices.length} facturen staan open` : 'Openstaande factuur'}
           </p>
-          <p className="text-xs text-slate-500 mt-0.5">Kies welke facturen u nu wilt betalen.</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {me.status === 'pending_payment'
+              ? 'Uw account krijgt toegang zodra de eerste betaling is bevestigd.'
+              : 'Kies welke facturen u nu wilt betalen.'}
+          </p>
         </div>
         {openInvoices.length > 1 && (
           <button onClick={() => setSel(allOn ? new Set() : new Set(openInvoices.map((i) => i.id)))} data-testid="saas-pay-select-all"
@@ -103,22 +112,38 @@ function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay })
             <input type="checkbox" checked={sel.has(i.id)} onChange={() => toggle(i.id)} className="w-4 h-4 accent-[#FF5C00]"
               data-testid={`saas-pay-check-${i.id}`} />
             <span className="flex-1 min-w-0">
-              <span className="block text-[13px] font-bold text-slate-900 truncate">{fmtDate(i.period_start)} â†’ {fmtDate(i.period_end)}</span>
+              <span className="block text-[13px] font-bold text-slate-900">{billingInvoiceTitle(i)}</span>
+              <span className="block text-[11px] text-slate-500">{billingInvoiceReference(i)} · {billingInvoiceDate(i.period_start)} t/m {billingInvoiceDate(i.period_end)}</span>
               <span className="block text-[11px] text-slate-400"><span className="capitalize">{i.plan}</span>{i.autopay_failed && <span className="text-red-500 font-semibold"> Â· automatische betaling mislukt</span>}</span>
             </span>
-            <span className="text-sm font-black text-slate-900 tabular-nums">{fmt(i.amount, i.currency)}</span>
+            <span className="text-right text-sm font-black text-slate-900 tabular-nums">
+              <span className="block text-[10px] font-semibold text-slate-500">Openstaand</span>
+              {fmt(billingInvoiceBalance(i), i.currency)}
+            </span>
           </label>
         ))}
       </div>
       <div className="px-5 py-4 flex flex-col md:flex-row md:items-center gap-3">
         <div className="flex-1">
           <p className="text-[11px] font-semibold text-slate-500">Totaal te betalen ({chosen.length})</p>
-          <p className="text-xl font-black text-slate-900 tracking-tight tabular-nums" data-testid="saas-pay-amount">{fmt(total, cur)}</p>
+          <p className="text-xl font-black text-slate-900 tracking-tight tabular-nums" data-testid="saas-pay-amount">
+            {totals.length ? totals.map(({ currency, balance }) => <span className="block" key={currency}>{fmt(balance, currency)}</span>) : fmt(0, cur)}
+          </p>
+          {mixedCurrencies && <p role="alert" className="mt-1 text-xs text-red-600">Selecteer facturen in 1 valuta om samen te betalen.</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {stripeOn && (
-            <div className={chosen.length ? '' : 'opacity-40 pointer-events-none'}>
-              <PayButtons onPay={(_, m) => onPayMany(chosen.map((i) => i.id), m)} />
+            <div className={chosen.length && !mixedCurrencies ? '' : 'opacity-40 pointer-events-none'}>
+              <PayButtons disabled={!chosen.length || mixedCurrencies} onPay={(_, m) => onPayMany(chosen.map((i) => i.id), m)} />
+            </div>
+          )}
+          {uni5payOn && (
+            <div className={`flex gap-2 ${chosen.length && chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD') ? '' : 'opacity-40'}`}>
+              <button type="button" onClick={() => onUni5PayMany(chosen.map((i) => i.id), 'link')}
+                disabled={!chosen.length || !chosen.every((invoice) => (invoice.currency || 'SRD').toUpperCase() === 'SRD')} data-testid="saas-pay-uni5pay-link-btn"
+                className="h-11 px-3 rounded-xl border-2 border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold text-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed">
+                Betaallink
+              </button>
             </div>
           )}
           {bankOn && (
@@ -132,7 +157,7 @@ function PayBanner({ me, openInvoices, stripeOn, bankOn, onPayMany, onBankPay })
         {bankOn && chosen.length !== 1 && (
           <p className="text-[11px] text-slate-500">Selecteer precies Ã©Ã©n factuur voor betaling via bankoverschrijving.</p>
         )}
-        {!stripeOn && !bankOn && <p className="text-xs text-slate-500">Neem contact op met SuriRent om uw factuur te betalen.</p>}
+        {!stripeOn && !uni5payOn && !bankOn && <p className="text-xs text-slate-500">Neem contact op met SuriRent om uw factuur te betalen.</p>}
       </div>
     </div>
   );
@@ -175,7 +200,7 @@ function AutopayCard({ autopay, stripeOn, hasOpen, onToggle, onRemove, onSetup, 
   );
 }
 
-function InvoicesPanel({ invoices, stripeOn, bankOn, onPay, onBankPay }) {
+function InvoicesPanel({ invoices, stripeOn, uni5payOn, bankOn, onPay, onUni5Pay, onBankPay }) {
   if (invoices.length === 0) return (
     <div className="p-10 flex flex-col items-center gap-3 text-center">
       <span className="w-16 h-16 rounded-3xl bg-slate-100 text-[#162B45] flex items-center justify-center"><Receipt className="w-8 h-8" /></span>
@@ -185,6 +210,11 @@ function InvoicesPanel({ invoices, stripeOn, bankOn, onPay, onBankPay }) {
   );
   return (
     <div data-testid="my-invoices-list">
+      {billingOpenInvoiceTotals(invoices).map(({ currency, balance }) => (
+        <p key={currency} className="border-b border-slate-100 bg-orange-50/50 px-5 py-3 text-sm font-bold text-slate-900">
+          Totaal openstaand: {fmt(balance, currency)}
+        </p>
+      ))}
       <div className="hidden md:grid grid-cols-[1.4fr_1fr_1fr_0.9fr_auto] gap-4 px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200">
         <span>Periode</span><span>Pakket</span><span className="text-right">Bedrag</span><span>Status</span><span className="w-[190px] text-right">Actie</span>
       </div>
@@ -192,29 +222,38 @@ function InvoicesPanel({ invoices, stripeOn, bankOn, onPay, onBankPay }) {
         {invoices.map((inv) => {
           const paid = inv.status === 'paid';
           const open = isOpen(inv);
-          const balanceDue = inv.balance_due ?? Math.max(Number(inv.amount || 0) - Number(inv.paid_amount || 0), 0);
+          const balanceDue = billingInvoiceBalance(inv);
           return (
             <div key={inv.id} data-testid={`my-invoice-${inv.id}`}
-              className="px-5 py-3.5 grid grid-cols-[1fr_auto] md:grid-cols-[1.4fr_1fr_1fr_0.9fr_auto] gap-x-4 gap-y-1 items-center hover:bg-slate-50 transition-colors">
+              className="px-5 py-3.5 grid grid-cols-1 md:grid-cols-[1.4fr_1fr_1fr_0.9fr_auto] gap-x-4 gap-y-3 items-center hover:bg-slate-50 transition-colors">
               <div className="min-w-0">
-                <p className="text-sm font-bold text-slate-900">{fmtDate(inv.period_start)} â†’ {fmtDate(inv.period_end)}</p>
-                {inv.due_date && <p className="text-[11px] font-semibold text-orange-600">Uiterlijk betalen: {fmtDate(inv.due_date)}</p>}
-                <p className="text-[11px] text-slate-400 font-mono">#{(inv.invoice_number || inv.id.slice(0, 8)).toUpperCase()}</p>
+                <p className="text-sm font-bold text-slate-900">{billingInvoiceTitle(inv)}</p>
+                <p className="text-xs text-slate-500">{billingInvoiceDate(inv.period_start)} t/m {billingInvoiceDate(inv.period_end)}</p>
+                {inv.due_date && <p className="text-[11px] font-semibold text-orange-600">Uiterlijk betalen: {billingInvoiceDate(inv.due_date)}</p>}
+                <p className="break-all text-[11px] text-slate-400 font-mono">{billingInvoiceReference(inv)}</p>
               </div>
               <p className="hidden md:block text-sm text-slate-600 capitalize">{inv.plan}</p>
-              <div className="text-right">
-                <p className="text-sm font-black text-slate-900 tabular-nums">{fmt(inv.amount, inv.currency)}</p>
-                {balanceDue > 0 && balanceDue < Number(inv.amount || 0)
-                  && <p className="text-[11px] font-semibold text-slate-500">Open: {fmt(balanceDue, inv.currency)}</p>}
+              <div className="text-left md:text-right">
+                <p className="text-sm font-black text-slate-900 tabular-nums">Factuurbedrag: {fmt(inv.amount, inv.currency)}</p>
+                <p className="text-[11px] text-slate-500">Betaald: {fmt(inv.paid_amount ?? (paid ? inv.amount : Math.max(Number(inv.amount || 0) - balanceDue, 0)), inv.currency)}</p>
+                {open && <p className="text-[11px] font-semibold text-slate-500">Openstaand: {fmt(balanceDue, inv.currency)}</p>}
               </div>
               <div className="md:block">
                 <StatusPill tone={paid ? 'green' : open ? 'orange' : 'slate'}>
-                  {paid ? 'Betaald' : open && balanceDue < Number(inv.amount || 0) ? 'Gedeeltelijk betaald' : open ? 'Open' : 'Vervallen'}
+                  {paid ? 'Betaald' : inv.status === 'cancelled' ? 'Geannuleerd' : open && balanceDue < Number(inv.amount || 0) ? 'Gedeeltelijk betaald' : open ? 'Open' : 'Vervallen'}
                 </StatusPill>
               </div>
-              <div className="md:w-[190px] flex md:justify-end justify-end">
-                {open && (stripeOn || bankOn) ? <div className="flex flex-wrap justify-end gap-1">
+              <div className="md:w-[190px] flex md:justify-end">
+                {open && (stripeOn || uni5payOn || bankOn) ? <div className="flex flex-wrap justify-end gap-1">
                   {stripeOn && <PayButtons invoiceId={inv.id} onPay={onPay} size="sm" />}
+                  {uni5payOn && (inv.currency || 'SRD').toUpperCase() === 'SRD' && (
+                    <>
+                      <button type="button" onClick={() => onUni5Pay(inv.id, 'link')} data-testid={`my-invoice-uni5pay-link-${inv.id}`}
+                        className="h-8 px-2.5 rounded-lg text-[11px] border border-emerald-200 hover:border-emerald-500 text-emerald-800 font-bold">
+                        Betaallink
+                      </button>
+                    </>
+                  )}
                   {bankOn && <button type="button" onClick={() => onBankPay(inv.id)} data-testid={`my-invoice-bank-${inv.id}`}
                     className="h-8 px-2.5 rounded-lg text-[11px] border border-slate-200 hover:border-[#FF5C00] text-slate-700 font-bold inline-flex items-center gap-1">
                     <Landmark className="w-3.5 h-3.5" /> Bank
@@ -257,28 +296,51 @@ function PaymentsPanel({ payments }) {
   );
 }
 
-function PlanCard({ plan, currentPlanId, onSelect, busy }) {
+function PlanCard({ plan, currentPlanId, pendingPlanId, pendingEffectiveAt, onSelect, busy, kiosk = false }) {
   const isCurrent = plan.id === currentPlanId;
+  const isPending = plan.id === pendingPlanId;
   return (
-    <div className={`relative rounded-2xl p-5 flex flex-col border transition-[border-color,box-shadow] ${
-      isCurrent ? 'border-[#162B45] bg-white shadow-[0_10px_25px_-12px_rgba(22,43,69,0.22)]' : 'border-slate-200 bg-white hover:border-slate-400'}`}
+    <div className={`overflow-hidden rounded-xl flex flex-col border-2 bg-white transition-colors ${
+      isCurrent ? 'border-orange-300' : 'border-slate-200 hover:border-orange-300'}`}
       data-testid={`plan-card-${plan.id}`}>
-      {isCurrent && <span className="absolute top-4 right-4 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#162B45] text-white">Huidig</span>}
-      <p className="text-base font-black text-slate-900">{plan.name}</p>
-      <p className="text-xs text-slate-500 mt-0.5 pr-14">{plan.description}</p>
-      <p className="text-2xl font-black text-slate-900 mt-4 tracking-tight">{fmt(plan.amount, plan.currency)}<span className="text-xs font-semibold text-slate-400 ml-1">/ {intervalLabel(plan.interval)}</span></p>
-      <ul className="mt-3 space-y-1.5 flex-1">
+      <div className={`border-b p-4 text-slate-900 ${isCurrent ? 'border-orange-100 bg-orange-50/50' : 'border-slate-100'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-600">
+              {isCurrent ? <Crown className="h-5 w-5" /> : <Building2 className="h-5 w-5" />}
+            </span>
+            <div>
+              <p className="text-lg font-black">{plan.name}</p>
+              {isCurrent && <p className="mt-0.5 text-[11px] font-bold text-orange-600">Huidig pakket</p>}
+              {isPending && <p className="mt-0.5 text-[11px] font-bold text-orange-600">{pendingEffectiveAt ? `Vanaf ${billingInvoiceDate(pendingEffectiveAt)}` : 'Wacht op betaling'}</p>}
+            </div>
+          </div>
+          <div className="text-right">
+            <p className="text-xl font-black tabular-nums">{fmt(plan.amount, plan.currency)}</p>
+            <p className="mt-0.5 text-xs text-slate-500">per {intervalLabel(plan.interval)}</p>
+          </div>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">{plan.description}</p>
+      </div>
+      <div className="flex flex-1 flex-col p-4">
+      <p className="mb-3 text-[10px] font-bold uppercase tracking-wide text-slate-400">Inbegrepen</p>
+      <ul className={`grid flex-1 content-start gap-2 ${kiosk ? 'min-[480px]:grid-cols-2 md:grid-cols-1' : ''}`}>
         {(plan.features || []).map((f) => (
-          <li key={f} className="flex items-start gap-2 text-[13px] text-slate-600"><CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />{f}</li>
+          <li key={f} className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-600"><Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />{f}</li>
         ))}
       </ul>
-      {!isCurrent && (
+      {isCurrent || isPending ? (
+        <div className="mt-4 flex min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-500">
+          <CheckCircle2 className="h-4 w-4" /> {isPending ? pendingEffectiveAt ? 'Geplande pakketwijziging' : 'Aangevraagd - nog niet actief' : 'Uw huidige pakket'}
+        </div>
+      ) : (
         <button onClick={() => onSelect(plan)} disabled={busy} data-testid={`plan-select-${plan.id}`}
-          className="mt-4 w-full h-10 rounded-xl bg-[#162B45] hover:bg-[#213C5B] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors">
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : plan.amount > 0 ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />}
-          Kies {plan.name}
+          className="mt-4 w-full min-h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-black text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors">
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+          Kies {plan.name} {!busy && <ArrowRight className="h-4 w-4" />}
         </button>
       )}
+      </div>
     </div>
   );
 }
@@ -374,7 +436,9 @@ function BankPanel({ details, invoice, amount, currency, company, onSuccess, onE
     .flatMap((plan) => (plan.schedule || []).map((term) => ({ plan, term })))
     .filter(({ term }) => term.status !== 'paid' && Number(term.amount || 0) > Number(term.paid_amount || 0))
     .sort((a, b) => (a.term.due_date || '').localeCompare(b.term.due_date || '') || a.term.seq - b.term.seq)[0];
-  const refText = `ABONNEMENT â€” ${company} â€” ${invoice ? new Date(invoice.created_at).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' }) : 'huidige maand'}`;
+  const refText = invoice
+    ? `${billingInvoiceReference(invoice)} - ${company} - ${billingInvoicePeriod(invoice)}`
+    : `ABONNEMENT - ${company}`;
   const paymentAmount = invoice
     ? fmt(nextInstallment
       ? Number(nextInstallment.term.amount) - Number(nextInstallment.term.paid_amount || 0)
@@ -410,7 +474,7 @@ function BankPanel({ details, invoice, amount, currency, company, onSuccess, onE
   );
 }
 
-export default function MijnAbonnement() {
+export default function MijnAbonnement({ plansOnly = false }) {
   const seed = readSeed('/billing/me:bundle');
   const [me, setMe] = useState(seed?.me ?? null);
   const [plans, setPlans] = useState(seed?.plans ?? []);
@@ -422,6 +486,7 @@ export default function MijnAbonnement() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [stripeOn, setStripeOn] = useState(() => !!readSeed('/saas-stripe/public-config'));
+  const [uni5payOn, setUni5PayOn] = useState(false);
   const [tab, setTab] = useState('invoices');
   const [autopay, setAutopay] = useState(() => readSeed('/billing/me/autopay') || null);
   const [apBusy, setApBusy] = useState(false);
@@ -437,6 +502,7 @@ export default function MijnAbonnement() {
 
   useEffect(() => {
     api.get('/saas-stripe/public-config').then(({ data }) => setStripeOn(!!writeSeed('/saas-stripe/public-config', data?.enabled ? 1 : 0))).catch(() => setStripeOn(false));
+    api.get('/saas-uni5pay/public-config').then(({ data }) => setUni5PayOn(!!data?.enabled)).catch(() => setUni5PayOn(false));
   }, []);
 
   const goPay = (invoiceId, method) => {
@@ -452,6 +518,16 @@ export default function MijnAbonnement() {
   const payMany = (ids, method, save) => {
     const back = encodeURIComponent(location.pathname + location.hash);
     navigate(`/saas/checkout/selectie?ids=${ids.join(',')}&method=${method}${save ? '&save=1' : ''}&back=${back}`);
+  };
+
+  const payUni5Pay = (invoiceId, method) => {
+    const back = encodeURIComponent(location.pathname + location.hash);
+    navigate(`/saas/uni5pay/${invoiceId}?method=${method}&back=${back}`);
+  };
+
+  const payUni5PayMany = (ids, method) => {
+    const back = encodeURIComponent(location.pathname + location.hash);
+    navigate(`/saas/uni5pay/selectie?ids=${ids.join(',')}&method=${method}&back=${back}`);
   };
 
   const apCall = async (fn) => {
@@ -479,11 +555,30 @@ export default function MijnAbonnement() {
     setBusy(true); setErr(''); setMsg('');
     try {
       const { data } = await api.put('/billing/me/plan', { plan: plan.id });
-      setMsg(data.effective === 'immediately' ? `Pakket gewijzigd naar ${plan.name}.`
-        : `Pakketwijziging gepland â€” gaat in bij volgende vernieuwing op ${fmtDate(data.renews_at)}.`);
+      switch (data.effective) {
+        case 'immediate':
+        case 'immediately':
+          setMsg(`Pakket gewijzigd naar ${plan.name}.`);
+          break;
+        case 'after_payment':
+          setMsg(`Pakketwijziging naar ${plan.name} aangevraagd. Het nieuwe pakket wordt actief zodra de pakketwijzigingsfactuur volledig betaald is.`);
+          break;
+        case 'already_active':
+          setMsg(data.message || `${plan.name} is al uw huidige pakket.`);
+          break;
+        case 'next_renewal': {
+          const renewal = data.effective_at || data.renews_at;
+          setMsg(renewal
+            ? `Pakketwijziging naar ${plan.name} gepland. Gaat in op ${billingInvoiceDate(renewal)}.`
+            : 'Pakketwijziging gepland voor de volgende vernieuwing. De ingangsdatum is niet opgegeven.');
+          break;
+        }
+        default:
+          throw new Error('De pakketwijziging is verzonden, maar de activatiestatus is niet herkend. Vernieuw uw abonnementsoverzicht voordat u opnieuw een wijziging aanvraagt.');
+      }
       setTimeout(() => setMsg(''), 5000);
       await load();
-      if (data.effective === 'immediately') await refreshAuth();
+      if (['immediate', 'immediately'].includes(data.effective)) await refreshAuth();
     } catch (e) { setErr(formatError(e)); } finally { setBusy(false); }
   };
 
@@ -492,22 +587,57 @@ export default function MijnAbonnement() {
     try { await api.post('/companies/me/cancel-subscription'); window.location.reload(); } catch (e) { setErr(formatError(e, 'Opzeggen mislukt')); }
   };
 
-  if (loading || !me) return <div className="py-16 flex items-center justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>;
+  if (loading || !me) return plansOnly && err
+    ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{err}</p>
+    : <div className="py-16 flex items-center justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>;
 
   const openInvoices = invoices.filter(isOpen);
   const sortedOpen = [...openInvoices].sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)));
   const oldestOpen = sortedOpen[0];
-  const showBank = !!bank && (me.currency || 'SRD') === 'SRD';
+  const showBank = !!bank?.enabled && (me.currency || 'SRD') === 'SRD';
+  const notices = <>
+    {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm" data-testid="my-sub-error">{err}</div>}
+    {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl p-3 text-sm" data-testid="my-sub-msg">{msg}</div>}
+  </>;
+  const planOptions = (
+    <div className={plansOnly ? '' : 'p-5'}>
+      <div className={`grid grid-cols-1 gap-4 ${plansOnly ? 'md:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'}`}>
+        {plans.map((p) => <PlanCard key={p.id} plan={p} currentPlanId={me.plan_id} pendingPlanId={me.pending_plan_id} pendingEffectiveAt={me.pending_plan_effective_at} onSelect={changePlan} busy={busy} kiosk={plansOnly} />)}
+      </div>
+      <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-slate-50 p-4">
+        <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+        <p className="text-xs leading-relaxed text-slate-500">Bij maandpakketten betaalt u voor een upgrade alleen het prijsverschil voor de resterende dagen. Een downgrade gaat in vanaf de volgende maand, zonder extra factuur. Tijdens de proefperiode verandert het maandpakket direct.</p>
+      </div>
+    </div>
+  );
+  if (plansOnly) return (
+    <div className="space-y-4" data-testid="subscription-plan-picker">
+      {notices}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Uw huidige abonnement</p>
+          <p className="mt-1 text-sm font-black text-slate-900">{plans.find((plan) => plan.id === me.plan_id)?.name || me.plan?.name}</p>
+        </div>
+        <p className="text-sm font-semibold tabular-nums text-slate-900">{fmt(me.monthly_amount, me.currency)}<span className="ml-1 text-xs font-normal text-slate-500">/ maand</span></p>
+      </div>
+      {me.pending_plan_id && <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-4 text-xs text-slate-600" data-testid="subscription-pending-plan">
+        <p className="font-bold text-slate-900">Aangevraagd: {me.pending_plan?.name || plans.find((plan) => plan.id === me.pending_plan_id)?.name || me.pending_plan_id}</p>
+        <p className="mt-1">{me.pending_plan_effective_at
+          ? `Gaat in op ${billingInvoiceDate(me.pending_plan_effective_at)}. Er wordt geen extra pakketwijzigingsfactuur aangemaakt.`
+          : 'Deze wijziging is nog niet actief. Betaal de pakketwijzigingsfactuur om over te stappen. Uw huidige pakket blijft tot die tijd actief.'}</p>
+      </div>}
+      {planOptions}
+    </div>
+  );
 
   return (
     <div className="space-y-6" data-testid="mijn-abonnement">
-      {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm" data-testid="my-sub-error">{err}</div>}
-      {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl p-3 text-sm" data-testid="my-sub-msg">{msg}</div>}
+      {notices}
 
       <section aria-label="Betalingen en facturen" className={`grid grid-cols-1 gap-4 [&>*]:min-w-0 ${stripeOn ? 'xl:grid-cols-5' : ''}`}>
         <div className={stripeOn ? 'xl:col-span-3' : ''}>
-          <PayBanner me={me} openInvoices={sortedOpen} stripeOn={stripeOn} bankOn={showBank}
-            onPayMany={payMany} onBankPay={goBankPay} />
+          <PayBanner me={me} openInvoices={sortedOpen} stripeOn={stripeOn} uni5payOn={uni5payOn} bankOn={showBank}
+            onPayMany={payMany} onUni5PayMany={payUni5PayMany} onBankPay={goBankPay} />
         </div>
         {stripeOn && (
           <div className="xl:col-span-2">
@@ -534,17 +664,10 @@ export default function MijnAbonnement() {
       </nav>
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" data-testid={`my-sub-panel-${tab}`}>
-        {tab === 'invoices' && <InvoicesPanel invoices={invoices} stripeOn={stripeOn} bankOn={showBank}
-          onPay={goPay} onBankPay={goBankPay} />}
+        {tab === 'invoices' && <InvoicesPanel invoices={invoices} stripeOn={stripeOn} uni5payOn={uni5payOn} bankOn={showBank}
+          onPay={goPay} onUni5Pay={payUni5Pay} onBankPay={goBankPay} />}
         {tab === 'payments' && <PaymentsPanel payments={payments} />}
-        {tab === 'plans' && (
-          <div className="p-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {plans.map((p) => <PlanCard key={p.id} plan={p} currentPlanId={me.plan_id} onSelect={changePlan} busy={busy} />)}
-            </div>
-            <p className="text-xs text-slate-400 mt-4">Tijdens de proefperiode treedt de wijziging direct in werking. Bij een actief abonnement geldt de nieuwe prijs vanaf de volgende vernieuwing.</p>
-          </div>
-        )}
+        {tab === 'plans' && planOptions}
         {tab === 'bank' && showBank && (
           <BankPanel details={bank} invoice={oldestOpen} amount={me.monthly_amount} currency={me.currency} company={me.company_name || 'UW BEDRIJF'}
             onSuccess={() => { setMsg('Betaling automatisch goedgekeurd â€” abonnement is geactiveerd!'); load(); }} onErr={setErr} />

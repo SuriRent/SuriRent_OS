@@ -41,6 +41,10 @@ html[data-pwa-role="superadmin"] body {
   background: #f1f2f4;
 }
 
+.saas-console-main {
+  padding-bottom: calc(10rem + env(safe-area-inset-bottom, 0px)) !important;
+}
+
 [data-testid="saas-console-mobile-nav"],
 [data-testid="saas-console-header"] {
   border: 0;

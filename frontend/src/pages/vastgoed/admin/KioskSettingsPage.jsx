@@ -12,7 +12,7 @@ const BOOKKEEPER_PAGES = new Set(['huurders', 'betalingen', 'facturen', 'regelin
 // gemount zodat secties wisselen zonder opnieuw laden of flikkeren.
 export default function KioskSettingsPage({ id, onBack, user }) {
   const { activeCompany } = useAuth();
-  const sectionId = id === 'stripe' || id === 'mope' ? 'betaalmethoden' : id;
+  const sectionId = id === 'stripe' || id === 'mope' || id === 'uni5pay' ? 'betaalmethoden' : id;
   const sections = useMemo(
     () => availableInstellingenSections(activeCompany?.limits),
     [activeCompany?.limits],

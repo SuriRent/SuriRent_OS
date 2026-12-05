@@ -10,7 +10,7 @@ export const INSTELLINGEN_SECTIONS = [
   { id: 'messente', label: 'WhatsApp & SMS (Messente)', desc: 'Stel WhatsApp- en SMS-berichten voor huurders in via Messente.', icon: MessageCircle },
   { id: 'invoicing', label: 'Facturen automatisering', desc: 'Automatische maand-facturen na grace periode.', icon: FileText },
   { id: 'deposit', label: 'Borg', desc: 'Stel de standaardborg in als veelvoud van de maandhuur.', icon: ShieldCheck },
-  { id: 'betaalmethoden', label: 'Betaalmethoden', desc: 'Beheer Stripe- en Mopé-betalingen voor uw kiosks.', icon: CreditCard, anyFeatures: ['allow_stripe', 'allow_mope'] },
+  { id: 'betaalmethoden', label: 'Betaalmethoden', desc: 'Beheer Uni5Pay+, Stripe en Mopé voor uw kiosks.', icon: CreditCard, anyFeatures: ['allow_uni5pay', 'allow_stripe', 'allow_mope'] },
   { id: 'stroom', label: 'Stroom', desc: 'Tuya-koppeling, schakelaars per appartement koppelen en automatisch afsluiten bij achterstand.', icon: Zap, feature: 'allow_power' },
   { id: 'bon', label: 'Bon & afdrukken', desc: 'Kies wat er op de bon staat: bedrijfsnaam, velden en voettekst.', icon: Printer },
   { id: 'bon-printer', label: 'Bon printer', desc: 'Kies KT-V520 of een Bluetooth bonprinter en koppel hem.', icon: Bluetooth },
@@ -31,6 +31,6 @@ export const availableInstellingenSections = (limits) => INSTELLINGEN_SECTIONS.f
 
 export const activeInstellingenSection = (hash, limits) => {
   const raw = (hash || '').replace('#', '').trim();
-  const h = ['stripe', 'mope'].includes(raw) ? 'betaalmethoden' : raw;
+  const h = ['stripe', 'mope', 'uni5pay'].includes(raw) ? 'betaalmethoden' : raw;
   return availableInstellingenSections(limits).some((s) => s.id === h) ? h : 'abonnement';
 };

@@ -26,15 +26,15 @@ function RegisterSuccess({ plan, company, bankDetails, onContinue }) {
           <div className="rounded-2xl bg-gradient-to-br from-orange-50 to-orange-100 border-2 border-orange-200 p-4 mb-5">
             <div className="flex items-start justify-between gap-3 mb-2">
               <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-widest text-orange-700">14 dagen proefperiode</p>
-                <p className="text-sm font-bold text-slate-900 mt-0.5">Volledige toegang tot {plan.name}</p>
+                <p className="text-[10px] font-extrabold uppercase tracking-widest text-orange-700">Directe betaling</p>
+                <p className="text-sm font-bold text-slate-900 mt-0.5">{plan.name} wordt geactiveerd na betaling</p>
               </div>
               <p className="text-xl font-extrabold text-[#FF5C00] whitespace-nowrap">
                 {plan.currency} {Number(plan.amount).toLocaleString('nl-NL')}
                 <span className="text-[10px] font-medium text-slate-500 ml-1">/maand</span>
               </p>
             </div>
-            <p className="text-xs text-slate-600">Na 14 dagen ontvangt u een factuur per e-mail. Annuleer vrijblijvend via uw beheerder-dashboard.</p>
+            <p className="text-xs text-slate-600">Voltooi de gekozen betaling om uw abonnement te activeren.</p>
           </div>
 
           {bankDetails && (

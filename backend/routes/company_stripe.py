@@ -121,9 +121,7 @@ class KioskIntentIn(BaseModel):
     origin: Optional[str] = None
 
 
-@router.post("/kiosk/stripe/intent")
-async def kiosk_stripe_intent(body: KioskIntentIn, session: dict = Depends(_deps.get_kiosk_session)):
-    cid = session.get("company_id")
+async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[str] = None):
     await _deps.require_plan_feature(cid, "allow_stripe", "Stripe-betalingen")
     a = _active((await _cfg_doc(cid)).get("stripe_config") or {})
     if not a["enabled"] or body.method not in a["methods"]:
@@ -136,7 +134,7 @@ async def kiosk_stripe_intent(body: KioskIntentIn, session: dict = Depends(_deps
     extra = {}
     if body.method == "ideal" and body.origin:
         extra = {"confirm": True, "payment_method_data": {"type": "ideal"},
-                 "return_url": f"{body.origin.rstrip('/')}/betalen/{token}"}
+                 "return_url": return_url or f"{body.origin.rstrip('/')}/betalen/{token}"}
     try:
         pi = stripe.PaymentIntent.create(
             api_key=a["secret_key"], amount=cents, currency="eur", payment_method_types=[body.method],
@@ -162,6 +160,11 @@ async def kiosk_stripe_intent(body: KioskIntentIn, session: dict = Depends(_deps
     })
     return {"token": token, "payment_intent_id": pi.id, "client_secret": pi.client_secret,
             "publishable_key": a["publishable_key"], "amount_eur_cents": cents, "method": body.method, "mode": a["mode"], "redirect_url": redirect_url}
+
+
+@router.post("/kiosk/stripe/intent")
+async def kiosk_stripe_intent(body: KioskIntentIn, session: dict = Depends(_deps.get_kiosk_session)):
+    return await _create_intent(body, session.get("company_id"))
 
 
 async def _refresh(tx: dict) -> dict:

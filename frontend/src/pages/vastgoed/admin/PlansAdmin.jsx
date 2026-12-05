@@ -30,6 +30,7 @@ function LimitsEditor({ value, onChange, primary = '#047857' }) {
     { key: 'allow_power', label: 'Stroombeheer' },
     { key: 'allow_stripe', label: 'Stripe betalingen' },
     { key: 'allow_mope', label: 'Mopé betalingen' },
+    { key: 'allow_uni5pay', label: 'Uni5Pay+ QR & betaallink' },
     { key: 'allow_branding', label: 'White-label branding' },
     { key: 'allow_custom_domain', label: 'Eigen domein' },
     { key: 'allow_marketing_site', label: 'Marketing website' },

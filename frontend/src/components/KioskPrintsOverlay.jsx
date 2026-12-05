@@ -8,8 +8,9 @@ import { KtpPrintButton } from './KtpPrintButton';
 import { BtPrintButton } from './BtPrintButton';
 import { isKtpDevice } from '../lib/ktp-printer';
 
-const todayStartIso = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
-const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '');
+const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('nl-NL', {
+  day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+}) : '');
 const POLL_MS = 15000;
 // Lazy: handtekening-sheet uit Betalingen pas laden als de beheerder goedkeurt.
 const ApprovePaymentSheet = lazy(() => import('../pages/vastgoed/admin/Payments').then((m) => ({ default: m.ApprovePaymentSheet })));
@@ -49,7 +50,7 @@ function ReceiptRow({ log, onPrint, onApprove, onRemove, onRemotePrinted, busy, 
         <div className="flex-1 min-w-0">
           <p className="font-bold text-slate-900 text-sm sm:text-base break-words">{p.apartment_number || 'Geen appartement'}</p>
           <p className="text-xs text-slate-400 font-medium break-all">{p.tenant_name || 'Huurder'} · {p.receipt_number}</p>
-          <p className="text-xs text-slate-500 mt-0.5">{log.employee_printed ? 'Geprint' : 'Betaald'} om {fmtTime(log.printed_at)}</p>
+          <p className="text-xs text-slate-500 mt-0.5">{log.employee_printed ? 'Geprint' : 'Betaald'} om {fmtDateTime(log.printed_at)}</p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
             {pending && <span className="inline-flex items-center gap-1 text-amber-600 text-xs font-bold"><Clock className="w-3 h-3" /> Wacht op goedkeuring</span>}
             {done && (
@@ -91,27 +92,27 @@ function ReceiptRow({ log, onPrint, onApprove, onRemove, onRemotePrinted, busy, 
 
 export function KioskPrintsOverlay({ employees: active, printsVersion, onClose, employeeMode = false }) {
   const [picked, setPicked] = useState(null);
-  const [todayEmps, setTodayEmps] = useState([]);
+  const [periodEmps, setPeriodEmps] = useState([]);
   const [logs, setLogs] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [approving, setApproving] = useState(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const activeKeys = useMemo(() => new Set(active.map((e) => e.key)), [active]);
-  // Actieve medewerkers + medewerkers met bonnen vandaag (ook offline).
+  // Actieve medewerkers + medewerkers met bonnen in de huurperiode (ook offline).
   const employees = useMemo(() => {
-    const m = new Map(todayEmps.map((e) => [e.key, e]));
+    const m = new Map(periodEmps.map((e) => [e.key, e]));
     active.forEach((e) => m.set(e.key, e));
     return [...m.values()].sort((a, b) => (activeKeys.has(b.key) - activeKeys.has(a.key)) || a.name.localeCompare(b.name));
-  }, [todayEmps, active, activeKeys]);
+  }, [periodEmps, active, activeKeys]);
   const emp = picked || (employees.length === 1 ? employees[0] : null);
 
   const loadEmps = useCallback(() => {
-    api.get('/kiosk/print-log/employees', { params: { since: todayStartIso() } }).then(({ data }) => setTodayEmps(data)).catch(() => {});
+    api.get('/kiosk/print-log/employees').then(({ data }) => setPeriodEmps(data)).catch(() => {});
   }, []);
   const load = useCallback(async () => {
     if (!emp) return;
     try {
-      const { data } = await api.get('/kiosk/print-log', { params: { since: todayStartIso(), employee: emp.key } });
+      const { data } = await api.get('/kiosk/print-log', { params: { employee: emp.key } });
       setLogs(data);
     } catch { setLogs((l) => l || []); }
   }, [emp?.key]); // eslint-disable-line
@@ -155,7 +156,7 @@ export function KioskPrintsOverlay({ employees: active, printsVersion, onClose, 
           </button>
         )}
         <div className="flex-1 min-w-0">
-          <p className="text-[11px] sm:text-xs uppercase tracking-widest text-emerald-400 font-bold">Bonnen van vandaag</p>
+          <p className="text-[11px] sm:text-xs uppercase tracking-widest text-emerald-400 font-bold">Bonnen van de huurperiode</p>
           <p className="text-lg sm:text-xl font-black flex items-center gap-2 min-w-0" data-testid="kiosk-prints-title">
             {emp ? <>{!employeeMode && <OnlineDot online={activeKeys.has(emp.key)} />}<span className="truncate">{emp.name}</span>{!employeeMode && <span className="shrink-0 text-xs font-bold text-white/50">{activeKeys.has(emp.key) ? 'online' : 'offline'}</span>}</> : 'Kies een medewerker'}
           </p>
@@ -171,22 +172,22 @@ export function KioskPrintsOverlay({ employees: active, printsVersion, onClose, 
         </button>
       </div>
       <div className="flex-1 overflow-y-auto px-3 sm:px-5 pb-6 space-y-3 md:space-y-0">
-        {!emp && employees.length === 0 && <p className="text-white/60 text-center mt-20" data-testid="kiosk-prints-empty">Vandaag nog geen bonnen van kiosk-medewerkers.</p>}
+        {!emp && employees.length === 0 && <p className="text-white/60 text-center mt-20" data-testid="kiosk-prints-empty">Deze huurperiode nog geen bonnen van kiosk-medewerkers.</p>}
         {!emp && employees.length > 1 && <EmployeePicker employees={employees} activeKeys={activeKeys} onPick={setPicked} employeeMode={employeeMode} />}
         {emp && logs === null && <div className="flex justify-center mt-20"><Loader2 className="w-8 h-8 text-white animate-spin" /></div>}
-        {emp && logs?.length === 0 && <p className="text-white/60 text-center mt-20" data-testid="kiosk-prints-none">{emp.name} heeft vandaag nog geen bonnen.</p>}
+        {emp && logs?.length === 0 && <p className="text-white/60 text-center mt-20" data-testid="kiosk-prints-none">{emp.name} heeft deze huurperiode nog geen bonnen.</p>}
         {emp && logs?.length > 0 && (
           // Desktop: één witte kaart zoals "Financieel overzicht"; mobiel: losse kaarten.
           <div className="space-y-3 md:space-y-0 md:bg-white md:rounded-2xl md:p-5 md:max-w-5xl md:mx-auto md:w-full" data-testid="kiosk-prints-card">
             <div className="hidden md:flex items-center justify-between mb-3">
-              <h3 className="text-lg font-bold text-slate-900">Bonnen van vandaag</h3>
+              <h3 className="text-lg font-bold text-slate-900">Bonnen van de huurperiode</h3>
               <span className="text-xs font-bold text-slate-400">{logs.length} bon{logs.length === 1 ? '' : 'nen'}</span>
             </div>
             <div className="space-y-3 md:space-y-1 md:divide-y md:divide-slate-100">
               {logs.map((l) => <ReceiptRow key={l.id} log={l} onPrint={onPrint} onApprove={setApproving} onRemove={onRemove} onRemotePrinted={load} busy={busyId === l.id} employeeMode={employeeMode} />)}
             </div>
             <div className="hidden md:flex items-center justify-between border-t-2 border-slate-200 mt-2 pt-3" data-testid="kiosk-prints-total">
-              <p className="font-bold text-slate-900">Totaal vandaag</p>
+              <p className="font-bold text-slate-900">Totaal huurperiode</p>
               <p className="text-xl font-extrabold text-slate-900">{fmtMoney(logs.reduce((n, l) => n + Number(l.payment.amount || 0), 0), logs[0]?.payment.currency || 'SRD')}</p>
             </div>
           </div>

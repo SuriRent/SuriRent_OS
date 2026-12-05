@@ -1,7 +1,7 @@
-import { ArrowLeft, Search, Loader2, CalendarPlus, FilePlus2, FileSignature, Banknote, MessageCircle, ChevronRight, Check, AlertCircle, Calendar, User, X } from 'lucide-react';
+import { ArrowLeft, Search, Loader2, CalendarPlus, FilePlus2, FileSignature, Banknote, MessageCircle, ChevronRight, Check, AlertCircle, User, X } from 'lucide-react';
 import villaM from '../ui-villa-m.png';
 import { fmtAmount } from '../pages/vastgoed/admin/invoices/helpers';
-import { CreditBadge } from './KioskInvoiceExtras';
+import { CreditBadge, SeverityPills } from './KioskInvoiceExtras';
 import { TenantPhoto } from './KioskFx';
 
 const NAVY = 'text-[#1B2A5C]';
@@ -17,14 +17,14 @@ export function uiTone(g) {
 
 export function UiBar({ title, onBack, testId }) {
   return (
-    <div className="flex items-center gap-3 px-3 pb-2" style={{ paddingTop: 'max(var(--kiosk-sat), 14px)' }}>
+    <div className="kiosk-theme-header flex items-center gap-3 px-3 pb-2" style={{ paddingTop: 'max(var(--kiosk-sat), 14px)' }}>
       {onBack && (
         <button type="button" onClick={onBack} data-testid={testId} aria-label="Terug"
           className="w-11 h-11 rounded-2xl bg-white shadow-[0_6px_14px_-8px_rgba(15,23,42,0.45)] flex items-center justify-center text-[#FF5C00]">
           <ArrowLeft className="w-5 h-5" strokeWidth={2.6} />
         </button>
       )}
-      <span className={`text-xl font-extrabold ${NAVY} truncate`}>{title}</span>
+      <span className={`kiosk-theme-title text-xl font-extrabold ${NAVY} truncate`}>{title}</span>
     </div>
   );
 }
@@ -63,93 +63,91 @@ export function UiStat({ Icon, tone, label, value, bar, barTone, testId }) {
   );
 }
 
-function pct(n, total) { return `${total ? Math.min(100, Math.round((n / total) * 100)) : 0}%`; }
-
 export function UiInvoicesList({
   groups, s, month, q, setQ, tab, setTab, tabs, severity, setSeverity, data, error, credits, creditOf,
-  onOpen, onRemind, generate, busy, onNew, onBack,
+  onOpen, onRemind, generate, busy,
 }) {
   return (
-    <div className="pb-8" data-testid="kiosk-ui-invoices">
-      <UiBar title="Facturen" onBack={onBack} testId="kiosk-admin-page-back" />
-      <UiHero icon={<FileSignature className="w-7 h-7" strokeWidth={2} />} title="Facturen Overzicht" sub={`Totaal: ${groups.length} huurders`} />
-      <div className="grid grid-cols-[1fr_1fr_1.45fr] gap-1.5 -mt-1 px-2 mt-2" data-testid="kiosk-inv-mobile-stats">
-        <UiStat Icon={AlertCircle} tone="bg-red-500 text-white" label="Achterstand" value={`${s.openCount || 0} / ${s.allCount || 0}`}
-          bar={pct(s.openCount || 0, s.allCount || 0)} barTone="bg-red-500" testId="kiosk-inv-stat-late" />
-        <UiStat Icon={Check} tone="bg-emerald-500 text-white" label="Betaald" value={`${s.paidCount || 0} / ${s.allCount || 0}`}
-          bar={pct(s.paidCount || 0, s.allCount || 0)} barTone="bg-emerald-500" />
-        <UiStat Icon={Calendar} tone="bg-orange-100 text-[#FF5C00]" label={`Openstaand`} value={money(s.totalOpenAmount || 0, s.currency)} testId="kiosk-inv-stat-open" />
-      </div>
-      <div className="mt-3 px-2 flex gap-2">
+    <div className="space-y-3 pb-12" data-testid="kiosk-ui-invoices">
+      <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
+        data-testid="kiosk-inv-recent">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="font-black tracking-tight text-slate-900">Facturen per huurder</h2>
+            <p className="text-sm text-slate-500">Openstaand en betaalde facturen</p>
+          </div>
+          <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]">
+            {groups.length} {groups.length === 1 ? 'huurder' : 'huurders'}
+          </span>
+        </div>
         <button type="button" onClick={generate} disabled={busy} data-testid="kiosk-inv-generate-mobile"
-          className="flex-1 inline-flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-white shadow-sm text-xs font-extrabold text-[#FF5C00] disabled:opacity-60">
+          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-orange-100 bg-orange-50 text-xs font-extrabold text-[#FF5C00] disabled:opacity-60">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />} Genereer {month}
         </button>
-        <button type="button" onClick={onNew} data-testid="kiosk-inv-new-mobile"
-          className="flex-1 inline-flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-[#FF5C00] text-xs font-black text-white shadow-[0_10px_22px_-10px_rgba(255,92,0,0.8)]">
-          <FilePlus2 className="h-4 w-4" /> Nieuwe factuur
-        </button>
-      </div>
-      <div className="mt-3 px-2">
-        <label className="flex items-center gap-3 h-12 rounded-2xl bg-white px-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.35)]">
-          <Search className="w-5 h-5 text-[#1B2A5C]" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek huurder of appartement…" data-testid="kiosk-inv-search-mobile"
-            className="flex-1 min-w-0 bg-transparent text-sm font-semibold outline-none placeholder:text-slate-400" />
-          {q && <button type="button" onClick={() => setQ('')} aria-label="Wissen"><X className="w-4 h-4 text-slate-400" /></button>}
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5" data-testid="kiosk-inv-mobile-filter-bar">
+          {tabs.map((f) => (
+            <button key={f.v} type="button" onClick={() => setTab(f.v)} data-testid={`kiosk-inv-mobile-filter-${f.v}`}
+              className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold transition ${tab === f.v ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              {f.label}<span className="ml-1.5 opacity-80">{s[f.key] ?? 0}</span>
+            </button>
+          ))}
+        </div>
+        <label className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
+          <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek huurder of appartement…"
+            data-testid="kiosk-inv-search-mobile" aria-label="Zoek huurder of appartement"
+            className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+          {q && <button type="button" onClick={() => setQ('')} aria-label="Zoekopdracht wissen"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+            <X className="h-4 w-4" />
+          </button>}
         </label>
-      </div>
-      <div className="mt-2 px-2 flex gap-1.5 overflow-x-auto" data-testid="kiosk-inv-mobile-filter-bar">
-        {tabs.map((f) => (
-          <button key={f.v} type="button" onClick={() => setTab(f.v)} data-testid={`kiosk-inv-mobile-filter-${f.v}`}
-            className={`flex-1 min-w-max px-3 h-10 rounded-2xl text-xs font-black transition-colors ${tab === f.v ? 'bg-[#FF5C00] text-white shadow' : 'bg-white text-[#1B2A5C] shadow-sm'}`}>
-            {f.label} ({s[f.key] ?? 0})
-          </button>
-        ))}
-      </div>
-      <div className="mt-3 px-2 space-y-3">
+        <SeverityPills value={severity} onChange={setSeverity} testPrefix="kiosk-inv" />
         {error && <p role="alert" className="rounded-2xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
         {!data && !error && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
-        {groups.map((g) => {
-          const t = uiTone(g);
-          const credit = creditOf(credits, g.tenant_id, g.currency);
-          return (
-            <div key={g.tenant_id} data-testid={`kiosk-inv-tile-${g.tenant_id}`}
-              className="rounded-3xl bg-white p-3 shadow-[0_10px_26px_-16px_rgba(15,23,42,0.4)]">
-              <div role="button" tabIndex={0} onClick={() => onOpen(g)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(g); }}
-                className="flex items-center gap-3 cursor-pointer" data-testid={`kiosk-inv-open-${g.tenant_id}`}>
-                <TenantPhoto tenantId={g.tenant_id} name={g.tenant_name} size={52} />
-                <div className="min-w-0 flex-1">
-                  <p className={`text-[17px] font-extrabold ${NAVY} truncate leading-tight`}>{g.apartment_number || 'Geen appartement'}</p>
-                  <p className={`flex items-center gap-1 text-[14px] ${NAVY} truncate`}><User className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{g.tenant_name || g.location_name || ' '}</span></p>
-                  <CreditBadge amount={credit} currency={g.currency} testId={`kiosk-inv-credit-${g.tenant_id}`} />
+        <div className="space-y-3">
+          {groups.map((g) => {
+            const t = uiTone(g);
+            const credit = creditOf(credits, g.tenant_id, g.currency);
+            return (
+              <div key={g.tenant_id} data-testid={`kiosk-inv-tile-${g.tenant_id}`}
+                className="rounded-3xl bg-slate-50 p-3 shadow-[0_10px_26px_-16px_rgba(15,23,42,0.4)]">
+                <div role="button" tabIndex={0} onClick={() => onOpen(g)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(g); }}
+                  className="flex cursor-pointer items-center gap-3" data-testid={`kiosk-inv-open-${g.tenant_id}`}>
+                  <TenantPhoto tenantId={g.tenant_id} name={g.tenant_name} size={52} />
+                  <div className="min-w-0 flex-1">
+                    <p className={`truncate text-[17px] font-extrabold leading-tight ${NAVY}`}>{g.apartment_number || 'Geen appartement'}</p>
+                    <p className={`flex items-center gap-1 truncate text-[14px] ${NAVY}`}><User className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{g.tenant_name || g.location_name || ' '}</span></p>
+                    <CreditBadge amount={credit} currency={g.currency} testId={`kiosk-inv-credit-${g.tenant_id}`} />
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-extrabold ${t.pill}`}>
+                      {t.paid ? '✓ Betaald' : money(g.totalDue, g.currency)}
+                    </span>
+                    {!t.paid && <span className="text-[10px] font-bold text-slate-500">{t.text}</span>}
+                  </div>
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F1F3F9]"><ChevronRight className={`h-4 w-4 ${NAVY}`} /></span>
                 </div>
-                <div className="shrink-0 flex flex-col items-end gap-1">
-                  <span className={`rounded-full px-3 py-1.5 text-[12px] font-extrabold whitespace-nowrap ${t.pill}`}>
-                    {t.paid ? '✓ Betaald' : money(g.totalDue, g.currency)}
-                  </span>
-                  {!t.paid && <span className="text-[10px] font-bold text-slate-500">{t.text}</span>}
-                </div>
-                <span className="shrink-0 w-9 h-9 rounded-full bg-[#F1F3F9] flex items-center justify-center"><ChevronRight className={`w-4 h-4 ${NAVY}`} /></span>
+                {g.dueCount > 0 && (
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" onClick={() => openPay(g.tenant_id)} data-testid={`kiosk-inv-pay-${g.tenant_id}`}
+                      className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-orange-50 text-xs font-extrabold text-[#FF5C00]">
+                      <Banknote className="h-4 w-4" /> Betalen
+                    </button>
+                    <button type="button" onClick={() => onRemind(g)} data-testid={`kiosk-inv-remind-${g.tenant_id}`}
+                      className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-50 text-xs font-extrabold text-emerald-700">
+                      <MessageCircle className="h-4 w-4" /> Herinnering
+                    </button>
+                  </div>
+                )}
               </div>
-              {g.dueCount > 0 && (
-                <div className="mt-2 flex gap-2">
-                  <button type="button" onClick={() => openPay(g.tenant_id)} data-testid={`kiosk-inv-pay-${g.tenant_id}`}
-                    className="flex-1 inline-flex h-10 items-center justify-center gap-1.5 rounded-2xl bg-orange-50 text-xs font-extrabold text-[#FF5C00]">
-                    <Banknote className="h-4 w-4" /> Betalen
-                  </button>
-                  <button type="button" onClick={() => onRemind(g)} data-testid={`kiosk-inv-remind-${g.tenant_id}`}
-                    className="flex-1 inline-flex h-10 items-center justify-center gap-1.5 rounded-2xl bg-emerald-50 text-xs font-extrabold text-emerald-700">
-                    <MessageCircle className="h-4 w-4" /> Herinnering
-                  </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
         {data && !error && groups.length === 0 && (
-          <p className="rounded-2xl bg-white py-12 text-center text-sm font-semibold text-slate-500" data-testid="kiosk-inv-empty">Geen facturen gevonden.</p>
+          <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="kiosk-inv-empty">Geen facturen gevonden.</p>
         )}
-      </div>
+      </section>
     </div>
   );
 }

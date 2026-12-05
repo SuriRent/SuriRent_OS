@@ -46,29 +46,30 @@ def demo_headers():
 
 
 @pytest.fixture(scope="module")
-def roy_and_plan(demo_headers):
-    """Zet een verse 2-termijn regeling op voor Roy (annuleert eventuele
+def partial_tenant_and_plan(demo_headers):
+    """Zet een verse 2-termijn regeling op voor Shanti (annuleert eventuele
     bestaande regelingen zodat de test onafhankelijk van andere tests is).
+    Roy is een vast vertrekvoorbeeld met restschuld en wordt niet gewijzigd.
     """
     tenants = requests.get(f"{API}/tenants", headers=demo_headers, timeout=15).json()
-    roy = next((t for t in tenants if "Roy" in t.get("name", "")), None)
-    assert roy, "Demo tenant Roy niet gevonden — is _seed_demo_data uitgevoerd?"
+    tenant = next((t for t in tenants if t.get("name") == "Shanti Lachman"), None)
+    assert tenant, "Demo tenant Shanti niet gevonden — is _seed_demo_data uitgevoerd?"
     # Annuleer bestaande actieve regelingen
     active = requests.get(f"{API}/payment-plans?status=active",
                           headers=demo_headers, timeout=15).json()
     for p in active:
-        if p["tenant_id"] == roy["id"]:
+        if p["tenant_id"] == tenant["id"]:
             requests.post(f"{API}/payment-plans/{p['id']}/cancel",
                           headers=demo_headers, timeout=15)
-    # Zoek Roy's factuur + bepaal openstaand bedrag
+    # Gebruik de gedeeltelijk betaalde factuur, niet een al betaalde vorige maand.
     invs = requests.get(f"{API}/invoices", headers=demo_headers, timeout=15).json()
-    inv = next((i for i in invs if i.get("tenant_id") == roy["id"]), None)
-    assert inv, "Roy heeft geen factuur"
+    inv = next((i for i in invs if i.get("tenant_id") == tenant["id"] and not i.get("archived")
+                and float(i["amount"]) - float(i.get("paid_amount") or 0) > 1000), None)
+    assert inv, "Shanti heeft geen geschikte openstaande factuur"
     total_open = float(inv["amount"]) - float(inv.get("paid_amount") or 0)
-    assert total_open > 0, "Roy's factuur is al volledig betaald"
     # 2-termijn regeling
     r = requests.post(f"{API}/payment-plans", headers=demo_headers,
-                      json={"tenant_id": roy["id"],
+                      json={"tenant_id": tenant["id"],
                             "invoice_ids": [inv["id"]],
                             "total_amount": total_open,
                             "currency": inv.get("currency", "SRD"),
@@ -77,15 +78,15 @@ def roy_and_plan(demo_headers):
                             "frequency": "monthly"},
                       timeout=15)
     assert r.status_code == 200, r.text
-    return roy, r.json()
+    return tenant, r.json()
 
 
-def test_overpayment_adjustment_caps_remaining(demo_headers, roy_and_plan):
+def test_overpayment_adjustment_caps_remaining(demo_headers, partial_tenant_and_plan):
     """De regeling capt het resterend bedrag aan wat er nog echt open staat
     op de gekoppelde factuur, wanneer buiten de regeling om al is bijbetaald.
     """
-    roy, plan = roy_and_plan
-    # Stap 1 — Termijn 1 (1500) markeren als betaald.
+    tenant, plan = partial_tenant_and_plan
+    # Stap 1 — Termijn 1 markeren als betaald.
     # De regeling kan al gedeeltelijk betaald zijn door eerdere tests; sla
     # dan gewoon deze stap over.
     if plan["installments"][0]["status"] == "pending":
@@ -99,7 +100,7 @@ def test_overpayment_adjustment_caps_remaining(demo_headers, roy_and_plan):
     r2 = requests.post(
         f"{API}/payments",
         headers=demo_headers,
-        json={"tenant_id": roy["id"], "amount": 500, "currency": "SRD",
+        json={"tenant_id": tenant["id"], "amount": 500, "currency": "SRD",
               "category": "huur", "method": "bank", "note": "regression test"},
         timeout=15,
     )

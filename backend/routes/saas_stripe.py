@@ -15,10 +15,12 @@ from typing import Literal, Optional
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from contextlib import asynccontextmanager
 
 from . import _deps
-from saas_invoicing import apply_saas_plan_payment, consolidate_company_invoices
-from saas_invoicing import update_invoice_paid_amount
+from saas_invoicing import apply_saas_plan_payment, find_open_company_invoice
+from saas_invoicing import register_invoice_financial_activity, update_invoice_paid_amount
+from saas_invoicing import InvoiceOperationConflict, invoice_financial_operation
 
 router = APIRouter()
 
@@ -134,7 +136,7 @@ async def test_stripe_config(user: dict = Depends(_deps.require_role("superadmin
 
 
 @router.get("/saas-stripe/public-config")
-async def public_config(user: dict = Depends(_deps.get_current_user)):
+async def public_config():
     cfg = await _active_cfg()
     return {"enabled": cfg["enabled"], "mode": cfg["mode"], "methods": ["card", "ideal"]}
 
@@ -165,12 +167,7 @@ async def _resolve_invoice(invoice_id: Optional[str], user: dict) -> dict:
         return inv
     if not cid:
         raise HTTPException(400, "Geen actief bedrijf")
-    try:
-        inv = await consolidate_company_invoices(_deps.db, cid)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc))
-    if inv and inv.get("status") not in {"open", "overdue"}:
-        inv = None
+    inv = await find_open_company_invoice(_deps.db, cid)
     if inv:
         return inv
     c = await _deps.db.companies.find_one({"id": cid}, {"_id": 0})
@@ -267,11 +264,34 @@ async def _cents_for(invs: list[dict]) -> tuple[int, float]:
     return total, rate
 
 
+async def _protect_invoices(invoices: list[dict]) -> None:
+    try:
+        await register_invoice_financial_activity(_deps.db, [invoice["id"] for invoice in invoices])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@asynccontextmanager
+async def _invoice_operation(invoices: list[dict], *, deleting: bool = False):
+    try:
+        async with invoice_financial_operation(
+            _deps.db, [invoice["id"] for invoice in invoices], deleting=deleting,
+        ):
+            yield
+    except InvoiceOperationConflict as exc:
+        raise HTTPException(409, str(exc))
+
+
 @router.post("/saas-stripe/create-intent")
 async def create_intent(body: CreateIntentIn, user: dict = Depends(_deps.get_current_user)):
     """Superadmin: elke factuur. Klant-admin: eigen factuur/selectie/alle open,
     of zonder parameters de oudste openstaande factuur."""
     invs = await _resolve_invoices(body, user)
+    async with _invoice_operation(invs):
+        return await _create_invoice_intent(body, user, invs)
+
+
+async def _create_invoice_intent(body: CreateIntentIn, user: dict, invs: list[dict]):
     cfg = await _active_cfg()
     if not cfg["enabled"]:
         raise HTTPException(400, "Online betalen is nog niet geactiveerd")
@@ -281,6 +301,7 @@ async def create_intent(body: CreateIntentIn, user: dict = Depends(_deps.get_cur
     kwargs = {}
     if body.method == "card" and cid:
         kwargs["customer"] = await _ensure_customer(cid, cfg)
+    await _protect_invoices(invs)
     try:
         intent = stripe.PaymentIntent.create(
             api_key=cfg["secret_key"], amount=cents, currency="eur",
@@ -350,6 +371,9 @@ async def intent_status(intent_id: str):
             pi = stripe.PaymentIntent.retrieve(intent_id, api_key=sk)
             if pi.status == "succeeded":
                 await _mark_paid(intent_id)
+                tx = await _deps.db.saas_stripe_transactions.find_one({"payment_intent_id": intent_id}, {"_id": 0})
+                if not tx:
+                    raise HTTPException(404, "Betaling niet gevonden")
                 tx["status"] = "paid"
             elif pi.status == "requires_payment_method" and pi.last_payment_error:
                 tx["status"] = "failed"
@@ -380,21 +404,47 @@ async def _store_card(tx: dict, intent_id: str) -> None:
     await _deps.db.saas_stripe_transactions.update_one({"payment_intent_id": intent_id}, {"$set": {"card_saved": True}})
 
 
-async def _mark_paid(intent_id: str) -> None:
-    """Idempotent: transactie + facturen → paid, betalingen boeken, bedrijf activeren."""
+async def _mark_paid(intent_id: str, provider: str = "stripe") -> None:
+    """Idempotently complete a verified SaaS invoice payment."""
+    transactions, payment_id_field, _ = _provider_transaction_fields(provider)
+    tx = await transactions.find_one({payment_id_field: intent_id}, {"_id": 0})
+    if not tx or tx.get("status") == "paid":
+        return
+    invoices = [{"id": invoice_id} for invoice_id in (tx.get("invoice_ids") or [tx["invoice_id"]])]
+    async with _invoice_operation(invoices):
+        await _complete_invoice_payment(intent_id, provider)
+
+
+def _provider_transaction_fields(provider: str):
+    if provider == "uni5pay":
+        return _deps.db.saas_uni5pay_transactions, "mcht_order_no", "uni5pay_order_no"
+    if provider == "mope":
+        return _deps.db.saas_mope_transactions, "payment_request_id", "mope_payment_request_id"
+    if provider == "stripe":
+        return _deps.db.saas_stripe_transactions, "payment_intent_id", "stripe_payment_intent_id"
+    raise ValueError("Onbekende betaalprovider")
+
+
+async def _complete_invoice_payment(intent_id: str, provider: str) -> None:
     now = _deps.iso(_deps.now_utc())
-    res = await _deps.db.saas_stripe_transactions.update_one(
-        {"payment_intent_id": intent_id, "status": {"$ne": "paid"}},
+    is_uni5pay = provider == "uni5pay"
+    is_mope = provider == "mope"
+    transactions, payment_id_field, reference_field = _provider_transaction_fields(provider)
+    res = await transactions.update_one(
+        {payment_id_field: intent_id, "status": {"$ne": "paid"}},
         {"$set": {"status": "paid", "paid_at": now, "updated_at": now}},
     )
     if res.modified_count == 0:
         return
-    tx = await _deps.db.saas_stripe_transactions.find_one({"payment_intent_id": intent_id}, {"_id": 0})
+    tx = await transactions.find_one({payment_id_field: intent_id}, {"_id": 0})
+    if not tx:
+        raise HTTPException(409, "De betaalregistratie is ondertussen verwijderd.")
     ids = tx.get("invoice_ids") or [tx["invoice_id"]]
     invs = await _deps.db.subscription_invoices.find({"id": {"$in": ids}}, {"_id": 0}).to_list(100)
-    method_label = "ideal" if tx.get("method") == "ideal" else "creditcard"
+    method_label = "uni5pay" if is_uni5pay else "mope" if is_mope else ("ideal" if tx.get("method") == "ideal" else "creditcard")
     company = await _deps.db.companies.find_one({"id": tx.get("company_id")}, {"_id": 0}) or {}
-    note = "Automatisch afgeschreven (creditcard)" if tx.get("autopay") else "Online betaald via Stripe"
+    note = ("Online betaald via Uni5Pay+" if is_uni5pay else "Online betaald via Mopé" if is_mope else
+            ("Automatisch afgeschreven (creditcard)" if tx.get("autopay") else "Online betaald via Stripe"))
     invoice_amounts = tx.get("invoice_amounts") or {}
     all_invoices_paid = True
     for inv in invs:
@@ -408,33 +458,39 @@ async def _mark_paid(intent_id: str) -> None:
         if not updated_invoice or updated_invoice.get("status") != "paid":
             all_invoices_paid = False
         if updated_invoice and updated_invoice.get("status") == "paid":
-            await _deps.db.subscription_invoices.update_one(
-                {"id": inv["id"]},
-                {"$set": {"paid_at": now, "payment_method": method_label,
-                          "stripe_payment_intent_id": intent_id}},
-            )
-        await _deps.db.subscription_payments.insert_one({
+            invoice_payment = {"paid_at": now, "payment_method": method_label}
+            invoice_payment[reference_field] = intent_id
+            await _deps.db.subscription_invoices.update_one({"id": inv["id"]}, {"$set": invoice_payment})
+        payment_record = {
             "id": _deps.new_id(), "company_id": tx.get("company_id"), "company_name": company.get("name", ""),
             "invoice_id": inv["id"], "amount": payment_amount,
             "currency": inv.get("currency") or tx["original_currency"],
-            "amount_eur_cents": tx["amount_eur_cents"] if len(invs) == 1 else None,
-            "method": method_label, "reference": f"stripe:{intent_id}", "note": note,
-            "paid_at": now, "created_at": now, "created_by": "stripe", "stripe_payment_intent_id": intent_id,
-        })
+            "amount_eur_cents": tx.get("amount_eur_cents") if len(invs) == 1 else None,
+            "method": method_label, "reference": f"{provider}:{intent_id}", "note": note,
+            "paid_at": now, "created_at": now, "created_by": provider,
+        }
+        payment_record[reference_field] = intent_id
+        await _deps.db.subscription_payments.insert_one(payment_record)
     if _deps.notify_superadmins and invs:
         await _deps.notify_superadmins(
             "payments", "SaaS-betaling ontvangen",
-            f"{company.get('name', 'Klant')}: {tx['original_currency']} {tx['original_amount']:,.2f}.",
+            f"{company.get('name', 'Klant')}: {tx['original_currency']} {float(tx['original_amount']):,.2f}.",
             {"kind": "saas_payment", "url": "/admin/saas_payments"},
         )
-    if tx.get("save_card") and tx.get("method") == "card":
+    if provider == "stripe" and tx.get("save_card") and tx.get("method") == "card":
         try:
             await _store_card(tx, intent_id)
         except Exception as e:  # noqa: BLE001
             print(f"[autopay] kaart opslaan mislukt: {e}")
     if tx.get("company_id") and all_invoices_paid:
-        last_plan = (invs[-1].get("plan") if invs else None)
-        await _deps.activate_company_after_payment(tx["company_id"], plan_in_payment=last_plan)
+        activation_invoice = next(
+            (inv for inv in invs if inv["id"] == company.get("pending_invoice_id")),
+            max(invs, key=lambda inv: inv.get("period_end") or inv.get("created_at") or "", default=None),
+        )
+        await _deps.activate_company_after_payment(
+            tx["company_id"], plan_in_payment=activation_invoice.get("plan") if activation_invoice else None,
+            invoice=activation_invoice,
+        )
         if company:
             await _deps.send_saas_payment_email(company, tx["original_amount"], tx["original_currency"],
                                                 method_label, ids[0])
@@ -461,7 +517,13 @@ async def autopay_charge_invoice(inv: dict) -> str:
     cfg = await _active_cfg()
     if not (ap.get("enabled") and ap.get("payment_method_id") and cfg["enabled"] and ap.get("mode") == cfg["mode"]):
         return "skipped"
+    async with _invoice_operation([inv]):
+        return await _charge_saved_card(inv, ap, cfg)
+
+
+async def _charge_saved_card(inv: dict, ap: dict, cfg: dict) -> str:
     cents, rate = await _cents_for([inv])
+    await _protect_invoices([inv])
     try:
         pi = stripe.PaymentIntent.create(
             api_key=cfg["secret_key"], amount=cents, currency="eur", customer=ap["customer_id"],
@@ -482,7 +544,7 @@ async def autopay_charge_invoice(inv: dict) -> str:
     await _record_tx(invs=[inv], pi_id=pi.id, method="card", cfg=cfg, cents=cents, rate=rate,
                      created_by="autopay", extra={"autopay": True})
     if pi.status == "succeeded":
-        await _mark_paid(pi.id)
+        await _complete_invoice_payment(pi.id, "stripe")
         return "paid"
     return "failed"
 

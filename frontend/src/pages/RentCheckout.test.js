@@ -1,0 +1,162 @@
+import { act, StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { api } from '../lib/api';
+import RentCheckout from './RentCheckout';
+import RentCheckoutSmsDialog from '../components/RentCheckoutSmsDialog';
+
+jest.mock('react-router-dom', () => ({ useParams: () => ({ token: 'a'.repeat(32) }) }));
+jest.mock('../lib/api', () => ({
+  api: { get: jest.fn(), post: jest.fn() },
+  fmtMoney: (amount, currency) => `${currency} ${amount}`,
+  formatError: (error) => error.message,
+  MONTHS_NL: ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'],
+}));
+jest.mock('../components/StripePayElements', () => ({
+  StripePayElements: ({ onPaid }) => <button onClick={onPaid}>Provider zegt betaald</button>,
+}));
+
+const invoice = { id: 'invoice-a', invoice_number: 'F001', period_month: 12, period_year: 2026, remaining_amount: 100, currency: 'SRD' };
+const open = { status: 'open', company_name: 'Landlord A', amount: 100, currency: 'SRD',
+  invoices: [invoice], methods: [{ id: 'creditcard', label: 'Creditcard', mode: 'test' }] };
+const pending = { ...open, status: 'pending', methods: [],
+  payment: { client_secret: 'fixture-secret', publishable_key: 'pk_test_fixture', amount_eur_cents: 250, mode: 'test' } };
+const tokenPath = `/public/rent-checkouts/${'a'.repeat(32)}`;
+let host, root, previousAct;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.clearAllMocks();
+  api.get.mockResolvedValue({ data: open });
+  api.post.mockResolvedValue({ data: pending });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  jest.useRealTimers();
+});
+
+const render = async (component = <RentCheckout />) => act(async () => root.render(<StrictMode>{component}</StrictMode>));
+const click = async (button) => act(async () => button.click());
+const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent.includes(text));
+
+test('opening a personal checkout never starts a payment automatically', async () => {
+  await render();
+  expect(host.textContent).toContain('Landlord A');
+  expect(host.textContent).toContain('SRD 100');
+  expect(host.textContent).toContain('Testmodus');
+  expect(host.textContent).toContain('afgerekend in EUR');
+  expect(api.get).toHaveBeenCalledWith(tokenPath, { headers: { 'Cache-Control': 'no-cache' } });
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['open', 'Uw restschuld betalen'],
+  ['paid', 'Restschuldbetaling ontvangen'],
+  ['settled', 'Deze restschuld staat niet meer open'],
+])('residual debt checkout displays the right context for %s without active rent invoices', async (status, text) => {
+  api.get.mockResolvedValue({ data: { ...open, kind: 'restschuld', status, invoices: [], receipt_number: 'B002' } });
+  await render();
+  expect(host.textContent).toContain(text);
+  expect(host.textContent).toContain('Restschuld na vertrek');
+  expect(host.textContent).not.toContain('Deze huurfacturen zijn inmiddels voldaan');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('only the backend can confirm payment and polling never creates another request', async () => {
+  await render();
+  await click(button('Creditcard'));
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard' });
+  api.get.mockResolvedValue({ data: pending });
+  await click(button('Provider zegt betaald'));
+  expect(host.textContent).not.toContain('Betaling gelukt!');
+  api.get.mockResolvedValue({ data: { ...pending, status: 'paid', receipt_number: 'B001', payment: undefined } });
+  await act(async () => jest.advanceTimersByTime(4000));
+  expect(host.textContent).toContain('Betaling gelukt!');
+  expect(host.textContent).toContain('Bonnummer: B001');
+  expect(button('Betaalbewijs afdrukken')).toBeDefined();
+  expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test('returning to an existing link payment resumes it without creating or redirecting automatically', async () => {
+  api.get.mockResolvedValue({ data: { ...pending, payment: { url: 'https://pay.example.test/existing' } } });
+  await render();
+  expect(host.querySelector('a').href).toBe('https://pay.example.test/existing');
+  expect(host.textContent).toContain('Start geen tweede betaling');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('verification errors stay visible and manual retry checks only the existing payment', async () => {
+  api.get.mockResolvedValue({ data: pending });
+  await render();
+  api.get.mockRejectedValueOnce(new Error('Provider niet bereikbaar. Betaal niet opnieuw.'));
+  await act(async () => jest.advanceTimersByTime(4000));
+  expect(host.querySelector('[role="alert"]').textContent).toContain('Betaal niet opnieuw');
+  await click(button('Opnieuw controleren'));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('an uncertain start is surfaced and its existing request is reloaded', async () => {
+  await render();
+  api.post.mockRejectedValueOnce(new Error('Aanvraag niet bevestigd'));
+  api.get.mockResolvedValue({ data: { ...open, status: 'review', methods: [] } });
+  await click(button('Creditcard'));
+  expect(host.textContent).toContain('Aanvraag niet bevestigd');
+  expect(host.textContent).toContain('Betaal niet opnieuw');
+  expect(button('Creditcard')).toBeUndefined();
+  expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test.each(['review', 'settled', 'failed'])('%s does not claim this checkout payment succeeded', async (status) => {
+  api.get.mockResolvedValue({ data: { ...open, status, methods: [] } });
+  await render();
+  expect(host.textContent).not.toContain('Betaling gelukt!');
+  expect(button('Creditcard')).toBeUndefined();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('expired links show an explicit error and no payment methods', async () => {
+  api.get.mockRejectedValue(new Error('Deze betaallink is verlopen'));
+  await render();
+  expect(host.querySelector('[role="alert"]').textContent).toContain('verlopen');
+  expect(button('Creditcard')).toBeUndefined();
+});
+
+test('unmounting stops status polling', async () => {
+  api.get.mockResolvedValue({ data: pending });
+  await render();
+  const calls = api.get.mock.calls.length;
+  await act(async () => root.render(null));
+  await act(async () => jest.advanceTimersByTime(8000));
+  expect(api.get).toHaveBeenCalledTimes(calls);
+});
+
+test('SMS requires explicit confirmation and sends only the selected invoice IDs', async () => {
+  const onClose = jest.fn();
+  await render(<RentCheckoutSmsDialog invoices={[invoice, { ...invoice, id: 'invoice-b', invoice_number: 'F002' }]}
+    phone="+5978123456" onClose={onClose} />);
+  expect(api.post).not.toHaveBeenCalled();
+  expect(document.activeElement.getAttribute('aria-label')).toBe('Sluiten');
+  await click(document.querySelector('input'));
+  await click(button('Verstuur SMS-betaallink'));
+  expect(api.post).toHaveBeenCalledWith('/rent-checkouts', { invoice_ids: ['invoice-b'] });
+  expect(document.querySelector('[role="dialog"]').textContent).toContain('aangeboden voor verzending');
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('SMS failure is not presented as success', async () => {
+  api.post.mockRejectedValueOnce(new Error('SMS-verzending niet bevestigd'));
+  await render(<RentCheckoutSmsDialog invoices={[invoice]} phone="+5978123456" onClose={jest.fn()} />);
+  await click(button('Verstuur SMS-betaallink'));
+  expect(document.querySelector('[role="alert"]').textContent).toContain('niet bevestigd');
+  expect(document.body.textContent).not.toContain('aangeboden voor verzending');
+});

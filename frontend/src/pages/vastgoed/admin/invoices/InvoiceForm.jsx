@@ -82,12 +82,12 @@ export default function InvoiceForm({ tenants, onCancel, onSaved, inline = false
         </div>
         {/* Segmented toggle — Normaal vs Historisch */}
         <div className="mt-3 grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl" data-testid="invoice-mode-toggle">
-          <button type="button" onClick={() => setMode('normal')} data-testid="invoice-mode-normal"
-            className={`h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${mode === 'normal' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
+          <button type="button" onClick={() => setMode('normal')} data-testid="invoice-mode-normal" aria-pressed={mode === 'normal'}
+            className={`kiosk-theme-control h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${mode === 'normal' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
             <Calendar className="w-3.5 h-3.5" /> Nieuwe factuur
           </button>
-          <button type="button" onClick={() => setMode('historical')} data-testid="invoice-mode-historical"
-            className={`h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${mode === 'historical' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
+          <button type="button" onClick={() => setMode('historical')} data-testid="invoice-mode-historical" aria-pressed={mode === 'historical'}
+            className={`kiosk-theme-control h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${mode === 'historical' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
             <History className="w-3.5 h-3.5" /> Historische achterstand
           </button>
         </div>

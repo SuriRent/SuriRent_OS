@@ -1,20 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import {
-  ArrowLeft, ArrowRight, Building2, Check, Download, Eye, EyeOff, Globe, Loader2,
+  ArrowLeft, ArrowRight, Building2, Check, Eye, EyeOff, Globe, Loader2,
   KeyRound, Lock, Mail, MapPin, Phone, Sparkles, User, X,
 } from 'lucide-react';
 import { useRegisterWizard } from './MobileAuthShell';
+import { savePendingGoogleRegistration } from '../lib/registration-payment';
 import PasswordStrength from './PasswordStrength';
-import { openRegistrationCredentialsPdf } from '../lib/registrationCredentialsPdf';
 
-const STEPS = ['Bedrijf', 'Persoon', 'Account', 'Pakket', 'Controleren'];
-const TITLES = ['Je bedrijf', 'Jouw gegevens', 'Inloggegevens', 'Kies je pakket', 'Controleer je gegevens'];
+const STEPS = ['Bedrijf', 'Persoon', 'Account', 'Pakket'];
+const TITLES = ['Je bedrijf', 'Jouw gegevens', 'Inloggegevens', 'Kies je pakket'];
 const SUBTITLES = [
   'Vertel ons over je verhuurbedrijf.',
   'Wie wordt het aanspreekpunt?',
   'Stel je e-mailadres, wachtwoord en persoonlijke PIN in.',
-  'Kies je land en pakket.',
-  'Controleer alle gegevens voordat je account wordt aangemaakt.',
+  'Kies je land en pakket. Daarna ga je direct naar de betaalpagina.',
 ];
 
 const inputClass = 'h-14 w-full rounded-xl border border-slate-200 bg-white pl-12 pr-4 text-base text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#FF5C00] focus:ring-4 focus:ring-orange-100';
@@ -36,24 +35,13 @@ function LabeledInput({ id, label, icon: Icon, children, optional }) {
 }
 
 export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan }) {
-  const [pdfError, setPdfError] = useState('');
   const {
-    step, setStep, companyName, setCompanyName, address, setAddress, name, setName,
+    step, companyName, setCompanyName, address, setAddress, name, setName,
     telefoon, setTelefoon, email, setEmail, password, setPassword, showPw,
     setShowPw, personalPin, setPersonalPin, confirmPersonalPin, setConfirmPersonalPin,
     country, setCountry, plan, setPlan, plans, loading, error, success,
     chosenPlanName, portalPreview, slugStatus, stepValid, next, prev, goToPortal,
   } = useRegisterWizard({ onClose, initialPlan });
-  const downloadCredentials = () => {
-    setPdfError('');
-    const opened = openRegistrationCredentialsPdf({
-      url: `${window.location.origin}/${portalPreview.slug}`,
-      email,
-      password,
-      pin: personalPin,
-    });
-    if (!opened) setPdfError('Sta pop-ups toe om de PDF te openen en op te slaan.');
-  };
 
   useEffect(() => {
     const previousHtmlColor = document.documentElement.style.backgroundColor;
@@ -87,7 +75,7 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
           <h1 className="text-3xl font-black tracking-tight">Welkom!</h1>
           <p className="mt-2 font-bold text-[#FF5C00]">{companyName}</p>
           <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-slate-600">
-            Je vastgoed-omgeving is aangemaakt. Je kunt nu 14 dagen gratis aan de slag.
+            Voltooi de gekozen betaling om je abonnement te activeren.
           </p>
           <button type="button" onClick={goToPortal} data-testid="register-success-continue"
             className="mt-7 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] text-base font-black text-white shadow-lg shadow-orange-200 transition active:scale-[0.98]">
@@ -143,7 +131,7 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
               </div>
               {step === 3 && (
                 <span className="mt-1 shrink-0 rounded-full bg-orange-100 px-2.5 py-1 text-[10px] font-black text-[#E65300]">
-                  14 dagen gratis
+                  Betaal na registratie
                 </span>
               )}
             </div>
@@ -164,6 +152,7 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
             {step === 0 && (
               <div className="space-y-4">
                 <button type="button" onClick={() => {
+                    savePendingGoogleRegistration(plan);
                     const redirectUrl = window.location.origin + '/auth/callback';
                     window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
                   }}
@@ -260,10 +249,9 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
               <div className="space-y-5">
                 <fieldset>
                   <legend className="mb-2 text-sm font-bold text-slate-700">Land en valuta</legend>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 gap-2.5">
                     {[
                       { code: 'SR', flag: '🇸🇷', label: 'Suriname', sub: 'SRD' },
-                      { code: 'NL', flag: '🇳🇱', label: 'Nederland', sub: 'EUR' },
                     ].map((item) => {
                       const selected = country === item.code;
                       return (
@@ -291,7 +279,7 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      {plans.map((item) => {
+                      {plans.filter((item) => Number(item.amount) > 0).map((item) => {
                         const selected = plan === item.id;
                         const currency = (item.currency || 'SRD').toUpperCase();
                         const amount = currency === 'EUR'
@@ -328,83 +316,17 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
               </div>
             )}
 
-            {step === 4 && (
-              <div className="space-y-3" data-testid="register-review">
-                {[
-                  {
-                    title: 'Bedrijf',
-                    editStep: 0,
-                    rows: [['Bedrijfsnaam', companyName], ['Adres', address || 'Niet ingevuld'], ['Portal', portalPreview.slug]],
-                  },
-                  {
-                    title: 'Contactpersoon',
-                    editStep: 1,
-                    rows: [['Naam', name], ['Telefoon', telefoon || 'Niet ingevuld']],
-                  },
-                  {
-                    title: 'Inloggegevens',
-                    editStep: 2,
-                    rows: [['E-mailadres', email], ['Wachtwoord', password], ['Persoonlijke PIN', personalPin]],
-                  },
-                  {
-                    title: 'Pakket',
-                    editStep: 3,
-                    rows: [
-                      ['Land', country === 'NL' ? 'Nederland (EUR)' : 'Suriname (SRD)'],
-                      ['Pakket', (() => {
-                        const selectedPlan = plans.find((item) => item.id === plan);
-                        if (!selectedPlan) return plan;
-                        const currency = (selectedPlan.currency || 'SRD').toUpperCase();
-                        const amount = currency === 'EUR'
-                          ? `€${Number(selectedPlan.amount).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                          : `${currency} ${Number(selectedPlan.amount).toLocaleString('nl-NL')}`;
-                        const interval = selectedPlan.interval === 'lifetime'
-                          ? 'eenmalig'
-                          : selectedPlan.interval === 'year' ? 'per jaar' : 'per maand';
-                        return `${selectedPlan.name} · ${Number(selectedPlan.amount) === 0 ? 'Gratis' : `${amount} ${interval}`}${selectedPlan.description ? ` · ${selectedPlan.description}` : ''}`;
-                      })()],
-                    ],
-                  },
-                ].map((section) => (
-                  <section key={section.title} className="rounded-xl border border-slate-200 bg-white p-3.5">
-                    <div className="mb-2 flex items-center justify-between">
-                      <h2 className="text-sm font-black text-[#0B1B3F]">{section.title}</h2>
-                      <button type="button" onClick={() => setStep(section.editStep)}
-                        className="rounded-lg px-2.5 py-1 text-xs font-bold text-[#E65300] hover:bg-orange-50">
-                        Wijzigen
-                      </button>
-                    </div>
-                    <dl className="space-y-1.5">
-                      {section.rows.map(([label, value]) => (
-                        <div key={label} className="grid grid-cols-[minmax(100px,0.8fr),minmax(0,1.2fr)] gap-2 text-xs">
-                          <dt className="text-slate-500">{label}</dt>
-                          <dd className="break-all font-semibold text-slate-800">{value}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </section>
-                ))}
-                <p className="rounded-xl bg-orange-50 p-3 text-xs leading-relaxed text-slate-600">
-                  Je wachtwoord en PIN zijn hier zichtbaar zodat je ze kunt controleren. Zorg dat niemand meekijkt.
-                </p>
-                <button type="button" onClick={downloadCredentials} data-testid="register-download-credentials"
-                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-[#FF5C00] bg-white px-4 py-3 text-sm font-bold text-[#E65300] transition hover:bg-orange-50">
-                  <Download className="h-4 w-4" /> PDF downloaden
-                </button>
-                {pdfError && <p className="text-xs font-semibold text-red-600" role="alert">{pdfError}</p>}
-              </div>
-            )}
           </div>
 
           <footer className="shrink-0 border-t border-slate-200 bg-white px-5 pb-3 pt-3 sm:px-7">
             <button type="button" onClick={next} disabled={!stepValid || loading} data-testid="register-next"
               className="flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5C00] text-base font-black text-white shadow-lg shadow-orange-200 transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45">
               {loading ? <><Loader2 className="h-5 w-5 animate-spin" /> Account aanmaken...</> : (
-                <>{step < 4 ? 'Verder' : 'Account aanmaken'}<ArrowRight className="h-5 w-5" /></>
+                <>{step < 3 ? 'Verder' : 'Account aanmaken & betalen'}<ArrowRight className="h-5 w-5" /></>
               )}
             </button>
             <p className="mt-2 text-center text-[11px] text-slate-500">
-              {step < 3 ? 'Je gegevens blijven bewaard als je teruggaat.' : step === 3 ? '14 dagen gratis proberen' : 'Controleer alles voordat je account wordt aangemaakt.'}
+              {step < 3 ? 'Je gegevens blijven bewaard als je teruggaat.' : 'Na registratie ga je direct naar de betaalpagina.'}
             </p>
           </footer>
         </main>

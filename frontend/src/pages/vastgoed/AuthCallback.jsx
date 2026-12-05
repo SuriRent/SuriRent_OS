@@ -1,5 +1,5 @@
 // AuthCallback — verwerkt Emergent Google OAuth callback.
-import { enterKioskAfterLogin } from '../../lib/kioskEntry';
+import { enterKioskAfterLogin, personalPinSetupRequired } from '../../lib/kioskEntry';
 // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS,
 // THIS BREAKS THE AUTH. Redirect URL wordt afgeleid van window.location.origin
 // door LoginPage.
@@ -8,6 +8,7 @@ import PersonalPinSetup from '../../components/PersonalPinSetup';
 import { api } from '../../lib/api';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
+import { saveRegistrationCredentials } from '../../lib/registrationCredentialsPdf';
 
 export default function AuthCallback() {
   const nav = useNavigate();
@@ -23,6 +24,13 @@ export default function AuthCallback() {
     const m = hash.match(/session_id=([^&]+)/);
     if (!m) { nav('/login', { replace: true }); return; }
     const sessionId = decodeURIComponent(m[1]);
+    let registrationPlan = '';
+    try {
+      registrationPlan = sessionStorage.getItem('pending_google_registration_plan')
+        || localStorage.getItem('pending_google_registration_plan') || '';
+      sessionStorage.removeItem('pending_google_registration_plan');
+      localStorage.removeItem('pending_google_registration_plan');
+    } catch { /* ignore */ }
     // Wis de fragment direct zodat een refresh 'm niet herhaalt.
     try { window.history.replaceState(null, '', window.location.pathname); } catch { /* noop */ }
 
@@ -31,7 +39,7 @@ export default function AuthCallback() {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: sessionId }),
+      body: JSON.stringify({ session_id: sessionId, ...(registrationPlan ? { plan: registrationPlan } : {}) }),
     })
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -45,10 +53,29 @@ export default function AuthCallback() {
           const em = u?.email;
           if (em) { localStorage.setItem('device_user_email', em); localStorage.setItem('device_user_name', u?.name || em.split('@')[0]); }
         } catch { /* ignore */ }
-        const proceed = () => enterKioskAfterLogin(u, { fallback: () => nav('/admin', { replace: true, state: { user } }), navigate: nav });
+        const proceed = () => {
+          const invoiceId = user?.company?.billing_status === 'pending_payment'
+            ? user.company.pending_invoice_id
+            : null;
+          if (invoiceId) {
+            if (registrationPlan) {
+              saveRegistrationCredentials({
+                invoiceId,
+                url: `${window.location.origin}/${user?.company?.slug || ''}`.replace(/\/$/, ''),
+                email: u?.email || '',
+                loginMethod: 'Google-account',
+              });
+              window.location.assign(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`);
+              return;
+            }
+            window.location.assign('/admin/mijn_abonnement');
+            return;
+          }
+          enterKioskAfterLogin(u, { fallback: () => nav('/admin', { replace: true, state: { user } }), navigate: nav });
+        };
         // Eerste login op dit apparaat: verplicht een persoonlijke PIN kiezen.
         const st = await api.get('/auth/personal-pin/status').then((x) => x.data).catch(() => null);
-        if (st && st.has_pin === false && u?.role !== 'superadmin') { setPinNext(() => proceed); return; }
+        if (personalPinSetupRequired(st) && u?.role !== 'superadmin') { setPinNext(() => proceed); return; }
         proceed();
       })
       .catch(() => {

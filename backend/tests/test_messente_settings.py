@@ -286,7 +286,10 @@ def test_receipt_endpoint_supplies_template_data_or_sms_link(monkeypatch, channe
     monkeypatch.setattr(server, "company_id_of", lambda user: "company-1")
     monkeypatch.setattr(server, "db", SimpleNamespace(
         payments=SimpleNamespace(find_one=AsyncMock(return_value=payment)),
-        tenants=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Huurder", "phone": "+5971234567"})),
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value={
+            "name": "Huurder", "phone": "+5971234567", "apartment_id": "apt-1",
+        })),
+        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"number": "HUIS 1A"})),
         sms_receipt_links=SimpleNamespace(insert_one=AsyncMock()),
     ))
     monkeypatch.setattr(messente_service, "send_whatsapp", send_wa)
@@ -299,6 +302,9 @@ def test_receipt_endpoint_supplies_template_data_or_sms_link(monkeypatch, channe
     if channel == "sms":
         send_wa.assert_not_awaited()
         send_sms.assert_awaited_once()
+        sent_message = send_sms.await_args.args[3]
+        assert sent_message.startswith("Betaling SRD 100.00 ontvangen voor Huurder (app. HUIS 1A).")
+        assert send_sms.await_args.kwargs["max_segments"] == 2
     else:
         send_sms.assert_not_awaited()
         assert send_wa.await_args.kwargs["template_kind"] == "receipt"
@@ -398,6 +404,64 @@ def test_overdue_reminder_uses_reminder_template(monkeypatch):
         "1": "Huurder", "2": "Bedrijf", "3": "SRD 50.00", "4": "Openstaand saldo",
         "5": "https://example.com/kiosk/huurder",
     }
+
+
+def test_overdue_reminder_sms_omits_kiosk_payment_instruction(monkeypatch):
+    import server
+
+    send = AsyncMock()
+    monkeypatch.setattr(server, "_messente_or_400", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(server, "_calc_balance", AsyncMock(return_value={"balance": 50, "currency": "SRD"}))
+    monkeypatch.setattr(server, "scope", lambda user: {"company_id": "company-1"})
+    monkeypatch.setattr(server, "company_id_of", lambda user: "company-1")
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="Bedrijf"))
+    monkeypatch.setattr(server, "_messente_send", send)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value={
+            "name": "Huurder", "phone": "+5971234567", "apartment_id": "apt-1",
+        })),
+        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"number": "HUIS 1A"})),
+    ))
+
+    result = asyncio.run(server.message_overdue_reminder(
+        "tenant-1", server.MessageSendIn(channel="sms"), user={"id": "admin"},
+    ))
+
+    assert result["ok"] is True
+    assert send.await_args.args[3] == "Herinnering voor Huurder (app. HUIS 1A): SRD 50.00 staat open."
+    assert send.await_args.kwargs["max_segments"] == 2
+
+
+def test_signature_sms_includes_tenant_and_apartment_with_two_segment_limit(monkeypatch):
+    import server
+    from messente_service import validate_sms_body
+
+    tenant = {
+        "id": "tenant-1", "name": "Gabriëla dawsa", "phone": "+5971234567",
+        "apartment_id": "apt-1",
+    }
+    send = AsyncMock()
+    monkeypatch.setattr(server, "company_id_of", lambda _user: "company-1")
+    monkeypatch.setattr(server, "scope", lambda _user: {"company_id": "company-1"})
+    monkeypatch.setattr(server, "get_company_section", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="SuriRent"))
+    monkeypatch.setattr(server, "_send_company_sms", send)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value=tenant)),
+        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"number": "HUIS 1A"})),
+        tenant_signature_tokens=SimpleNamespace(insert_one=AsyncMock()),
+    ))
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://develop.surirent.sr")
+
+    result = asyncio.run(server.request_tenant_signature(
+        "tenant-1", server.SignatureRequestIn(channel="sms"), user={"email": "admin@example.com"},
+    ))
+
+    assert result["channel"] == "sms"
+    sent_message = send.await_args.args[3]
+    assert sent_message.endswith("(Gabriëla dawsa (app. HUIS 1A))")
+    assert send.await_args.kwargs["max_segments"] == 2
+    validate_sms_body(sent_message, max_segments=2)
 
 
 def test_receipt_media_token_route_and_invalid_tokens(monkeypatch):
@@ -545,6 +609,17 @@ def test_sms_receipt_rejects_long_custom_text_before_saving_link(monkeypatch):
     insert.assert_not_awaited()
 
 
+def test_sms_validation_allows_at_most_two_segments():
+    from messente_service import MessenteError, validate_sms_body
+
+    validate_sms_body("a" * 306, max_segments=2)
+    validate_sms_body("ë" * 134, max_segments=2)
+    with pytest.raises(MessenteError, match="twee SMS-delen"):
+        validate_sms_body("a" * 307, max_segments=2)
+    with pytest.raises(MessenteError, match="twee SMS-delen"):
+        validate_sms_body("ë" * 135, max_segments=2)
+
+
 def test_auto_invoice_sms_always_uses_sms_and_private_invoice_link(monkeypatch):
     from datetime import timedelta
     import server
@@ -586,8 +661,9 @@ def test_auto_invoice_sms_always_uses_sms_and_private_invoice_link(monkeypatch):
     text = send.await_args.args[3]
     from messente_service import validate_sms_body
     validate_sms_body(text)
-    assert text.startswith("Factuur F2026-00001: SRD 100.00. Bekijk factuur: ")
+    assert text.startswith("Factuur F2026-00001: Huurder, SRD 100.00. https://example.com/api/r/")
     assert send.await_args.args[4] == "Nieuwe factuur"
+    assert send.await_args.kwargs["max_segments"] == 2
     assert saved["expires_at"] == now + timedelta(days=30)
     assert saved["document_type"] == "invoice"
 
@@ -837,19 +913,21 @@ def test_invoice_sms_uses_invoice_amount_due(monkeypatch):
         "amount": 25000, "amount_due": 26000, "currency": "SRD",
     }
     send_document = AsyncMock(return_value="Factuur F1: SRD 26000.00. Bekijk factuur:")
+    send = AsyncMock()
     monkeypatch.setattr(server, "scope", lambda _user: {"company_id": "company-1"})
     monkeypatch.setattr(server, "company_id_of", lambda _user: "company-1")
     monkeypatch.setattr(server, "_messente_or_400", AsyncMock(return_value={"enabled": True}))
     monkeypatch.setattr(server, "_enrich_invoice", AsyncMock(side_effect=lambda value: value))
     monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="SuriRent"))
     monkeypatch.setattr(server, "_sms_document_message", send_document)
-    monkeypatch.setattr(server, "_messente_send", AsyncMock())
+    monkeypatch.setattr(server, "_messente_send", send)
     monkeypatch.setattr(server, "whatsapp_variables", lambda *_args: {})
     monkeypatch.setattr(server, "db", SimpleNamespace(
         invoices=SimpleNamespace(find_one=AsyncMock(return_value=invoice)),
         tenants=SimpleNamespace(find_one=AsyncMock(return_value={
-            "name": "Huurder", "phone": "+5971234567",
+            "name": "Huurder", "phone": "+5971234567", "apartment_id": "apt-1",
         })),
+        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"number": "HUIS 1A"})),
     ))
 
     result = asyncio.run(server.message_invoice(
@@ -857,7 +935,10 @@ def test_invoice_sms_uses_invoice_amount_due(monkeypatch):
         user={"active_company_id": "company-1"},
     ))
     assert result["ok"] is True
-    assert "SRD 26000.00" in send_document.await_args.args[2]
+    assert "Factuur F1: Huurder (app. HUIS 1A), SRD 26000.00." in send_document.await_args.args[3]
+    assert "SRD 26000.00" in send_document.await_args.args[3]
+    assert send_document.await_args.kwargs["max_segments"] == 2
+    assert send.await_args.kwargs["max_segments"] == 2
 
 
 def test_kiosk_payment_reminder_matches_outstanding_kiosk_invoice_total(monkeypatch):
@@ -903,8 +984,9 @@ def test_kiosk_payment_reminder_matches_outstanding_kiosk_invoice_total(monkeypa
     monkeypatch.setattr(server, "_messente_send", send)
     monkeypatch.setattr(server, "db", SimpleNamespace(
         tenants=SimpleNamespace(find_one=AsyncMock(return_value={
-            "name": "Huurder", "phone": "+5971234567",
+            "name": "Huurder", "phone": "+5971234567", "apartment_id": "apt-1",
         })),
+        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"number": "HUIS 1A"})),
         invoices=SimpleNamespace(find=find),
         company_settings=SimpleNamespace(find_one=AsyncMock(return_value={
             "invoicing": {"grace_workdays": 10},
@@ -915,7 +997,70 @@ def test_kiosk_payment_reminder_matches_outstanding_kiosk_invoice_total(monkeypa
         "tenant-1", {"channel": "sms"}, user={"active_company_id": "company-1"},
     ))
     assert result["count"] == 1
-    assert "totaal SRD 26000.00" in send.await_args.args[3]
+    sent_message = send.await_args.args[3]
+    assert sent_message == "Herinnering voor Huurder (app. HUIS 1A): 1 openstaande factuur, totaal SRD 26000.00."
+    assert "Betaal via de kiosk" not in sent_message
+    assert send.await_args.kwargs["max_segments"] == 2
+
+
+def test_kiosk_print_log_resolves_apartment_from_payment_or_tenant(monkeypatch):
+    import server
+
+    payments = [
+        {"id": "p-direct", "tenant_id": "tenant-1", "apartment_id": "apt-1",
+         "receipt_number": "KW1", "amount": 100, "currency": "SRD",
+         "kiosk_employee_id": "emp-1", "period_month": 12, "period_year": 2026,
+         "paid_at": "2026-12-02T12:00:00Z"},
+        {"id": "p-fallback", "tenant_id": "tenant-2", "apartment_id": None,
+         "receipt_number": "KW2", "amount": 200, "currency": "SRD",
+         "kiosk_employee_id": "emp-1", "period_month": 12, "period_year": 2026,
+         "paid_at": "2026-12-02T12:05:00Z"},
+    ]
+
+    class Cursor:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def sort(self, *_args):
+            return self
+
+        async def to_list(self, _limit):
+            return self.rows
+
+    def find_invoices(query, _projection):
+        assert query["company_id"] == "company-1"
+        return Cursor([{"period_month": 12, "period_year": 2026}])
+
+    def find_payments(query, projection):
+        assert projection["apartment_id"] == 1
+        assert {"period_month": 12, "period_year": 2026} in query["$or"]
+        return Cursor(payments)
+
+    async def by_id(collection, ids, _fields):
+        if collection == "tenants":
+            return {
+                "tenant-1": {"name": "Gabriëla dawsa", "apartment_id": "apt-1"},
+                "tenant-2": {"name": "Huurder 2", "apartment_id": "apt-2"},
+            }
+        assert collection == "apartments"
+        assert set(ids) == {"apt-1", "apt-2"}
+        return {"apt-1": {"number": "HUIS 1A"}, "apt-2": {"number": "HUIS 2B"}}
+
+    monkeypatch.setattr(server, "_by_id", by_id)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        invoices=SimpleNamespace(find=find_invoices),
+        payments=SimpleNamespace(find=find_payments),
+        kiosk_print_log=SimpleNamespace(find=lambda *_args: Cursor([])),
+    ))
+
+    result = asyncio.run(server.kiosk_print_log(
+        since="2026-12-02T00:00:00Z", employee="emp-1",
+        _session={"company_id": "company-1"},
+    ))
+    assert {row["payment_id"]: row["payment"]["apartment_number"] for row in result} == {
+        "p-direct": "HUIS 1A",
+        "p-fallback": "HUIS 2B",
+    }
 
 
 def test_kiosk_sms_rejects_missing_session_and_other_company_tenant(monkeypatch):
