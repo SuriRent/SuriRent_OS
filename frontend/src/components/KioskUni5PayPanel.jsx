@@ -12,18 +12,22 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
   const [finished, setFinished] = useState(false);
   const [checking, setChecking] = useState(false);
   const [launchError, setLaunchError] = useState('');
+  const [retryingQr, setRetryingQr] = useState(false);
   const requestRef = useRef(null);
   const checkRef = useRef(null);
   const closeRef = useRef(null);
   const dialogRef = useRef(null);
-  const callbacks = useRef({ onClose, onPaid });
-  callbacks.current = { onClose, onPaid };
+  const mountedRef = useRef(false);
+  const completedRef = useRef(false);
+  const callbacks = useRef({ onClose, onPaid, onPaymentView });
+  callbacks.current = { onClose, onPaid, onPaymentView };
   const titleId = useId();
   const prefix = tenantPortal ? '/tenant-portal' : '/kiosk';
   const qrOnly = method === 'qr';
   useVisualViewportPosition(dialogRef, qrOnly ? 768 : 0);
 
   useEffect(() => {
+    mountedRef.current = true;
     const previousFocus = document.activeElement;
     closeRef.current?.focus();
     const keydown = (event) => {
@@ -43,6 +47,7 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
     };
     document.addEventListener('keydown', keydown);
     return () => {
+      mountedRef.current = false;
       document.removeEventListener('keydown', keydown);
       if (previousFocus?.isConnected) previousFocus.focus();
     };
@@ -61,10 +66,14 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
         if (!active || completed) return;
         if (data.status === 'paid') {
           completed = true;
+          completedRef.current = true;
+          setRetryingQr(false);
           callbacks.current.onPaid(id);
           return;
         }
         if (data.status !== 'pending') {
+          completedRef.current = true;
+          setRetryingQr(false);
           throw new Error('De Uni5Pay-betaling is mislukt of geannuleerd. Sluit dit venster en probeer opnieuw.');
         }
         attempts += 1;
@@ -114,6 +123,34 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
     return () => { active = false; clearTimeout(timer); };
   }, [method, payload.amount, payload.currency, payload.tenant_id, prefix, tenantPortal, autoOpen]);
 
+  useEffect(() => {
+    if (!qrOnly || !payment?.id || payment.qr_image || !payment.qr_error || completedRef.current) return undefined;
+    let active = true;
+    let timer;
+    let attempts = 0;
+    setRetryingQr(true);
+    const retry = async () => {
+      if (!active || completedRef.current) return;
+      attempts += 1;
+      try {
+        const { data } = await api.post(`${prefix}/uni5pay/qr/${encodeURIComponent(payment.id)}`);
+        if (!data?.qr_image) throw new Error('Uni5Pay gaf geen geldige QR-code terug.');
+        if (!active || !mountedRef.current || completedRef.current) return;
+        setPayment((current) => ({ ...current, ...data, qr_error: null }));
+        callbacks.current.onPaymentView?.({ kind: 'qr', method: `uni5pay_${method}`, qr_image: data.qr_image,
+          ...(payment.mode ? { mode: payment.mode } : {}) });
+        setRetryingQr(false);
+      } catch (err) {
+        if (!active || !mountedRef.current || completedRef.current) return;
+        setPayment((current) => ({ ...current, qr_error: formatError(err, 'De QR-code kon niet worden opgehaald.') }));
+        if (attempts < 2) timer = setTimeout(retry, 3000);
+        else setRetryingQr(false);
+      }
+    };
+    timer = setTimeout(retry, 3000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [method, payment?.id, payment?.qr_image, prefix, qrOnly]);
+
   const status = <>
     {error && <p role="alert" className={`mt-3 text-sm ${qrOnly ? 'text-white' : 'text-red-700'}`}>{error}</p>}
     {finished && <button type="button" disabled={checking} onClick={() => checkRef.current?.()}
@@ -135,11 +172,11 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
             {method === 'qr' ? 'Uni5Pay+ QR-code' : 'Uni5Pay+ betaallink'}
           </h2>
           {qrOnly ? (
-            <Uni5PayQrCard qrImage={payment?.qr_image} mode={payment?.mode} compact fullscreenMobile loading={!payment && !error}>
+            <Uni5PayQrCard qrImage={payment?.qr_image} mode={payment?.mode} compact fullscreenMobile loading={(!payment && !error) || retryingQr}>
               {payment ? <div className="shrink-0 px-3 pt-3 text-white">
                 <p className="text-xl font-black">Betaal {fmtMoney(payload.amount, payload.currency || 'SRD')}</p>
-                <p className="mt-1 text-sm">{payment.qr_image ? 'Scan met de Uni5Pay-app.' : 'Open de betaalpagina om dezelfde betaling af te ronden.'}</p>
-                {payment.qr_error && <p role="alert" className="mt-2 text-sm">{payment.qr_error}</p>}
+                <p className="mt-1 text-sm">{payment.qr_image ? 'Scan met de Uni5Pay-app.' : retryingQr ? 'QR-code wordt automatisch opnieuw opgehaald.' : 'Open de betaalpagina om dezelfde betaling af te ronden.'}</p>
+                {payment.qr_error && !retryingQr && <p role="alert" className="mt-2 text-sm">{payment.qr_error}</p>}
                 <div className="mt-1 flex flex-wrap justify-center gap-x-3">
                   {payment.deep_link && <a href={payment.deep_link}
                     className="inline-flex min-h-11 items-center text-sm font-bold underline">Open in Uni5Pay+</a>}

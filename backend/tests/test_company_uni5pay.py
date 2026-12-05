@@ -44,6 +44,8 @@ def store(monkeypatch):
         for tx in transactions:
             if all(tx.get(key) == value for key, value in query.items()):
                 tx.update(update["$set"])
+                return SimpleNamespace(matched_count=1)
+        return SimpleNamespace(matched_count=0)
 
     async def consume(query, update):
         for tx in transactions:
@@ -194,6 +196,43 @@ def test_missing_hosted_qr_preserves_the_same_payable_and_verifiable_transaction
     assert store.provider.call_args.args == ("transaction_verify_link", "company-a-test-api-key", {"id": "link-id"})
     assert store.transactions[0]["booked_amount_cents"] == 1000
     assert [call.args[0] for call in store.provider.await_args_list] == ["qrcode_online", "transaction_verify_link"]
+
+
+@pytest.mark.parametrize("tenant_portal", [False, True])
+def test_retry_qr_uses_the_existing_payment_and_respects_tenant_scope(store, tenant_portal):
+    store.hosted.side_effect = HTTPException(502, "QR tijdelijk niet beschikbaar")
+    payment = asyncio.run(payments.kiosk_request(
+        payments.PaymentRequestIn(amount=10, method="qr", tenant_id="company-a-tenant"),
+        {"company_id": "company-a"},
+    ))
+    store.hosted.side_effect = None
+    store.provider.return_value = {"id": "link-id", "status": "PENDING", "amount": "10.00", "currency": "968"}
+    if tenant_portal:
+        retry = lambda tenant: payments.tenant_retry_qr(payment["id"], tenant)
+        with pytest.raises(HTTPException) as denied:
+            asyncio.run(retry({"company_id": "company-a", "id": "other-tenant"}))
+        assert denied.value.status_code == 404
+        result = asyncio.run(retry({"company_id": "company-a", "id": "company-a-tenant"}))
+    else:
+        with pytest.raises(HTTPException) as denied:
+            asyncio.run(payments.kiosk_retry_qr(payment["id"], {"company_id": "company-b"}))
+        assert denied.value.status_code == 404
+        result = asyncio.run(payments.kiosk_retry_qr(payment["id"], {"company_id": "company-a"}))
+    assert result["qr_image"] == "data:image/png;base64,000201fixture"
+    assert store.transactions[0]["qr_error"] is None
+    assert len(store.transactions) == 1
+    assert [call.args[0] for call in store.provider.await_args_list].count("qrcode_online") == 1
+
+
+def test_retry_qr_rejects_a_payment_verified_as_paid(store):
+    payment_id = pending_transaction(store)
+    store.transactions[0]["qr_image"] = None
+    store.provider.return_value = {"id": "link-id", "status": "PAID", "amount": "10.00", "currency": "968"}
+    store.hosted.reset_mock()
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(payments.kiosk_retry_qr(payment_id, {"company_id": "company-a"}))
+    assert denied.value.status_code == 409
+    store.hosted.assert_not_awaited()
 
 
 @pytest.mark.parametrize("link", [None, "http://payment.uni5pay.sr/pay/fixture", "https://other.example.test/pay"])

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, QrCode, RefreshCw, Wallet } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
@@ -28,6 +28,8 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   const [status, setStatus] = useState('');
   const [err, setErr] = useState('');
   const [checking, setChecking] = useState(false);
+  const [retryingQr, setRetryingQr] = useState(false);
+  const qrRetryCount = useRef(0);
   const [finished, setFinished] = useState(false);
   const [pdfError, setPdfError] = useState('');
   const [localTransactionId, setLocalTransactionId] = useState('');
@@ -68,7 +70,12 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
         return 'error';
       }
       setStatus(data.status);
-      setPayment((current) => ({ ...current, ...data }));
+      setPayment((current) => ({
+        ...current, ...data,
+        qr_image: data.qr_image || current?.qr_image,
+        deep_link: data.deep_link || current?.deep_link,
+        qr_error: (data.qr_image || current?.qr_image) ? null : current?.qr_error,
+      }));
       if (data.status === 'paid' || data.status === 'failed' || data.status === 'cancelled') {
         setFinished(true);
       }
@@ -81,6 +88,34 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       return 'error';
     } finally { setChecking(false); }
   }, [transactionId, onFailure, registration, invoiceId]);
+
+  useEffect(() => { qrRetryCount.current = 0; }, [transactionId]);
+
+  useEffect(() => {
+    if (!registration || !showHostedQr || !transactionId || !payment || payment.qr_image || status !== 'pending') return undefined;
+    let active = true;
+    let timer;
+    setRetryingQr(true);
+    const retry = async () => {
+      if (!active) return;
+      qrRetryCount.current += 1;
+      try {
+        const { data } = await api.post(`/saas-uni5pay/payment-qr/${encodeURIComponent(transactionId)}`);
+        if (!data?.qr_image) throw new Error('Uni5Pay gaf geen geldige QR-code terug.');
+        if (!active) return;
+        setPayment((current) => ({ ...current, ...data, qr_error: null }));
+        setRetryingQr(false);
+      } catch (e) {
+        if (!active) return;
+        setPayment((current) => ({ ...current, qr_error: e?.response?.data?.detail || e?.message || 'De QR-code kon niet worden opgehaald.' }));
+        if (qrRetryCount.current < 2) timer = setTimeout(retry, 3000);
+        else setRetryingQr(false);
+      }
+    };
+    if (qrRetryCount.current < 2) timer = setTimeout(retry, 3000);
+    else setRetryingQr(false);
+    return () => { active = false; clearTimeout(timer); };
+  }, [registration, showHostedQr, transactionId, payment?.qr_image, status]);
 
   useEffect(() => {
     if (transactionId) {
@@ -218,7 +253,9 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
   if (qrOnly) {
     return (
       <Shell step={5} onBack={goBack} wide>
-        {hostedQr && !payment.qr_image ? <p className="p-5 text-sm text-red-700" role="alert">
+        {hostedQr && !payment.qr_image && retryingQr ? <p className="p-5 text-sm text-slate-600" role="status">
+          QR-code wordt automatisch opnieuw opgehaald…
+        </p> : hostedQr && !payment.qr_image ? <p className="p-5 text-sm text-red-700" role="alert">
           {payment.qr_error || 'De betaalserver leverde geen QR-code voor deze betaallink.'} Open de betaalpagina om dezelfde betaling af te ronden.
         </p> : qrCard}
         {hostedQr && payment.payment_link && <a href={payment.payment_link} target="_blank" rel="noopener noreferrer"
