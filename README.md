@@ -329,6 +329,10 @@ eenduidige accountidentiteit moet eerst opnieuw inloggen. Nieuwe koppelingen wor
 meteen op accountniveau opgeslagen; een unieke database-index voorkomt dubbele
 koppelingen bij gelijktijdig aanmaken. De klanttablet-token is versleuteld opgeslagen
 om dezelfde link op een ander apparaat te kunnen tonen, naast de verificatiehash.
+Wanneer zo'n sessie Kiosk Beheer niet mag openen (HTTP 401), toont het foutscherm
+**Opnieuw inloggen** in plaats van dezelfde sessie eindeloos opnieuw te proberen.
+Alleen na een bewuste klik wordt uitgelogd en het inlogscherm van hetzelfde
+bedrijfsportaal geopend. Andere opstartfouten behouden **Opnieuw proberen**.
 
 Het scherm toont eerst **Welkom bij [bedrijfsnaam]**, daarna het financiële
 overzicht, de live factuurselectie en het gekozen bedrag. Bij de betaalkeuze kan
