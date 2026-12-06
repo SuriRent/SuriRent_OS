@@ -22527,6 +22527,16 @@ async def morning_briefing(user=Depends(require_role("admin"))):
     }
 
 
+from kiosk_global_search import kiosk_identity as _search_kiosk_identity, make_router as _make_kiosk_search_router  # noqa: E402
+
+
+async def _kiosk_search_identity(request: Request) -> dict:
+    # /kiosk-search authenticates the admin bearer separately from the kiosk.
+    # Reuse the normal kiosk-session validation, including cookie precedence.
+    return await _search_kiosk_identity(request, get_kiosk_session)
+
+
+api.include_router(_make_kiosk_search_router(db, get_current_user, _kiosk_search_identity, _company_has_plan_feature))
 app.include_router(api)
 
 # =====================================================================

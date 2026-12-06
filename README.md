@@ -150,6 +150,8 @@ Mopé voor registratiebetalingen wordt afzonderlijk ingesteld onder **Admin → 
 
 In de kiosk staan alle beheeronderdelen onder **Snel toevoegen → Beheer**; de hamburgerknop links is verwijderd. Op mobiel opent de plus het menu, op desktop de knop **Snel toevoegen** in de onderbalk. Handleiding, NFC en Kasgeld staan bij de snelle acties; de rondleiding staat bij Beheer. De bestaande rol- en pakketrechten blijven gelden.
 
+De zoekbalk op het kioskstartscherm zoekt in de beschikbare kioskappartementen en hun huurders, en in de voor de gebruiker toegankelijke pagina's en instellingen. Een ingelogde beheerder kan ook bedrijfsgegevens doorzoeken: huurders (inclusief archief en notities), appartementen, locaties, facturen (ook in het huurdersarchief), betalingen, contracten, regelingen, borg, onderhoud, kasgeld, werknemers, loonstroken, SMS-status en stroombeheer. Configuratie en niet-genoemde gegevens worden niet doorzocht. Voor beheerzoeken zijn minstens twee tekens nodig; de server controleert zowel de kiosk- als de beheersessie en de bedrijfs-, rol- en pakketrechten. Zoekresultaten openen het betreffende overzicht.
+
 De mobiele onderbalk is compact, met knoppen van minimaal 44 px hoog en behoud van de veilige ruimte voor de thuisknop. De mobiele kiosk volgt de actuele schermhoogte, ook als de Safari-werkbalk na terugkeer van een betaalprovider verandert, zodat er geen lege strook boven de onderbalk ontstaat. De desktopbalk blijft ongewijzigd.
 
 Het financiële overzicht gebruikt op mobiel korte labels, zoals **Achterst. (2 mnd.)** en **Maandhuur · dec 2026**, met het bedrag ernaast. Op desktop blijven de volledige omschrijvingen staan.
@@ -306,6 +308,12 @@ scrollen binnen hun eigen paneel. Op zeer lage schermen kan ook de
 factuurselectiekaart scrollen, zodat facturen en het bedragtoetsenbord bereikbaar
 blijven zonder de knoppen te verkleinen. Dit werkt ook in de Android-APK;
 oudere WebViews krijgen een viewport-hoogtefallback.
+
+Op desktop-aanraakschermen zijn de kioskbedieningen groter en kunnen schuifbare
+lijsten met een vinger worden bewogen. Veeg op het appartementsoverzicht naar
+links of rechts om van pagina te wisselen. Tekstvelden gebruiken het
+schermtoetsenbord van het apparaat; dat moet op het apparaat zijn ingeschakeld.
+De mobiele kioskweergave blijft ongewijzigd.
 
 ### Gekoppeld klantenscherm
 

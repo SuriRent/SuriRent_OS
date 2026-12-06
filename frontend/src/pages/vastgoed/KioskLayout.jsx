@@ -68,6 +68,8 @@ import { KasgeldReceiptScreen } from '../../components/KasgeldReceipt';
 import { NfcLinkModal } from '../../components/NfcLinkModal';
 import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
+import KioskQuickAddDesktop, { useKioskQuickAddRole } from '../../components/KioskQuickAddDesktop';
+import KioskGlobalSearch, { isKioskSearchPageAllowed } from '../../components/KioskGlobalSearch';
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
@@ -75,6 +77,7 @@ import { buildNfcPayment } from '../../lib/kiosk-nfc-payment';
 import { buildConfirmPayment, canChangeConfirmAmount, parseConfirmAmount } from '../../lib/kiosk-confirm-payment';
 import { readKioskSelectCache, fetchKioskSelect, clearKioskSelectCache, prefetchKioskSelect, invalidateKioskSelect } from '../../lib/kiosk-cache';
 import { useAuth } from '../../lib/auth';
+import { getKioskApartmentPage, getKioskSwipePage } from './kiosk-apartment-pagination';
 const noop = () => {};
 
 prefetchKioskSelect();
@@ -185,10 +188,16 @@ function MobileAddFab({ onOpen }) {
 // =====================================================================
 // Desktop-kop: logo + bedrijfsnaam, locatie · "Kies uw appartement", rechts huurders + beheer.
 const KioskThemeCtx = createContext({
-  isUi: true, isAdmin: false, colorMode: 'white', setColorMode: () => {}, colorModeError: '',
+  isUi: true, isAdmin: false, colorMode: 'white',
 });
 
 const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen', 'regelingen', 'borg', 'notificaties'];
+const KIOSK_SEARCH_PAGE_TERMS = {
+  facturen: 'factuur', huurders: 'huurder', appartementen: 'appartement',
+  locaties: 'locatie', contracten: 'contract', betalingen: 'betaling',
+  regelingen: 'betalingsregeling', werknemers: 'werknemer personeel loonstrook salaris',
+  onderhoud: 'storing reparatie ticket', overzicht: 'dashboard',
+};
 
 function requestedAdminStep() {
   const page = new URLSearchParams(window.location.search).get('admin');
@@ -422,7 +431,7 @@ function DesktopKioskHeader({
             data-testid="kiosk-header-search">
             <Search className="h-5 w-5 shrink-0" strokeWidth={2.4} />
             <input type="search" value={searchValue || ''} onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Zoek huurder of appartement..." aria-label="Zoek huurder of appartement"
+              placeholder="Zoek in de kiosk..." aria-label="Zoek in de kiosk"
               data-testid="kiosk-header-search-input"
               className="w-full min-w-0 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400" />
           </label>
@@ -851,16 +860,30 @@ function ApartmentSelect({
 }) {
   const { isUi, isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(hasAdminAccess);
+  const searchRole = useKioskQuickAddRole(hasAdminAccess);
+  const { activeCompany } = useAuth();
   const canCollectDebt = hasAdminAccess && ['admin', 'superadmin', 'boekhouder'].includes(role);
   const [uiQ, setUiQ] = useState('');
   const [isDesk, setIsDesk] = useState(() => window.matchMedia('(min-width: 768px)').matches);
+  const [isWideDesk, setIsWideDesk] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)');
-    const on = () => setIsDesk(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
+    const deskMq = window.matchMedia('(min-width: 768px)');
+    const wideDeskMq = window.matchMedia('(min-width: 1024px)');
+    const on = () => {
+      setIsDesk(deskMq.matches);
+      setIsWideDesk(wideDeskMq.matches);
+    };
+    deskMq.addEventListener('change', on);
+    wideDeskMq.addEventListener('change', on);
+    return () => {
+      deskMq.removeEventListener('change', on);
+      wideDeskMq.removeEventListener('change', on);
+    };
   }, []);
   const [uiFilter, setUiFilter] = useState('all');
+  const [uiPage, setUiPage] = useState(1);
+  const pageTouchStart = useRef(null);
+  const suppressTouchClickUntil = useRef(0);
   const navigate = useBrandedNavigate();
   const [cached] = useState(readKioskSelectCache);
   const [apartments, setApartments] = useState(() => cached?.apartments || []);
@@ -926,6 +949,32 @@ function ApartmentSelect({
     locations, unassigned: unassignedCount, currentId: selectedLocationId,
     onPick: setSelectedLocationId,
   };
+  const searchPageAccess = {
+    role: searchRole.role, actualRole: searchRole.actualRole,
+    hasPowerAccess: activeCompany?.limits?.allow_power === true, bookkeeperPages: BOEKHOUDER_KIOSK_PAGES,
+  };
+  const searchPages = [
+    { id: 'kasgeld', label: 'Kasgeld', Icon: Wallet },
+    ...(hasAdminAccess && searchRole.status === 'ready' && searchRole.role
+      ? Object.entries(KIOSK_ADMIN_PAGES)
+        .filter(([id]) => isKioskSearchPageAllowed(id, searchPageAccess))
+        .map(([id, page]) => ({ id, label: page.label, description: KIOSK_SEARCH_PAGE_TERMS[id], Icon: page.Icon }))
+      : []),
+    ...(hasAdminAccess && searchRole.status === 'ready'
+      && isKioskSearchPageAllowed('instellingen', searchPageAccess)
+      ? availableInstellingenSections(activeCompany?.limits).map((section) => ({
+        id: `inst-${section.id}`, label: section.label, description: section.desc, Icon: section.icon,
+      }))
+      : []),
+  ];
+  const searchResults = (
+    <KioskGlobalSearch query={uiQ} apartments={apartments} locations={locations} pages={searchPages}
+      roleStatus={searchRole.status} roleError={searchRole.error} onRetryRole={searchRole.retry}
+      canSearchData={hasAdminAccess} sessionRole={`${searchRole.role || ''}:${searchRole.actualRole || ''}`}
+      onApartment={(a) => { if (a.tenant_id) onSelect(a); else setLinkApt(a); }}
+      onLocation={(location) => { setSelectedLocationId(location.id); setUiQ(''); }}
+      onPage={(id) => { if (id === 'kasgeld') onKasgeld(); else navAdmin(id, null); }} />
+  );
   useEffect(() => {
     onLocationSelectionChange(selectedLocationId);
   }, [onLocationSelectionChange, selectedLocationId]);
@@ -940,14 +989,6 @@ function ApartmentSelect({
       setSelectedLocationId(locations[0]?.id || '__any__');
     }
   }, [loading, selectedLocationId, totalGroups, locations]);
-
-  if (loading) {
-    return (
-      <div className="h-full bg-orange-500 flex items-center justify-center">
-        <Loader2 className="w-10 h-10 text-white animate-spin" />
-      </div>
-    );
-  }
 
   const currentLocation = selectedLocationId === '__none__'
     ? { name: 'Overige' }
@@ -967,7 +1008,50 @@ function ApartmentSelect({
     const searchText = `${a.number} ${a.tenant_name || ''} ${location?.name || ''} ${location?.address || ''}`;
     return !term || searchText.toLowerCase().includes(term);
   });
-  const shown = filtered;
+  const { items: desktopPage, pageCount: uiPageCount, currentPage: currentUiPage } = getKioskApartmentPage(
+    filtered, uiPage, isWideDesk ? 10 : 6
+  );
+  const shown = isUi && isDesk
+    ? desktopPage
+    : filtered;
+  const handleApartmentTouchStart = (event) => {
+    suppressTouchClickUntil.current = 0;
+    if (!isUi || !isDesk || uiPageCount <= 1) return;
+    const touch = event.touches[0];
+    pageTouchStart.current = { x: touch.clientX, y: touch.clientY };
+  };
+  const handleApartmentTouchEnd = (event) => {
+    const start = pageTouchStart.current;
+    pageTouchStart.current = null;
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    const nextPage = getKioskSwipePage(
+      currentUiPage,
+      touch.clientX - start.x,
+      touch.clientY - start.y,
+      uiPageCount
+    );
+    if (nextPage !== currentUiPage) {
+      suppressTouchClickUntil.current = Date.now() + 300;
+      setUiPage(nextPage);
+    }
+  };
+  const handleApartmentClickCapture = (event) => {
+    if (Date.now() > suppressTouchClickUntil.current) return;
+    suppressTouchClickUntil.current = 0;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  useEffect(() => {
+    setUiPage(1);
+  }, [uiQ, uiFilter, selectedLocationId, isDesk, isWideDesk]);
+  if (loading) {
+    return (
+      <div className="h-full bg-orange-500 flex items-center justify-center">
+        <Loader2 className="w-10 h-10 text-white animate-spin" />
+      </div>
+    );
+  }
   const debtShortcut = canCollectDebt && (
     <div className="shrink-0 px-1 py-2">
       <button type="button" onClick={onOutstandingDebts} data-testid="kiosk-outstanding-debts"
@@ -979,6 +1063,13 @@ function ApartmentSelect({
       </button>
     </div>
   );
+  const linkModal = linkApt && <LinkTenantModal apartment={linkApt} onClose={() => setLinkApt(null)}
+    onLinked={(d) => {
+      setLinkApt(null); reloadSelect();
+      window.dispatchEvent(new CustomEvent('kiosk-deposit-open', { detail: {
+        id: d.tenant_id, name: d.tenant_name, apartment_id: d.apartment_id,
+        apartment_number: d.apartment_number, rent_amount: d.rent_amount, currency: d.currency } }));
+    }} />;
 
   // ----- Location picker view -----
   if (showLocationPicker) {
@@ -988,11 +1079,19 @@ function ApartmentSelect({
         <MobileHeaderButtons onAdmin={onAdmin} onExit={onExit} onKasgeld={onKasgeld} />
         {/* Mobile: kleine titel links, onder de knoppen */}
         <DesktopKioskHeader title="Kies een locatie" currentStep="select" totalGroups={1}
-          onAdmin={onAdminAll || onAdmin} onSearch={onSearch} />
+          onAdmin={onAdminAll || onAdmin} onSearch={onSearch}
+          searchValue={uiQ} onSearchChange={setUiQ} />
         <div className="kiosk-chrome md:hidden px-2 pt-1 pb-2 flex items-center justify-between gap-2">
           <span className="text-xl font-black text-white tracking-tight">Kies een locatie</span>
         </div>
+        {isUi && <label className="md:hidden mx-1 flex h-10 items-center gap-2 rounded-xl bg-white px-3">
+          <Search className="h-4 w-4 text-[#1B2A5C]" />
+          <input type="search" value={uiQ} onChange={(e) => setUiQ(e.target.value)}
+            placeholder="Zoek in de kiosk..." aria-label="Zoek in de kiosk" data-testid="kiosk-ui-search"
+            className="w-full min-w-0 bg-transparent text-sm text-slate-800 outline-none" />
+        </label>}
         {debtShortcut}
+        {isUi && uiQ.trim() ? searchResults : (
         <div className="flex-1 min-h-0 overflow-auto pb-32 md:pb-28">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 px-1 sm:px-2 max-w-5xl mx-auto pt-2">
             {locations.map((loc) => {
@@ -1035,6 +1134,8 @@ function ApartmentSelect({
             )}
           </div>
         </div>
+        )}
+        {linkModal}
       </div>
     );
   }
@@ -1066,7 +1167,7 @@ function ApartmentSelect({
         <div className="kiosk-ui-mobile-search-controls md:hidden flex items-center gap-1.5 px-1 pt-1.5 pb-2 sm:gap-2 sm:px-2">
           <label className="flex-1 min-w-0 h-10 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4">
             <Search className="w-4 h-4 sm:w-5 sm:h-5 text-[#1B2A5C] shrink-0" />
-            <input value={uiQ} onChange={(e) => setUiQ(e.target.value)} placeholder="Zoek huurder of appartement..." aria-label="Zoek huurder, appartement of locatie" data-testid="kiosk-ui-search"
+            <input value={uiQ} onChange={(e) => setUiQ(e.target.value)} placeholder="Zoek in de kiosk..." aria-label="Zoek in de kiosk" data-testid="kiosk-ui-search"
               className="w-full min-w-0 bg-transparent outline-none text-[13px] sm:text-sm text-slate-800 placeholder:text-slate-400" />
           </label>
           <label className="kiosk-theme-control relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center justify-center text-[#1B2A5C]">
@@ -1103,8 +1204,13 @@ function ApartmentSelect({
         <div className="bg-white/95 text-red-600 rounded-lg text-center text-sm font-semibold mx-1 mb-2 py-2 px-3">{error}</div>
       )}
 
-      <div className={`flex-1 min-h-0 overflow-auto pb-32 md:pb-28 ${isDesk ? '' : 'no-scrollbar'}`}>
-        <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 md:gap-4 px-1 pt-2 sm:px-2 ${isUi ? 'lg:grid-cols-5' : 'lg:grid-cols-4 xl:grid-cols-5'}`}>
+      {isUi && uiQ.trim() ? searchResults : <div className={`flex-1 min-h-0 ${
+        isUi && isDesk ? 'flex flex-col overflow-hidden' : `overflow-auto pb-32 md:pb-28 ${isDesk ? '' : 'no-scrollbar'}`
+      }`}>
+        <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 md:gap-4 px-1 pt-2 sm:px-2 ${isUi ? 'lg:grid-cols-5' : 'lg:grid-cols-4 xl:grid-cols-5'} ${isUi && isDesk ? 'flex-1 min-h-0 auto-rows-fr touch-pan-y' : ''}`}
+          onTouchStart={handleApartmentTouchStart} onTouchEnd={handleApartmentTouchEnd}
+          onTouchCancel={() => { pageTouchStart.current = null; }}
+          onClickCapture={handleApartmentClickCapture}>
           {shown.map((a) => {
             // De pasfoto komt uit Huurders (ID-kaart) en wordt altijd getoond.
             const photo = a.tenant_id
@@ -1177,14 +1283,35 @@ function ApartmentSelect({
             </div>
           )}
         </div>
-      </div>
-      {linkApt && <LinkTenantModal apartment={linkApt} onClose={() => setLinkApt(null)}
-        onLinked={(d) => {
-          setLinkApt(null); reloadSelect();
-          window.dispatchEvent(new CustomEvent('kiosk-deposit-open', { detail: {
-            id: d.tenant_id, name: d.tenant_name, apartment_id: d.apartment_id,
-            apartment_number: d.apartment_number, rent_amount: d.rent_amount, currency: d.currency } }));
-        }} />}
+        {isUi && isDesk && uiPageCount > 1 && (
+          <nav className="flex shrink-0 items-center justify-center gap-2 px-2 py-4" aria-label="Pagina's appartementen"
+            data-testid="kiosk-apartment-pagination">
+            <button type="button" onClick={() => setUiPage(currentUiPage - 1)} disabled={currentUiPage === 1}
+              aria-label="Vorige pagina"
+              className="kiosk-theme-control flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#1B2A5C] shadow-sm transition hover:border-orange-300 hover:text-[#FF5C00] disabled:cursor-not-allowed disabled:opacity-40">
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            {Array.from({ length: uiPageCount }, (_, index) => index + 1).map((page) => (
+              <button key={page} type="button" onClick={() => setUiPage(page)} aria-label={`Pagina ${page}`}
+                aria-current={currentUiPage === page ? 'page' : undefined}
+                data-testid={`kiosk-apartment-page-${page}`}
+                className={`kiosk-theme-control flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 font-black shadow-sm transition ${
+                  currentUiPage === page
+                    ? 'border-[#FF5C00] bg-[#FF5C00] text-white'
+                    : 'border-slate-200 bg-white text-[#1B2A5C] hover:border-orange-300 hover:text-[#FF5C00]'
+                }`}>
+                {page}
+              </button>
+            ))}
+            <button type="button" onClick={() => setUiPage(currentUiPage + 1)} disabled={currentUiPage === uiPageCount}
+              aria-label="Volgende pagina"
+              className="kiosk-theme-control flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#1B2A5C] shadow-sm transition hover:border-orange-300 hover:text-[#FF5C00] disabled:cursor-not-allowed disabled:opacity-40">
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </nav>
+        )}
+      </div>}
+      {linkModal}
     </div>
   );
 }
@@ -6397,9 +6524,9 @@ function AddMaintenanceModal({ onClose, onSaved, initialApartmentId = '' }) {
 // Uniform Kiosk-oranje kleurenpalet: witte tegels met oranje icoon-vak
 // en donkere titeltekst. Vervangt de multi-kleur pastel-tegels.
 // =====================================================================
-function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess = false }) {
-  const role = useAdminRole(hasAdminAccess);
-  const { colorMode, setColorMode, colorModeError } = useContext(KioskThemeCtx);
+function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess = false, isDesktop = false, desktopRole }) {
+  const mobileRole = useAdminRole(hasAdminAccess && !isDesktop);
+  const role = isDesktop ? desktopRole.role : mobileRole;
   const tiles = [
     { key: 'manual',       label: 'Handleiding',       Icon: BookOpen },
     { key: 'customer-display', label: 'Klantenscherm', Icon: Monitor },
@@ -6429,9 +6556,18 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  if (isDesktop) {
+    return createPortal(
+      <KioskQuickAddDesktop tiles={tiles} adminTiles={adminTiles} onClose={onClose} onPick={onPick}
+        roleStatus={desktopRole.status} roleError={desktopRole.error} onRetryRole={desktopRole.retry}
+        showSettings={hasAdminAccess && !isStaffSession()}
+        liveActions={<KioskSheetLiveActions isAdmin={hasAdminAccess} onClose={onClose} />} />,
+      document.body
+    );
+  }
   return createPortal((
     <div
-      className={`keyboard-opaque-backdrop kiosk-add-sheet-overlay fixed inset-0 z-[120] bg-orange-500 flex flex-col animate-in fade-in duration-150 ${colorMode === 'orange' ? 'kiosk-sheet-orange' : 'kiosk-sheet-white'}`}
+      className="keyboard-opaque-backdrop kiosk-add-sheet-overlay fixed inset-0 z-[120] bg-orange-500 flex flex-col animate-in fade-in duration-150 kiosk-sheet-white"
       data-testid="kiosk-add-sheet-overlay">
       <div className="flex-none flex items-center justify-between px-4"
         style={{
@@ -6450,23 +6586,6 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
         </button>
       </div>
       <div className="kiosk-add-sheet-scroll px-4 pt-1 pb-4">
-        <section aria-labelledby="kiosk-sheet-display-title" className="mb-5">
-          <h4 id="kiosk-sheet-display-title" className="mb-3 text-sm font-black text-slate-700">Weergave</h4>
-          <div role="group" aria-label="Kleurmodus" className="grid max-w-md grid-cols-2 gap-3">
-            {['white', 'orange'].map((mode) => (
-              <button key={mode} type="button" onClick={() => setColorMode(mode)}
-                data-testid={`kiosk-color-mode-${mode}`} aria-pressed={colorMode === mode}
-                className={`kiosk-theme-control flex min-h-11 items-center gap-2 rounded-xl border-2 px-3 py-2 text-sm font-bold ${
-                  colorMode === mode ? 'border-orange-500 bg-orange-50 text-orange-800' : 'border-slate-200 bg-white text-slate-700'
-                }`}>
-                <span aria-hidden="true" className={`h-5 w-5 shrink-0 rounded-full border border-slate-300 ${mode === 'orange' ? 'bg-[#FF5C00]' : 'bg-white'}`} />
-                {mode === 'orange' ? 'Orange modus' : 'White modus'}
-                {colorMode === mode && <Check className="ml-auto h-4 w-4 shrink-0" aria-hidden="true" />}
-              </button>
-            ))}
-          </div>
-          {colorModeError && <p role="alert" className="mt-2 text-sm text-red-700">{colorModeError}</p>}
-        </section>
         {[{ id: 'quick', label: 'Snelle acties', tiles }, ...(adminTiles.length ? [{ id: 'admin', label: 'Beheer', tiles: adminTiles }] : [])].map((group) => (
           <section key={group.id} aria-labelledby={`kiosk-sheet-${group.id}-title`} className="mb-5">
             <h4 id={`kiosk-sheet-${group.id}-title`} data-testid={`kiosk-sheet-${group.id}-title`}
@@ -6604,25 +6723,7 @@ export default function KioskLayout() {
   const [displayPayment, setDisplayPayment] = useState(null);
   const displayMethods = useKioskPaymentMethods(paymentPayload?.currency || 'SRD');
   useEffect(() => { if (step !== 'method') setDisplayPayment(null); }, [step]);
-  const [colorMode, setColorModeState] = useState(() => {
-    try {
-      return localStorage.getItem('kiosk_color_mode') === 'orange' ? 'orange' : 'white';
-    } catch (error) {
-      console.warn('[kiosk-theme] Opgeslagen kleurmodus kon niet worden gelezen:', error);
-      return 'white';
-    }
-  });
-  const [colorModeError, setColorModeError] = useState('');
-  const setColorMode = useCallback((mode) => {
-    setColorModeState(mode);
-    try {
-      localStorage.setItem('kiosk_color_mode', mode);
-      setColorModeError('');
-    } catch (error) {
-      console.error('[kiosk-theme] Kleurmodus opslaan mislukt:', error);
-      setColorModeError('De modus is toegepast, maar kan niet op dit apparaat worden opgeslagen.');
-    }
-  }, []);
+  const colorMode = 'white';
   const orangePrimary = company?.branding?.primary_color || '#FF5C00';
   const [nfcToast, setNfcToast] = useState(null); // {kind:'ok'|'err', msg}
   const [nfcLink, setNfcLink] = useState(null); // {uid} → koppelscherm open
@@ -7060,6 +7161,7 @@ export default function KioskLayout() {
     if (localStorage.getItem('kiosk_admin_cookie') === '1') return true;
     try { return !!localStorage.getItem('admin_token'); } catch { return false; }
   });
+  const desktopQuickAddRole = useKioskQuickAddRole(hasAdminAccess && !isMobileViewport);
   useEffect(() => {
     const refresh = () => {
       try { setHasAdminAccess(!!localStorage.getItem('admin_token') || localStorage.getItem('kiosk_admin_cookie') === '1'); } catch { /* ignore */ }
@@ -7080,8 +7182,8 @@ export default function KioskLayout() {
 
 
   const themeCtx = useMemo(() => ({
-    isUi: true, isAdmin: hasAdminAccess, colorMode, setColorMode, colorModeError,
-  }), [hasAdminAccess, colorMode, setColorMode, colorModeError]);
+    isUi: true, isAdmin: hasAdminAccess, colorMode,
+  }), [hasAdminAccess, colorMode]);
   // Vorig/volgend scherm voor de pijlen in de menubalk (alleen stabiele schermen).
   const hist = useRef({ list: [], i: -1 });
   const [, setHistTick] = useState(0);
@@ -7428,7 +7530,12 @@ export default function KioskLayout() {
       )}
       <motion.div key={step} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.12 }}
           className={`absolute inset-0 overflow-y-auto overflow-x-hidden mobile-safe-bottom kiosk-content-scroll ${showTopHead ? 'kiosk-has-head' : ''} ${showDesktopBar ? '' : 'kiosk-no-bar'} ${showMobileKioskBar ? 'kiosk-mobile-has-bar' : ''} ${tenantBar ? 'kiosk-mobile-tenant-bar' : ''}`}
-          style={{ paddingTop: 'var(--kiosk-sat)', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
+          style={{
+            paddingTop: 'var(--kiosk-sat)',
+            overscrollBehavior: 'contain',
+            WebkitOverflowScrolling: 'touch',
+            ...(isUi && step === 'select' && !isMobileViewport ? { overflow: 'hidden' } : {}),
+          }}>
           {step === 'check' && (
             <div className="h-full bg-orange-500 flex flex-col items-center justify-center gap-4 px-6 text-center">
               {demoLoginError ? (
@@ -7676,6 +7783,8 @@ export default function KioskLayout() {
           onPick={handleSheetPick}
           hasAdminAccess={hasAdminAccess}
           hasPowerAccess={hasPowerAccess}
+          isDesktop={!isMobileViewport}
+          desktopRole={desktopQuickAddRole}
         />
       )}
 
