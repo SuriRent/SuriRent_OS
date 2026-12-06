@@ -69,7 +69,6 @@ import { NfcLinkModal } from '../../components/NfcLinkModal';
 import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
 import KioskQuickAddDesktop, { useKioskQuickAddRole } from '../../components/KioskQuickAddDesktop';
-import KioskGlobalSearch, { isKioskSearchPageAllowed } from '../../components/KioskGlobalSearch';
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
@@ -192,12 +191,6 @@ const KioskThemeCtx = createContext({
 });
 
 const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen', 'regelingen', 'borg', 'notificaties'];
-const KIOSK_SEARCH_PAGE_TERMS = {
-  facturen: 'factuur', huurders: 'huurder', appartementen: 'appartement',
-  locaties: 'locatie', contracten: 'contract', betalingen: 'betaling',
-  regelingen: 'betalingsregeling', werknemers: 'werknemer personeel loonstrook salaris',
-  onderhoud: 'storing reparatie ticket', overzicht: 'dashboard',
-};
 
 function requestedAdminStep() {
   const page = new URLSearchParams(window.location.search).get('admin');
@@ -431,7 +424,7 @@ function DesktopKioskHeader({
             data-testid="kiosk-header-search">
             <Search className="h-5 w-5 shrink-0" strokeWidth={2.4} />
             <input type="search" value={searchValue || ''} onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Zoek in de kiosk..." aria-label="Zoek in de kiosk"
+              placeholder="Zoek huurder of appartement..." aria-label="Zoek huurder of appartement"
               data-testid="kiosk-header-search-input"
               className="w-full min-w-0 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400" />
           </label>
@@ -860,8 +853,6 @@ function ApartmentSelect({
 }) {
   const { isUi, isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(hasAdminAccess);
-  const searchRole = useKioskQuickAddRole(hasAdminAccess);
-  const { activeCompany } = useAuth();
   const canCollectDebt = hasAdminAccess && ['admin', 'superadmin', 'boekhouder'].includes(role);
   const [uiQ, setUiQ] = useState('');
   const [isDesk, setIsDesk] = useState(() => window.matchMedia('(min-width: 768px)').matches);
@@ -949,32 +940,6 @@ function ApartmentSelect({
     locations, unassigned: unassignedCount, currentId: selectedLocationId,
     onPick: setSelectedLocationId,
   };
-  const searchPageAccess = {
-    role: searchRole.role, actualRole: searchRole.actualRole,
-    hasPowerAccess: activeCompany?.limits?.allow_power === true, bookkeeperPages: BOEKHOUDER_KIOSK_PAGES,
-  };
-  const searchPages = [
-    { id: 'kasgeld', label: 'Kasgeld', Icon: Wallet },
-    ...(hasAdminAccess && searchRole.status === 'ready' && searchRole.role
-      ? Object.entries(KIOSK_ADMIN_PAGES)
-        .filter(([id]) => isKioskSearchPageAllowed(id, searchPageAccess))
-        .map(([id, page]) => ({ id, label: page.label, description: KIOSK_SEARCH_PAGE_TERMS[id], Icon: page.Icon }))
-      : []),
-    ...(hasAdminAccess && searchRole.status === 'ready'
-      && isKioskSearchPageAllowed('instellingen', searchPageAccess)
-      ? availableInstellingenSections(activeCompany?.limits).map((section) => ({
-        id: `inst-${section.id}`, label: section.label, description: section.desc, Icon: section.icon,
-      }))
-      : []),
-  ];
-  const searchResults = (
-    <KioskGlobalSearch query={uiQ} apartments={apartments} locations={locations} pages={searchPages}
-      roleStatus={searchRole.status} roleError={searchRole.error} onRetryRole={searchRole.retry}
-      canSearchData={hasAdminAccess} sessionRole={`${searchRole.role || ''}:${searchRole.actualRole || ''}`}
-      onApartment={(a) => { if (a.tenant_id) onSelect(a); else setLinkApt(a); }}
-      onLocation={(location) => { setSelectedLocationId(location.id); setUiQ(''); }}
-      onPage={(id) => { if (id === 'kasgeld') onKasgeld(); else navAdmin(id, null); }} />
-  );
   useEffect(() => {
     onLocationSelectionChange(selectedLocationId);
   }, [onLocationSelectionChange, selectedLocationId]);
@@ -1079,19 +1044,11 @@ function ApartmentSelect({
         <MobileHeaderButtons onAdmin={onAdmin} onExit={onExit} onKasgeld={onKasgeld} />
         {/* Mobile: kleine titel links, onder de knoppen */}
         <DesktopKioskHeader title="Kies een locatie" currentStep="select" totalGroups={1}
-          onAdmin={onAdminAll || onAdmin} onSearch={onSearch}
-          searchValue={uiQ} onSearchChange={setUiQ} />
+          onAdmin={onAdminAll || onAdmin} onSearch={onSearch} />
         <div className="kiosk-chrome md:hidden px-2 pt-1 pb-2 flex items-center justify-between gap-2">
           <span className="text-xl font-black text-white tracking-tight">Kies een locatie</span>
         </div>
-        {isUi && <label className="md:hidden mx-1 flex h-10 items-center gap-2 rounded-xl bg-white px-3">
-          <Search className="h-4 w-4 text-[#1B2A5C]" />
-          <input type="search" value={uiQ} onChange={(e) => setUiQ(e.target.value)}
-            placeholder="Zoek in de kiosk..." aria-label="Zoek in de kiosk" data-testid="kiosk-ui-search"
-            className="w-full min-w-0 bg-transparent text-sm text-slate-800 outline-none" />
-        </label>}
         {debtShortcut}
-        {isUi && uiQ.trim() ? searchResults : (
         <div className="flex-1 min-h-0 overflow-auto pb-32 md:pb-28">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 px-1 sm:px-2 max-w-5xl mx-auto pt-2">
             {locations.map((loc) => {
@@ -1134,8 +1091,6 @@ function ApartmentSelect({
             )}
           </div>
         </div>
-        )}
-        {linkModal}
       </div>
     );
   }
@@ -1167,7 +1122,7 @@ function ApartmentSelect({
         <div className="kiosk-ui-mobile-search-controls md:hidden flex items-center gap-1.5 px-1 pt-1.5 pb-2 sm:gap-2 sm:px-2">
           <label className="flex-1 min-w-0 h-10 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4">
             <Search className="w-4 h-4 sm:w-5 sm:h-5 text-[#1B2A5C] shrink-0" />
-            <input value={uiQ} onChange={(e) => setUiQ(e.target.value)} placeholder="Zoek in de kiosk..." aria-label="Zoek in de kiosk" data-testid="kiosk-ui-search"
+            <input value={uiQ} onChange={(e) => setUiQ(e.target.value)} placeholder="Zoek huurder of appartement..." aria-label="Zoek huurder, appartement of locatie" data-testid="kiosk-ui-search"
               className="w-full min-w-0 bg-transparent outline-none text-[13px] sm:text-sm text-slate-800 placeholder:text-slate-400" />
           </label>
           <label className="kiosk-theme-control relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)] flex items-center justify-center text-[#1B2A5C]">
@@ -1204,10 +1159,10 @@ function ApartmentSelect({
         <div className="bg-white/95 text-red-600 rounded-lg text-center text-sm font-semibold mx-1 mb-2 py-2 px-3">{error}</div>
       )}
 
-      {isUi && uiQ.trim() ? searchResults : <div className={`flex-1 min-h-0 ${
+      <div className={`flex-1 min-h-0 ${
         isUi && isDesk ? 'flex flex-col overflow-hidden' : `overflow-auto pb-32 md:pb-28 ${isDesk ? '' : 'no-scrollbar'}`
       }`}>
-        <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 md:gap-4 px-1 pt-2 sm:px-2 ${isUi ? 'lg:grid-cols-5' : 'lg:grid-cols-4 xl:grid-cols-5'} ${isUi && isDesk ? 'flex-1 min-h-0 auto-rows-fr touch-pan-y' : ''}`}
+        <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 md:gap-4 px-1 pt-2 sm:px-2 ${isUi ? 'lg:grid-cols-5' : 'lg:grid-cols-4 xl:grid-cols-5'} ${isUi && isDesk ? 'flex-1 min-h-0 grid-rows-2 touch-pan-y' : ''}`}
           onTouchStart={handleApartmentTouchStart} onTouchEnd={handleApartmentTouchEnd}
           onTouchCancel={() => { pageTouchStart.current = null; }}
           onClickCapture={handleApartmentClickCapture}>
@@ -1283,9 +1238,11 @@ function ApartmentSelect({
             </div>
           )}
         </div>
-        {isUi && isDesk && uiPageCount > 1 && (
-          <nav className="flex shrink-0 items-center justify-center gap-2 px-2 py-4" aria-label="Pagina's appartementen"
+        {isUi && isDesk && (
+          <nav className="flex min-h-[76px] shrink-0 items-center justify-center gap-2 px-2 py-4" aria-label="Pagina's appartementen"
+            aria-hidden={uiPageCount <= 1 ? true : undefined}
             data-testid="kiosk-apartment-pagination">
+            {uiPageCount > 1 && <>
             <button type="button" onClick={() => setUiPage(currentUiPage - 1)} disabled={currentUiPage === 1}
               aria-label="Vorige pagina"
               className="kiosk-theme-control flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#1B2A5C] shadow-sm transition hover:border-orange-300 hover:text-[#FF5C00] disabled:cursor-not-allowed disabled:opacity-40">
@@ -1308,9 +1265,10 @@ function ApartmentSelect({
               className="kiosk-theme-control flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#1B2A5C] shadow-sm transition hover:border-orange-300 hover:text-[#FF5C00] disabled:cursor-not-allowed disabled:opacity-40">
               <ChevronRight className="h-5 w-5" />
             </button>
+            </>}
           </nav>
         )}
-      </div>}
+      </div>
       {linkModal}
     </div>
   );
@@ -6065,7 +6023,7 @@ function KioskUiAdminStep({ id, onBack, children }) {
   );
 }
 
-function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, wide = false, tall = false, xwide = false, fullscreenMobile = false }) {
+function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, headerAction, wide = false, tall = false, xwide = false, fullscreenMobile = false }) {
   const [host, setHost] = useState(null);
   const modalRef = useRef(null);
   const { colorMode } = useContext(KioskThemeCtx);
@@ -6094,10 +6052,10 @@ function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testI
               <p className="mt-1 text-sm leading-tight text-slate-500">{subtitle}</p>
             </div>
           </div>
-          <button onClick={onClose} data-testid={`${testId}-close`}
+          {headerAction || <button onClick={onClose} data-testid={`${testId}-close`}
             className="w-14 h-14 shrink-0 rounded-2xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
             <X className="w-7 h-7 text-slate-700" strokeWidth={2.5} />
-          </button>
+          </button>}
         </div>
         <div ref={tall ? setHost : undefined} data-kiosk-host={tall ? '' : undefined} style={tall ? { transform: 'translateZ(0)' } : undefined} className="relative flex-1 min-h-0 flex flex-col">
         {/* Body — witte scrollbare content. `overscroll-contain` voorkomt

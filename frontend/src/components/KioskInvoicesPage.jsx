@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Search, Loader2, CalendarPlus, FilePlus2, FileSignature, Wallet,
-  Banknote, MessageCircle, Share2, Trash2, CheckCircle2, ChevronRight, X, History, RefreshCw,
+  Banknote, MessageCircle, Share2, Trash2, CheckCircle2, ChevronRight, ChevronDown, X, History, RefreshCw,
 } from 'lucide-react';
 import { api, formatError, MONTHS_NL } from '../lib/api';
 import { hostConfirm } from './EmbedConfirm';
@@ -14,6 +14,7 @@ import ReminderModal from '../pages/vastgoed/admin/invoices/ReminderModal';
 import { SeverityPills, useTenantCredits, creditOf, CreditBadge, InvoiceExtraActions } from './KioskInvoiceExtras';
 import { FxRow, FxTabs, FxSearch, TenantPhoto } from './KioskFx';
 import { UiInvoicesList, UiDetailHead } from './KioskInvoicesUi';
+import InvoicePagination, { KIOSK_TABLE_PAGE_SIZE as DESKTOP_PAGE_SIZE } from './KioskTablePagination';
 
 const TABS = [
   { v: 'all', label: 'Alle', key: 'allCount' },
@@ -119,14 +120,35 @@ function TenantTile({ g, onOpen, onRemind, credit }) {
   );
 }
 
-function DesktopInvoicesList({ groups, s, month, q, setQ, tab, setTab, data, error, credits, onOpen, generate, busy, onNew }) {
+function InvoiceTableHead() {
   return (
-    <section className="w-full space-y-4 pb-2" data-testid="kiosk-inv-recent" aria-label="Facturen per huurder">
+    <thead className="bg-slate-100 text-sm font-bold text-slate-700">
+      <tr>
+        <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Factuur Nr.</th>
+        <th scope="col" className="w-[18%] border-r border-slate-200 px-3 py-4">Huurder</th>
+        <th scope="col" className="w-[13%] border-r border-slate-200 px-3 py-4">Appartement</th>
+        <th scope="col" className="w-[10%] border-r border-slate-200 px-3 py-4">Periode</th>
+        <th scope="col" className="w-[11%] border-r border-slate-200 px-3 py-4">Status</th>
+        <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Bedrag</th>
+        <th scope="col" className="w-[13%] border-r border-slate-200 px-3 py-4">Openstaand</th>
+        <th scope="col" className="w-[11%] px-3 py-4">Acties</th>
+      </tr>
+    </thead>
+  );
+}
+
+function DesktopInvoicesList({ rows, s, month, q, setQ, tab, setTab, data, error, onOpen, generate, busy, onNew, page, setPage }) {
+  const pageCount = Math.max(1, Math.ceil(rows.length / DESKTOP_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const start = (currentPage - 1) * DESKTOP_PAGE_SIZE;
+  const shown = rows.slice(start, start + DESKTOP_PAGE_SIZE);
+  return (
+    <section className="w-full space-y-3 pb-2" data-testid="kiosk-inv-recent" aria-label="Facturen per huurder">
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex min-h-14 min-w-[220px] flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-[#FF5C00]">
           <Search className="h-5 w-5 shrink-0 text-slate-400" />
-          <input value={q} onChange={(event) => setQ(event.target.value)} aria-label="Zoek factuur, huurder of appartement"
-            placeholder="Zoek factuur, huurder of appartement…" data-testid="kiosk-inv-search"
+          <input value={q} onChange={(event) => setQ(event.target.value)} aria-label="Zoek factuur, kwitantie, huurder of appartement"
+            placeholder="Zoek factuur, kwitantie, huurder of appartement…" data-testid="kiosk-inv-search"
             className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
           {q && <button type="button" onClick={() => setQ('')} aria-label="Zoekopdracht wissen" className="flex h-11 w-11 shrink-0 items-center justify-center"><X className="h-4 w-4 text-slate-400" /></button>}
         </label>
@@ -154,53 +176,40 @@ function DesktopInvoicesList({ groups, s, month, q, setQ, tab, setTab, data, err
       </div>
       {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700" data-testid="kiosk-inv-error">{error}</p>}
       {!data && !error && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
-      {data && groups.length > 0 && <p className="text-xs text-slate-500">Per huurder wordt de nieuwste of gezochte factuur getoond.</p>}
-      <div className="overflow-x-auto rounded-2xl border border-slate-200" data-testid="kiosk-inv-table">
-        <table className="w-full min-w-[600px] table-fixed text-left">
-          <thead className="bg-slate-50 text-xs font-bold text-slate-500">
-            <tr>
-              <th scope="col" className="w-[32%] px-4 py-4">Appartement</th>
-              <th scope="col" className="w-[17%] px-3 py-4">Periode</th>
-              <th scope="col" className="w-[21%] px-3 py-4">Status</th>
-              <th scope="col" className="w-[19%] px-3 py-4">Openstaand</th>
-              <th scope="col" className="w-24 px-3 py-4 text-right">Actie</th>
-            </tr>
-          </thead>
+      {data && <p className="text-xs text-slate-500">Per huurder wordt de nieuwste of gezochte factuur getoond.</p>}
+      {data && q.trim() && !data.receiptSearchAvailable && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Zoeken op kwitantienummer is niet beschikbaar op deze server.</p>}
+      {data && q.trim() && data.ambiguousReceipts.some((receipt) => receipt.toLocaleLowerCase('nl').includes(q.trim().toLocaleLowerCase('nl'))) &&
+        <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Voor een gevonden kwitantie is niet vastgelegd hoe de betaling over de facturen is verdeeld. Controleer de betaling bij Betalingen.</p>}
+      {data && data.invoices.length >= 5000 && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Dit overzicht gebruikt maximaal 5.000 facturen en kan onvolledig zijn.</p>}
+      <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid="kiosk-inv-table">
+        <table className="w-full min-w-[950px] table-fixed text-left">
+          <InvoiceTableHead />
           <tbody>
-            {groups.map((g) => {
-              const term = q.trim().toLocaleLowerCase('nl');
-              const invoice = (term && [...g.all].reverse().find((item) => String(item.invoice_number || '').toLocaleLowerCase('nl').includes(term))) || g.all[g.all.length - 1];
+            {shown.map(({ group: g, invoice, receiptMatches }) => {
               const status = String(invoice.status || '').toLowerCase();
               const open = g.open.includes(invoice);
               const label = status === 'paid' ? 'Betaald' : status === 'partial' ? 'Gedeeltelijk' : open ? 'Open' : (invoice.status || 'Onbekend');
               const remaining = status === 'paid' ? 0 : open ? Number(invoice.remaining_amount != null ? invoice.remaining_amount : invoice.amount || 0) : null;
               return (
-                <tr key={g.tenant_id} className="h-[max(65px,calc((88dvh-336px)/5))] border-t border-slate-100 bg-white hover:bg-orange-50/50" data-testid={`kiosk-inv-tile-${g.tenant_id}`}>
-                  <td className="px-4 py-2">
-                    <div className="flex items-center gap-3">
-                      <TenantPhoto tenantId={g.tenant_id} name={g.tenant_name} size={40} />
-                      <div className="min-w-0">
-                        <p className="truncate font-black text-[#E65200]">{g.apartment_number || 'Geen appartement'}</p>
-                        <p className="mt-1 truncate text-xs text-slate-500" title={`${g.tenant_name || 'Onbekende huurder'}${g.location_name ? ` · ${g.location_name}` : ''}`}>{g.tenant_name || 'Onbekende huurder'}{g.location_name ? ` · ${g.location_name}` : ''}</p>
-                        <CreditBadge amount={creditOf(credits, g.tenant_id, g.currency)} currency={g.currency} testId={`kiosk-inv-credit-${g.tenant_id}`} />
-                      </div>
-                    </div>
+                <tr key={g.tenant_id} className="h-14 border-t border-slate-100 bg-white text-sm text-slate-900 hover:bg-orange-50/50" data-testid={`kiosk-inv-tile-${g.tenant_id}`}>
+                  <td className="border-r border-slate-100 px-3 py-2 break-words">
+                    {invoice.invoice_number || '—'}
+                    {receiptMatches.length > 1 && <span className="mt-1 block text-xs text-slate-500">
+                      Ook gekoppeld: {receiptMatches.filter((item) => item.id !== invoice.id).map((item) => item.invoice_number || item.id).join(', ')}. Details via Bekijk.
+                    </span>}
                   </td>
-                  <td className="px-3 py-2 text-sm text-slate-900">
-                    <span className="block capitalize">{MONTHS_NL[invoice.period_month - 1]} {invoice.period_year}</span>
-                    <span className="mt-1 block break-words text-xs text-slate-400">{invoice.invoice_number}</span>
+                  <td className="border-r border-slate-100 px-3 py-2 break-words">{invoice.tenant_name || g.tenant_name || 'Onbekende huurder'}</td>
+                  <td className="border-r border-slate-100 px-3 py-2 break-words">{invoice.apartment_number || g.apartment_number || 'Geen appartement'}</td>
+                  <td className="border-r border-slate-100 px-3 py-2 capitalize">{MONTHS_NL[invoice.period_month - 1]} {invoice.period_year}</td>
+                  <td className="border-r border-slate-100 px-3 py-2">
+                    <span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${status === 'paid' || status === 'partial' ? 'bg-emerald-50 text-emerald-700' : 'bg-orange-50 text-orange-700'}`}>{label}</span>
                   </td>
+                  <td className="border-r border-slate-100 px-3 py-2 whitespace-nowrap">{money(invoice.amount, invoice.currency)}</td>
+                  <td className="border-r border-slate-100 px-3 py-2 whitespace-nowrap">{remaining == null || remaining === 0 ? '—' : money(remaining, invoice.currency)}</td>
                   <td className="px-3 py-2">
-                    <span className={`inline-flex rounded-full px-3 py-1.5 text-xs font-bold ${status === 'paid' ? 'bg-emerald-50 text-emerald-700' : 'bg-orange-50 text-orange-700'}`}>{label}</span>
-                    {g.overdueCount > 0 && <span className="mt-1 block text-xs font-bold text-orange-700">Huurder: {toneOf(g).text}</span>}
-                  </td>
-                  <td className="px-3 py-2 text-sm font-black text-slate-900">
-                    {remaining == null ? '—' : money(remaining, invoice.currency)}
-                    {g.dueCount > 0 && <span className="mt-1 block text-xs font-medium text-slate-500">Totaal: {money(g.totalDue, g.currency)}</span>}
-                  </td>
-                  <td className="px-3 py-2">
-                    <button type="button" onClick={() => onOpen(g)} data-testid={`kiosk-inv-open-${g.tenant_id}`}
-                      className="inline-flex min-h-11 w-full items-center justify-end gap-1 whitespace-nowrap text-sm font-bold text-[#FF5C00] hover:underline">Bekijk <ChevronRight className="h-4 w-4 shrink-0" /></button>
+                    <button type="button" onClick={() => onOpen(g, receiptMatches)} data-testid={`kiosk-inv-open-${g.tenant_id}`}
+                      aria-label={`Bekijk facturen van ${g.tenant_name || 'huurder'}`}
+                      className="inline-flex min-h-11 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk <ChevronDown className="h-4 w-4 shrink-0" /></button>
                   </td>
                 </tr>
               );
@@ -208,8 +217,11 @@ function DesktopInvoicesList({ groups, s, month, q, setQ, tab, setTab, data, err
           </tbody>
         </table>
       </div>
-      {data && !error && groups.length === 0 && (
+      {data && !error && rows.length === 0 && (
         <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="kiosk-inv-empty">Geen facturen gevonden.</p>
+      )}
+      {data && !error && rows.length > 0 && (
+        <InvoicePagination count={rows.length} page={page} setPage={setPage} unit="huurders" label="Pagina's facturen" />
       )}
     </section>
   );
@@ -274,23 +286,36 @@ async function shareInvoice(inv, tenant, onMsg) {
   }
 }
 
-function InvoiceLine({ inv, open, onPayInvoice, onDelete, credit, tenant, onChanged, onMsg, desktopCard = false }) {
-  const rest = Number(inv.remaining_amount != null ? inv.remaining_amount : inv.amount || 0);
-  const late = open && inv.bucket !== 'current' && inv.bucket !== 'future';
-  if (desktopCard) {
-    return (
-      <article className="rounded-2xl border border-slate-200 bg-white p-4" data-testid={`kiosk-inv-line-${inv.id}`}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="font-black capitalize text-slate-900">{MONTHS_NL[inv.period_month - 1]} {inv.period_year}</p>
-            <p className="mt-1 text-sm text-slate-500">{inv.invoice_number} · {money(inv.amount, inv.currency)}</p>
-          </div>
-          {open
-            ? <span className={`rounded-full px-3 py-1.5 text-sm font-black ${late ? 'bg-red-50 text-red-600' : 'bg-orange-50 text-orange-600'}`}>{money(rest, inv.currency)} open</span>
-            : <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1.5 text-sm font-bold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Betaald</span>}
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          {open && <button type="button" onClick={() => onPayInvoice(inv)} aria-label="Factuur betalen" title="Factuur betalen"
+function DesktopInvoiceRow({ inv, g, onPayInvoice, onDelete, credit, tenant, onChanged, onMsg, receiptMatch }) {
+  const [expanded, setExpanded] = useState(false);
+  const open = g.open.includes(inv);
+  const status = String(inv.status || '').toLowerCase();
+  const label = status === 'paid' ? 'Betaald' : status === 'partial' ? 'Gedeeltelijk' : open ? 'Open' : (inv.status || 'Onbekend');
+  const remaining = status === 'paid' ? 0 : open ? Number(inv.remaining_amount != null ? inv.remaining_amount : inv.amount || 0) : null;
+  return (
+    <tbody>
+      <tr className="h-14 border-t border-slate-100 bg-white text-sm text-slate-900 hover:bg-orange-50/50" data-testid={`kiosk-inv-line-${inv.id}`}>
+        <td className="border-r border-slate-100 px-3 py-2 break-words">
+          {inv.invoice_number || '—'}
+          {receiptMatch && <span className="mt-1 block text-xs font-bold text-[#C54B00]">Gekoppeld aan de gezochte kwitantie</span>}
+        </td>
+        <td className="border-r border-slate-100 px-3 py-2 break-words">{inv.tenant_name || g.tenant_name || 'Onbekende huurder'}</td>
+        <td className="border-r border-slate-100 px-3 py-2 break-words">{inv.apartment_number || g.apartment_number || 'Geen appartement'}</td>
+        <td className="border-r border-slate-100 px-3 py-2 capitalize">{MONTHS_NL[inv.period_month - 1]} {inv.period_year}</td>
+        <td className="border-r border-slate-100 px-3 py-2">
+          <span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${status === 'paid' || status === 'partial' ? 'bg-emerald-50 text-emerald-700' : 'bg-orange-50 text-orange-700'}`}>{label}</span>
+        </td>
+        <td className="border-r border-slate-100 px-3 py-2 whitespace-nowrap">{money(inv.amount, inv.currency)}</td>
+        <td className="border-r border-slate-100 px-3 py-2 whitespace-nowrap">{remaining == null || remaining === 0 ? '—' : money(remaining, inv.currency)}</td>
+        <td className="px-3 py-2">
+          <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
+            aria-label={`Bekijk acties voor factuur ${inv.invoice_number || inv.id}`} data-testid={`kiosk-inv-actions-${inv.id}`}
+            className="inline-flex min-h-11 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk <ChevronDown className="h-4 w-4 shrink-0" /></button>
+        </td>
+      </tr>
+      {expanded && <tr className="border-t border-slate-100 bg-slate-50"><td colSpan={8} className="px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {open && <button type="button" onClick={() => onPayInvoice(inv, g)} aria-label="Factuur betalen" title="Factuur betalen"
             data-testid={`kiosk-inv-pay-one-${inv.id}`} className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00] hover:bg-orange-100"><Banknote className="h-5 w-5" /></button>}
           <InvoiceExtraActions inv={inv} open={open} credit={credit} tenant={tenant} onChanged={onChanged} onMsg={onMsg} />
           <button type="button" onClick={() => shareInvoice(inv, tenant, onMsg)} aria-label="Delen" data-testid={`kiosk-inv-share-${inv.id}`}
@@ -298,9 +323,14 @@ function InvoiceLine({ inv, open, onPayInvoice, onDelete, credit, tenant, onChan
           {open && <button type="button" onClick={() => onDelete(inv)} aria-label="Verwijderen" data-testid={`kiosk-inv-delete-${inv.id}`}
             className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-500 hover:bg-red-50 hover:text-red-600"><Trash2 className="h-5 w-5" /></button>}
         </div>
-      </article>
-    );
-  }
+      </td></tr>}
+    </tbody>
+  );
+}
+
+function InvoiceLine({ inv, open, onPayInvoice, onDelete, credit, tenant, onChanged, onMsg }) {
+  const rest = Number(inv.remaining_amount != null ? inv.remaining_amount : inv.amount || 0);
+  const late = open && inv.bucket !== 'current' && inv.bucket !== 'future';
   return (
     <div className="flex items-center gap-4 py-3" data-testid={`kiosk-inv-line-${inv.id}`}>
       <span className={`w-3 h-3 rounded-full shrink-0 ring-4 ${!open ? 'bg-emerald-500 ring-emerald-100' : late ? 'bg-red-500 ring-red-100' : 'bg-orange-400 ring-orange-100'}`} />
@@ -329,12 +359,15 @@ function InvoiceLine({ inv, open, onPayInvoice, onDelete, credit, tenant, onChan
   );
 }
 
-function TenantDetail({ g, ui = false, desktop = false, onBack, onRemind, onDelete, onPayInvoice, onNewInvoice, onRebalanced, credit, tenant, onChanged, onMsg }) {
-  const [detailTab, setDetailTab] = useState('overzicht');
+function TenantDetail({ g, ui = false, desktop = false, showBackButton = true, receiptInvoiceIds = [], onBack, onRemind, onDelete, onPayInvoice, onNewInvoice, onRebalanced, credit, tenant, onChanged, onMsg }) {
+  const [detailTab, setDetailTab] = useState(desktop || receiptInvoiceIds.length ? 'facturen' : 'overzicht');
+  const [detailPage, setDetailPage] = useState(1);
   const [rebalancing, setRebalancing] = useState(false);
   const [rebalanceMsg, setRebalanceMsg] = useState('');
   const t = toneOf(g);
   const rows = [...g.all].reverse();
+  if (receiptInvoiceIds.length) rows.sort((a, b) => Number(receiptInvoiceIds.includes(b.id)) - Number(receiptInvoiceIds.includes(a.id)));
+  const detailStart = (Math.min(detailPage, Math.max(1, Math.ceil(rows.length / DESKTOP_PAGE_SIZE))) - 1) * DESKTOP_PAGE_SIZE;
   const paid = rows.filter((inv) => inv.status === 'paid');
   const rebalance = async () => {
     if (rebalancing) return;
@@ -360,6 +393,34 @@ function TenantDetail({ g, ui = false, desktop = false, onBack, onRemind, onDele
       setRebalancing(false);
     }
   };
+  const amounts = (
+    <div className="flex items-center gap-2 whitespace-nowrap">
+      <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Openstaand</span>
+      <span className={`text-lg font-black ${t.amt}`} data-testid="kiosk-inv-detail-total">{money(g.totalDue, g.currency)}</span>
+      <CreditBadge amount={credit} currency={g.currency} testId="kiosk-inv-detail-credit" />
+    </div>
+  );
+  const actions = (
+      <div className={`flex gap-2 ${desktop ? 'shrink-0' : 'flex-wrap'}`}>
+        {g.dueCount > 0 && (
+          <>
+            {!desktop && <button type="button" onClick={() => openPay(g.tenant_id)} data-testid="kiosk-inv-detail-pay"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-4 text-sm font-bold text-white hover:bg-[#E05200]">
+              <Banknote className="h-4 w-4" /> Betalen
+            </button>}
+            <button type="button" onClick={() => onRemind(g)} data-testid="kiosk-inv-detail-remind"
+              className="inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-50 px-4 text-sm font-bold text-emerald-700 hover:bg-emerald-100">
+              <MessageCircle className="h-4 w-4" /> Herinnering
+            </button>
+          </>
+        )}
+        <button type="button" onClick={rebalance} disabled={rebalancing} data-testid="kiosk-inv-detail-rebalance"
+          title="Herverdeel alle openstaande tegoeden over openstaande facturen"
+          className="inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-60">
+          {rebalancing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Tegoed herverdelen
+        </button>
+      </div>
+  );
   return (
     <div className="flex min-h-full flex-col gap-3 pb-3" data-testid="kiosk-inv-detail">
       {ui && <UiDetailHead g={g} tenant={tenant} credit={credit} onBack={onBack} onNewInvoice={onNewInvoice} onRemind={onRemind} />}
@@ -370,7 +431,8 @@ function TenantDetail({ g, ui = false, desktop = false, onBack, onRemind, onDele
         </button>
       )}
       {!ui && (<>
-      <section className="flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm lg:flex-row lg:items-center lg:p-4">
+      <section className={`flex gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm lg:p-4 ${desktop ? 'flex-row items-center overflow-x-auto' : 'flex-col lg:flex-row lg:items-center'}`}
+        data-testid="kiosk-inv-detail-header">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <TenantPhoto tenantId={g.tenant_id} name={g.tenant_name} size={56} />
           <div className="min-w-0 flex-1">
@@ -382,46 +444,23 @@ function TenantDetail({ g, ui = false, desktop = false, onBack, onRemind, onDele
               {tenant?.rent_amount ? ` · ${money(tenant.rent_amount, tenant.currency || g.currency)} / maand` : ''}
             </p>
           </div>
-          <span className={`hidden shrink-0 rounded-full px-3 py-1 text-xs font-black sm:inline-flex ${t.chip}`}>{t.text}</span>
+          {!desktop && <span className={`hidden shrink-0 rounded-full px-3 py-1 text-xs font-black sm:inline-flex ${t.chip}`}>{t.text}</span>}
         </div>
+        {desktop && actions}
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button type="button" onClick={onBack} data-testid="kiosk-inv-detail-back"
+          {showBackButton && <button type="button" onClick={onBack} data-testid="kiosk-inv-detail-back"
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
             <ArrowLeft className="h-4 w-4" /> Terug
-          </button>
-          <button type="button" onClick={onNewInvoice} data-testid="kiosk-inv-detail-new"
+          </button>}
+          {!desktop && <button type="button" onClick={onNewInvoice} data-testid="kiosk-inv-detail-new"
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">
             <FilePlus2 className="h-4 w-4" /> Factuur
-          </button>
+          </button>}
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Openstaand</span>
-          <span className={`text-lg font-black ${t.amt}`} data-testid="kiosk-inv-detail-total">{money(g.totalDue, g.currency)}</span>
-          <CreditBadge amount={credit} currency={g.currency} testId="kiosk-inv-detail-credit" />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {g.dueCount > 0 && (
-            <>
-              <button type="button" onClick={() => openPay(g.tenant_id)} data-testid="kiosk-inv-detail-pay"
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-4 text-sm font-bold text-white hover:bg-[#E05200]">
-                <Banknote className="h-4 w-4" /> Betalen
-              </button>
-              <button type="button" onClick={() => onRemind(g)} data-testid="kiosk-inv-detail-remind"
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-50 px-4 text-sm font-bold text-emerald-700 hover:bg-emerald-100">
-                <MessageCircle className="h-4 w-4" /> Herinnering
-              </button>
-            </>
-          )}
-          <button type="button" onClick={rebalance} disabled={rebalancing} data-testid="kiosk-inv-detail-rebalance"
-            title="Herverdeel alle openstaande tegoeden over openstaande facturen"
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-60">
-            {rebalancing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Tegoed herverdelen
-          </button>
-        </div>
-      </div>
+      {!desktop && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm"
+        data-testid="kiosk-inv-detail-summary">{amounts}{actions}</div>}
       </>)}
       {rebalanceMsg && <p className="rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-700" data-testid="kiosk-inv-detail-rebalance-msg">{rebalanceMsg}</p>}
 
@@ -487,11 +526,23 @@ function TenantDetail({ g, ui = false, desktop = false, onBack, onRemind, onDele
       {detailTab === 'facturen' && (
         <section className={`min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-100 bg-white shadow-sm ${desktop ? 'p-4' : 'px-4'}`}
           data-testid="kiosk-inv-detail-invoices">
-          <div className={desktop ? 'grid gap-3 lg:grid-cols-2' : 'divide-y divide-slate-100'}>
+          {desktop ? <>
+            <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid="kiosk-inv-detail-table">
+              <table className="w-full min-w-[950px] table-fixed text-left">
+                <InvoiceTableHead />
+                {rows.slice(detailStart, detailStart + DESKTOP_PAGE_SIZE)
+                  .map((inv) => <DesktopInvoiceRow key={inv.id} inv={inv} g={g} onPayInvoice={onPayInvoice}
+                    onDelete={onDelete} credit={credit} tenant={tenant} onChanged={onChanged} onMsg={onMsg}
+                    receiptMatch={receiptInvoiceIds.includes(inv.id)} />)}
+              </table>
+            </div>
+            <div className="mt-3"><InvoicePagination count={rows.length} page={detailPage} setPage={setDetailPage}
+              unit="facturen" label="Pagina's factuurdetails" /></div>
+          </> : <div className="divide-y divide-slate-100">
             {rows.map((inv) => <InvoiceLine key={inv.id} inv={inv} open={g.open.includes(inv)}
               onPayInvoice={(invoice) => onPayInvoice(invoice, g)} onDelete={onDelete}
-              credit={credit} tenant={tenant} onChanged={onChanged} onMsg={onMsg} desktopCard={desktop} />)}
-          </div>
+              credit={credit} tenant={tenant} onChanged={onChanged} onMsg={onMsg} />)}
+          </div>}
           {rows.length === 0 && <p className="py-12 text-center text-sm font-semibold text-slate-500">Geen facturen gevonden.</p>}
         </section>
       )}
@@ -508,11 +559,16 @@ function TenantDetail({ g, ui = false, desktop = false, onBack, onRemind, onDele
             : <p className="py-8 text-center text-sm font-semibold text-slate-500">Nog geen betalingen voor deze huurder.</p>}
         </section>
       )}
+      {!ui && desktop && <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm"
+        data-testid="kiosk-inv-detail-summary">
+        <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-black ${t.chip}`}>{t.text}</span>
+        {amounts}
+      </div>}
     </div>
   );
 }
 
-export default function KioskInvoicesPage({ onBack, embedded = false, ui = false }) {
+export default function KioskInvoicesPage({ onBack, embedded = false, ui = false, onDetailNavigationChange }) {
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   useEffect(() => {
     const updateViewport = () => setDesktopViewport(window.innerWidth >= 768);
@@ -524,6 +580,8 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
   const [q, setQ] = useState('');
   const [data, setData] = useState(null);
   const [selId, setSelId] = useState(null);
+  const [receiptInvoiceIds, setReceiptInvoiceIds] = useState([]);
+  const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -535,14 +593,53 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
   const [severity, setSeverity] = useState('all');
   const [credits, reloadCredits] = useTenantCredits();
   const activeSeverity = desktop ? 'all' : severity;
+  const requestTab = desktop ? 'all' : tab;
+  const requestQuery = desktop ? '' : q.trim();
+  const requestId = useRef(0);
 
   const load = useCallback(() => {
-    api.get('/invoices/grouped', { params: { tab, severity: activeSeverity, q: q.trim(), offset: 0, limit: 500 } })
-      .then(({ data: d }) => { setData(d); setError(''); })
-      .catch((e) => setError(formatError(e, 'Facturen konden niet worden geladen.')));
+    const request = ++requestId.current;
+    const fetchInvoices = async () => {
+      if (!desktop) {
+        const { data: result } = await api.get('/invoices/grouped', { params: { tab: requestTab, severity: activeSeverity, q: requestQuery, offset: 0, limit: 500 } });
+        return result;
+      }
+      const combined = { invoices: [], tenant_ids: [], receiptNumbers: {}, ambiguousReceipts: [], receiptSearchAvailable: true };
+      let offset = 0;
+      while (true) {
+        const { data: result } = await api.get('/invoices/grouped', { params: { tab: 'all', severity: 'all', q: '', offset, limit: 100, include_receipts: true } });
+        if (!Array.isArray(result?.invoices) || !Array.isArray(result?.tenant_ids) || typeof result.has_more !== 'boolean') {
+          throw new Error('De facturendienst gaf een ongeldig antwoord.');
+        }
+        combined.invoices.push(...result.invoices);
+        combined.tenant_ids.push(...result.tenant_ids);
+        if (result.receipt_numbers === undefined && result.ambiguous_receipts === undefined) {
+          combined.receiptSearchAvailable = false;
+        } else {
+          if (!result.receipt_numbers || Array.isArray(result.receipt_numbers) || typeof result.receipt_numbers !== 'object'
+            || Object.values(result.receipt_numbers).some((numbers) => !Array.isArray(numbers) || numbers.some((number) => typeof number !== 'string'))
+            || !Array.isArray(result.ambiguous_receipts) || result.ambiguous_receipts.some((number) => typeof number !== 'string')) {
+            throw new Error('De facturendienst gaf ongeldige kwitantiegegevens.');
+          }
+          Object.assign(combined.receiptNumbers, result.receipt_numbers);
+          combined.ambiguousReceipts.push(...result.ambiguous_receipts);
+        }
+        if (!result.has_more) return combined;
+        if (!result.tenant_ids.length) throw new Error('De volgende pagina met facturen ontbreekt.');
+        offset += result.tenant_ids.length;
+      }
+    };
+    fetchInvoices()
+      .then((result) => { if (requestId.current === request) { setData(result); setError(''); } })
+      .catch((e) => { if (requestId.current === request) { setData(null); setError(formatError(e, 'Facturen konden niet worden geladen.')); } });
     reloadCredits();
-  }, [tab, q, activeSeverity, reloadCredits]);
-  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+  }, [desktop, requestTab, requestQuery, activeSeverity, reloadCredits]);
+  useEffect(() => {
+    setData(null);
+    setError('');
+    const t = setTimeout(load, 250);
+    return () => { clearTimeout(t); requestId.current++; };
+  }, [load]);
   const loadTenants = useCallback(() => {
     api.get('/tenants').then(({ data: d }) => setTenants(d || [])).catch(() => {});
   }, []);
@@ -571,7 +668,36 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
     return (data.tenant_ids || []).map((id) => byId.get(id)).filter(Boolean);
   }, [data]);
   const sel = groups.find((g) => g.tenant_id === selId);
-  const s = data?.summary || {};
+  const closeDetail = useCallback(() => { setSelId(null); setReceiptInvoiceIds([]); }, []);
+  const hasDesktopDetail = Boolean(desktop && sel && !creating);
+  useEffect(() => {
+    if (!onDetailNavigationChange) return undefined;
+    onDetailNavigationChange(hasDesktopDetail ? closeDetail : null);
+    return () => onDetailNavigationChange(null);
+  }, [onDetailNavigationChange, hasDesktopDetail, closeDetail]);
+  const desktopSummary = {
+    allCount: groups.length,
+    openCount: groups.filter((group) => group.overdueCount > 0).length,
+    paidCount: groups.filter((group) => group.openCount === 0).length,
+  };
+  const term = q.trim().toLocaleLowerCase('nl');
+  const invoiceReceipts = (invoice) => data?.receiptNumbers?.[invoice.id] || [];
+  const filteredRows = groups.filter((group) => {
+    if (tab === 'open' && group.overdueCount === 0) return false;
+    if (tab === 'paid' && group.openCount > 0) return false;
+    return !term || [group.tenant_name, group.apartment_number, ...group.all.flatMap((invoice) => [invoice.invoice_number, ...invoiceReceipts(invoice)])]
+      .some((value) => String(value || '').toLocaleLowerCase('nl').includes(term));
+  }).map((group) => {
+    const receiptMatches = term ? group.all.filter((invoice) =>
+      invoiceReceipts(invoice).some((number) => number.toLocaleLowerCase('nl').includes(term))) : [];
+    return {
+      group,
+      receiptMatches,
+      invoice: receiptMatches[receiptMatches.length - 1] || (term && [...group.all].reverse().find((invoice) =>
+        String(invoice.invoice_number || '').toLocaleLowerCase('nl').includes(term))) || group.all[group.all.length - 1],
+    };
+  });
+  const s = desktop ? desktopSummary : (data?.summary || {});
   const month = MONTHS_NL[new Date().getMonth()];
 
   const generate = async () => {
@@ -641,7 +767,9 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
         ) : sel ? (
           <section className="min-h-0 flex-1 overflow-y-auto" data-testid="kiosk-inv-detail-panel">
             <div className="mx-auto w-full max-w-7xl">
-              <TenantDetail key={sel.tenant_id} g={sel} ui={ui} desktop={desktop} onBack={() => setSelId(null)} onRemind={setReminding}
+              <TenantDetail key={sel.tenant_id} g={sel} ui={ui} desktop={desktop}
+                showBackButton={!desktop || !onDetailNavigationChange} receiptInvoiceIds={receiptInvoiceIds}
+                onBack={closeDetail} onRemind={setReminding}
                 onDelete={del} onPayInvoice={(inv, group) => setQuickPay({ inv, group })}
                 onNewInvoice={() => { setCreateTenantId(sel.tenant_id); setCreating(true); }}
                 onRebalanced={load} credit={creditOf(credits, sel.tenant_id, sel.currency)}
@@ -651,9 +779,10 @@ export default function KioskInvoicesPage({ onBack, embedded = false, ui = false
           </section>
         ) : (
           ui ? (<UiInvoicesList groups={groups} s={s} month={month} q={q} setQ={setQ} tab={tab} setTab={setTab} tabs={TABS} severity={severity} setSeverity={setSeverity} data={data} error={error} credits={credits} creditOf={creditOf} onOpen={(value) => setSelId(value.tenant_id)} onRemind={setReminding} generate={generate} busy={busy} />) : desktop ? (
-            <DesktopInvoicesList groups={groups} s={s} month={month} q={q} setQ={setQ} tab={tab} setTab={setTab}
-              data={data} error={error} credits={credits}
-              onOpen={(value) => setSelId(value.tenant_id)} generate={generate} busy={busy}
+            <DesktopInvoicesList rows={filteredRows} s={s} month={month} q={q} setQ={(value) => { setPage(1); setQ(value); }}
+              tab={tab} setTab={(value) => { setPage(1); setTab(value); }} page={page} setPage={setPage}
+              data={data} error={error}
+              onOpen={(group, matches) => { setReceiptInvoiceIds(matches.map((invoice) => invoice.id)); setSelId(group.tenant_id); }} generate={generate} busy={busy}
               onNew={() => { setCreateTenantId(''); setCreating(true); }} />
           ) : (<>
             <section className="kiosk-admin-summary order-1 flex shrink-0 flex-col rounded-2xl bg-white p-2.5 sm:p-6 md:order-2 md:flex-[2] md:overflow-y-auto"

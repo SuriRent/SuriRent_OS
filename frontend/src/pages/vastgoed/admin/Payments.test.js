@@ -1,0 +1,209 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { api } from '../../../lib/api';
+import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
+import Payments from './Payments';
+
+const mockRefetch = jest.fn().mockResolvedValue(undefined);
+let mockPagedItems = [];
+const mockPending = [{ id: 'pending', tenant_id: 'p', tenant_name: 'Bo', receipt_number: 'KW-P', amount: 25, currency: 'SRD' }];
+jest.mock('../../../lib/use-paged-list', () => ({
+  usePagedList: () => ({ items: mockPagedItems, summary: {}, loading: false, refetch: mockRefetch, hasMore: false, loadMore: jest.fn() }),
+  useDebounced: (value) => value,
+  LoadMoreSentinel: () => null,
+}));
+jest.mock('../../../lib/swr', () => ({
+  useApiSWR: (url) => ({ data: url.includes('pending_approval') ? mockPending : [], mutate: mockRefetch }),
+}));
+jest.mock('../../../lib/admin-events', () => ({ useAdminEvents: () => {} }));
+jest.mock('../../../lib/deep-link', () => ({ useDeepLink: () => {} }));
+jest.mock('../../../lib/tap-sounds', () => ({ playSwoosh: jest.fn(), playApproveConfirm: jest.fn(), playErrorBuzz: jest.fn() }));
+jest.mock('../../../components/SignaturePad', () => () => null);
+jest.mock('../../../components/KioskReceiptImageButton', () => ({
+  KioskReceiptImageButton: ({ children, testId }) => <button data-testid={testId}>{children}</button>,
+}));
+jest.mock('../../../components/EmailDialog', () => ({ SendDialog: () => <div>Verstuur kwitantie</div> }));
+jest.mock('../../../components/KioskFx', () => ({
+  KioskFxCtx: require('react').createContext(false),
+  TenantPhoto: () => null,
+  FxEmpty: ({ text }) => <p>{text}</p>,
+  FxRow: ({ testId, onClick, title }) => <button data-testid={testId} onClick={onClick}>{title}</button>,
+}));
+jest.mock('../../../components/KeyboardSafeModal', () => {
+  const Modal = ({ children, testId }) => <div data-testid={testId}>{children}</div>;
+  Modal.Header = ({ children }) => <div>{children}</div>;
+  Modal.Body = ({ children }) => <div>{children}</div>;
+  return Modal;
+});
+
+const payments = [
+  { id: 'a', tenant_id: 'ada', tenant_name: 'Ada', apartment_number: 'A1', receipt_number: 'KW-101', amount: 100, currency: 'SRD', status: 'approved', method: 'contant', paid_at: '2026-12-05T12:00:00Z' },
+  { id: 'b', tenant_id: 'ada', tenant_name: 'Ada', apartment_number: 'A1', receipt_number: 'KW-102', amount: 50, currency: 'SRD', status: 'approved', method: 'bank', paid_at: '2026-12-04T12:00:00Z' },
+  { id: 'c', tenant_id: 'bo', tenant_name: 'Bo', apartment_number: 'B1', receipt_number: 'KW-103', amount: 30, currency: 'USD', status: 'rejected', method: 'bank', paid_at: '2026-12-03T12:00:00Z' },
+];
+
+test('desktop payments group all pages by tenant and retain individual payment actions', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const get = jest.spyOn(api, 'get').mockImplementation((url, options) => {
+    if (url !== '/payments/paged') return Promise.resolve({ data: [] });
+    const offset = options.params.offset;
+    return Promise.resolve({ data: offset === 0
+      ? { items: payments.slice(0, 1), has_more: true }
+      : { items: payments.slice(1), has_more: false } });
+  });
+  const onClose = jest.fn();
+  const Shell = ({ children, headerAction }) => (
+    <div><header>{headerAction || <button onClick={onClose}>Sluiten</button>}</header>{children}</div>
+  );
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => { root.render(<KioskAdminPopup id="betalingen" Shell={Shell} onClose={onClose} />); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(get).toHaveBeenCalledWith('/payments/paged', expect.objectContaining({ params: expect.objectContaining({ offset: 1, limit: 100, q: '' }) }));
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(2);
+    expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:bo"]').textContent).toContain('Afgekeurd');
+    expect(host.querySelector('[data-testid="pending-approve-pending"]')).not.toBeNull();
+    await click('pending-approve-pending');
+    expect(host.querySelector('[data-testid="approve-modal"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="approve-modal"] button').click());
+    const search = host.querySelector('[data-testid="payment-search"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'KW-102');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:ada"]').textContent).toContain('KW-102');
+    await click('kiosk-pay-open-tenant-tenant:ada');
+    expect(host.querySelector('header [data-testid="kiosk-pay-detail-back"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-line-"]')).toHaveLength(2);
+    expect(host.querySelector('[data-testid="kiosk-pay-detail-table"] tbody tr').textContent).toContain('KW-102');
+    await click('kiosk-pay-open-payment-b');
+    expect(host.querySelector('[data-testid="payment-image-b"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="payment-email-b"]')).not.toBeNull();
+    await click('kiosk-pay-detail-payment-b');
+    expect(host.querySelector('[data-testid="payment-detail-page-b"]')).not.toBeNull();
+    await click('kiosk-pay-detail-back');
+    expect(host.querySelector('[data-testid="kiosk-pay-detail-table"]')).not.toBeNull();
+    await click('kiosk-pay-open-payment-b');
+    await click('kiosk-pay-detail-payment-b');
+    await click('payment-detail-tab-acties');
+    expect(host.querySelector('[data-testid="payment-image-b"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="payment-email-b"]')).not.toBeNull();
+    await click('payment-delete-b');
+    expect(host.querySelector('[data-testid="payment-delete-modal"]')).not.toBeNull();
+    await click('payment-delete-cancel');
+    expect(host.querySelector('[data-testid="kiosk-pay-detail-table"]')).not.toBeNull();
+    await click('kiosk-pay-detail-back');
+    expect(host.querySelector('[data-testid="kiosk-pay-table"]')).not.toBeNull();
+    expect(host.querySelector('header').textContent).toContain('Sluiten');
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('mobile embedded payments keep their existing payment list', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
+  mockPagedItems = [payments[0]];
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: [] });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<Payments embedded />); });
+    expect(host.querySelector('[data-testid="payment-row-a"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-pay-table"]')).toBeNull();
+    expect(get).not.toHaveBeenCalledWith('/payments/paged', expect.anything());
+    await act(async () => host.querySelector('[data-testid="payment-row-a"]').click());
+    expect(host.querySelector('[data-testid="payment-detail-back"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    mockPagedItems = [];
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('desktop paginates tenants and their payments and preserves the detail page', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const many = [
+    ...Array.from({ length: 10 }, (_, index) => ({ ...payments[0], id: `a${index}`, receipt_number: `KW-A${index}` })),
+    ...Array.from({ length: 8 }, (_, index) => ({ ...payments[2], id: `b${index}`, tenant_id: `b${index}` })),
+  ];
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data:
+    url === '/payments/paged' ? { items: many, has_more: false } : [],
+  }));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<Payments embedded />); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(8);
+    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(1);
+    await act(async () => host.querySelector('[aria-label="Pagina 1"]').click());
+    await act(async () => host.querySelector('[data-testid="kiosk-pay-open-tenant-tenant:ada"]').click());
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-line-"]')).toHaveLength(8);
+    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-line-"]')).toHaveLength(2);
+    await act(async () => host.querySelector('[data-testid="kiosk-pay-open-payment-a8"]').click());
+    await act(async () => host.querySelector('[data-testid="kiosk-pay-detail-payment-a8"]').click());
+    await act(async () => host.querySelector('[data-testid="payment-detail-back"]').click());
+    expect(host.textContent).toContain('Toont 9 tot 10 van 10 betalingen');
+    await act(async () => host.querySelector('[data-testid="kiosk-pay-detail-back"]').click());
+    expect(host.querySelector('[data-testid="kiosk-pay-table"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('desktop reports payment page failures rather than showing partial groups', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const get = jest.spyOn(api, 'get').mockImplementation((url, options) => {
+    if (url !== '/payments/paged') return Promise.resolve({ data: [] });
+    return options.params.offset === 0
+      ? Promise.resolve({ data: { items: [payments[0]], has_more: true } })
+      : Promise.reject(new Error('Pagina laden mislukt'));
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<KioskAdminPopup id="betalingen" Shell={({ children }) => <div>{children}</div>} onClose={() => {}} />); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Pagina laden mislukt');
+    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});

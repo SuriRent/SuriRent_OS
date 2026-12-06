@@ -748,7 +748,15 @@ body:is(.kiosk-admin-active, .kiosk-popup-active) .ksm-root label { font-size: 0
 /* Kiosk Beheer-popups use the same generous surfaces and controls as the cash form. */
 .kiosk-popup-active .kiosk-fx { font-size: 16px; }
 @media (min-width: 768px) {
-  [data-testid="kiosk-popup-facturen-form"] .kiosk-modal-footer { display: none; }
+  :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"]) .kiosk-modal-footer { display: none; }
+}
+@media (min-width: 1024px) {
+  body :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"]) {
+    width: 96vw;
+    max-width: 1400px;
+    height: 94dvh;
+    max-height: 94dvh;
+  }
 }
 .kiosk-popup-active .kiosk-fx h1 { font-size: 1.5rem; line-height: 2rem; font-weight: 900; color: #0F172A; letter-spacing: -0.02em; }
 .kiosk-popup-active .kiosk-fx :is(h2, h3) { font-size: 1.125rem; line-height: 1.625rem; font-weight: 900; }

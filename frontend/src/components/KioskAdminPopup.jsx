@@ -1,5 +1,5 @@
-import { Suspense, useEffect } from 'react';
-import { Loader2, Plus } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, Loader2, Plus } from 'lucide-react';
 import { KIOSK_ADMIN_PAGES } from './KioskAdminInvoices';
 import { KioskFxCtx } from './KioskFx';
 import { INSTELLINGEN_SECTIONS } from '../pages/vastgoed/admin/instellingenSections';
@@ -19,6 +19,8 @@ const NEW = {
 
 // Beheer-pagina's als popup met gedeelde kiosk-styling.
 export function KioskAdminPopup({ id, Shell, onClose }) {
+  const [detailBack, setDetailBack] = useState(null);
+  const onDetailNavigationChange = useCallback((back) => setDetailBack(() => back), []);
   const inst = id.startsWith('inst-') ? INSTELLINGEN_SECTIONS.find((x) => x.id === id.slice(5)) : null;
   const { Page, label, Icon } = inst
     ? { Page: KIOSK_ADMIN_PAGES.instellingen.Page, label: inst.label, Icon: inst.icon }
@@ -35,13 +37,20 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
       <Plus className="w-4 h-4" /> {nw.label}
     </button>
   ) : null;
+  const hasDetailNavigation = id === 'facturen' || id === 'betalingen';
+  const headerAction = hasDetailNavigation && detailBack ? (
+    <button type="button" onClick={detailBack} data-testid={id === 'facturen' ? 'kiosk-inv-detail-back' : 'kiosk-pay-detail-back'}
+      className="inline-flex h-14 shrink-0 items-center justify-center gap-2 rounded-2xl bg-slate-100 px-4 text-sm font-bold text-slate-700 hover:bg-slate-200">
+      <ArrowLeft className="h-5 w-5" /> Terug
+    </button>
+  ) : null;
   return (
     <Shell title={label} subtitle={id === 'bankreconciliatie' ? 'MT940, OFX, CSV of PDF/afbeelding met OCR' : undefined}
-      Icon={Icon} testId={`kiosk-popup-${id}`} onClose={onClose} footer={footer}
+      Icon={Icon} testId={`kiosk-popup-${id}`} onClose={onClose} footer={footer} headerAction={headerAction}
       wide xwide tall fullscreenMobile>
       <Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}>
         {inst ? <Page embedded section={inst.id} /> : (
-          <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}><Page embedded /></div></KioskFxCtx.Provider>
+          <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}><Page embedded {...(hasDetailNavigation ? { onDetailNavigationChange } : {})} /></div></KioskFxCtx.Provider>
         )}
       </Suspense>
     </Shell>

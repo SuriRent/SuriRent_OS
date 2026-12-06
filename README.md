@@ -150,7 +150,7 @@ Mopé voor registratiebetalingen wordt afzonderlijk ingesteld onder **Admin → 
 
 In de kiosk staan alle beheeronderdelen onder **Snel toevoegen → Beheer**; de hamburgerknop links is verwijderd. Op mobiel opent de plus het menu, op desktop de knop **Snel toevoegen** in de onderbalk. Handleiding, NFC en Kasgeld staan bij de snelle acties; de rondleiding staat bij Beheer. De bestaande rol- en pakketrechten blijven gelden.
 
-De zoekbalk op het kioskstartscherm zoekt in de beschikbare kioskappartementen en hun huurders, en in de voor de gebruiker toegankelijke pagina's en instellingen. Een ingelogde beheerder kan ook bedrijfsgegevens doorzoeken: huurders (inclusief archief en notities), appartementen, locaties, facturen (ook in het huurdersarchief), betalingen, contracten, regelingen, borg, onderhoud, kasgeld, werknemers, loonstroken, SMS-status en stroombeheer. Configuratie en niet-genoemde gegevens worden niet doorzocht. Voor beheerzoeken zijn minstens twee tekens nodig; de server controleert zowel de kiosk- als de beheersessie en de bedrijfs-, rol- en pakketrechten. Zoekresultaten openen het betreffende overzicht.
+De zoekbalk op het kioskstartscherm filtert de appartementen van de geselecteerde locatie op appartementnummer, huurder, locatienaam of adres.
 
 De mobiele onderbalk is compact, met knoppen van minimaal 44 px hoog en behoud van de veilige ruimte voor de thuisknop. De mobiele kiosk volgt de actuele schermhoogte, ook als de Safari-werkbalk na terugkeer van een betaalprovider verandert, zodat er geen lege strook boven de onderbalk ontstaat. De desktopbalk blijft ongewijzigd.
 

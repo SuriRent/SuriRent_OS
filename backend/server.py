@@ -45,7 +45,7 @@ from pdf_gen import (
     reminder_pdf_blue_house,
 )
 from invoice_payments import paid_amounts_by_invoice as _paid_amounts_by_invoice
-from invoice_payments import invoice_fine_amount, payment_invoice_ids, with_invoice_fine_label
+from invoice_payments import invoice_fine_amount, payment_invoice_ids, receipt_numbers_for_invoices, with_invoice_fine_label
 from document_images import pdf_first_page_jpeg
 from landing_content import (
     LANDING_DEFAULTS, DRAFT_ID, PUBLISHED_ID, merge_with_defaults,
@@ -16306,7 +16306,7 @@ def _group_invoices(invs: list, today) -> list:
 @api.get("/invoices/grouped")
 async def list_invoices_grouped(
     tab: str = "all", severity: str = "all", q: str = "", tenant_id: Optional[str] = None,
-    offset: int = 0, limit: int = 25, user=Depends(get_current_user),
+    offset: int = 0, limit: int = 25, include_receipts: bool = False, user=Depends(get_current_user),
 ):
     """Facturen per huurder, gepagineerd (25 huurders). Filter/zoek/KPI's over álle facturen."""
     invs = await _all_invoices_enriched(user)
@@ -16345,13 +16345,19 @@ async def list_invoices_grouped(
     limit = max(1, min(limit, 100))
     page = filtered[offset:offset + limit]
     page_ids = {g["tenant_id"] for g in page}
+    page_invoices = [i for i in invs if i["tenant_id"] in page_ids]
+    receipt_data = {}
+    if include_receipts:
+        receipt_numbers, ambiguous_receipts = await receipt_numbers_for_invoices(db, page_invoices, scope(user))
+        receipt_data = {"receipt_numbers": receipt_numbers, "ambiguous_receipts": ambiguous_receipts}
     return {
         "tenant_ids": [g["tenant_id"] for g in page],
-        "invoices": [i for i in invs if i["tenant_id"] in page_ids],
+        "invoices": page_invoices,
         "total": len(filtered),
         "offset": offset,
         "has_more": offset + limit < len(filtered),
         "summary": summary,
+        **receipt_data,
     }
 
 
