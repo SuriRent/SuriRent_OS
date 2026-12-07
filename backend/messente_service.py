@@ -23,8 +23,8 @@ GSM_EXTENDED = frozenset("\f^{}\\[~]|€")
 def validate_sms_body(body: str, *, max_segments: int = 1) -> None:
     if not body:
         raise MessenteError("SMS-bericht is leeg")
-    if max_segments not in (1, 2):
-        raise ValueError("SMS-validatie ondersteunt één of twee delen")
+    if max_segments not in (1, 2, 3, 4):
+        raise ValueError("SMS-validatie ondersteunt maximaal vier delen")
     if all(char in GSM_BASIC or char in GSM_EXTENDED for char in body):
         units = [2 if char in GSM_EXTENDED else 1 for char in body]
         single_limit, segment_limit = 160, 153
@@ -48,6 +48,10 @@ def validate_sms_body(body: str, *, max_segments: int = 1) -> None:
         if max_segments == 2:
             raise MessenteError(
                 "SMS-bericht is te lang voor twee SMS-delen."
+            )
+        if max_segments > 2:
+            raise MessenteError(
+                f"SMS-bericht is te lang voor {max_segments} SMS-delen."
             )
         raise MessenteError(
             "SMS-bericht is te lang voor één SMS. Kort het bericht in "

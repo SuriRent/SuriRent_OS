@@ -52,7 +52,7 @@ def test_utility_orders_with_isolated_mongodb(monkeypatch):
             await db.companies.insert_one({"id": "company-1", "name": "Testbedrijf"})
             await db.employees.insert_many([
                 {"id": "e1", "company_id": "company-1", "name": "Een", "phone": "+5971234567", "active": True},
-                {"id": "e2", "company_id": "company-1", "name": "Twee", "phone": "+5971234568", "active": True},
+                {"id": "e2", "company_id": "company-1", "name": "Zoë Maria van der Heijden-Santoso", "phone": "+5971234568", "active": True},
                 {"id": "other", "company_id": "company-2", "name": "Ander", "phone": "+5971234569", "active": True},
             ])
             await db.kiosk_printers.insert_one({"id": "p1", "company_id": "company-1", "name": "Test", "revoked": False, "kiosk_ids": ["isolated-utility-printer"]})
@@ -99,6 +99,19 @@ def test_utility_orders_with_isolated_mongodb(monkeypatch):
                     assert all(recipient["sms"]["status"] == "accepted" for recipient in order["recipients"])
                     assert order["printing"]["status"] == "queued"
                     assert sms.await_count == 2
+                    from messente_service import MessenteError, validate_sms_body
+                    messages = {call.args[2]: call.args[3] for call in sms.await_args_list}
+                    for phone, employee_name in (("+5971234567", "Een"), ("+5971234568", "Zoë Maria van der Heijden-Santoso")):
+                        message = messages[phone]
+                        assert message.startswith(
+                            f"Beste {employee_name}, er staat een nieuwe betaalopdracht voor EBS, SWM en Telesur. "
+                            "Bekijk het openstaande bedrag via onderstaande link:\nhttps://example.com/api/r/"
+                        )
+                        validate_sms_body(message, max_segments=4)
+                    assert len({message.rsplit("/", 1)[-1] for message in messages.values()}) == 2
+                    with pytest.raises(MessenteError):
+                        validate_sms_body(messages["+5971234568"], max_segments=3)
+                    assert all(call.kwargs["max_segments"] == 4 for call in sms.await_args_list)
                     event = json.loads(await asyncio.wait_for(ws.recv(), 5))
                     assert event["type"] == "REMOTE_PRINT"
                     assert event["target"] == "p1" and event["company_id"] == "company-1"
@@ -115,6 +128,33 @@ def test_utility_orders_with_isolated_mongodb(monkeypatch):
                     preview = await api.get(f"/api/utility-orders/{body['request_id']}/receipt-image")
                     assert preview.status_code == 200 and preview.headers["cache-control"] == "private, no-store"
                     assert preview.content == image.content
+                    in_progress_id = str(uuid.uuid4())
+                    await db.utility_orders.insert_one({
+                        "id": in_progress_id, "company_id": "company-1", "printing": {"status": "pending"},
+                        "recipients": [{"employee_id": "e1", "sms": {"status": "accepted"}}],
+                    })
+                    assert (await api.delete(f"/api/utility-orders/{in_progress_id}")).status_code == 409
+                    await db.utility_orders.update_one(
+                        {"id": in_progress_id},
+                        {"$set": {"printing.status": "queued", "recipients.0.sms.status": "sending"}},
+                    )
+                    assert (await api.delete(f"/api/utility-orders/{in_progress_id}")).status_code == 409
+                    await db.utility_orders.update_one(
+                        {"id": in_progress_id}, {"$set": {"recipients.0.sms.status": "accepted"}},
+                    )
+                    assert (await api.delete(f"/api/utility-orders/{in_progress_id}")).status_code == 200
+                    assert (await api.delete(f"/api/utility-orders/{body['request_id']}")).status_code == 200
+                    assert (await api.delete(f"/api/utility-orders/{body['request_id']}")).status_code == 200
+                    hidden = await db.utility_orders.find_one({"id": body["request_id"]})
+                    assert hidden["history_hidden"] is True and hidden["history_hidden_by"] == "admin-1"
+                    assert body["request_id"] not in [item["id"] for item in (await api.get("/api/utility-orders")).json()["orders"]]
+                    assert (await api.get(f"/api/r/{token}")).status_code == 200
+                    assert (await api.get(f"/api/utility-orders/{body['request_id']}/receipt-image")).status_code == 200
+                    assert await db.utility_bills.count_documents({"company_id": "company-1"}) == len(bills)
+                    assert (await api.post("/api/utility-orders", json=body)).status_code == 200
+                    assert sms.await_count == 2
+                    with pytest.raises(asyncio.TimeoutError):
+                        await asyncio.wait_for(ws.recv(), 0.3)
                     await db.sms_receipt_links.update_one(
                         {"_id": hashlib.sha256(token.encode("ascii")).hexdigest()},
                         {"$set": {"expires_at": server.now_utc() - timedelta(seconds=1)}},
@@ -141,12 +181,14 @@ def test_utility_orders_with_isolated_mongodb(monkeypatch):
                     assert (await api.post("/api/utility-orders", json=failure_body)).status_code == 200
                     assert sms.await_count == 3
                     user["active_company_id"] = "company-2"
+                    assert (await api.delete(f"/api/utility-orders/{body['request_id']}")).status_code == 404
                     assert (await api.get(f"/api/utility-orders/{body['request_id']}/receipt")).status_code == 404
                     assert (await api.get(f"/api/utility-orders/{body['request_id']}/receipt-image")).status_code == 404
                     assert (await api.put(f"/api/utility-orders/bills/{bills[0]}/paid", json={"paid": False})).status_code == 404
                     assert (await api.get("/api/utility-orders")).json()["accounts"] == []
                     user["role"] = "huurder"
                     assert (await api.get("/api/utility-orders")).status_code == 403
+                    assert (await api.delete(f"/api/utility-orders/{body['request_id']}")).status_code == 403
         finally:
             if web_task:
                 webserver.should_exit = True

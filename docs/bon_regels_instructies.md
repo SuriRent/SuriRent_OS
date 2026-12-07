@@ -13,6 +13,12 @@ De werknemer ontvangt de salarisbon via een persoonlijke SMS-link die 30 dagen g
 
 Geselecteerde medewerkers ontvangen de betaalopdracht via een persoonlijke SMS-link met dezelfde geldigheidsduur en vereisten. De opgeslagen opdracht bewaart de rekeninggegevens en bedragen van het moment van aanmaken. Handmatig betaald markeren verandert het kasgeld niet. Controleer onbevestigde sms- of printopdrachten voordat een nieuwe opdracht wordt gemaakt.
 
+De betaalopdracht-SMS spreekt iedere medewerker bij naam aan. Afhankelijk van de naam en de lengte van de link kan het bericht uit meerdere SMS-delen bestaan, met een maximum van vier.
+
+Een betaalopdracht kan uit de geschiedenis worden verwijderd zodra de verwerking niet meer bezig is. De opdracht blijft op de achtergrond bewaard voor bestaande bonlinks en om dubbele verzending bij een herhaling te voorkomen. Rekeningen, hun betaalstatus en eerder verzonden berichten of printopdrachten veranderen niet; bonlinks behouden hun oorspronkelijke geldigheidsduur.
+
+Een nieuwe kasuitgave in de categorie **Nutsvoorzieningen** koppelt alle op dat moment openstaande nutsrekeningen. Het bedrag moet in SRD exact gelijk zijn aan het getoonde totaal. De rekeningen worden in het overzicht als betaald getoond; dit is alleen een boeking en voert geen betaling, SMS of afdruk uit. Bij het verwijderen van de gekoppelde kasmutatie worden die rekeningen weer opengezet. Het bedrag, de valuta en categorie van een gekoppelde mutatie kunnen niet worden gewijzigd; verwijder de mutatie en boek opnieuw.
+
 ## Optioneel veld `openstaand_periode`
 
 - Type: tekst, bv. `"Aug, Sep 2026"` of `"Dec 2026, Jan 2027"`.

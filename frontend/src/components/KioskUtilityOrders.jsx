@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardList, Loader2 } from 'lucide-react';
+import { CheckCircle2, ClipboardList, FilePlus2, Loader2, Pencil, RotateCcw, Search, X } from 'lucide-react';
 import { api, formatError } from '../lib/api';
+import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from './KioskTablePagination';
+import { DesktopAccounts, DesktopHistory, DesktopOrder, UtilityCell, UtilityTable, utilityRowClass } from './KioskUtilityDesktop';
+import { hostConfirm } from './EmbedConfirm';
 
-const input = 'mt-1 h-12 w-full rounded-xl border-2 border-slate-200 px-3 text-base text-slate-900 focus:border-orange-500 outline-none';
+const input = 'mt-1 h-12 w-full min-w-0 max-w-full rounded-xl border-2 border-slate-200 px-3 text-base text-slate-900 focus:border-orange-500 outline-none';
 const button = 'min-h-11 rounded-xl bg-[#FF5C00] px-4 py-2 font-bold text-white disabled:opacity-50';
 const secondary = 'min-h-11 rounded-xl bg-slate-100 px-4 py-2 font-bold text-slate-700 disabled:opacity-50';
 const emptyAccount = { provider: 'ebs', customer_number: '', connection_number: '', address: '', name: '' };
@@ -20,7 +23,15 @@ const currentMonth = () => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 };
 
-function requestId() {
+const scrollForm = (form) => {
+  const body = form?.closest('[data-testid="kiosk-utility-orders-body"]');
+  if (!body) return;
+  const top = body.scrollTop + form.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  if (typeof body.scrollTo === 'function') body.scrollTo({ top, behavior: 'smooth' });
+  else body.scrollTop = top;
+};
+
+export function requestId() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -37,16 +48,68 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
   const [bill, setBill] = useState({ account_id: '', period: currentMonth(), amount: '' });
   const [editingBill, setEditingBill] = useState(null);
   const [refreshAccount, setRefreshAccount] = useState(false);
+  const [showBillForm, setShowBillForm] = useState(false);
+  const [showAccountForm, setShowAccountForm] = useState(false);
+  const [billSearch, setBillSearch] = useState('');
+  const [billStatus, setBillStatus] = useState('all');
+  const [billPage, setBillPage] = useState(1);
   const [selectedBills, setSelectedBills] = useState([]);
   const [selectedEmployees, setSelectedEmployees] = useState([]);
   const [pending, setPending] = useState(null);
   const [storageError, setStorageError] = useState('');
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
+  const billFormRef = useRef(null);
+  const billAmountRef = useRef(null);
+  const accountFormRef = useRef(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [receipt, setReceipt] = useState(null);
   const storageKey = data ? `utility-order-pending:${data.company_id}` : null;
+
+  useEffect(() => {
+    if (showBillForm) scrollForm(billFormRef.current);
+  }, [showBillForm, editingBill]);
+  useEffect(() => {
+    if (showAccountForm) scrollForm(accountFormRef.current);
+  }, [showAccountForm, editId]);
+
+  useEffect(() => {
+    const field = billAmountRef.current;
+    if (!field || tab !== 'bills') return undefined;
+    const body = field.closest('[data-testid="kiosk-utility-orders-body"]');
+    if (!body) return undefined;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const ensureVisible = () => {
+      frame = 0;
+      if (window.innerWidth >= 768 || document.activeElement !== field) return;
+      const bounds = body.getBoundingClientRect();
+      const fieldBounds = field.getBoundingClientRect();
+      const top = Math.max(bounds.top, viewport?.offsetTop || 0) + 12;
+      const bottom = Math.min(bounds.bottom, viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - 12;
+      if (fieldBounds.bottom > bottom) body.scrollTop += fieldBounds.bottom - bottom;
+      else if (fieldBounds.top < top) body.scrollTop -= top - fieldBounds.top;
+    };
+    const schedule = () => {
+      if (window.innerWidth >= 768 || document.activeElement !== field) return;
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(ensureVisible);
+      });
+    };
+    field.addEventListener('focus', schedule);
+    viewport?.addEventListener('resize', schedule);
+    viewport?.addEventListener('scroll', schedule);
+    window.addEventListener('resize', schedule);
+    return () => {
+      field.removeEventListener('focus', schedule);
+      viewport?.removeEventListener('resize', schedule);
+      viewport?.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [showBillForm, tab]);
 
   useEffect(() => () => {
     if (receipt?.imageUrl) URL.revokeObjectURL(receipt.imageUrl);
@@ -95,7 +158,7 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
     perform(async () => {
       if (editId) await api.put(`/utility-orders/accounts/${encodeURIComponent(editId)}`, account);
       else await api.post('/utility-orders/accounts', account);
-      setAccount(emptyAccount); setEditId(null);
+      setAccount(emptyAccount); setEditId(null); setShowAccountForm(false);
     }, 'Aansluiting opgeslagen. Bestaande rekeningen behouden hun oorspronkelijke gegevens.');
   };
   const saveBill = (event) => {
@@ -108,7 +171,7 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
     perform(async () => {
       if (editingBill) await api.put(`/utility-orders/bills/${encodeURIComponent(editingBill)}`, { amount, period: bill.period, refresh_account: refreshAccount });
       else await api.post('/utility-orders/bills', { ...bill, amount });
-      setBill((previous) => ({ ...previous, amount: '' })); setEditingBill(null); setRefreshAccount(false);
+      setBill((previous) => ({ ...previous, amount: '' })); setEditingBill(null); setRefreshAccount(false); setShowBillForm(false);
     }, 'Rekening opgeslagen. Eerdere betaalopdrachten blijven ongewijzigd. Er is geen kasmutatie gemaakt.');
   };
   const toggle = (setter, id) => setter((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
@@ -170,79 +233,145 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
   const showReceipt = (order) => perform(async () => {
     await loadReceipt(order.id);
   }, '');
-  const openBills = (data?.bills || []).filter((item) => item.status === 'open');
+  const removeOrder = async (order) => {
+    if (working.current) return;
+    const confirmed = await hostConfirm(
+      `Betaalopdracht van ${order.created_at.slice(0, 10)} uit de geschiedenis verwijderen?\n\nDe rekeningen en de eerder verstuurde bonlinks blijven bestaan. Verzonden sms-berichten en printopdrachten worden niet teruggedraaid.`
+    );
+    if (!confirmed) return;
+    await perform(async () => {
+      await api.delete(`/utility-orders/${encodeURIComponent(order.id)}`);
+      setReceipt((current) => current?.id === order.id ? null : current);
+    }, 'Betaalopdracht verwijderd uit de geschiedenis. De rekeningen zijn niet gewijzigd.');
+  };
+  const openBills = (data?.bills || []).filter((item) => item.status === 'open' && !item.utility_cash_processing);
+  const bills = data?.bills || [];
+  const filteredBills = bills.filter((item) => {
+    if (billStatus !== 'all' && item.status !== billStatus) return false;
+    const search = billSearch.trim().toLocaleLowerCase('nl');
+    return !search || [accountLabel(item.account), item.period, money(item.amount_cents), item.status === 'paid' ? 'Betaald' : 'Openstaand']
+      .some((value) => value.toLocaleLowerCase('nl').includes(search));
+  });
+  const currentBillPage = Math.min(billPage, Math.max(1, Math.ceil(filteredBills.length / KIOSK_TABLE_PAGE_SIZE)));
+  const shownBills = filteredBills.slice((currentBillPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentBillPage * KIOSK_TABLE_PAGE_SIZE);
+  const editBill = (item) => {
+    setEditingBill(item.id); setRefreshAccount(false);
+    setBill({ account_id: item.account_id, period: item.period, amount: (item.amount_cents / 100).toFixed(2) });
+    setShowBillForm(true);
+  };
+  const cancelBill = () => {
+    setEditingBill(null); setRefreshAccount(false);
+    setBill({ account_id: '', period: currentMonth(), amount: '' });
+    setShowBillForm(false);
+  };
+  const newBill = () => { cancelBill(); setShowBillForm(true); };
+  const cancelAccount = () => { setEditId(null); setAccount(emptyAccount); setShowAccountForm(false); };
+  const editAccount = (item) => {
+    setAccount({ provider: item.provider, customer_number: item.customer_number, connection_number: item.connection_number, address: item.address, name: item.name });
+    setEditId(item.id); setShowAccountForm(true);
+  };
+  const accountForm = <>
+    <h4 className="text-lg font-black">Aansluiting {editId ? 'bewerken' : 'toevoegen'}</h4>
+    <form ref={accountFormRef} onSubmit={saveAccount} className="grid gap-3 md:grid-cols-2">
+      <label>Leverancier<select className={input} value={account.provider} onChange={(e) => setAccount({ ...emptyAccount, provider: e.target.value })}><option value="ebs">EBS</option><option value="swm">SWM</option><option value="telesur">Telesur</option></select></label>
+      <label>Klantnummer<input className={input} required maxLength={80} value={account.customer_number} onChange={(e) => setAccount({ ...account, customer_number: e.target.value })} /></label>
+      {account.provider !== 'telesur' && <label>Aansluitnummer<input className={input} required maxLength={80} value={account.connection_number} onChange={(e) => setAccount({ ...account, connection_number: e.target.value })} /></label>}
+      {account.provider === 'ebs' && <label>Adres<input className={input} required maxLength={200} value={account.address} onChange={(e) => setAccount({ ...account, address: e.target.value })} /></label>}
+      {account.provider !== 'ebs' && <label>Naam<input className={input} required maxLength={120} value={account.name} onChange={(e) => setAccount({ ...account, name: e.target.value })} /></label>}
+      <div className="flex gap-2"><button className={button} disabled={busy}>Opslaan</button><button type="button" className={secondary} onClick={cancelAccount}>Annuleren</button></div>
+    </form>
+  </>;
 
   return <Shell title="Nutsrekeningen" subtitle="EBS, SWM en Telesur" Icon={ClipboardList}
-    testId="kiosk-utility-orders" onClose={onClose} wide xwide tall fullscreenMobile>
-    <div className="flex flex-wrap gap-2">
+    testId="kiosk-utility-orders" onClose={onClose} wide xwide tall fullscreenMobile clipMobileOverflow
+    footerClassName="md:hidden"
+    footer={data && tab === 'bills' ? <button type="button" onClick={() => {
+      if (showBillForm) scrollForm(billFormRef.current);
+      else newBill();
+    }} data-testid="kiosk-utility-new-bill-mobile"
+      className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white hover:bg-[#E05200]">
+      <FilePlus2 className="h-4 w-4" /> Nieuwe rekening
+    </button> : null}>
+    <div className="flex flex-nowrap gap-1 md:flex-wrap md:gap-2">
       {[['bills', 'Rekeningen'], ['accounts', 'Aansluitingen'], ['order', 'Betaalopdracht'], ['history', 'Geschiedenis']].map(([key, title]) =>
-        <button key={key} type="button" className={tab === key ? button : secondary} onClick={() => { setTab(key); setReceipt(null); }}>{title}</button>)}
+        <button key={key} type="button"
+          className={`min-h-11 min-w-0 flex-auto whitespace-nowrap rounded-xl px-1 py-2 font-bold md:flex-none md:px-4 md:text-base ${tab === key ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-700'}`}
+          onClick={() => { setTab(key); setReceipt(null); }}><span className="text-[clamp(0.5rem,2.8vw,0.875rem)] md:text-inherit">{title}</span></button>)}
     </div>
     {error && <div role="alert" className="rounded-xl bg-red-50 p-3 font-semibold text-red-700">{error}</div>}
     {storageError && <div role="alert" className="rounded-xl bg-red-50 p-3 font-semibold text-red-700">{storageError}</div>}
     {message && <div role="status" className="rounded-xl bg-green-50 p-3 font-semibold text-green-700">{message}</div>}
     {!data ? <div className="py-8 text-center"><Loader2 className="mx-auto animate-spin" /><button className={secondary} onClick={() => perform(load, '')}>Opnieuw laden</button></div> : <>
-      {tab === 'accounts' && <section className="space-y-4">
-        <h4 className="text-lg font-black">Aansluiting {editId ? 'bewerken' : 'toevoegen'}</h4>
-        <form onSubmit={saveAccount} className="grid gap-3 md:grid-cols-2">
-          <label>Leverancier<select className={input} value={account.provider} onChange={(e) => setAccount({ ...emptyAccount, provider: e.target.value })}><option value="ebs">EBS</option><option value="swm">SWM</option><option value="telesur">Telesur</option></select></label>
-          <label>Klantnummer<input className={input} required maxLength={80} value={account.customer_number} onChange={(e) => setAccount({ ...account, customer_number: e.target.value })} /></label>
-          {account.provider !== 'telesur' && <label>Aansluitnummer<input className={input} required maxLength={80} value={account.connection_number} onChange={(e) => setAccount({ ...account, connection_number: e.target.value })} /></label>}
-          {account.provider === 'ebs' && <label>Adres<input className={input} required maxLength={200} value={account.address} onChange={(e) => setAccount({ ...account, address: e.target.value })} /></label>}
-          {account.provider !== 'ebs' && <label>Naam<input className={input} required maxLength={120} value={account.name} onChange={(e) => setAccount({ ...account, name: e.target.value })} /></label>}
-          <div className="flex gap-2"><button className={button} disabled={busy}>Opslaan</button>{editId && <button type="button" className={secondary} onClick={() => { setEditId(null); setAccount(emptyAccount); }}>Annuleren</button>}</div>
-        </form>
-        <h4 className="font-black">Opgeslagen aansluitingen</h4>
-        {!data.accounts.length && <p>Nog geen aansluitingen. Voeg eerst een aansluiting toe.</p>}
-        {data.accounts.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3"><span>{accountLabel(item)}</span><button type="button" className={secondary} onClick={() => { setAccount({ provider: item.provider, customer_number: item.customer_number, connection_number: item.connection_number, address: item.address, name: item.name }); setEditId(item.id); }}>Bewerken</button></div>)}
-      </section>}
+      {tab === 'accounts' && <DesktopAccounts accounts={data.accounts} labels={labels} form={showAccountForm && accountForm}
+        onNew={() => { cancelAccount(); setShowAccountForm(true); }} onEdit={editAccount} />}
       {tab === 'bills' && <section className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex min-h-14 min-w-0 basis-full flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-[#FF5C00] md:min-w-[220px] md:basis-auto">
+            <Search className="h-5 w-5 shrink-0 text-slate-400" />
+            <input value={billSearch} onChange={(event) => { setBillSearch(event.target.value); setBillPage(1); }}
+              aria-label="Zoek nutsrekening" placeholder="Zoek leverancier, klantnummer, aansluiting of maand…"
+              className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
+            {billSearch && <button type="button" onClick={() => { setBillSearch(''); setBillPage(1); }} aria-label="Zoekopdracht wissen" className="flex h-11 w-11 shrink-0 items-center justify-center"><X className="h-4 w-4 text-slate-400" /></button>}
+          </label>
+          <button type="button" onClick={newBill} className="hidden min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white hover:bg-[#E05200] md:inline-flex">
+            <FilePlus2 className="h-4 w-4" /> Nieuwe rekening
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Rekeningstatus">
+          {[['all', 'Alle', bills.length], ['open', 'Openstaand', openBills.length], ['paid', 'Betaald', bills.filter((item) => item.status === 'paid').length]].map(([key, title, count]) =>
+            <button key={key} type="button" role="tab" aria-selected={billStatus === key} onClick={() => { setBillStatus(key); setBillPage(1); }}
+              className={`min-h-12 rounded-xl px-4 text-sm font-bold transition ${billStatus === key ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{title} ({count})</button>)}
+        </div>
+        {showBillForm && <>
         <h4 className="text-lg font-black">{editingBill ? 'Rekening aanpassen' : 'Maandrekening boeken'}</h4>
-        <form onSubmit={saveBill} className="grid gap-3 md:grid-cols-3">
-          <label>Aansluiting<select className={input} required disabled={!!editingBill} value={bill.account_id} onChange={(e) => setBill({ ...bill, account_id: e.target.value })}><option value="">Kies aansluiting</option>{data.accounts.map((item) => <option value={item.id} key={item.id}>{accountLabel(item)}</option>)}</select></label>
-          <label>Maand<input className={input} required type="month" value={bill.period} onChange={(e) => setBill({ ...bill, period: e.target.value })} /></label>
-          <label>Openstaand bedrag (SRD)<input className={input} required inputMode="decimal" value={bill.amount} onChange={(e) => setBill({ ...bill, amount: e.target.value })} placeholder="0,00" /></label>
+        <form ref={billFormRef} onSubmit={saveBill} className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-3">
+          <label className="min-w-0">Aansluiting<select className={input} required disabled={!!editingBill} value={bill.account_id} onChange={(e) => setBill({ ...bill, account_id: e.target.value })}><option value="">Kies aansluiting</option>{data.accounts.map((item) => <option value={item.id} key={item.id}>{accountLabel(item)}</option>)}</select></label>
+          <label className="min-w-0">Maand
+            <span className="mt-1 flex h-11 w-full min-w-0 max-w-full items-center overflow-hidden rounded-xl border-2 border-slate-200 bg-white px-3 focus-within:border-orange-500 md:h-14">
+              <input className="block !h-full w-full min-w-0 max-w-full appearance-none !min-h-0 !rounded-none !border-0 !bg-transparent !p-0 text-base text-slate-900 outline-none"
+                required type="month" value={bill.period} onChange={(e) => setBill({ ...bill, period: e.target.value })} />
+            </span>
+          </label>
+          <label className="min-w-0">Openstaand bedrag (SRD)<input ref={billAmountRef} className={input} required inputMode="decimal" value={bill.amount} onChange={(e) => setBill({ ...bill, amount: e.target.value })} placeholder="0,00" /></label>
           {editingBill && <label className="flex items-center gap-2 md:col-span-3"><input type="checkbox" className="h-5 w-5" checked={refreshAccount} onChange={(e) => setRefreshAccount(e.target.checked)} />Bijgewerkte aansluitgegevens overnemen</label>}
-          <div className="flex gap-2"><button className={button} disabled={busy || !data.accounts.length}>Opslaan</button>{editingBill && <button type="button" className={secondary} onClick={() => { setEditingBill(null); setBill({ ...bill, amount: '' }); }}>Annuleren</button>}</div>
+          <div className="flex gap-2"><button className={button} disabled={busy || !data.accounts.length}>Opslaan</button><button type="button" className={secondary} onClick={cancelBill}>Annuleren</button></div>
         </form>
+        </>}
         <p className="text-sm text-slate-500">Betaald markeren verandert het kasgeld niet.</p>
-        {data.bills.map((item) => <div key={item.id} className="rounded-xl bg-slate-50 p-3">
-          <div className="font-bold">{accountLabel(item.account)}</div><div>{item.period} · {money(item.amount_cents)} · {item.status === 'paid' ? 'Betaald' : 'Openstaand'}</div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {item.status === 'open' && <button className={secondary} disabled={busy} onClick={() => { setEditingBill(item.id); setRefreshAccount(false); setBill({ account_id: item.account_id, period: item.period, amount: (item.amount_cents / 100).toFixed(2) }); }}>Aanpassen</button>}
-            <button className={secondary} disabled={busy} onClick={() => perform(() => api.put(`/utility-orders/bills/${encodeURIComponent(item.id)}/paid`, { paid: item.status !== 'paid' }), 'Status bijgewerkt. Het kasgeld is niet gewijzigd.')}>{item.status === 'paid' ? 'Weer openzetten' : 'Markeer als betaald'}</button>
-          </div>
-        </div>)}
+          <UtilityTable testId="kiosk-utility-bills-table" minWidth="md:min-w-[950px]">
+              <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
+                <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Leverancier</th>
+                <th scope="col" className="w-[13%] border-r border-slate-200 px-3 py-4">Klantnummer</th>
+                <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Aansluitnummer</th>
+                <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Naam / adres</th>
+                <th scope="col" className="w-[10%] border-r border-slate-200 px-3 py-4">Maand</th>
+                <th scope="col" className="w-[11%] border-r border-slate-200 px-3 py-4">Status</th>
+                <th scope="col" className="w-[13%] border-r border-slate-200 px-3 py-4">Bedrag</th>
+                <th scope="col" className="w-[14%] px-3 py-4">Acties</th>
+              </tr></thead>
+              <tbody className="block md:table-row-group">{shownBills.map((item) => <tr key={item.id} className={utilityRowClass}>
+                <UtilityCell label="Leverancier" className="font-bold">{labels[item.account.provider]}</UtilityCell>
+                <UtilityCell label="Klantnummer">{item.account.customer_number}</UtilityCell>
+                <UtilityCell label="Aansluitnummer">{item.account.connection_number || '—'}</UtilityCell>
+                <UtilityCell label="Naam / adres">{[item.account.name, item.account.address].filter(Boolean).join(' · ') || '—'}</UtilityCell>
+                <UtilityCell label="Maand">{item.period}</UtilityCell>
+                <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${item.status === 'paid' ? 'bg-emerald-50 text-emerald-700' : 'bg-orange-50 text-orange-700'}`}>{item.utility_cash_processing ? 'Wordt verwerkt' : item.status === 'paid' ? 'Betaald' : 'Openstaand'}</span>{item.utility_cash_id && item.status === 'paid' && <span className="block text-xs text-slate-500">Via kasmutatie</span>}</UtilityCell>
+                <UtilityCell label="Bedrag">{money(item.amount_cents)}</UtilityCell>
+                <UtilityCell label="Acties" className="md:border-r-0"><div className="flex gap-1">
+                  {item.status === 'open' && <button type="button" aria-label="Aanpassen" title="Aanpassen" className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-orange-200 bg-white text-[#FF5C00] hover:bg-orange-50 disabled:opacity-50" disabled={busy || !!item.utility_cash_id} onClick={() => editBill(item)}><Pencil className="h-4 w-4" /><span className="sr-only">Aanpassen</span></button>}
+                  <button type="button" aria-label={item.status === 'paid' ? 'Weer openzetten' : 'Markeer als betaald'} title={item.utility_cash_id ? 'Verwijder eerst de gekoppelde kasmutatie' : item.status === 'paid' ? 'Weer openzetten' : 'Markeer als betaald'} className="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-50" disabled={busy || !!item.utility_cash_id} onClick={() => perform(() => api.put(`/utility-orders/bills/${encodeURIComponent(item.id)}/paid`, { paid: item.status !== 'paid' }), 'Status bijgewerkt. Het kasgeld is niet gewijzigd.')}>{item.status === 'paid' ? <RotateCcw className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}<span className="sr-only">{item.status === 'paid' ? 'Weer openzetten' : 'Markeer als betaald'}</span></button>
+                </div></UtilityCell>
+              </tr>)}</tbody>
+          </UtilityTable>
+          {!filteredBills.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500">Geen rekeningen gevonden.</p>}
+          <KioskTablePagination count={filteredBills.length} page={currentBillPage} setPage={setBillPage} unit="rekeningen" label="Pagina's nutsrekeningen" />
       </section>}
-      {tab === 'order' && <section className="space-y-4">
-        <h4 className="text-lg font-black">Kies openstaande rekeningen</h4>
-        {!openBills.length && <p>Er zijn geen openstaande rekeningen.</p>}
-        {openBills.map((item) => <label key={item.id} className="flex items-center gap-3 rounded-xl bg-slate-50 p-3"><input type="checkbox" className="h-5 w-5" disabled={!!pending} checked={selectedBills.includes(item.id)} onChange={() => toggle(setSelectedBills, item.id)} /><span>{accountLabel(item.account)} · {item.period} · {money(item.amount_cents)}</span></label>)}
-        <p className="font-black">Totaal: {money(openBills.filter((item) => selectedBills.includes(item.id)).reduce((sum, item) => sum + item.amount_cents, 0))}</p>
-        <h4 className="text-lg font-black">Kies medewerkers voor sms</h4>
-        {!data.employees.length && <p>Geen actieve medewerkers gevonden.</p>}
-        {data.employees.map((item) => <label key={item.id} className="flex items-center gap-3 rounded-xl bg-slate-50 p-3"><input type="checkbox" className="h-5 w-5" disabled={!!pending} checked={selectedEmployees.includes(item.id)} onChange={() => toggle(setSelectedEmployees, item.id)} /><span>{item.name} · {item.phone || 'Geen telefoonnummer'}</span></label>)}
-        <p className="text-sm text-slate-500">De bon wordt aan actieve kioskprinters aangeboden. Dit is geen bevestiging van een afdruk of betaling. Controleer eerdere opdrachten voordat u dezelfde rekening opnieuw verstuurt.</p>
-        {pending && <p role="status" className="font-bold text-orange-700">Een eerdere opdracht is onbevestigd. Probeer dezelfde opdracht opnieuw.</p>}
-        <button className={button} disabled={busy || !!storageError} onClick={submitOrder}>{busy ? 'Bezig…' : pending ? 'Opdracht opnieuw controleren' : 'Betaalopdracht maken en versturen'}</button>
-      </section>}
-      {tab === 'history' && <section className="space-y-3">
-        <h4 className="text-lg font-black">Laatste 100 betaalopdrachten</h4>
-        <button type="button" className={secondary} disabled={busy} onClick={() => perform(async () => {}, 'Status vernieuwd.')}>Status vernieuwen</button>
-        {!data.orders.length && <p>Nog geen betaalopdrachten.</p>}
-        {data.orders.map((order) => <div key={order.id} className="rounded-xl bg-slate-50 p-3">
-          <div className="font-bold">{order.created_at.slice(0, 10)} · {money(order.bills.reduce((sum, item) => sum + item.amount_cents, 0))}</div>
-          {order.recipients.map((recipient) => <div key={recipient.employee_id} className="text-sm">SMS {recipient.name}: {statusText[recipient.sms.status] || recipient.sms.status}</div>)}
-          <div className="text-sm">Printer: {statusText[order.printing.status] || order.printing.status}{order.printing.total ? ` (${order.printing.queued}/${order.printing.total})` : ''}</div>
-          <button type="button" className={`${secondary} mt-2`} disabled={busy} onClick={() => showReceipt(order)}>Bon bekijken</button>
-          {receipt?.id === order.id && <div className="mt-3">
-            <img src={receipt.imageUrl} alt="Betaalopdracht met openstaande rekeningen en totaal" className="mx-auto h-auto w-full max-w-2xl bg-white" />
-            <details className="mt-2"><summary className="cursor-pointer font-bold text-slate-700">Bon als tekst</summary>
-              <pre className="mt-2 overflow-x-auto rounded-xl bg-white p-3 text-sm leading-5">{receipt.lines.map((line, index) => <span key={index} className={`block ${line.bold ? 'font-bold' : ''} ${line.align === 'center' ? 'text-center' : ''}`}>{line.text || '\u00a0'}</span>)}</pre>
-            </details>
-          </div>}
-        </div>)}
-      </section>}
+      {tab === 'order' && <DesktopOrder openBills={openBills} employees={data.employees}
+        selectedBills={selectedBills} selectedEmployees={selectedEmployees} pending={pending} busy={busy} storageError={storageError}
+        toggle={toggle} setSelectedBills={setSelectedBills} setSelectedEmployees={setSelectedEmployees}
+        accountLabel={accountLabel} labels={labels} money={money} onSubmit={submitOrder} />}
+      {tab === 'history' && <DesktopHistory orders={data.orders} receipt={receipt} busy={busy}
+        onRefresh={() => perform(async () => {}, 'Status vernieuwd.')} onShowReceipt={showReceipt} onRemove={removeOrder} statusText={statusText} money={money} />}
     </>}
   </Shell>;
 }
