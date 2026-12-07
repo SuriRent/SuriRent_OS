@@ -71,6 +71,7 @@ import { NfcLinkModal } from '../../components/NfcLinkModal';
 import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
 import KioskQuickAddDesktop, { useKioskQuickAddRole } from '../../components/KioskQuickAddDesktop';
+import KioskUtilityOrders from '../../components/KioskUtilityOrders';
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
@@ -6520,6 +6521,7 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
     { key: 'maintenance', label: 'Onderhoud melden',  Icon: Wrench },
     { key: 'nfc',         label: 'NFC-tag koppelen',  Icon: Nfc },
     { key: 'kasgeld',     label: 'Kasgeld',           Icon: Wallet },
+    ...(hasAdminAccess ? [{ key: 'utility-orders', label: 'Nutsrekeningen', Icon: Receipt }] : []),
     ...(hasPowerAccess ? [{ key: 'stroom', label: 'Stroom', Icon: Zap }] : []),
   ];
   const adminTiles = hasAdminAccess && role ? [
@@ -6769,6 +6771,7 @@ export default function KioskLayout() {
   const [showAddInvoice, setShowAddInvoice] = useState(false);
   const [showPaymentsViewer, setShowPaymentsViewer] = useState(false);
   const [showAddMaintenance, setShowAddMaintenance] = useState(false);
+  const [showUtilityOrders, setShowUtilityOrders] = useState(false);
   // Bump om ApartmentSelect te forceren opnieuw te fetchen na een aanmaak
   const [apartmentsReloadKey, setApartmentsReloadKey] = useState(0);
 
@@ -6862,6 +6865,7 @@ export default function KioskLayout() {
       else if (key === 'invoice') setShowAddInvoice(true);
       else if (key === 'payments') setShowPaymentsViewer(true);
       else if (key === 'maintenance') setShowAddMaintenance(true);
+      else if (key === 'utility-orders') setShowUtilityOrders(true);
       else if (key === 'kasgeld') setStep('kasgeld');
       else if (key === 'stroom') setStep('stroom');
       else if (key === 'scanid') setPhoneScanOpen(true);
@@ -7186,6 +7190,7 @@ export default function KioskLayout() {
     'company-overview': [showCompanyOverview, setShowCompanyOverview],
     'add-tenant': [showAddTenant, setShowAddTenant], 'add-invoice': [showAddInvoice, setShowAddInvoice],
     'add-maintenance': [showAddMaintenance, setShowAddMaintenance], facturen: [showInvoicesModal, setShowInvoicesModal],
+    'utility-orders': [showUtilityOrders, setShowUtilityOrders],
   };
   const popupKey = Object.keys(popupSetters).find((k) => popupSetters[k][0]) || adminPopup || null;
   useEffect(() => {
@@ -7463,7 +7468,7 @@ export default function KioskLayout() {
   }, [step, apartment]);
 
   const displayBlocked = showAddSheet || adminPopup || showAddTenant || showAddApartment
-    || showAddLocation || showAddContract || showAddInvoice || showPaymentsViewer || showAddMaintenance
+    || showAddLocation || showAddContract || showAddInvoice || showPaymentsViewer || showAddMaintenance || showUtilityOrders
     || moveOutTenant || outstandingDebtsOpen || showInvoicesModal || searchOpen || depositFor
     || contractFor || nfcLink || phoneScanOpen || manualOpen || displayControlsOpen;
   const customerDisplay = useCashierDisplay(customerDisplayState({
@@ -7759,6 +7764,7 @@ export default function KioskLayout() {
       {contractFor && (
         <KioskContractSignModal Shell={KioskModalShell} tenantId={contractFor} onClose={() => setContractFor(null)} />
       )}
+      {showUtilityOrders && hasAdminAccess && <KioskUtilityOrders Shell={KioskModalShell} onClose={() => { setShowUtilityOrders(false); returnToMenu(); }} />}
       {adminPopup && hasAdminAccess && !(isStaffSession() && (adminPopup === 'instellingen' || adminPopup.startsWith('inst-'))) && (
         <KioskAdminPopup id={adminPopup} Shell={KioskModalShell} onClose={() => { setAdminPopup(null); returnToMenu(); }} />
       )}
@@ -7846,7 +7852,7 @@ export default function KioskLayout() {
           </div>
         </nav>
       ), document.body)}
-      {showMobileKioskBar && !tenantBar && !isUi && !keyboardOpen && !showAddSheet && !(showAddTenant || showAddApartment || showAddLocation || showAddContract || showAddInvoice || showPaymentsViewer || showAddMaintenance || nfcLink) && createPortal((
+      {showMobileKioskBar && !tenantBar && !isUi && !keyboardOpen && !showAddSheet && !(showAddTenant || showAddApartment || showAddLocation || showAddContract || showAddInvoice || showPaymentsViewer || showAddMaintenance || showUtilityOrders || nfcLink) && createPortal((
         <>
           <button
             type="button"

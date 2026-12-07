@@ -508,7 +508,7 @@ DEFAULT_COMPANY_NAME = "SuriRent N.V."
 # Collections that hold per-company business data
 TENANT_SCOPED_COLLECTIONS = [
     "apartments", "tenants", "payments", "contracts", "invoices",
-    "employees", "salaries", "salary_periods", "deposits", "maintenance", "kasgeld",
+    "employees", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "deposits", "maintenance", "kasgeld",
     "push_subs", "locations",
 ]
 
@@ -590,6 +590,9 @@ async def lifespan(app: FastAPI):
     await db.maintenance.create_index([("company_id", 1), ("created_at", -1)])
     await db.salaries.create_index([("company_id", 1), ("paid_at", -1)])
     await db.salary_periods.create_index([("company_id", 1), ("employee_id", 1), ("period_year", 1), ("period_month", 1)], unique=True)
+    await db.utility_accounts.create_index([("company_id", 1), ("provider", 1), ("customer_number", 1), ("connection_number", 1)], unique=True)
+    await db.utility_bills.create_index([("company_id", 1), ("account_id", 1), ("period", 1)], unique=True)
+    await db.utility_orders.create_index([("company_id", 1), ("id", 1)], unique=True)
     await db.employees.create_index([("company_id", 1), ("name", 1)])
     await db.payment_plans.create_index([("company_id", 1), ("created_at", -1)])
     await db.users.create_index("employee_id")
@@ -873,7 +876,13 @@ async def lifespan(app: FastAPI):
     from routes.rent_checkout import poll_pending
     rent_checkout_task = asyncio.create_task(poll_pending())
     salary_delivery_task = asyncio.create_task(_salary_delivery_loop())
+    utility_delivery_task = asyncio.create_task(_utility_delivery_loop())
     yield
+    utility_delivery_task.cancel()
+    try:
+        await utility_delivery_task
+    except asyncio.CancelledError:
+        pass
     salary_delivery_task.cancel()
     try:
         await salary_delivery_task
@@ -3018,7 +3027,7 @@ async def superadmin_wipe_all_companies(
         "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld",
         "kiosk_pins", "landing_leads", "locations", "maintenance",
         "payment_plan_installments", "payment_plans", "payments", "push_subs",
-        "saas_payment_requests", "salaries", "salary_periods", "subscription_invoices",
+        "saas_payment_requests", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "subscription_invoices",
         "subscription_payments", "tenants",
     ]
     deleted: dict[str, int] = {}
@@ -6527,6 +6536,14 @@ async def _restore_company_backup_impl(body: BackupRestoreRequest, user):
                 d["id"] = target_cid
             elif coll != "landing_assets":
                 d["company_id"] = target_cid
+            if coll == "utility_orders":
+                printing = d.get("printing") or {}
+                if printing.get("status") in ("pending", "sending"):
+                    d["printing"] = {**printing, "status": "unconfirmed"}
+                for recipient in d.get("recipients") or []:
+                    sms = recipient.get("sms") or {}
+                    if sms.get("status") in ("pending", "sending"):
+                        recipient["sms"] = {**sms, "status": "unconfirmed"}
             keys = base_keys
             if keys == ("id",) and not d.get("id"):
                 fb = BACKUP_FALLBACK_KEYS.get(coll)
@@ -15737,6 +15754,15 @@ async def sms_receipt_image(token: str):
         png = await asyncio.to_thread(_render_receipt_png, data)
         jpg = await asyncio.to_thread(_receipt_png_to_jpg, png)
         response = Response(content=jpg, media_type="image/jpeg")
+    elif link.get("document_type") == "utility_order":
+        order = await db.utility_orders.find_one({
+            "id": link["utility_order_id"], "company_id": link["company_id"],
+        }, {"_id": 0})
+        if not order:
+            raise HTTPException(status_code=404, detail="Betaalopdracht niet beschikbaar")
+        png = await asyncio.to_thread(_render_receipt_png, await _utility_order_receipt(order))
+        jpg = await asyncio.to_thread(_receipt_png_to_jpg, png)
+        response = Response(content=jpg, media_type="image/jpeg")
     else:
         payment = await db.payments.find_one({
             "id": link["payment_id"], "company_id": link["company_id"],
@@ -17837,7 +17863,7 @@ async def _demo_reset_tick():
     collections = [
         "tenants", "apartments", "locations", "contracts", "invoices",
         "payments", "payment_plans", "payment_plan_installments", "deposits",
-        "employees", "salary_periods", "cash_book", "maintenance", "kasgeld", "kasgeld_entries",
+        "employees", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "cash_book", "maintenance", "kasgeld", "kasgeld_entries",
         "fines", "notifications", "kiosk_sessions", "power_devices", "power_log", "rent_checkouts", "customer_displays",
     ]
     for coll in collections:
@@ -18503,6 +18529,325 @@ async def reverse_salary_payout(period_id: str, payout_id: str, user=Depends(den
     except Exception:
         _logging.getLogger("uvicorn.error").exception("Annuleren salarisbon mislukt voor uitbetaling %s", payout_id)
     return _salary_period_out(updated)
+
+
+class UtilityAccountIn(BaseModel):
+    provider: Literal["ebs", "swm", "telesur"]
+    customer_number: str = Field(min_length=1, max_length=80)
+    connection_number: str = Field(default="", max_length=80)
+    address: str = Field(default="", max_length=200)
+    name: str = Field(default="", max_length=120)
+
+
+class UtilityBillIn(BaseModel):
+    account_id: str = Field(min_length=1, max_length=80)
+    period: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
+    amount: Decimal
+
+
+class UtilityPaidIn(BaseModel):
+    paid: bool
+
+
+def _utility_amount(value) -> int:
+    cents = _salary_cents(value)
+    if cents <= 0 or cents > 1_000_000_000_000:
+        raise HTTPException(status_code=400, detail="Gebruik een bedrag tussen SRD 0,01 en SRD 10.000.000.000,00.")
+    return cents
+
+
+class UtilityOrderIn(BaseModel):
+    request_id: uuid.UUID
+    bill_ids: List[str] = Field(min_length=1, max_length=100)
+    employee_ids: List[str] = Field(min_length=1, max_length=30)
+
+
+def _utility_company(user: dict) -> str:
+    if user.get("role") not in ("admin", "owner", "superadmin", "boekhouder"):
+        raise HTTPException(status_code=403, detail="Onvoldoende rechten")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    return cid
+
+
+@api.get("/utility-orders")
+async def utility_orders_overview(user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    accounts, bills, orders, employees = await asyncio.gather(
+        db.utility_accounts.find({"company_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(None),
+        db.utility_bills.find({"company_id": cid}, {"_id": 0}).sort("period", -1).to_list(None),
+        db.utility_orders.find({"company_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(100),
+        db.employees.find({"company_id": cid, "active": {"$ne": False}}, {"_id": 0, "id": 1, "name": 1, "phone": 1}).sort("name", 1).to_list(500),
+    )
+    return {"company_id": cid, "accounts": accounts, "bills": bills, "orders": orders, "employees": employees}
+
+
+def _utility_account_fields(body: UtilityAccountIn) -> dict:
+    fields = {key: value.strip() for key, value in body.model_dump().items()}
+    if not fields["customer_number"] or (fields["provider"] in ("ebs", "swm") and not fields["connection_number"]):
+        raise HTTPException(status_code=400, detail="Vul het klantnummer en het aansluitnummer in.")
+    if fields["provider"] == "ebs" and not fields["address"]:
+        raise HTTPException(status_code=400, detail="Vul het adres van de EBS-aansluiting in.")
+    if fields["provider"] in ("swm", "telesur") and not fields["name"]:
+        raise HTTPException(status_code=400, detail="Vul de naam op de rekening in.")
+    if fields["provider"] == "telesur":
+        fields["connection_number"] = ""
+    return fields
+
+
+@api.post("/utility-orders/accounts")
+async def create_utility_account(body: UtilityAccountIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    fields = _utility_account_fields(body)
+    account = {"id": new_id(), "company_id": cid, **fields, "created_at": iso(now_utc())}
+    try:
+        await db.utility_accounts.insert_one(account)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Deze aansluiting is al opgeslagen.")
+    account.pop("_id", None)
+    return account
+
+
+@api.put("/utility-orders/accounts/{account_id}")
+async def update_utility_account(account_id: str, body: UtilityAccountIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    try:
+        account = await db.utility_accounts.find_one_and_update(
+            {"id": account_id, "company_id": cid}, {"$set": _utility_account_fields(body)},
+            projection={"_id": 0}, return_document=True,
+        )
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Deze aansluiting is al opgeslagen.")
+    if not account:
+        raise HTTPException(status_code=404, detail="Aansluiting niet gevonden.")
+    return account
+
+
+@api.post("/utility-orders/bills")
+async def create_utility_bill(body: UtilityBillIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    amount = _utility_amount(body.amount)
+    account = await db.utility_accounts.find_one({"id": body.account_id, "company_id": cid}, {"_id": 0})
+    if not account:
+        raise HTTPException(status_code=404, detail="Aansluiting niet gevonden.")
+    bill = {"id": new_id(), "company_id": cid, "account_id": account["id"], "period": body.period,
+            "amount_cents": amount, "status": "open", "created_at": iso(now_utc()),
+            "account": {key: account[key] for key in ("provider", "customer_number", "connection_number", "address", "name")}}
+    try:
+        await db.utility_bills.insert_one(bill)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Voor deze aansluiting is al een rekening voor deze maand geboekt.")
+    bill.pop("_id", None)
+    return bill
+
+
+class UtilityAmountIn(BaseModel):
+    amount: Decimal
+    period: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
+    refresh_account: bool = False
+
+
+@api.put("/utility-orders/bills/{bill_id}")
+async def update_utility_bill(bill_id: str, body: UtilityAmountIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    amount = _utility_amount(body.amount)
+    updates = {"amount_cents": amount, "period": body.period, "updated_at": iso(now_utc())}
+    if body.refresh_account:
+        existing = await db.utility_bills.find_one({"company_id": cid, "id": bill_id, "status": "open"}, {"_id": 0, "account_id": 1})
+        account = await db.utility_accounts.find_one({"company_id": cid, "id": (existing or {}).get("account_id")}, {"_id": 0})
+        if not account:
+            raise HTTPException(status_code=409, detail="Aansluiting niet gevonden; gegevens kunnen niet worden vernieuwd.")
+        updates["account"] = {key: account[key] for key in ("provider", "customer_number", "connection_number", "address", "name")}
+    try:
+        bill = await db.utility_bills.find_one_and_update(
+            {"company_id": cid, "id": bill_id, "status": "open"}, {"$set": updates},
+            projection={"_id": 0}, return_document=True,
+        )
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Voor deze aansluiting is al een rekening voor deze maand geboekt.")
+    if not bill:
+        raise HTTPException(status_code=409, detail="Rekening bestaat niet of is niet meer open.")
+    return bill
+
+
+@api.put("/utility-orders/bills/{bill_id}/paid")
+async def update_utility_bill_paid(bill_id: str, body: UtilityPaidIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    update = {"status": "paid" if body.paid else "open",
+              "status_changed_at": iso(now_utc()), "status_changed_by": user.get("id")}
+    bill = await db.utility_bills.find_one_and_update(
+        {"company_id": cid, "id": bill_id}, {"$set": update}, projection={"_id": 0}, return_document=True,
+    )
+    if not bill:
+        raise HTTPException(status_code=404, detail="Rekening niet gevonden.")
+    return bill
+
+
+async def _utility_order_receipt(order: dict) -> dict:
+    import textwrap
+
+    company = await db.companies.find_one({"id": order["company_id"]}, {"_id": 0, "name": 1}) or {}
+    settings = await db.company_settings.find_one({"company_id": order["company_id"]}, {"_id": 0, "receipts": 1}) or {}
+    font_size, fonts, zoom = _receipt_fonts(settings.get("receipts") or {})
+    width = 21
+
+    def line(text, align="left", bold=False, size="normal"):
+        return {"text": text, "align": align, "bold": bold, "size": size}
+
+    def wrap(text, **options):
+        return [line(part, **options) for part in textwrap.wrap(str(text), width=width) or [""]]
+
+    def money(cents):
+        return "SRD " + f"{Decimal(cents) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    lines = wrap(company.get("name") or "SuriRent", align="center", bold=True, size="large")
+    lines += [line("BETAALOPDRACHT", "center", True), line("GEEN BETALINGSBEWIJS", "center"), line("-" * width)]
+    lines += wrap(f"Opdracht: {order['id']}")
+    lines += wrap(f"Datum: {order['created_at'][:10]}")
+    for provider, label in (("ebs", "EBS STROOM"), ("swm", "SWM WATER"), ("telesur", "TELESUR INTERNET")):
+        bills = [bill for bill in order["bills"] if bill["account"]["provider"] == provider]
+        if not bills:
+            continue
+        lines += [line("-" * width), line(label, bold=True)]
+        for bill in bills:
+            account = bill["account"]
+            lines += wrap(f"Klantnr: {account['customer_number']}")
+            if account.get("connection_number"):
+                lines += wrap(f"Aansl.nr: {account['connection_number']}")
+            if account.get("address"):
+                lines += wrap(f"Adres: {account['address']}")
+            if account.get("name"):
+                lines += wrap(f"Naam: {account['name']}")
+            lines += wrap(f"Maand: {bill['period']}")
+            lines += wrap(money(bill["amount_cents"]), bold=True)
+        lines += wrap(f"Subtotaal: {money(sum(bill['amount_cents'] for bill in bills))}", bold=True)
+    lines += [line("-" * width)]
+    lines += wrap(f"TOTAAL: {money(sum(bill['amount_cents'] for bill in order['bills']))}", bold=True)
+    lines += [line("-" * width)] + wrap("Controleer of de rekening nog openstaat.", align="center")
+    lines += [line(""), line("")]
+    return {"template": "lines", "receipt_type": "utility_order", "printer": "kt-v520", "paper_width": 58,
+            "cols": width, "lines": lines, "lettergrootte": font_size, "textZoom": zoom,
+            "fontSizes": {"tekst": fonts[0], "bedrijfsnaam": fonts[1], "kwitantie": fonts[2], "bedrag": fonts[3]}}
+
+
+@api.get("/utility-orders/{order_id}/receipt")
+async def utility_order_receipt(order_id: str, user=Depends(get_current_user)):
+    order = await db.utility_orders.find_one({"id": order_id, "company_id": _utility_company(user)}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Betaalopdracht niet gevonden.")
+    return await _utility_order_receipt(order)
+
+
+async def _utility_order_process(order: dict) -> dict:
+    cid, order_id = order["company_id"], order["id"]
+    for recipient in order["recipients"]:
+        claimed = await db.utility_orders.update_one(
+            {"id": order_id, "company_id": cid, "recipients": {"$elemMatch": {"employee_id": recipient["employee_id"], "sms.status": "pending"}}},
+            {"$set": {"recipients.$.sms.status": "sending"}},
+        )
+        if not claimed.modified_count:
+            continue
+        sending = False
+        try:
+            employee = await db.employees.find_one({"id": recipient["employee_id"], "company_id": cid}, {"_id": 0, "phone": 1}) or {}
+            phone = (employee.get("phone") or "").strip()
+            cfg = await get_company_section(cid, "messente")
+            if not phone or not cfg.get("enabled") or not (cfg.get("sms_from") or "").strip():
+                status = "unavailable"
+            else:
+                from messente_service import _validate_number
+                _validate_number(phone)
+                message = await _sms_document_message(cid, "utility_order", order_id, "Nieuwe betaalopdracht. Bekijk de bon:")
+                sending = True
+                await _send_company_sms(cid, cfg, phone, message, "Betaalopdracht")
+                status = "accepted"
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("SMS betaalopdracht %s voor medewerker %s mislukt", order_id, recipient["employee_id"])
+            status = "unconfirmed" if sending else "failed"
+        await db.utility_orders.update_one(
+            {"id": order_id, "company_id": cid, "recipients.employee_id": recipient["employee_id"]},
+            {"$set": {"recipients.$.sms.status": status}},
+        )
+    claimed = await db.utility_orders.update_one(
+        {"id": order_id, "company_id": cid, "printing.status": "pending"},
+        {"$set": {"printing.status": "sending"}},
+    )
+    if claimed.modified_count:
+        try:
+            printers = await _online_printers(cid)
+            if not printers:
+                result = {"status": "unavailable"}
+            else:
+                data = await _utility_order_receipt(order)
+                queued = 0
+                for printer in printers:
+                    try:
+                        await _publish_remote_print(cid, printer["id"], {"utility_order_id": order_id, "data": data}, strict=True)
+                        queued += 1
+                    except Exception:
+                        _logging.getLogger("uvicorn.error").exception("Printen betaalopdracht %s mislukt voor printer %s", order_id, printer["id"])
+                result = {"status": "queued" if queued == len(printers) else "partial" if queued else "failed",
+                          "queued": queued, "total": len(printers)}
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Printen betaalopdracht %s onbevestigd", order_id)
+            result = {"status": "unconfirmed"}
+        await db.utility_orders.update_one({"id": order_id, "company_id": cid}, {"$set": {"printing": result}})
+    return await db.utility_orders.find_one({"id": order_id, "company_id": cid}, {"_id": 0})
+
+
+@api.post("/utility-orders")
+async def create_utility_order(body: UtilityOrderIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    bill_ids, employee_ids = sorted(set(body.bill_ids)), sorted(set(body.employee_ids))
+    if len(bill_ids) != len(body.bill_ids) or len(employee_ids) != len(body.employee_ids):
+        raise HTTPException(status_code=400, detail="Selecteer elke rekening en medewerker slechts eenmaal.")
+    order_id = str(body.request_id)
+    existing = await db.utility_orders.find_one({"id": order_id, "company_id": cid}, {"_id": 0})
+    if existing:
+        if existing["bill_ids"] != bill_ids or existing["employee_ids"] != employee_ids:
+            raise HTTPException(status_code=409, detail="Deze opdracht is al met andere gegevens opgeslagen.")
+        return await _utility_order_process(existing)
+    bills, employees = await asyncio.gather(
+        db.utility_bills.find({"company_id": cid, "id": {"$in": bill_ids}, "status": "open"}, {"_id": 0}).to_list(100),
+        db.employees.find({"company_id": cid, "id": {"$in": employee_ids}, "active": {"$ne": False}},
+                          {"_id": 0, "id": 1, "name": 1}).to_list(30),
+    )
+    if len(bills) != len(bill_ids):
+        raise HTTPException(status_code=409, detail="Een geselecteerde rekening is niet meer open of bestaat niet.")
+    if len(employees) != len(employee_ids):
+        raise HTTPException(status_code=409, detail="Een geselecteerde medewerker is niet meer actief of bestaat niet.")
+    order = {"id": order_id, "company_id": cid, "bill_ids": bill_ids, "employee_ids": employee_ids,
+             "bills": sorted(bills, key=lambda bill: (bill["account"]["provider"], bill["period"], bill["id"])),
+             "recipients": [{"employee_id": employee["id"], "name": employee.get("name") or "Medewerker",
+                             "sms": {"status": "pending"}} for employee in employees],
+             "printing": {"status": "pending"}, "created_at": iso(now_utc()),
+             "created_by": user.get("kiosk_account_id") or user.get("id")}
+    try:
+        await db.utility_orders.insert_one(order)
+    except DuplicateKeyError:
+        existing = await db.utility_orders.find_one({"id": order_id, "company_id": cid}, {"_id": 0})
+        if not existing or existing["bill_ids"] != bill_ids or existing["employee_ids"] != employee_ids:
+            raise HTTPException(status_code=409, detail="Deze opdracht is al met andere gegevens opgeslagen.")
+        order = existing
+    order.pop("_id", None)
+    return await _utility_order_process(order)
+
+
+async def _utility_delivery_loop():
+    while True:
+        await asyncio.sleep(30)
+        try:
+            orders = await db.utility_orders.find(
+                {"$or": [{"printing.status": "pending"}, {"recipients.sms.status": "pending"}]}, {"_id": 0},
+            ).to_list(100)
+            for order in orders:
+                try:
+                    await _utility_order_process(order)
+                except Exception:
+                    _logging.getLogger("uvicorn.error").exception("Herstel betaalopdracht %s mislukt", order["id"])
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Herstel betaalopdrachten mislukt")
 
 
 class SalaryIn(BaseModel):
