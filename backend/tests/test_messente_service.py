@@ -103,6 +103,22 @@ def test_sms_is_limited_to_two_encoded_segments(monkeypatch, body, valid):
         assert requests == []
 
 
+@pytest.mark.parametrize("body,valid", [
+    ("a" * 612, True), ("a" * 613, False),
+    ("界" * 268, True), ("界" * 269, False),
+    ("😀" * 132, True), ("😀" * 133, False),
+])
+def test_sms_allows_explicit_four_segment_limit(monkeypatch, body, valid):
+    requests = mock_api(monkeypatch)
+    if valid:
+        asyncio.run(send_sms(CONFIG, "+5971234567", body, max_segments=4))
+        assert len(requests) == 1
+    else:
+        with pytest.raises(MessenteError, match="4 SMS-delen"):
+            asyncio.run(send_sms(CONFIG, "+5971234567", body, max_segments=4))
+        assert requests == []
+
+
 @pytest.mark.parametrize("kind", ["receipt", "reminder", "receipt_media", "authentication"])
 def test_templates_use_messente_components_not_provider_sids(monkeypatch, kind):
     requests = mock_api(monkeypatch)

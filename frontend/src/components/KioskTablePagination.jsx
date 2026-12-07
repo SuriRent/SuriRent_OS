@@ -12,7 +12,7 @@ export default function KioskTablePagination({ count, page, setPage, unit, label
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm font-semibold text-slate-500">Toont {start + 1} tot {Math.min(start + KIOSK_TABLE_PAGE_SIZE, count)} van {count} {unit}</p>
-      <nav className="flex items-center gap-2" aria-label={label}>
+      <nav className="flex flex-wrap items-center gap-2" aria-label={label}>
         <button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1} aria-label="Vorige pagina"
           className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-700 disabled:opacity-40"><ChevronLeft className="h-5 w-5" /></button>
         {pageNumbers.map((number) => <button key={number} type="button" onClick={() => setPage(number)}

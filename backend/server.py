@@ -55,6 +55,7 @@ from landing_content import (
 from billing_access import billing_access_state
 from messente_service import whatsapp_variables
 from utility_receipt import render_utility_receipt_png, utility_receipt_lines
+import utility_cash
 
 # =====================================================================
 # Config
@@ -878,7 +879,13 @@ async def lifespan(app: FastAPI):
     rent_checkout_task = asyncio.create_task(poll_pending())
     salary_delivery_task = asyncio.create_task(_salary_delivery_loop())
     utility_delivery_task = asyncio.create_task(_utility_delivery_loop())
+    utility_cash_recovery_task = asyncio.create_task(_utility_cash_recovery_loop())
     yield
+    utility_cash_recovery_task.cancel()
+    try:
+        await utility_cash_recovery_task
+    except asyncio.CancelledError:
+        pass
     utility_delivery_task.cancel()
     try:
         await utility_delivery_task
@@ -14387,7 +14394,8 @@ def _kiosk_utility_period(period: Optional[str], now: datetime) -> str:
 
 
 def _kiosk_utility_expense_filter(cid: str) -> dict:
-    return {"company_id": cid, "type": "out", "currency": "SRD", "amount": {"$gt": 0}}
+    return {"company_id": cid, "type": "out", "currency": "SRD", "amount": {"$gt": 0},
+            **utility_cash.VISIBLE_CASH}
 
 
 def _can_edit_kiosk_utilities(user: Optional[dict], cid: str) -> bool:
@@ -14636,7 +14644,7 @@ async def _compute_admin_stats(user: dict, sc: dict) -> dict:
     # de Kasgeld-pagina zodat de widget op Overzicht 1:1 klopt.
     cash_balance: dict[str, float] = {}
     async for r in db.kasgeld.aggregate([
-        {"$match": sc},
+        {"$match": {**sc, **utility_cash.VISIBLE_CASH}},
         {"$group": {
             "_id": "$currency",
             "total": {"$sum": {"$cond": [
@@ -18576,10 +18584,30 @@ async def utility_orders_overview(user=Depends(get_current_user)):
     accounts, bills, orders, employees = await asyncio.gather(
         db.utility_accounts.find({"company_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(None),
         db.utility_bills.find({"company_id": cid}, {"_id": 0}).sort("period", -1).to_list(None),
-        db.utility_orders.find({"company_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(100),
+        db.utility_orders.find({"company_id": cid, "history_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).to_list(100),
         db.employees.find({"company_id": cid, "active": {"$ne": False}}, {"_id": 0, "id": 1, "name": 1, "phone": 1}).sort("name", 1).to_list(500),
     )
+    bills = await utility_cash.effective_bills(db, cid, bills)
     return {"company_id": cid, "accounts": accounts, "bills": bills, "orders": orders, "employees": employees}
+
+
+@api.delete("/utility-orders/{order_id}")
+async def remove_utility_order_from_history(order_id: str, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    result = await db.utility_orders.update_one(
+        {"id": order_id, "company_id": cid, "history_hidden": {"$ne": True},
+         "printing.status": {"$nin": ["pending", "sending"]},
+         "recipients": {"$not": {"$elemMatch": {"sms.status": {"$in": ["pending", "sending"]}}}}},
+        {"$set": {"history_hidden": True, "history_hidden_at": iso(now_utc()),
+                  "history_hidden_by": user.get("kiosk_account_id") or user.get("id")}},
+    )
+    if not result.modified_count:
+        order = await db.utility_orders.find_one({"id": order_id, "company_id": cid}, {"_id": 0, "history_hidden": 1})
+        if order is None:
+            raise HTTPException(status_code=404, detail="Betaalopdracht niet gevonden.")
+        if not order.get("history_hidden"):
+            raise HTTPException(status_code=409, detail="Deze betaalopdracht wordt nog verwerkt. Wacht tot de sms- en printerstatus zijn bijgewerkt.")
+    return {"ok": True}
 
 
 def _utility_account_fields(body: UtilityAccountIn) -> dict:
@@ -18660,7 +18688,8 @@ async def update_utility_bill(bill_id: str, body: UtilityAmountIn, user=Depends(
         updates["account"] = {key: account[key] for key in ("provider", "customer_number", "connection_number", "address", "name")}
     try:
         bill = await db.utility_bills.find_one_and_update(
-            {"company_id": cid, "id": bill_id, "status": "open"}, {"$set": updates},
+            {"company_id": cid, "id": bill_id, "status": "open", "utility_cash_id": {"$exists": False}},
+            {"$set": updates, "$inc": {"utility_revision": 1}},
             projection={"_id": 0}, return_document=True,
         )
     except DuplicateKeyError:
@@ -18676,9 +18705,13 @@ async def update_utility_bill_paid(bill_id: str, body: UtilityPaidIn, user=Depen
     update = {"status": "paid" if body.paid else "open",
               "status_changed_at": iso(now_utc()), "status_changed_by": user.get("id")}
     bill = await db.utility_bills.find_one_and_update(
-        {"company_id": cid, "id": bill_id}, {"$set": update}, projection={"_id": 0}, return_document=True,
+        {"company_id": cid, "id": bill_id, "utility_cash_id": {"$exists": False}},
+        {"$set": update, "$inc": {"utility_revision": 1}}, projection={"_id": 0}, return_document=True,
     )
     if not bill:
+        exists = await db.utility_bills.find_one({"company_id": cid, "id": bill_id}, {"_id": 1})
+        if exists:
+            raise HTTPException(status_code=409, detail="Deze rekening is gekoppeld aan een kasmutatie. Verwijder eerst die kasmutatie.")
         raise HTTPException(status_code=404, detail="Rekening niet gevonden.")
     return bill
 
@@ -18738,9 +18771,12 @@ async def _utility_order_process(order: dict) -> dict:
             else:
                 from messente_service import _validate_number
                 _validate_number(phone)
-                message = await _sms_document_message(cid, "utility_order", order_id, "Nieuwe betaalopdracht. Bekijk de bon:")
+                name = " ".join((recipient.get("name") or "").split()) or "Medewerker"
+                text = (f"Beste {name}, er staat een nieuwe betaalopdracht voor EBS, SWM en Telesur. "
+                        "Bekijk het openstaande bedrag via onderstaande link:")
+                message = await _sms_document_message(cid, "utility_order", order_id, text, max_segments=4, separator="\n")
                 sending = True
-                await _send_company_sms(cid, cfg, phone, message, "Betaalopdracht")
+                await _send_company_sms(cid, cfg, phone, message, "Betaalopdracht", max_segments=4)
                 status = "accepted"
         except Exception:
             _logging.getLogger("uvicorn.error").exception("SMS betaalopdracht %s voor medewerker %s mislukt", order_id, recipient["employee_id"])
@@ -18789,7 +18825,8 @@ async def create_utility_order(body: UtilityOrderIn, user=Depends(get_current_us
             raise HTTPException(status_code=409, detail="Deze opdracht is al met andere gegevens opgeslagen.")
         return await _utility_order_process(existing)
     bills, employees = await asyncio.gather(
-        db.utility_bills.find({"company_id": cid, "id": {"$in": bill_ids}, "status": "open"}, {"_id": 0}).to_list(100),
+        db.utility_bills.find({"company_id": cid, "id": {"$in": bill_ids}, "status": "open",
+                               "utility_cash_id": {"$exists": False}}, {"_id": 0}).to_list(100),
         db.employees.find({"company_id": cid, "id": {"$in": employee_ids}, "active": {"$ne": False}},
                           {"_id": 0, "id": 1, "name": 1}).to_list(30),
     )
@@ -18828,6 +18865,15 @@ async def _utility_delivery_loop():
                     _logging.getLogger("uvicorn.error").exception("Herstel betaalopdracht %s mislukt", order["id"])
         except Exception:
             _logging.getLogger("uvicorn.error").exception("Herstel betaalopdrachten mislukt")
+
+
+async def _utility_cash_recovery_loop():
+    while True:
+        try:
+            await utility_cash.recover(db)
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Herstel gekoppelde kasmutaties mislukt")
+        await asyncio.sleep(30)
 
 
 class SalaryIn(BaseModel):
@@ -19596,6 +19642,7 @@ class CashEntryIn(BaseModel):
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
     description: str
     category: Optional[str] = "overig"
+    request_id: Optional[uuid.UUID] = None
     # Optionele boekdatum — laat gebruiker een specifieke datum kiezen
     # (bijv. terug-boeken voor boekhouding). Verwacht "YYYY-MM-DD" of
     # volledige ISO. Als leeg → server tijd (now_utc).
@@ -19621,6 +19668,7 @@ class CashEntryOut(CashEntryIn):
     created_by_name: Optional[str] = None
     balance_after: Optional[float] = None
     excluded_from_balance: bool = False
+    utility_linked: bool = False
 
 
 async def _salary_cash_entries(sc: dict) -> list:
@@ -19737,9 +19785,10 @@ async def _list_cash_compute(user: dict):
     Payment-bronnen zijn read-only en dragen `source='payment'` + het
     ontvangstnummer als `payment_ref`. Handmatige kasmutaties dragen
     `source='kasgeld'` en kunnen ook uitgaven bevatten (`type='out'`)."""
-    manual = await db.kasgeld.find(scope(user), {"_id": 0}).to_list(2000)
+    manual = await db.kasgeld.find({**scope(user), **utility_cash.VISIBLE_CASH}, {"_id": 0}).to_list(2000)
     for m in manual:
         m.setdefault("source", "kasgeld")
+        m["utility_linked"] = m.get("utility_cash_state") == "committed"
         # Backfill: oude rijen hebben geen entry_date → gebruik created_at
         m.setdefault("entry_date", m.get("created_at"))
         # Audit backfill — legacy entries zonder creator krijgen "Onbekend"
@@ -19809,6 +19858,26 @@ async def _list_cash_compute(user: dict):
     return combined
 
 
+async def _finish_cash_entry(doc: dict, cid: str, session: dict) -> bool:
+    doc["utility_linked"] = doc.get("utility_cash_state") == "committed"
+    bal_after = round(float((await kiosk_cash_balance(session)).get(doc["currency"], 0)), 2)
+    balance_filter = {"id": doc["id"], "company_id": cid}
+    if doc["utility_linked"]:
+        balance_filter.update({"balance_after": {"$exists": False}, "utility_cash_state": "committed"})
+    await db.kasgeld.update_one(balance_filter, {"$set": {"balance_after": bal_after}})
+    if not doc["utility_linked"]:
+        doc["balance_after"] = bal_after
+        return True
+    saved = await db.kasgeld.find_one({"id": doc["id"], "company_id": cid}, {"_id": 0, "balance_after": 1})
+    doc["balance_after"] = (saved or {}).get("balance_after", bal_after)
+    claim = await db.kasgeld.update_one(
+        {"id": doc["id"], "company_id": cid, "utility_cash_state": "committed",
+         "utility_cash_notification_claimed": {"$ne": True}},
+        {"$set": {"utility_cash_notification_claimed": True}},
+    )
+    return bool(claim.modified_count)
+
+
 @api.post("/kasgeld", response_model=CashEntryOut)
 async def create_cash(body: CashEntryIn, user=Depends(get_current_user)):
     cid = company_id_of(user)
@@ -19819,7 +19888,7 @@ async def create_cash(body: CashEntryIn, user=Depends(get_current_user)):
     #    sortering zodat een nieuwe boeking altijd bovenaan verschijnt ook
     #    wanneer de gebruiker een oudere entry_date koos).
     #  • entry_date  = zichtbare "boekdatum" die de gebruiker koos.
-    payload = body.model_dump()
+    payload = body.model_dump(exclude={"request_id"})
     raw = (payload.pop("entry_date", None) or "").strip()
     now_iso = iso(now_utc())
     entry_iso = now_iso
@@ -19842,16 +19911,20 @@ async def create_cash(body: CashEntryIn, user=Depends(get_current_user)):
         "created_by_name": user.get("name") or user.get("email") or "Beheerder",
         "created_via": "admin",
     }
-    await db.kasgeld.insert_one(doc)
+    if body.type == "out" and body.category == "nutsvoorzieningen":
+        if body.currency != "SRD" or not body.request_id:
+            raise HTTPException(status_code=400, detail="Nutsvoorzieningen moeten in SRD met een uniek aanvraagnummer worden geboekt.")
+        doc = await utility_cash.book(db, doc, body.request_id, body.model_dump(mode="json"), _salary_cents(body.amount))
+    else:
+        await db.kasgeld.insert_one(doc)
     doc.pop("_id", None)
-    bal_after = round(float((await kiosk_cash_balance({"company_id": cid})).get(doc["currency"], 0)), 2)
-    await db.kasgeld.update_one({"id": doc["id"]}, {"$set": {"balance_after": bal_after}})
-    doc["balance_after"] = bal_after
-    soort = "Inkomen" if doc.get("type") == "in" else "Uitgave"
-    asyncio.create_task(_notify_kiosk_employees(
-        cid, f"Kasgeld · {soort} {_nl_money(doc['currency'], doc['amount'])}",
-        f"Door {doc['created_by_name']} · {doc.get('description') or '-'}",
-        {"kind": "kasgeld"}, category="admin_kasgeld"))
+    notify = await _finish_cash_entry(doc, cid, {"company_id": cid})
+    if notify:
+        soort = "Inkomen" if doc.get("type") == "in" else "Uitgave"
+        asyncio.create_task(_notify_kiosk_employees(
+            cid, f"Kasgeld · {soort} {_nl_money(doc['currency'], doc['amount'])}",
+            f"Door {doc['created_by_name']} · {doc.get('description') or '-'}",
+            {"kind": "kasgeld"}, category="admin_kasgeld"))
     return doc
 
 
@@ -19863,7 +19936,18 @@ async def update_cash(eid: str, body: CashEntryIn, user=Depends(require_role("ad
         raise HTTPException(status_code=400, detail="Deze regel komt uit een betaling en kan niet bewerkt worden.")
     if body.amount <= 0 or not body.description.strip():
         raise HTTPException(status_code=400, detail="Bedrag en omschrijving zijn verplicht")
-    upd = body.model_dump()
+    current = await db.kasgeld.find_one({"id": eid, **scope(user), **utility_cash.VISIBLE_CASH}, {"_id": 0})
+    if not current:
+        raise HTTPException(status_code=404, detail="Mutatie niet gevonden")
+    linked = current.get("utility_cash_state") == "committed"
+    if linked:
+        if (body.type != current["type"] or body.category != current["category"]
+                or body.currency != current["currency"] or _salary_cents(body.amount) != _salary_cents(current["amount"])):
+            raise HTTPException(status_code=409, detail="Verwijder de gekoppelde kasmutatie om bedrag, valuta of categorie te wijzigen.")
+    elif (body.type == "out" and body.category == "nutsvoorzieningen"
+          and (current.get("type") != "out" or current.get("category") != "nutsvoorzieningen")):
+        raise HTTPException(status_code=409, detail="Maak een nieuwe kasmutatie om nutsrekeningen te betalen.")
+    upd = body.model_dump(exclude={"request_id"})
     raw = (upd.pop("entry_date", None) or "").strip()
     if raw:
         try:
@@ -19874,10 +19958,12 @@ async def update_cash(eid: str, body: CashEntryIn, user=Depends(require_role("ad
     upd["description"] = upd["description"].strip()
     upd["updated_at"] = iso(now_utc())
     upd["updated_by_name"] = user.get("name") or user.get("email") or "Beheerder"
-    doc = await db.kasgeld.find_one_and_update({"id": eid, **scope(user)}, {"$set": upd},
+    doc = await db.kasgeld.find_one_and_update({"id": eid, **scope(user), **utility_cash.VISIBLE_CASH},
+                                               {"$set": upd},
                                                projection={"_id": 0}, return_document=True)
     if not doc:
         raise HTTPException(status_code=404, detail="Mutatie niet gevonden")
+    doc["utility_linked"] = linked
     return doc
 
 
@@ -19892,7 +19978,13 @@ async def delete_cash(cid: str, user=Depends(require_role("admin", "superadmin")
         )
     if cid.startswith("salary-"):
         raise HTTPException(status_code=400, detail="Beheer salarisuitbetalingen via Werknemers.")
-    await db.kasgeld.delete_one({"id": cid, **scope(user)})
+    entry = await db.kasgeld.find_one({"id": cid, **scope(user)}, {"_id": 0, "company_id": 1, "utility_cash_state": 1})
+    if entry and entry.get("utility_cash_state") in ("committed", "reversed"):
+        await utility_cash.reverse(db, entry["company_id"], cid)
+    elif entry and entry.get("utility_cash_state"):
+        raise HTTPException(status_code=409, detail="Deze kasmutatie wordt nog verwerkt. Probeer het later opnieuw.")
+    else:
+        await db.kasgeld.delete_one({"id": cid, **scope(user), "utility_cash_state": {"$exists": False}})
     return {"ok": True}
 
 
@@ -19904,7 +19996,7 @@ async def cash_balance(user=Depends(get_current_user)):
     balances: dict[str, float] = {"SRD": 0.0, "USD": 0.0, "EUR": 0.0}
     # Handmatige mutaties
     pipeline = [
-        {"$match": scope(user)},
+        {"$match": {**scope(user), **utility_cash.VISIBLE_CASH}},
         {"$group": {
             "_id": {"currency": "$currency", "type": "$type"},
             "total": {"$sum": "$amount"},
@@ -19927,6 +20019,24 @@ async def cash_balance(user=Depends(get_current_user)):
     return balances
 
 
+async def _utility_cash_total(cid: str):
+    bills = await utility_cash.open_bills(db, cid)
+    return {"count": len(bills), "total_cents": str(sum(bill["amount_cents"] for bill in bills))}
+
+
+@api.get("/kasgeld/utility-total")
+async def cash_utility_total(user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    return await _utility_cash_total(cid)
+
+
+@api.get("/kiosk/kasgeld/utility-total")
+async def kiosk_cash_utility_total(session=Depends(get_kiosk_session)):
+    return await _utility_cash_total(session["company_id"])
+
+
 # =====================================================================
 # Kiosk-scoped kasgeld — voor Kiosk medewerkers die vanuit de kiosk-app
 # saldo kunnen bekijken en handmatige mutaties (bv. contante uitgave voor
@@ -19942,7 +20052,7 @@ async def kiosk_cash_balance(_session=Depends(get_kiosk_session)):
     if not sc:
         return balances
     async for r in db.kasgeld.aggregate([
-        {"$match": sc},
+        {"$match": {**sc, **utility_cash.VISIBLE_CASH}},
         {"$group": {"_id": {"currency": "$currency", "type": "$type"}, "total": {"$sum": "$amount"}}},
     ]):
         cur = r["_id"]["currency"]
@@ -19964,9 +20074,10 @@ async def kiosk_list_cash(_session=Depends(get_kiosk_session)):
     Zelfde vorm als admin `/kasgeld` maar geautoriseerd via kiosk_token.
     Beperkt tot laatste 200 items om kiosk-devices niet te overbelasten."""
     sc = kiosk_scope(_session)
-    manual = await db.kasgeld.find(sc, {"_id": 0}).sort("created_at", -1).to_list(100)
+    manual = await db.kasgeld.find({**sc, **utility_cash.VISIBLE_CASH}, {"_id": 0}).sort("created_at", -1).to_list(100)
     for m in manual:
         m.setdefault("source", "kasgeld")
+        m["utility_linked"] = m.get("utility_cash_state") == "committed"
         m.setdefault("entry_date", m.get("created_at"))
         m.setdefault("created_by_name", "Onbekend")
         m.setdefault("created_by", None)
@@ -20011,7 +20122,7 @@ async def kiosk_list_cash(_session=Depends(get_kiosk_session)):
 async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = False, opts: Optional[dict] = None) -> dict:
     """Kasgeld-mutatie als 58mm bon-regels (zelfde vorm als _receipt_print_data)."""
     cid = session.get("company_id")
-    e = await db.kasgeld.find_one({"id": entry_id, **kiosk_scope(session)}, {"_id": 0})
+    e = await db.kasgeld.find_one({"id": entry_id, **kiosk_scope(session), **utility_cash.VISIBLE_CASH}, {"_id": 0})
     if not e:
         raise HTTPException(status_code=404, detail="Mutatie niet gevonden")
     company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1}) or {}
@@ -20289,7 +20400,7 @@ async def kiosk_create_cash(body: CashEntryIn, _session=Depends(get_kiosk_sessio
     cid = _session.get("company_id")
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf")
-    payload = body.model_dump()
+    payload = body.model_dump(exclude={"request_id"})
     raw = (payload.pop("entry_date", None) or "").strip()
     now_iso = iso(now_utc())
     entry_iso = now_iso
@@ -20316,18 +20427,22 @@ async def kiosk_create_cash(body: CashEntryIn, _session=Depends(get_kiosk_sessio
         "created_by": emp_id,
         "created_by_name": emp_name or "Kiosk medewerker",
     }
-    await db.kasgeld.insert_one(doc)
+    if body.type == "out" and body.category == "nutsvoorzieningen":
+        if body.currency != "SRD" or not body.request_id:
+            raise HTTPException(status_code=400, detail="Nutsvoorzieningen moeten in SRD met een uniek aanvraagnummer worden geboekt.")
+        doc = await utility_cash.book(db, doc, body.request_id, body.model_dump(mode="json"), _salary_cents(body.amount))
+    else:
+        await db.kasgeld.insert_one(doc)
     doc.pop("_id", None)
-    bal_after = round(float((await kiosk_cash_balance(_session)).get(doc["currency"], 0)), 2)
-    await db.kasgeld.update_one({"id": doc["id"]}, {"$set": {"balance_after": bal_after}})
-    doc["balance_after"] = bal_after
-    soort = "Inkomen" if doc["type"] == "in" else "Uitgave"
-    asyncio.create_task(_notify_company_admins(
-        cid,
-        f"Kasgeld · {soort} {_nl_money(doc['currency'], doc['amount'])}",
-        f"Door {doc['created_by_name']} · {doc.get('description') or '-'}",
-        {"kind": "kasgeld", "url": "/admin/kasgeld", "entry_id": doc["id"]},
-    ))
+    notify = await _finish_cash_entry(doc, cid, _session)
+    if notify:
+        soort = "Inkomen" if doc["type"] == "in" else "Uitgave"
+        asyncio.create_task(_notify_company_admins(
+            cid,
+            f"Kasgeld · {soort} {_nl_money(doc['currency'], doc['amount'])}",
+            f"Door {doc['created_by_name']} · {doc.get('description') or '-'}",
+            {"kind": "kasgeld", "url": "/admin/kasgeld", "entry_id": doc["id"]},
+        ))
     return doc
 
 
@@ -21549,7 +21664,7 @@ async def receipts_preview_lines(body: dict, user=Depends(get_current_user)):
     if kind in ("kasbon", "borgbon"):
         sess = {"company_id": cid}
         if kind == "kasbon":
-            e = await db.kasgeld.find_one({"company_id": cid}, {"_id": 0, "id": 1}, sort=[("created_at", -1)])
+            e = await db.kasgeld.find_one({"company_id": cid, **utility_cash.VISIBLE_CASH}, {"_id": 0, "id": 1}, sort=[("created_at", -1)])
             if not e:
                 return {"lines": [], "cols": 21, "empty": "Nog geen kasbon beschikbaar — maak eerst een kasgeld-mutatie."}
             d = await _kasgeld_receipt_data(e["id"], sess, force_ktp=True, opts={**((body or {}).get("kasbon") or {}), "_marks": bool((body or {}).get("marks")), "_layout": ((body or {}).get("layouts") or {}).get("kasbon") or {}})
@@ -22478,7 +22593,7 @@ def _receipt_template(cfg: dict, payment_id: Optional[str], name: str, company: 
 
 
 async def _sms_document_message(company_id: str, document_type: str, document_id: str,
-                                text: str, *, max_segments: int = 1) -> str:
+                                text: str, *, max_segments: int = 1, separator: str = " ") -> str:
     from urllib.parse import urlsplit
     from messente_service import validate_sms_body
 
@@ -22489,7 +22604,7 @@ async def _sms_document_message(company_id: str, document_type: str, document_id
         raise HTTPException(status_code=500, detail="APP_PUBLIC_URL moet een publieke HTTPS-apporigin zijn voor SMS-documentlinks.")
     token = secrets.token_urlsafe(16)
     url = _public_url(f"/api/r/{token}")
-    body = f"{text} {url}"
+    body = f"{text}{separator}{url}"
     validate_sms_body(body, max_segments=max_segments)
     await db.sms_receipt_links.insert_one({
         "_id": hashlib.sha256(token.encode("ascii")).hexdigest(),
