@@ -10,6 +10,7 @@ import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { AndroidAppMeldingen } from '../../../components/AndroidAppMeldingen';
 import { ApprovalSignatureCard } from '../../../components/ApprovalSignatureCard';
 import KioskEmployeePush from '../../../components/KioskEmployeePush';
+import NotificationHistory from './NotificationHistory';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -112,12 +113,12 @@ function BillReminders({ embedded = false }) {
   );
 }
 
-export default function Notifications({ embedded = false }) {
+export default function Notifications({ embedded = false, active = true }) {
   const isStaff = localStorage.getItem('kiosk_staff') === '1';
-  return isStaff ? <KioskEmployeePush embedded /> : <AdminNotifications embedded={embedded} />;
+  return isStaff ? <KioskEmployeePush embedded /> : <AdminNotifications embedded={embedded} active={active} />;
 }
 
-function AdminNotifications({ embedded = false }) {
+function AdminNotifications({ embedded = false, active = true }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const { clearBadge } = useBadge();
   const [supported, setSupported] = useState(true);
@@ -139,8 +140,6 @@ function AdminNotifications({ embedded = false }) {
     if (next) playClickTick();
   };
 
-  // Bij openen van de pagina: clear de app-icon badge — gebruiker heeft
-  // alles gezien.
   useEffect(() => { clearBadge(); }, [clearBadge]);
 
   const refreshStatus = useCallback(async () => {
@@ -257,6 +256,7 @@ function AdminNotifications({ embedded = false }) {
     setLoading(true); setError(''); setMsg('');
     try {
       const { data } = await api.post('/push/test', { title: 'SuriRent test', body: 'Werkt het? Mooi zo!' });
+      window.dispatchEvent(new CustomEvent('surirent:live-change'));
       if (data.sent === 0) {
         setError(`Verzonden naar 0 apparaten. ${data.failed > 0 ? `${data.failed} verlopen subscription(s) opgeschoond. ` : ''}Klik op "Opnieuw registreren" hieronder om dit apparaat opnieuw te koppelen.`);
         await refreshStatus();
@@ -271,6 +271,7 @@ function AdminNotifications({ embedded = false }) {
     setLoading(true); setError(''); setMsg('');
     try {
       const { data } = await api.post('/push/notify-overdue');
+      window.dispatchEvent(new CustomEvent('surirent:live-change'));
       setMsg(`${data.message} (verstuurd naar ${data.sent} apparaten)`);
     } catch (e) { setError(formatError(e)); }
     finally { setLoading(false); }
@@ -337,6 +338,8 @@ function AdminNotifications({ embedded = false }) {
         <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Notificaties & Beveiliging</h1>
         <p className="text-sm text-slate-500 mt-1">Push notificaties, geluiden en gekoppelde apparaten</p>
       </div>
+
+      <NotificationHistory embedded={embedded} active={active} />
 
       <div className={embedded ? 'hidden' : 'grid sm:grid-cols-2 gap-4 mb-6'}>
         <div className="bg-white border border-orange-100 rounded-2xl p-5">

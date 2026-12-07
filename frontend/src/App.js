@@ -1,7 +1,7 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { startPrinterMode } from './lib/ktp-printer';
 import { AuthProvider, useAuth } from './lib/auth';
-import { useRegisterServiceWorker, InstallPrompt } from './lib/pwa';
+import { useRegisterServiceWorker, useClearBeheerBadgeOnOpen, InstallPrompt } from './lib/pwa';
 import PersonalPinSetup from './components/PersonalPinSetup';
 import { usePwaManifest } from './lib/pwa-manifest';
 import { useSheetSwipeToDismiss } from './lib/sheet-swipe';
@@ -522,6 +522,7 @@ function HybridRoutes() {
 export default function App() {
   const { pathname, search } = useLocation();
   useRegisterServiceWorker();
+  useClearBeheerBadgeOnOpen();
   useSheetSwipeToDismiss();
   // Globale tik-geluiden voor elke knop + keypad + text-input. Werkt
   // op iPhone PWA, Android PWA en desktop. Gebruiker kan uitschakelen

@@ -291,6 +291,7 @@ self.addEventListener('fetch', (event) => {
 // Globale badge teller — bewaard in IndexedDB-vrij geheugen via een eenvoudige
 // counter in een SW-globale variabele + ook in caches (overleeft restart).
 let _badgeCount = 0;
+let _badgeQueue = Promise.resolve();
 
 async function _loadBadge() {
   try {
@@ -322,6 +323,19 @@ async function _setAppBadge(n) {
       }
     }
   } catch { /* noop */ }
+}
+
+function _changeBadge(change, details = {}) {
+  const operation = _badgeQueue.then(async () => {
+    await _loadBadge();
+    _badgeCount = change === null ? 0 : _badgeCount + change;
+    await _saveBadge();
+    await _setAppBadge(_badgeCount);
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) client.postMessage({ type: 'BADGE_CHANGED', count: _badgeCount, ...details });
+  });
+  _badgeQueue = operation.catch((error) => console.error('[badge] update failed:', error));
+  return operation;
 }
 
 self.addEventListener('push', (event) => {
@@ -366,30 +380,10 @@ self.addEventListener('push', (event) => {
     silent: false,
     timestamp: Date.now(),
   };
-  event.waitUntil((async () => {
-    // STAP 1 — Direct alle open tabs informeren zodat React-componenten
-    // (Payments lijst, badge, etc.) PARALLEL met de notificatie hun
-    // data kunnen verversen. Vroeger gebeurde dit pas NA de notificatie
-    // → user zag de melding maar de "Wacht op goedkeuring" rij kwam pas
-    // bij de volgende 8s poll.
-    try {
-      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const c of clients) c.postMessage({
-        type: 'BADGE_CHANGED',
-        count: _badgeCount + inc,  // pre-verhoogde count zodat React direct correcte waarde ziet
-        require_approval: requireApproval,
-        kind,
-        data: data.data || {},
-      });
-    } catch { /* noop */ }
-    // STAP 2 — Toon de notificatie (snelste pad naar het scherm)
-    await self.registration.showNotification(data.title, options);
-    // STAP 3 — Persist badge state (mag traag — gebeurt na de UI update)
-    await _loadBadge();
-    _badgeCount += inc;
-    await _saveBadge();
-    await _setAppBadge(_badgeCount);
-  })());
+  const badgeUpdate = _changeBadge(inc, {
+    require_approval: requireApproval, kind, data: data.data || {},
+  });
+  event.waitUntil(Promise.all([self.registration.showNotification(data.title, options), badgeUpdate]));
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -431,13 +425,10 @@ self.addEventListener('notificationclick', (event) => {
       default:        target = '/admin'; break;
     }
   }
+  const badgeUpdate = _changeBadge(null);
   event.waitUntil((async () => {
-    // Reset badge — gebruiker heeft de melding gezien
-    _badgeCount = 0;
-    await _saveBadge();
-    await _setAppBadge(0);
+    await badgeUpdate;
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const c of clients) c.postMessage({ type: 'BADGE_CHANGED', count: 0 });
     for (const c of clients) {
       if ('focus' in c) {
         c.navigate(target).catch(() => {});
@@ -453,10 +444,6 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting();
   if (event.data && event.data.type === 'CLEAR_BADGE') {
-    event.waitUntil((async () => {
-      _badgeCount = 0;
-      await _saveBadge();
-      await _setAppBadge(0);
-    })());
+    event.waitUntil(_changeBadge(null));
   }
 });

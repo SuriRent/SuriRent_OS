@@ -5706,8 +5706,8 @@ export default function AdminDashboard() {
             && <KeepAliveTab active={tab === 'power'} tabId="power" currentTab={tab}><PowerAdmin /></KeepAliveTab>}
           <KeepAliveTab active={tab === 'kasgeld'} tabId="kasgeld" currentTab={tab}><Kasgeld /></KeepAliveTab>
           <KeepAliveTab active={tab === 'employees'} tabId="employees" currentTab={tab}><Employees /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'notifications'} tabId="notifications" currentTab={tab}><Notifications /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'instellingen'} tabId="instellingen" currentTab={tab}><InstellingenHub /></KeepAliveTab>
+          <KeepAliveTab active={tab === 'notifications'} tabId="notifications" currentTab={tab}><Notifications active={tab === 'notifications'} /></KeepAliveTab>
+          <KeepAliveTab active={tab === 'instellingen'} tabId="instellingen" currentTab={tab}><InstellingenHub visible={tab === 'instellingen'} /></KeepAliveTab>
           </Suspense>
           </div>
         </main>
