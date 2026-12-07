@@ -1771,6 +1771,7 @@ function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview
   const allPaid = totalDue <= 0;
   actRef.current = {
     pay: () => onPay(paymentOverview),
+    arrange: () => onPay(paymentOverview, true),
     history: () => setShowHistory(true),
   };
   const cur = balance.currency || apt.currency || 'SRD';
@@ -2363,7 +2364,7 @@ const PAY_ITEMS_TEMPLATE = [
   { id: 'boete', label: 'Boetes', icon: AlertCircle, desc: 'Openstaande boetes' },
 ];
 
-function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout = false }) {
+export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout = false, planRequest, onPlanRequestHandled, onArrangeAvailabilityChange }) {
   const { tenant, apartment: apt, balance, total_due, isAdvance = false,
     prefill_advance_amount: prefillAdvance = 0,
     open_invoices: openInvoices = [], open_invoices_total: openInvoicesTotal = 0,
@@ -2407,6 +2408,7 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
   const [planLinkedInvIds, setPlanLinkedInvIds] = useState(new Set());
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [planSuccess, setPlanSuccess] = useState(null);  // {id, num_installments, total_amount}
+  const [planMessage, setPlanMessage] = useState('');
 
   const loadPaymentPlans = useCallback(() => api.get(`/kiosk/tenants/${tenant.id}/payment-plans`)
       .then((r) => {
@@ -2447,6 +2449,7 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
   const hasFutureInvoices = futureInvoicesFiltered.length >= 1;
 
   const toggle = (id) => {
+    setPlanMessage('');
     setSelected((cur) => {
       const next = new Set(cur);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -2492,6 +2495,21 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
   const selectedPlainTotal = selectedPlainKeys.reduce((s, id) => s + (amounts[id] || 0), 0);
   const selectedPlanTotal = selectedPlanItems.reduce((s, x) => s + x.amount, 0);
   const selectedInvTotal = selectedInvItems.reduce((s, x) => s + (x.outstanding || 0), 0);
+  const canArrangePlan = !isAdvance && (selectedInvItems.length > 0 || selectedSynCurrent > 0);
+  useEffect(() => { onArrangeAvailabilityChange?.(canArrangePlan); }, [canArrangePlan, onArrangeAvailabilityChange]);
+  useEffect(() => () => onArrangeAvailabilityChange?.(false), [onArrangeAvailabilityChange]);
+  useEffect(() => {
+    if (!planRequest) return;
+    onPlanRequestHandled();
+    if (canArrangePlan) {
+      setPlanMessage('');
+      setPlanModalOpen(true);
+    } else {
+      setPlanMessage(isAdvance
+        ? 'Voor een vooruitbetaling kunt u geen regeling afspreken. Kies eerst openstaande facturen.'
+        : 'Selecteer eerst één of meer facturen en tik daarna op Regeling afspreken.');
+    }
+  }, [planRequest, onPlanRequestHandled, isAdvance, canArrangePlan]);
   const selectedTotal = selectedPlainTotal + selectedPlanTotal + selectedInvTotal + selectedSynCurrent;
   const hasCustom = custom && parseFloat(custom) > 0;
   const activeAmount = hasCustom ? parseFloat(custom) : selectedTotal;
@@ -2998,11 +3016,6 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
             })}
           </div>
 
-          {/* Donkere "N items — Huur X, Y, Z — totaal" samenvatting verwijderd
-              per user-verzoek (2026-02-28). De totalen worden al duidelijk
-              getoond in de "Direct betalen" + "Regeling afspreken" knoppen
-              hieronder, dus een aparte samenvatting is overbodig. */}
-
           {!posLayout && (
             <button onClick={handleNext} disabled={!canProceed} data-testid="payment-next-btn"
               className="w-full shrink-0 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-3 sm:py-3.5 mt-1.5 text-sm sm:text-base font-bold">
@@ -3010,16 +3023,7 @@ function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, posLayout 
             </button>
           )}
 
-          {/* Regeling-afspraak knop: alleen tonen wanneer er échte facturen
-              geselecteerd zijn (achterstand / huidige / vooruit). Werkt NIET
-              voor vooruitbetaling-modus. */}
-          {(selectedInvItems.length > 0 || selectedSynCurrent > 0) && !isAdvance && (
-            <button onClick={() => setPlanModalOpen(true)}
-              data-testid="payment-plan-arrange-btn"
-              className="w-full shrink-0 bg-white border-2 border-orange-300 hover:border-orange-500 text-orange-600 hover:bg-orange-50 rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.98] py-2.5 mt-1.5 text-sm font-bold">
-              <Calendar className="w-4 h-4" /> <span>Regeling afspreken — {fmt(selectedInvTotal + selectedSynCurrent)}</span>
-            </button>
-          )}
+          {planMessage && <p role="status" className="shrink-0 rounded-lg bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-800">{planMessage}</p>}
 
           {/* Alleen de facturenlijst scrolt; het numpad blijft onderaan staan. */}
           <div data-testid="mobile-custom-keypad" className="md:hidden shrink-0 mt-1.5 bg-white border border-slate-200 rounded-xl overflow-hidden"
@@ -3180,8 +3184,8 @@ function ArrangePlanModal({ tenantId, currency, totalAmount, invoiceIds, monthsL
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-center justify-center p-4"
+  return createPortal((
+    <div className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-md flex items-center justify-center p-4"
       data-testid="arrange-plan-modal" onClick={onClose}>
       <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}>
@@ -3240,7 +3244,7 @@ function ArrangePlanModal({ tenantId, currency, totalAmount, invoiceIds, monthsL
         </div>
       </div>
     </div>
-  );
+  ), document.body);
 }
 
 // =====================================================================
@@ -3270,8 +3274,8 @@ function PlanArrangedReceipt({ plan, currency, tenant, onClose }) {
       setPdfLoading(false);
     }
   };
-  return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-center justify-center p-4"
+  return createPortal((
+    <div className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-md flex items-center justify-center p-4"
       data-testid="plan-arranged-receipt">
       <div className="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
         <div className="px-6 py-5 bg-emerald-500 text-white text-center">
@@ -3324,7 +3328,7 @@ function PlanArrangedReceipt({ plan, currency, tenant, onClose }) {
         />
       )}
     </div>
-  );
+  ), document.body);
 }
 
 // =====================================================================
@@ -5994,8 +5998,16 @@ function KioskHistBtn({ dir, disabled, onClick, white, green = false }) {
   );
 }
 
+export function TenantBarIcon({ Icon, planReady, size, strokeWidth = 2 }) {
+  return <span className="relative inline-flex">
+    <Icon className={`${size} shrink-0`} strokeWidth={strokeWidth} />
+    {planReady && <span aria-hidden="true" data-testid="plan-selection-indicator"
+      className="absolute -top-0.5 -right-1 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-white shadow-[0_0_6px_rgba(239,68,68,0.8)]" />}
+  </span>;
+}
+
 // Gegevens en contact van de gekozen huurder (onderbalk bij een gekozen appartement).
-function TenantInfoModal({ apartment, mode, onClose }) {
+export function TenantInfoModal({ apartment, mode, onClose, onSms }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -6047,6 +6059,10 @@ function TenantInfoModal({ apartment, mode, onClose }) {
                 className={`${btn} bg-slate-100 text-slate-800 hover:bg-slate-200`}>E-mail</a>}
             </>
           )}
+          <button type="button" onClick={onSms} data-testid="tenant-contact-sms"
+            className={`${btn} bg-orange-50 text-orange-700 hover:bg-orange-100`}>
+            <MessageCircle className="w-4 h-4 shrink-0" /> SMS
+          </button>
         </div>
       )}
     </KioskModalShell>
@@ -6742,6 +6758,8 @@ export default function KioskLayout() {
   const [moveOutTenant, setMoveOutTenant] = useState(null);
   const [outstandingDebtsOpen, setOutstandingDebtsOpen] = useState(false);
   const [overview, setOverview] = useState(null);
+  const [planRequest, setPlanRequest] = useState(false);
+  const [planReady, setPlanReady] = useState(false);
   const [paymentPayload, setPaymentPayload] = useState(null);
   const [paymentResult, setPaymentResult] = useState(null);
   const [company, setCompany] = useState(getKioskCompany());
@@ -7207,7 +7225,7 @@ export default function KioskLayout() {
 
   const reset = () => {
     setApartment(null); setOverview(null); setPaymentPayload(null);
-    setPaymentResult(null);
+    setPaymentResult(null); setPlanRequest(false); setPlanReady(false);
     setStep('select');
   };
 
@@ -7355,7 +7373,11 @@ export default function KioskLayout() {
     { id: 'maintenance', label: 'Onderhoud', icon: Wrench, testid: 'kiosk-tb-maintenance', onClick: () => { setTenantModal(null); openOnly('add-maintenance'); } },
     { id: 'info', label: 'Gegevens', icon: User, testid: 'kiosk-tb-info', onClick: () => { openOnly(null); setTenantModal('info'); } },
     { id: 'contact', label: 'Contact', icon: Smartphone, testid: 'kiosk-tb-contact', onClick: () => { openOnly(null); setTenantModal('contact'); } },
-    { id: 'sms', label: 'SMS', icon: MessageCircle, testid: 'kiosk-tb-sms', onClick: () => { openOnly(null); setTenantModal('sms'); } },
+    { id: 'plan', label: 'Regeling afspreken', icon: Calendar, testid: 'kiosk-tb-plan', onClick: () => {
+      openOnly(null); setTenantModal(null);
+      if (step === 'overview') tenantAct('arrange');
+      else { setStep('pay'); setPlanRequest(true); }
+    } },
     ...(hasPowerAccess ? [{ id: 'power', label: 'Stroom', icon: Zap, testid: 'kiosk-tb-power', onClick: () => { openOnly(null); setTenantModal('power'); } }] : []),
     { id: 'close', label: 'Sluiten', icon: X, testid: 'kiosk-tb-close', onClick: () => { openOnly(null); setTenantModal(null); reset(); } },
   ];
@@ -7699,10 +7721,12 @@ export default function KioskLayout() {
             <TenantOverview key={apartment.id} apartment={apartment} onBack={reset}
               onDisplayOverview={setDisplayOverview}
               onMoveOut={setMoveOutTenant}
-              onPay={(d) => { setOverview(d); setStep('pay'); }} />
+              onPay={(d, arrange = false) => { setOverview(d); setPlanRequest(arrange); setStep('pay'); }} />
           )}
           {step === 'pay' && overview && (
             <PaySelect overview={overview} onBack={() => setStep('overview')} onDisplaySelection={setDisplaySelection}
+              planRequest={planRequest} onPlanRequestHandled={() => setPlanRequest(false)}
+              onArrangeAvailabilityChange={setPlanReady}
               onConfirm={(p) => { setPaymentPayload(p); setStep('method'); }} />
           )}
           {step === 'method' && paymentPayload && overview && (
@@ -7856,10 +7880,11 @@ export default function KioskLayout() {
               const active = (id === 'pay' && step !== 'overview') || id === tenantModal;
               return (
                 <button key={id} type="button" onClick={onClick} data-testid={`kiosk-mobile-tb-${id}`}
+                  aria-label={id === 'plan' && step === 'pay' && planReady ? 'Regeling afspreken, facturen geselecteerd' : undefined}
                   data-active={active ? 'true' : undefined}
                   className={`flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 active:scale-95 ${active ? 'bg-[#FF5C00] text-white' : 'text-slate-700 hover:bg-orange-50'}`}>
-                  <Icon className="h-4 w-4 shrink-0" strokeWidth={2} />
-                  <span className="max-w-full truncate whitespace-nowrap text-[8px] min-[390px]:text-[9px] font-semibold leading-none">{label}</span>
+                  <TenantBarIcon Icon={Icon} size="h-4 w-4" planReady={id === 'plan' && step === 'pay' && planReady} />
+                  <span className={`max-w-full text-[8px] min-[390px]:text-[9px] font-semibold leading-none text-center ${id === 'plan' ? '' : 'truncate whitespace-nowrap'}`}>{id === 'plan' ? <>Regeling<br />afspreken</> : label}</span>
                 </button>
               );
             })}
@@ -7981,8 +8006,9 @@ export default function KioskLayout() {
                 <Fragment key={id}>
                 {isUi && <span className="self-center h-10 w-px bg-slate-300/80 shrink-0" aria-hidden="true" />}
                 <button type="button" onClick={onClick} data-testid={testid} data-active={active ? 'true' : undefined}
+                  aria-label={id === 'plan' && step === 'pay' && planReady ? 'Regeling afspreken, facturen geselecteerd' : undefined}
                   className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 px-1 transition-colors active:scale-95 ${active ? 'bg-[#FF5C00] text-white shadow-md' : 'text-slate-600 bg-slate-50 hover:bg-orange-50 hover:text-[#F26A12]'}`}>
-                  <Icon className="w-6 h-6" strokeWidth={1.8} />
+                  <TenantBarIcon Icon={Icon} size="w-6 h-6" strokeWidth={1.8} planReady={id === 'plan' && step === 'pay' && planReady} />
                   <span className="text-[10px] lg:text-[11px] xl:text-sm font-semibold leading-tight text-center max-w-full truncate">{label}</span>
                 </button>
                 </Fragment>
@@ -7993,10 +8019,10 @@ export default function KioskLayout() {
         </nav>
       ), document.body)}
       {tenantModal && !['power', 'sms'].includes(tenantModal) && apartment && (
-        <TenantInfoModal apartment={apartment} mode={tenantModal} onClose={() => setTenantModal(null)} />
+        <TenantInfoModal apartment={apartment} mode={tenantModal} onClose={() => setTenantModal(null)} onSms={() => setTenantModal('sms')} />
       )}
       {tenantModal === 'sms' && apartment && (
-        <KioskTenantSms apartment={apartment} Shell={KioskModalShell} onClose={() => setTenantModal(null)} />
+        <KioskTenantSms apartment={apartment} Shell={KioskModalShell} onClose={() => setTenantModal('contact')} />
       )}
       {tenantModal === 'power' && apartment && (
         <ApartmentPower apartmentId={apartment.id} onClose={() => setTenantModal(null)} />
