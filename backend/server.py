@@ -12,6 +12,7 @@ import uuid
 import bcrypt
 import jwt
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import List, Optional, Literal
 
 from pymongo.errors import DuplicateKeyError
@@ -45,7 +46,7 @@ from pdf_gen import (
     reminder_pdf_blue_house,
 )
 from invoice_payments import paid_amounts_by_invoice as _paid_amounts_by_invoice
-from invoice_payments import invoice_fine_amount, payment_invoice_ids, with_invoice_fine_label
+from invoice_payments import invoice_fine_amount, payment_invoice_ids, receipt_numbers_for_invoices, with_invoice_fine_label
 from document_images import pdf_first_page_jpeg
 from landing_content import (
     LANDING_DEFAULTS, DRAFT_ID, PUBLISHED_ID, merge_with_defaults,
@@ -252,7 +253,18 @@ async def get_current_user(request: Request) -> dict:
     # de user via user_sessions → users. Voorkomt breken van de bestaande
     # JWT-flow: JWT wordt hierna alsnog geprobeerd.
     google_tok = request.cookies.get("session_token")
-    if google_tok:
+    auth_header = request.headers.get("Authorization", "")
+    access_candidate = request.cookies.get("access_token") or (
+        auth_header[7:] if auth_header.startswith("Bearer ") else None
+    )
+    is_staff_token = False
+    if access_candidate:
+        try:
+            access_payload = decode_token(access_candidate, verify_exp=False)
+            is_staff_token = access_payload.get("type") == "access" and bool(access_payload.get("staff"))
+        except jwt.InvalidTokenError:
+            pass
+    if google_tok and not is_staff_token:
         sess = await db.user_sessions.find_one({"session_token": google_tok}, {"_id": 0})
         if sess:
             gu = await db.users.find_one({"user_id": sess["user_id"]},
@@ -272,7 +284,6 @@ async def get_current_user(request: Request) -> dict:
         if request.url.path == "/api/admin/events"
         else None
     )
-    auth_header = request.headers.get("Authorization", "")
     bearer_token = auth_header[7:] if auth_header.startswith("Bearer ") else None
     cookie_token = request.cookies.get("access_token")
     query_token = request.query_params.get("token")
@@ -317,6 +328,25 @@ async def get_current_user(request: Request) -> dict:
     if payload.get("staff"):
         user["staff"] = True
         user["kiosk_account_id"] = payload.get("kiosk_account_id")
+        account_id = user["kiosk_account_id"] or ""
+        if account_id.startswith("employee:"):
+            employee = await db.employees.find_one({
+                "id": account_id[len("employee:"):], "company_id": user.get("company_id"),
+                "active": True, "app_role": "kiosk",
+            }, {"_id": 0, "id": 1})
+            if not employee:
+                raise HTTPException(status_code=403, detail="Medewerker heeft geen kiosktoegang meer")
+        elif account_id.startswith("user:"):
+            employee_user = await db.users.find_one({
+                "id": account_id[len("user:"):], "company_id": user.get("company_id"),
+                "role": "kiosk", "disabled": {"$ne": True},
+            }, {"_id": 0, "id": 1})
+            if not employee_user:
+                raise HTTPException(status_code=403, detail="Medewerker heeft geen kiosktoegang meer")
+        else:
+            raise HTTPException(status_code=403, detail="Ongeldige medewerkersessie")
+        from kiosk_staff_access import check_staff_path
+        check_staff_path(request.url.path, request.method)
         if payload.get("act_name"):
             user["name"] = payload["act_name"]
     # Impersonation context carried via JWT payload
@@ -416,6 +446,14 @@ async def get_kiosk_session(request: Request) -> dict:
     if not payload.get("company_id"):
         # Zonder bedrijf geen kiosk-sessie: anders zouden lookups niet per bedrijf gescheiden zijn.
         raise HTTPException(status_code=401, detail="Ongeldig kiosk token")
+    account_id = payload.get("account_id") or ""
+    if account_id.startswith("employee:"):
+        employee = await db.employees.find_one({
+            "id": account_id[len("employee:"):], "company_id": payload["company_id"],
+            "active": True, "app_role": "kiosk",
+        }, {"_id": 0, "id": 1})
+        if not employee:
+            raise HTTPException(status_code=403, detail="Medewerker heeft geen kiosktoegang meer")
     access = await _company_billing_access(payload["company_id"])
     if access["access_restricted"] and not _kiosk_billing_request_is_allowed(request):
         raise HTTPException(status_code=402, detail=_billing_restriction_detail(access))
@@ -470,7 +508,7 @@ DEFAULT_COMPANY_NAME = "SuriRent N.V."
 # Collections that hold per-company business data
 TENANT_SCOPED_COLLECTIONS = [
     "apartments", "tenants", "payments", "contracts", "invoices",
-    "employees", "salaries", "deposits", "maintenance", "kasgeld",
+    "employees", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "deposits", "maintenance", "kasgeld",
     "push_subs", "locations",
 ]
 
@@ -551,6 +589,10 @@ async def lifespan(app: FastAPI):
     await db.deposits.create_index([("company_id", 1), ("created_at", -1)])
     await db.maintenance.create_index([("company_id", 1), ("created_at", -1)])
     await db.salaries.create_index([("company_id", 1), ("paid_at", -1)])
+    await db.salary_periods.create_index([("company_id", 1), ("employee_id", 1), ("period_year", 1), ("period_month", 1)], unique=True)
+    await db.utility_accounts.create_index([("company_id", 1), ("provider", 1), ("customer_number", 1), ("connection_number", 1)], unique=True)
+    await db.utility_bills.create_index([("company_id", 1), ("account_id", 1), ("period", 1)], unique=True)
+    await db.utility_orders.create_index([("company_id", 1), ("id", 1)], unique=True)
     await db.employees.create_index([("company_id", 1), ("name", 1)])
     await db.payment_plans.create_index([("company_id", 1), ("created_at", -1)])
     await db.users.create_index("employee_id")
@@ -833,7 +875,19 @@ async def lifespan(app: FastAPI):
 
     from routes.rent_checkout import poll_pending
     rent_checkout_task = asyncio.create_task(poll_pending())
+    salary_delivery_task = asyncio.create_task(_salary_delivery_loop())
+    utility_delivery_task = asyncio.create_task(_utility_delivery_loop())
     yield
+    utility_delivery_task.cancel()
+    try:
+        await utility_delivery_task
+    except asyncio.CancelledError:
+        pass
+    salary_delivery_task.cancel()
+    try:
+        await salary_delivery_task
+    except asyncio.CancelledError:
+        pass
     rent_checkout_task.cancel()
     try:
         await rent_checkout_task
@@ -2070,6 +2124,7 @@ async def personal_pin_login(body: _PinLoginIn, request: Request, response: Resp
         c = await db.companies.find_one({"id": cid}, {"_id": 0, "id": 1, "slug": 1, "name": 1})
         ktoken = create_token({"sub": "kiosk", "type": "kiosk", "company_id": cid,
                                "account_id": f"employee:{emp['id']}" if emp else f"user:{u['id']}"}, KIOSK_TOKEN_MIN)
+        await _invalidate_prior_sessions(request, response, keep="kiosk_token")
         _set_access_cookie(response, ktoken, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
         staff = await _staff_admin_token(
             cid, response, emp.get("name") or u.get("name", ""),
@@ -2972,7 +3027,7 @@ async def superadmin_wipe_all_companies(
         "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld",
         "kiosk_pins", "landing_leads", "locations", "maintenance",
         "payment_plan_installments", "payment_plans", "payments", "push_subs",
-        "saas_payment_requests", "salaries", "subscription_invoices",
+        "saas_payment_requests", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "subscription_invoices",
         "subscription_payments", "tenants",
     ]
     deleted: dict[str, int] = {}
@@ -6481,6 +6536,14 @@ async def _restore_company_backup_impl(body: BackupRestoreRequest, user):
                 d["id"] = target_cid
             elif coll != "landing_assets":
                 d["company_id"] = target_cid
+            if coll == "utility_orders":
+                printing = d.get("printing") or {}
+                if printing.get("status") in ("pending", "sending"):
+                    d["printing"] = {**printing, "status": "unconfirmed"}
+                for recipient in d.get("recipients") or []:
+                    sms = recipient.get("sms") or {}
+                    if sms.get("status") in ("pending", "sending"):
+                        recipient["sms"] = {**sms, "status": "unconfirmed"}
             keys = base_keys
             if keys == ("id",) and not d.get("id"):
                 fb = BACKUP_FALLBACK_KEYS.get(coll)
@@ -7380,6 +7443,7 @@ async def kiosk_pin(body: PinIn, request: Request, response: Response):
             "sub": "kiosk", "type": "kiosk", "company_id": cid,
             "account_id": f"employee:{matched_emp['id']}",
         }, KIOSK_TOKEN_MIN)
+        await _invalidate_prior_sessions(request, response, keep="kiosk_token")
         _set_access_cookie(response, token, name="kiosk_token", minutes=KIOSK_TOKEN_MIN)
         staff = await _staff_admin_token(
             cid, response, matched_emp.get("name", ""), f"employee:{matched_emp['id']}",
@@ -13247,14 +13311,17 @@ async def kiosk_printers_online(_session=Depends(get_kiosk_session)):
     return await _online_printers(_session["company_id"])
 
 
-async def _publish_remote_print(cid: str, printer_id: str, payload: dict) -> str:
+async def _publish_remote_print(cid: str, printer_id: str, payload: dict, *, strict: bool = False) -> str:
     """Printopdracht strikt binnen het bedrijf: printer moet van dit bedrijf zijn én online."""
     prn = await db.kiosk_printers.find_one({"id": printer_id, "company_id": cid, "revoked": {"$ne": True}}, {"_id": 0, "id": 1})
     if not prn or printer_id not in {p["id"] for p in await _online_printers(cid)}:
         raise HTTPException(status_code=409, detail="Deze KT-V520 is niet online")
     job_id = str(uuid.uuid4())
-    await _kb_publish(_kiosk_admin_channel(cid), {**payload, "type": "REMOTE_PRINT", "job_id": job_id,
-                                                  "company_id": cid, "target": printer_id})
+    event = {**payload, "type": "REMOTE_PRINT", "job_id": job_id, "company_id": cid, "target": printer_id}
+    if strict:
+        await _kb_publish(_kiosk_admin_channel(cid), event, strict=True)
+    else:
+        await _kb_publish(_kiosk_admin_channel(cid), event)
     return job_id
 
 
@@ -13503,9 +13570,7 @@ async def kiosk_create_payment(
     )
     if body.method in _company_uni5pay_routes.PAYMENT_METHODS:
         employee_id = None
-    # Als een kiosk-medewerker is opgegeven → betaling gaat in pending_approval.
-    # Beheerder ziet het en moet handtekening zetten om te bevestigen.
-    # Zonder employee_id → klassieke directe boeking (legacy gedrag).
+    # Medewerkerbetalingen worden direct geboekt na verificatie van de PIN.
     kiosk_emp_id, kiosk_emp_name, status = None, None, "approved"
     if employee_id:
         emp = await db.employees.find_one(
@@ -14326,7 +14391,7 @@ def _kiosk_utility_expense_filter(cid: str) -> dict:
 
 def _can_edit_kiosk_utilities(user: Optional[dict], cid: str) -> bool:
     return bool(user and cid and company_id_of(user) == cid
-                and user.get("role") in {"admin", "owner"} and not user.get("staff"))
+                and user.get("role") in {"admin", "owner"})
 
 
 @api.get("/kiosk/company-overview")
@@ -14586,6 +14651,7 @@ async def _compute_admin_stats(user: dict, sc: dict) -> dict:
     ]):
         cur = r["_id"] or "SRD"
         cash_balance[cur] = round(cash_balance.get(cur, 0.0) + float(r.get("total") or 0), 2)
+    await _add_salary_cash_balance(cash_balance, sc)
 
     return {
         "apartments_total": total_apts,
@@ -15678,6 +15744,25 @@ async def sms_receipt_image(token: str):
         if not invoice:
             raise HTTPException(status_code=404, detail="Factuur niet beschikbaar")
         response = await _invoice_image_response(invoice)
+    elif link.get("document_type") == "salary_payout":
+        try:
+            period_id, payout_id = link["salary_payout_id"].split(":", 1)
+        except (KeyError, ValueError):
+            raise HTTPException(status_code=404, detail="Bon niet beschikbaar")
+        period, payout = await _find_salary_payout(link["company_id"], period_id, payout_id)
+        data = await _salary_receipt_data(period, payout)
+        png = await asyncio.to_thread(_render_receipt_png, data)
+        jpg = await asyncio.to_thread(_receipt_png_to_jpg, png)
+        response = Response(content=jpg, media_type="image/jpeg")
+    elif link.get("document_type") == "utility_order":
+        order = await db.utility_orders.find_one({
+            "id": link["utility_order_id"], "company_id": link["company_id"],
+        }, {"_id": 0})
+        if not order:
+            raise HTTPException(status_code=404, detail="Betaalopdracht niet beschikbaar")
+        png = await asyncio.to_thread(_render_receipt_png, await _utility_order_receipt(order))
+        jpg = await asyncio.to_thread(_receipt_png_to_jpg, png)
+        response = Response(content=jpg, media_type="image/jpeg")
     else:
         payment = await db.payments.find_one({
             "id": link["payment_id"], "company_id": link["company_id"],
@@ -16306,7 +16391,7 @@ def _group_invoices(invs: list, today) -> list:
 @api.get("/invoices/grouped")
 async def list_invoices_grouped(
     tab: str = "all", severity: str = "all", q: str = "", tenant_id: Optional[str] = None,
-    offset: int = 0, limit: int = 25, user=Depends(get_current_user),
+    offset: int = 0, limit: int = 25, include_receipts: bool = False, user=Depends(get_current_user),
 ):
     """Facturen per huurder, gepagineerd (25 huurders). Filter/zoek/KPI's over álle facturen."""
     invs = await _all_invoices_enriched(user)
@@ -16345,13 +16430,19 @@ async def list_invoices_grouped(
     limit = max(1, min(limit, 100))
     page = filtered[offset:offset + limit]
     page_ids = {g["tenant_id"] for g in page}
+    page_invoices = [i for i in invs if i["tenant_id"] in page_ids]
+    receipt_data = {}
+    if include_receipts:
+        receipt_numbers, ambiguous_receipts = await receipt_numbers_for_invoices(db, page_invoices, scope(user))
+        receipt_data = {"receipt_numbers": receipt_numbers, "ambiguous_receipts": ambiguous_receipts}
     return {
         "tenant_ids": [g["tenant_id"] for g in page],
-        "invoices": [i for i in invs if i["tenant_id"] in page_ids],
+        "invoices": page_invoices,
         "total": len(filtered),
         "offset": offset,
         "has_more": offset + limit < len(filtered),
         "summary": summary,
+        **receipt_data,
     }
 
 
@@ -17772,7 +17863,7 @@ async def _demo_reset_tick():
     collections = [
         "tenants", "apartments", "locations", "contracts", "invoices",
         "payments", "payment_plans", "payment_plan_installments", "deposits",
-        "employees", "cash_book", "maintenance", "kasgeld", "kasgeld_entries",
+        "employees", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "cash_book", "maintenance", "kasgeld", "kasgeld_entries",
         "fines", "notifications", "kiosk_sessions", "power_devices", "power_log", "rent_checkouts", "customer_displays",
     ]
     for coll in collections:
@@ -17918,7 +18009,7 @@ class EmployeeIn(BaseModel):
     # Nieuwe gestructureerde rol bepaalt wat de medewerker mag in de app:
     #  - admin       : beheerder, kan goedkeuren en alles
     #  - boekhouder  : zelfde betalings-rechten als admin (geen approval nodig)
-    #  - kiosk       : kiosk-medewerker — betalingen gaan in pending_approval
+    #  - kiosk       : kiosk-medewerker — betalingen worden direct geboekt
     app_role: Optional[Literal["admin", "boekhouder", "kiosk"]] = None
     phone: Optional[str] = ""
     email: Optional[str] = ""
@@ -17942,7 +18033,6 @@ class EmployeeOut(BaseModel):
     created_at: str
     has_kiosk_pin: bool = False
     has_login: bool = False
-    ai_assistant_enabled: bool = False
 
 
 async def _check_employee_pin_unique(cid: str, pin: str, exclude_eid: Optional[str] = None,
@@ -18027,6 +18117,8 @@ async def _list_employees_compute(user: dict):
 
 @api.post("/employees", response_model=EmployeeOut)
 async def create_employee(body: EmployeeIn, user=Depends(deny_boekhouder)):
+    from kiosk_staff_access import check_staff_employee_change
+    check_staff_employee_change(user, None, body)
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
@@ -18052,6 +18144,8 @@ async def update_employee(eid: str, body: EmployeeIn, user=Depends(deny_boekhoud
     cur = await db.employees.find_one({"id": eid, **scope(user)}, {"_id": 0})
     if not cur:
         raise HTTPException(status_code=404, detail="Werknemer niet gevonden")
+    from kiosk_staff_access import check_staff_employee_change
+    check_staff_employee_change(user, cur, body)
     _validate_employee_login(body)
     data = body.model_dump(exclude={"password", "pin"})
     data["email"] = (data.get("email") or "").strip().lower()
@@ -18076,7 +18170,7 @@ async def update_employee(eid: str, body: EmployeeIn, user=Depends(deny_boekhoud
 async def set_employee_kiosk_pin(eid: str, body: EmployeeKioskPinIn, user=Depends(require_role("admin"))):
     """Beheerder zet/wijzigt een 4-6 cijferige PIN voor een kiosk-medewerker.
     Met deze PIN kan de medewerker zich op de Receptie Kiosk identificeren
-    voordat hij een betaling registreert (die dan in pending_approval gaat).
+    voordat hij een betaling registreert.
 
     PIN-uniqueness is sinds 2026-02-26 alleen BINNEN het eigen bedrijf —
     PIN-login is company-scoped via `/<slug>/login`, dus twee bedrijven
@@ -18088,6 +18182,8 @@ async def set_employee_kiosk_pin(eid: str, body: EmployeeKioskPinIn, user=Depend
     e = await db.employees.find_one({"id": eid, **scope(user)}, {"_id": 0})
     if not e:
         raise HTTPException(status_code=404, detail="Werknemer niet gevonden")
+    from kiosk_staff_access import check_staff_employee_change
+    check_staff_employee_change(user, e)
     cid = e.get("company_id")
     await _check_employee_pin_unique(cid, pin, exclude_eid=eid)
     pin_hash = hash_password(pin)
@@ -18104,7 +18200,7 @@ class KioskEmployeePinIn(BaseModel):
 async def kiosk_employee_verify(body: KioskEmployeePinIn, kiosk=Depends(get_kiosk_session)):
     """Verifieert kiosk-medewerker PIN voor het gekoppelde bedrijf. Wordt
     aangeroepen op de Receptie Kiosk vlak voor het registreren van een
-    pending betaling. Geeft de medewerker-info terug zodat de frontend
+    betaling. Geeft de medewerker-info terug zodat de frontend
     direct kan submitten met `kiosk_employee_id`."""
     cid = kiosk.get("company_id")
     if not cid:
@@ -18124,10 +18220,634 @@ async def kiosk_employee_verify(body: KioskEmployeePinIn, kiosk=Depends(get_kios
 
 @api.delete("/employees/{eid}")
 async def delete_employee(eid: str, user=Depends(deny_boekhouder)):
-    res = await db.employees.delete_one({"id": eid, **scope(user)})
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    if user.get("staff"):
+        from kiosk_staff_access import check_staff_employee_change
+        employee = await db.employees.find_one({"id": eid, "company_id": cid}, {"_id": 0})
+        if employee:
+            check_staff_employee_change(user, employee)
+    if await db.salary_periods.find_one({"employee_id": eid, "company_id": cid}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="Deze werknemer heeft geregistreerde uitbetalingen. Zet de werknemer op inactief in plaats van te verwijderen.")
+    res = await db.employees.delete_one({"id": eid, "company_id": cid, "salary_payouts_started": {"$ne": True}})
     if res.deleted_count:
-        await db.users.delete_one({"employee_id": eid})
+        await db.users.delete_one({"employee_id": eid, "company_id": cid})
+    elif await db.employees.find_one({"id": eid, "company_id": cid}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="Voor deze werknemer is een uitbetaling gestart. Zet de werknemer op inactief in plaats van te verwijderen.")
     return {"ok": True}
+
+
+class SalaryPayoutIn(BaseModel):
+    employee_id: str
+    period_month: int = Field(ge=1, le=12)
+    period_year: int = Field(ge=2000, le=9999)
+    amount: Decimal
+    request_id: uuid.UUID
+    cash_enabled: bool
+
+
+class SalaryPayoutSettingsIn(BaseModel):
+    cash_enabled: bool
+
+
+def _salary_cents(value) -> int:
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite() or amount < 0 or amount > Decimal("92233720368547758.07") or amount != amount.quantize(Decimal("0.01")):
+            raise ValueError()
+        return int(amount * 100)
+    except (InvalidOperation, ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Gebruik een geldig bedrag met maximaal twee decimalen.")
+
+
+def _salary_period_out(doc: dict) -> dict:
+    return {
+        "id": doc["id"], "employee_id": doc["employee_id"],
+        "period_month": doc["period_month"], "period_year": doc["period_year"],
+        "salary": doc["salary_cents"] / 100, "paid": doc["paid_cents"] / 100,
+        "remaining": (doc["salary_cents"] - doc["paid_cents"]) / 100,
+        "currency": doc["currency"],
+        "payouts": [{**p, "amount": p["amount_cents"] / 100} for p in doc.get("payouts", [])],
+    }
+
+
+async def _find_salary_payout(cid: str, period_id: str, payout_id: str):
+    period = await db.salary_periods.find_one({"id": period_id, "company_id": cid}, {"_id": 0})
+    payout = next((p for p in (period or {}).get("payouts", []) if p["id"] == payout_id), None)
+    if not payout:
+        raise HTTPException(status_code=404, detail="Uitbetaling niet gevonden")
+    return period, payout
+
+
+async def _salary_receipt_data(period: dict, payout: dict) -> dict:
+    import textwrap
+
+    company = await db.companies.find_one({"id": period["company_id"]}, {"_id": 0, "name": 1}) or {}
+    settings = await db.company_settings.find_one({"company_id": period["company_id"]}, {"_id": 0, "receipts": 1}) or {}
+    font_size, fonts, zoom = _receipt_fonts(settings.get("receipts") or {})
+    width = 21
+    amount = f"{Decimal(payout['amount_cents']) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    def line(text, align="left", bold=False, size="normal"):
+        return {"text": text, "align": align, "bold": bold, "size": size}
+
+    def wrapped(text, **options):
+        return [line(part, **options) for part in textwrap.wrap(str(text), width=width) or [""]]
+
+    dt = datetime.fromisoformat(payout["created_at"].replace("Z", "+00:00"))
+    date = dt.astimezone(timezone(timedelta(hours=-3))).strftime("%d-%m-%Y %H:%M")
+    lines = wrapped(company.get("name") or "SuriRent", align="center", bold=True, size="large")
+    lines += [line("SALARIS UITBETALING", "center", True), line("-" * width)]
+    lines += wrapped(f"Bon: {payout['id']}")
+    lines += wrapped(f"Datum: {date}")
+    lines += wrapped(f"Werknemer: {period.get('employee_name') or 'Werknemer'}")
+    lines += wrapped(f"Periode: {period['period_month']:02d}-{period['period_year']}")
+    lines += [line("-" * width)] + wrapped(f"Uitbetaald: {period['currency']} {amount}", bold=True)
+    if payout.get("reversed"):
+        lines += [line("-" * width), line("TERUGGEDRAAID", "center", True)]
+    lines += [line(""), line("")]
+    return {
+        "template": "lines", "receipt_type": "salary", "printer": "kt-v520",
+        "paper_width": 58, "cols": width, "lines": lines,
+        "lettergrootte": font_size, "textZoom": zoom,
+        "fontSizes": {"tekst": fonts[0], "bedrijfsnaam": fonts[1], "kwitantie": fonts[2], "bedrag": fonts[3]},
+    }
+
+
+async def _salary_delivery_claim(period: dict, payout_id: str, channel: str) -> bool:
+    result = await db.salary_periods.update_one(
+        {"id": period["id"], "company_id": period["company_id"],
+         "payouts": {"$elemMatch": {"id": payout_id, "reversed": False, f"delivery.{channel}.status": "pending"}}},
+        {"$set": {f"payouts.$.delivery.{channel}.status": "sending"}},
+    )
+    return bool(result.modified_count)
+
+
+async def _salary_delivery_set(period: dict, payout_id: str, channel: str, result: dict):
+    await db.salary_periods.update_one(
+        {"id": period["id"], "company_id": period["company_id"], "payouts.id": payout_id},
+        {"$set": {f"payouts.$.delivery.{channel}": result}},
+    )
+
+
+async def _cancel_reversed_salary_delivery(period: dict, payout_id: str):
+    for channel in ("sms", "print"):
+        await db.salary_periods.update_one(
+            {"id": period["id"], "company_id": period["company_id"],
+             "payouts": {"$elemMatch": {"id": payout_id, "reversed": True, f"delivery.{channel}.status": "pending"}}},
+            {"$set": {f"payouts.$.delivery.{channel}.status": "cancelled"}},
+        )
+
+
+async def _process_salary_delivery(period: dict, payout_id: str) -> dict:
+    cid = period["company_id"]
+    payout = next(p for p in period["payouts"] if p["id"] == payout_id)
+    if payout.get("reversed"):
+        await _cancel_reversed_salary_delivery(period, payout_id)
+    if await _salary_delivery_claim(period, payout_id, "sms"):
+        sending = False
+        try:
+            employee = await db.employees.find_one({"id": period["employee_id"], "company_id": cid}, {"_id": 0, "phone": 1}) or {}
+            phone = (employee.get("phone") or "").strip()
+            cfg = await get_company_section(cid, "messente")
+            if not phone or not cfg.get("enabled") or not (cfg.get("sms_from") or "").strip():
+                await _salary_delivery_set(period, payout_id, "sms", {"status": "unavailable"})
+            else:
+                from messente_service import _validate_number
+                _validate_number(phone)
+                text = f"Salarisuitbetaling {period['currency']} {Decimal(payout['amount_cents']) / 100:.2f}."
+                message = await _sms_document_message(cid, "salary_payout", f"{period['id']}:{payout_id}", text)
+                sending = True
+                await _send_company_sms(cid, cfg, phone, message, "Salarisuitbetaling")
+                await _salary_delivery_set(period, payout_id, "sms", {"status": "accepted"})
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Salarisbon-SMS mislukt of onbevestigd voor uitbetaling %s", payout_id)
+            await _salary_delivery_set(period, payout_id, "sms", {"status": "unconfirmed" if sending else "failed"})
+    if await _salary_delivery_claim(period, payout_id, "print"):
+        try:
+            printers = await _online_printers(cid)
+            if not printers:
+                await _salary_delivery_set(period, payout_id, "print", {"status": "unavailable"})
+            else:
+                data = await _salary_receipt_data(period, payout)
+                queued = 0
+                for printer in printers:
+                    try:
+                        await _publish_remote_print(cid, printer["id"], {"salary_payout_id": payout_id, "data": data}, strict=True)
+                        queued += 1
+                    except Exception:
+                        _logging.getLogger("uvicorn.error").exception("Salarisbon printopdracht mislukt voor printer %s", printer["id"])
+                await _salary_delivery_set(period, payout_id, "print", {
+                    "status": "queued" if queued == len(printers) else "partial" if queued else "failed",
+                    "queued": queued, "total": len(printers),
+                })
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Salarisbon printen mislukt voor uitbetaling %s", payout_id)
+            await _salary_delivery_set(period, payout_id, "print", {"status": "unconfirmed"})
+    current = await db.salary_periods.find_one({"id": period["id"], "company_id": cid}, {"_id": 0})
+    return _salary_period_out(current)
+
+
+async def _recover_salary_deliveries():
+    pending = {"$or": [{"delivery.sms.status": "pending"}, {"delivery.print.status": "pending"}]}
+    periods = await db.salary_periods.find({"payouts": {"$elemMatch": pending}}, {"_id": 0}).to_list(100)
+    for period in periods:
+        for payout in period.get("payouts", []):
+            delivery = payout.get("delivery") or {}
+            if any((delivery.get(channel) or {}).get("status") == "pending" for channel in ("sms", "print")):
+                try:
+                    await _process_salary_delivery(period, payout["id"])
+                except Exception:
+                    _logging.getLogger("uvicorn.error").exception("Herstel salarisbon mislukt voor uitbetaling %s", payout["id"])
+
+
+async def _salary_delivery_loop():
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await _recover_salary_deliveries()
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Herstel salarisbonnen mislukt")
+
+
+@api.get("/salary-payouts")
+async def list_salary_payouts(period_month: int = Query(ge=1, le=12), period_year: int = Query(ge=2000, le=9999),
+                              user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    docs = await db.salary_periods.find(
+        {"company_id": cid, "period_month": period_month, "period_year": period_year}, {"_id": 0}
+    ).to_list(None)
+    settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "salary_payouts": 1}) or {}
+    return {"periods": [_salary_period_out(doc) for doc in docs],
+            "cash_enabled": bool((settings.get("salary_payouts") or {}).get("cash_enabled", False))}
+
+
+@api.put("/salary-payouts/settings")
+async def update_salary_payout_settings(body: SalaryPayoutSettingsIn, user=Depends(deny_boekhouder)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    await db.company_settings.update_one({"company_id": cid}, {"$set": {"salary_payouts.cash_enabled": body.cash_enabled}}, upsert=True)
+    return {"cash_enabled": body.cash_enabled}
+
+
+@api.post("/salary-payouts")
+async def create_salary_payout(body: SalaryPayoutIn, user=Depends(deny_boekhouder)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    amount_cents = _salary_cents(body.amount)
+    if amount_cents <= 0:
+        raise HTTPException(status_code=400, detail="Het uitbetalingsbedrag moet groter zijn dan nul.")
+    key = {"company_id": cid, "employee_id": body.employee_id, "period_month": body.period_month, "period_year": body.period_year}
+    existing = await db.salary_periods.find_one(key, {"_id": 0})
+    previous = next((p for p in (existing or {}).get("payouts", []) if p["id"] == str(body.request_id)), None)
+    if previous:
+        if previous["amount_cents"] != amount_cents or previous["cash_enabled"] != body.cash_enabled:
+            raise HTTPException(status_code=409, detail="Deze uitbetaling is al met andere gegevens geregistreerd.")
+        return await _process_salary_delivery(existing, str(body.request_id))
+    employee = await db.employees.find_one({"id": body.employee_id, "company_id": cid}, {"_id": 0})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Werknemer niet gevonden")
+    if not employee.get("active", True):
+        raise HTTPException(status_code=400, detail="Deze werknemer is niet actief.")
+    salary_cents = _salary_cents(employee.get("monthly_salary", 0)) if not existing else existing["salary_cents"]
+    if not existing and amount_cents > salary_cents:
+        raise HTTPException(status_code=400, detail="Het bedrag is hoger dan het openstaande salaris.")
+    settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "salary_payouts": 1}) or {}
+    cash_enabled = bool((settings.get("salary_payouts") or {}).get("cash_enabled", False))
+    if cash_enabled != body.cash_enabled:
+        raise HTTPException(status_code=409, detail="De kasgeldinstelling is gewijzigd. Vernieuw het overzicht en controleer de uitbetaling.")
+    employee_filter = {"id": body.employee_id, "company_id": cid, "active": {"$ne": False}}
+    if not existing:
+        for field in ("monthly_salary", "currency"):
+            employee_filter[field] = employee[field] if field in employee else {"$exists": False}
+    # This permanent marker serializes the first payout against employee deletion.
+    claimed = await db.employees.find_one_and_update(
+        employee_filter, {"$set": {"salary_payouts_started": True}}, projection={"_id": 1}
+    )
+    if not claimed:
+        raise HTTPException(status_code=409, detail="De werknemer is gewijzigd of verwijderd. Vernieuw het overzicht en probeer opnieuw.")
+    now = iso(now_utc())
+    payout = {"id": str(body.request_id), "amount_cents": amount_cents, "created_at": now,
+              "created_by": user.get("id"), "created_by_name": user.get("name") or user.get("email") or "Beheerder",
+              "cash_enabled": cash_enabled, "reversed": False,
+              "delivery": {"sms": {"status": "pending"}, "print": {"status": "pending"}}}
+    if not existing:
+        try:
+            period = {
+                "id": new_id(), **key, "employee_name": employee.get("name") or "Werknemer",
+                "salary_cents": salary_cents, "paid_cents": amount_cents,
+                "currency": employee.get("currency") or "SRD", "payouts": [payout],
+            }
+            await db.salary_periods.insert_one(period)
+        except DuplicateKeyError:
+            pass
+        else:
+            return await _process_salary_delivery(period, payout["id"])
+    updated = await db.salary_periods.find_one_and_update(
+        {**key, "payouts.id": {"$ne": payout["id"]},
+         "$expr": {"$lte": [{"$add": ["$paid_cents", amount_cents]}, "$salary_cents"]}},
+        {"$inc": {"paid_cents": amount_cents}, "$push": {"payouts": payout}},
+        projection={"_id": 0}, return_document=True,
+    )
+    if not updated:
+        current = await db.salary_periods.find_one(key, {"_id": 0})
+        duplicate = next((p for p in (current or {}).get("payouts", []) if p["id"] == payout["id"]), None)
+        if duplicate and duplicate["amount_cents"] == amount_cents and duplicate["cash_enabled"] == body.cash_enabled:
+            return await _process_salary_delivery(current, payout["id"])
+        raise HTTPException(status_code=409, detail="Uitbetaling niet geregistreerd: controleer het openstaande bedrag en probeer opnieuw.")
+    return await _process_salary_delivery(updated, payout["id"])
+
+
+@api.post("/salary-payouts/{period_id}/{payout_id}/reverse")
+async def reverse_salary_payout(period_id: str, payout_id: str, user=Depends(deny_boekhouder)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    period = await db.salary_periods.find_one({"id": period_id, "company_id": cid}, {"_id": 0})
+    payout = next((p for p in (period or {}).get("payouts", []) if p["id"] == payout_id), None)
+    if not payout:
+        raise HTTPException(status_code=404, detail="Uitbetaling niet gevonden")
+    if payout.get("reversed"):
+        raise HTTPException(status_code=409, detail="Deze uitbetaling is al teruggedraaid.")
+    updated = await db.salary_periods.find_one_and_update(
+        {"id": period_id, "company_id": cid, "payouts": {"$elemMatch": {"id": payout_id, "reversed": False}}},
+        {"$inc": {"paid_cents": -payout["amount_cents"]}, "$set": {
+            "payouts.$.reversed": True, "payouts.$.reversed_at": iso(now_utc()),
+            "payouts.$.reversed_by": user.get("id"),
+            "payouts.$.reversed_by_name": user.get("name") or user.get("email") or "Beheerder",
+        }}, projection={"_id": 0}, return_document=True,
+    )
+    if not updated:
+        raise HTTPException(status_code=409, detail="Deze uitbetaling is al teruggedraaid.")
+    try:
+        await _cancel_reversed_salary_delivery(updated, payout_id)
+    except Exception:
+        _logging.getLogger("uvicorn.error").exception("Annuleren salarisbon mislukt voor uitbetaling %s", payout_id)
+    return _salary_period_out(updated)
+
+
+class UtilityAccountIn(BaseModel):
+    provider: Literal["ebs", "swm", "telesur"]
+    customer_number: str = Field(min_length=1, max_length=80)
+    connection_number: str = Field(default="", max_length=80)
+    address: str = Field(default="", max_length=200)
+    name: str = Field(default="", max_length=120)
+
+
+class UtilityBillIn(BaseModel):
+    account_id: str = Field(min_length=1, max_length=80)
+    period: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
+    amount: Decimal
+
+
+class UtilityPaidIn(BaseModel):
+    paid: bool
+
+
+def _utility_amount(value) -> int:
+    cents = _salary_cents(value)
+    if cents <= 0 or cents > 1_000_000_000_000:
+        raise HTTPException(status_code=400, detail="Gebruik een bedrag tussen SRD 0,01 en SRD 10.000.000.000,00.")
+    return cents
+
+
+class UtilityOrderIn(BaseModel):
+    request_id: uuid.UUID
+    bill_ids: List[str] = Field(min_length=1, max_length=100)
+    employee_ids: List[str] = Field(min_length=1, max_length=30)
+
+
+def _utility_company(user: dict) -> str:
+    if user.get("role") not in ("admin", "owner", "superadmin", "boekhouder"):
+        raise HTTPException(status_code=403, detail="Onvoldoende rechten")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    return cid
+
+
+@api.get("/utility-orders")
+async def utility_orders_overview(user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    accounts, bills, orders, employees = await asyncio.gather(
+        db.utility_accounts.find({"company_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(None),
+        db.utility_bills.find({"company_id": cid}, {"_id": 0}).sort("period", -1).to_list(None),
+        db.utility_orders.find({"company_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(100),
+        db.employees.find({"company_id": cid, "active": {"$ne": False}}, {"_id": 0, "id": 1, "name": 1, "phone": 1}).sort("name", 1).to_list(500),
+    )
+    return {"company_id": cid, "accounts": accounts, "bills": bills, "orders": orders, "employees": employees}
+
+
+def _utility_account_fields(body: UtilityAccountIn) -> dict:
+    fields = {key: value.strip() for key, value in body.model_dump().items()}
+    if not fields["customer_number"] or (fields["provider"] in ("ebs", "swm") and not fields["connection_number"]):
+        raise HTTPException(status_code=400, detail="Vul het klantnummer en het aansluitnummer in.")
+    if fields["provider"] == "ebs" and not fields["address"]:
+        raise HTTPException(status_code=400, detail="Vul het adres van de EBS-aansluiting in.")
+    if fields["provider"] in ("swm", "telesur") and not fields["name"]:
+        raise HTTPException(status_code=400, detail="Vul de naam op de rekening in.")
+    if fields["provider"] == "telesur":
+        fields["connection_number"] = ""
+    return fields
+
+
+@api.post("/utility-orders/accounts")
+async def create_utility_account(body: UtilityAccountIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    fields = _utility_account_fields(body)
+    account = {"id": new_id(), "company_id": cid, **fields, "created_at": iso(now_utc())}
+    try:
+        await db.utility_accounts.insert_one(account)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Deze aansluiting is al opgeslagen.")
+    account.pop("_id", None)
+    return account
+
+
+@api.put("/utility-orders/accounts/{account_id}")
+async def update_utility_account(account_id: str, body: UtilityAccountIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    try:
+        account = await db.utility_accounts.find_one_and_update(
+            {"id": account_id, "company_id": cid}, {"$set": _utility_account_fields(body)},
+            projection={"_id": 0}, return_document=True,
+        )
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Deze aansluiting is al opgeslagen.")
+    if not account:
+        raise HTTPException(status_code=404, detail="Aansluiting niet gevonden.")
+    return account
+
+
+@api.post("/utility-orders/bills")
+async def create_utility_bill(body: UtilityBillIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    amount = _utility_amount(body.amount)
+    account = await db.utility_accounts.find_one({"id": body.account_id, "company_id": cid}, {"_id": 0})
+    if not account:
+        raise HTTPException(status_code=404, detail="Aansluiting niet gevonden.")
+    bill = {"id": new_id(), "company_id": cid, "account_id": account["id"], "period": body.period,
+            "amount_cents": amount, "status": "open", "created_at": iso(now_utc()),
+            "account": {key: account[key] for key in ("provider", "customer_number", "connection_number", "address", "name")}}
+    try:
+        await db.utility_bills.insert_one(bill)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Voor deze aansluiting is al een rekening voor deze maand geboekt.")
+    bill.pop("_id", None)
+    return bill
+
+
+class UtilityAmountIn(BaseModel):
+    amount: Decimal
+    period: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
+    refresh_account: bool = False
+
+
+@api.put("/utility-orders/bills/{bill_id}")
+async def update_utility_bill(bill_id: str, body: UtilityAmountIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    amount = _utility_amount(body.amount)
+    updates = {"amount_cents": amount, "period": body.period, "updated_at": iso(now_utc())}
+    if body.refresh_account:
+        existing = await db.utility_bills.find_one({"company_id": cid, "id": bill_id, "status": "open"}, {"_id": 0, "account_id": 1})
+        account = await db.utility_accounts.find_one({"company_id": cid, "id": (existing or {}).get("account_id")}, {"_id": 0})
+        if not account:
+            raise HTTPException(status_code=409, detail="Aansluiting niet gevonden; gegevens kunnen niet worden vernieuwd.")
+        updates["account"] = {key: account[key] for key in ("provider", "customer_number", "connection_number", "address", "name")}
+    try:
+        bill = await db.utility_bills.find_one_and_update(
+            {"company_id": cid, "id": bill_id, "status": "open"}, {"$set": updates},
+            projection={"_id": 0}, return_document=True,
+        )
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Voor deze aansluiting is al een rekening voor deze maand geboekt.")
+    if not bill:
+        raise HTTPException(status_code=409, detail="Rekening bestaat niet of is niet meer open.")
+    return bill
+
+
+@api.put("/utility-orders/bills/{bill_id}/paid")
+async def update_utility_bill_paid(bill_id: str, body: UtilityPaidIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    update = {"status": "paid" if body.paid else "open",
+              "status_changed_at": iso(now_utc()), "status_changed_by": user.get("id")}
+    bill = await db.utility_bills.find_one_and_update(
+        {"company_id": cid, "id": bill_id}, {"$set": update}, projection={"_id": 0}, return_document=True,
+    )
+    if not bill:
+        raise HTTPException(status_code=404, detail="Rekening niet gevonden.")
+    return bill
+
+
+async def _utility_order_receipt(order: dict) -> dict:
+    import textwrap
+
+    company = await db.companies.find_one({"id": order["company_id"]}, {"_id": 0, "name": 1}) or {}
+    settings = await db.company_settings.find_one({"company_id": order["company_id"]}, {"_id": 0, "receipts": 1}) or {}
+    font_size, fonts, zoom = _receipt_fonts(settings.get("receipts") or {})
+    width = 21
+
+    def line(text, align="left", bold=False, size="normal"):
+        return {"text": text, "align": align, "bold": bold, "size": size}
+
+    def wrap(text, **options):
+        return [line(part, **options) for part in textwrap.wrap(str(text), width=width) or [""]]
+
+    def money(cents):
+        return "SRD " + f"{Decimal(cents) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    lines = wrap(company.get("name") or "SuriRent", align="center", bold=True, size="large")
+    lines += [line("BETAALOPDRACHT", "center", True), line("GEEN BETALINGSBEWIJS", "center"), line("-" * width)]
+    lines += wrap(f"Opdracht: {order['id']}")
+    lines += wrap(f"Datum: {order['created_at'][:10]}")
+    for provider, label in (("ebs", "EBS STROOM"), ("swm", "SWM WATER"), ("telesur", "TELESUR INTERNET")):
+        bills = [bill for bill in order["bills"] if bill["account"]["provider"] == provider]
+        if not bills:
+            continue
+        lines += [line("-" * width), line(label, bold=True)]
+        for bill in bills:
+            account = bill["account"]
+            lines += wrap(f"Klantnr: {account['customer_number']}")
+            if account.get("connection_number"):
+                lines += wrap(f"Aansl.nr: {account['connection_number']}")
+            if account.get("address"):
+                lines += wrap(f"Adres: {account['address']}")
+            if account.get("name"):
+                lines += wrap(f"Naam: {account['name']}")
+            lines += wrap(f"Maand: {bill['period']}")
+            lines += wrap(money(bill["amount_cents"]), bold=True)
+        lines += wrap(f"Subtotaal: {money(sum(bill['amount_cents'] for bill in bills))}", bold=True)
+    lines += [line("-" * width)]
+    lines += wrap(f"TOTAAL: {money(sum(bill['amount_cents'] for bill in order['bills']))}", bold=True)
+    lines += [line("-" * width)] + wrap("Controleer of de rekening nog openstaat.", align="center")
+    lines += [line(""), line("")]
+    return {"template": "lines", "receipt_type": "utility_order", "printer": "kt-v520", "paper_width": 58,
+            "cols": width, "lines": lines, "lettergrootte": font_size, "textZoom": zoom,
+            "fontSizes": {"tekst": fonts[0], "bedrijfsnaam": fonts[1], "kwitantie": fonts[2], "bedrag": fonts[3]}}
+
+
+@api.get("/utility-orders/{order_id}/receipt")
+async def utility_order_receipt(order_id: str, user=Depends(get_current_user)):
+    order = await db.utility_orders.find_one({"id": order_id, "company_id": _utility_company(user)}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Betaalopdracht niet gevonden.")
+    return await _utility_order_receipt(order)
+
+
+async def _utility_order_process(order: dict) -> dict:
+    cid, order_id = order["company_id"], order["id"]
+    for recipient in order["recipients"]:
+        claimed = await db.utility_orders.update_one(
+            {"id": order_id, "company_id": cid, "recipients": {"$elemMatch": {"employee_id": recipient["employee_id"], "sms.status": "pending"}}},
+            {"$set": {"recipients.$.sms.status": "sending"}},
+        )
+        if not claimed.modified_count:
+            continue
+        sending = False
+        try:
+            employee = await db.employees.find_one({"id": recipient["employee_id"], "company_id": cid}, {"_id": 0, "phone": 1}) or {}
+            phone = (employee.get("phone") or "").strip()
+            cfg = await get_company_section(cid, "messente")
+            if not phone or not cfg.get("enabled") or not (cfg.get("sms_from") or "").strip():
+                status = "unavailable"
+            else:
+                from messente_service import _validate_number
+                _validate_number(phone)
+                message = await _sms_document_message(cid, "utility_order", order_id, "Nieuwe betaalopdracht. Bekijk de bon:")
+                sending = True
+                await _send_company_sms(cid, cfg, phone, message, "Betaalopdracht")
+                status = "accepted"
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("SMS betaalopdracht %s voor medewerker %s mislukt", order_id, recipient["employee_id"])
+            status = "unconfirmed" if sending else "failed"
+        await db.utility_orders.update_one(
+            {"id": order_id, "company_id": cid, "recipients.employee_id": recipient["employee_id"]},
+            {"$set": {"recipients.$.sms.status": status}},
+        )
+    claimed = await db.utility_orders.update_one(
+        {"id": order_id, "company_id": cid, "printing.status": "pending"},
+        {"$set": {"printing.status": "sending"}},
+    )
+    if claimed.modified_count:
+        try:
+            printers = await _online_printers(cid)
+            if not printers:
+                result = {"status": "unavailable"}
+            else:
+                data = await _utility_order_receipt(order)
+                queued = 0
+                for printer in printers:
+                    try:
+                        await _publish_remote_print(cid, printer["id"], {"utility_order_id": order_id, "data": data}, strict=True)
+                        queued += 1
+                    except Exception:
+                        _logging.getLogger("uvicorn.error").exception("Printen betaalopdracht %s mislukt voor printer %s", order_id, printer["id"])
+                result = {"status": "queued" if queued == len(printers) else "partial" if queued else "failed",
+                          "queued": queued, "total": len(printers)}
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Printen betaalopdracht %s onbevestigd", order_id)
+            result = {"status": "unconfirmed"}
+        await db.utility_orders.update_one({"id": order_id, "company_id": cid}, {"$set": {"printing": result}})
+    return await db.utility_orders.find_one({"id": order_id, "company_id": cid}, {"_id": 0})
+
+
+@api.post("/utility-orders")
+async def create_utility_order(body: UtilityOrderIn, user=Depends(get_current_user)):
+    cid = _utility_company(user)
+    bill_ids, employee_ids = sorted(set(body.bill_ids)), sorted(set(body.employee_ids))
+    if len(bill_ids) != len(body.bill_ids) or len(employee_ids) != len(body.employee_ids):
+        raise HTTPException(status_code=400, detail="Selecteer elke rekening en medewerker slechts eenmaal.")
+    order_id = str(body.request_id)
+    existing = await db.utility_orders.find_one({"id": order_id, "company_id": cid}, {"_id": 0})
+    if existing:
+        if existing["bill_ids"] != bill_ids or existing["employee_ids"] != employee_ids:
+            raise HTTPException(status_code=409, detail="Deze opdracht is al met andere gegevens opgeslagen.")
+        return await _utility_order_process(existing)
+    bills, employees = await asyncio.gather(
+        db.utility_bills.find({"company_id": cid, "id": {"$in": bill_ids}, "status": "open"}, {"_id": 0}).to_list(100),
+        db.employees.find({"company_id": cid, "id": {"$in": employee_ids}, "active": {"$ne": False}},
+                          {"_id": 0, "id": 1, "name": 1}).to_list(30),
+    )
+    if len(bills) != len(bill_ids):
+        raise HTTPException(status_code=409, detail="Een geselecteerde rekening is niet meer open of bestaat niet.")
+    if len(employees) != len(employee_ids):
+        raise HTTPException(status_code=409, detail="Een geselecteerde medewerker is niet meer actief of bestaat niet.")
+    order = {"id": order_id, "company_id": cid, "bill_ids": bill_ids, "employee_ids": employee_ids,
+             "bills": sorted(bills, key=lambda bill: (bill["account"]["provider"], bill["period"], bill["id"])),
+             "recipients": [{"employee_id": employee["id"], "name": employee.get("name") or "Medewerker",
+                             "sms": {"status": "pending"}} for employee in employees],
+             "printing": {"status": "pending"}, "created_at": iso(now_utc()),
+             "created_by": user.get("kiosk_account_id") or user.get("id")}
+    try:
+        await db.utility_orders.insert_one(order)
+    except DuplicateKeyError:
+        existing = await db.utility_orders.find_one({"id": order_id, "company_id": cid}, {"_id": 0})
+        if not existing or existing["bill_ids"] != bill_ids or existing["employee_ids"] != employee_ids:
+            raise HTTPException(status_code=409, detail="Deze opdracht is al met andere gegevens opgeslagen.")
+        order = existing
+    order.pop("_id", None)
+    return await _utility_order_process(order)
+
+
+async def _utility_delivery_loop():
+    while True:
+        await asyncio.sleep(30)
+        try:
+            orders = await db.utility_orders.find(
+                {"$or": [{"printing.status": "pending"}, {"recipients.sms.status": "pending"}]}, {"_id": 0},
+            ).to_list(100)
+            for order in orders:
+                try:
+                    await _utility_order_process(order)
+                except Exception:
+                    _logging.getLogger("uvicorn.error").exception("Herstel betaalopdracht %s mislukt", order["id"])
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Herstel betaalopdrachten mislukt")
 
 
 class SalaryIn(BaseModel):
@@ -18546,8 +19266,6 @@ async def archived_debt_payment_options(_session=Depends(get_kiosk_session)):
 @api.post("/tenants/{tenant_id}/write-off-debt")
 async def write_off_archived_debt(tenant_id: str, body: WriteOffDebtIn,
                                   user=Depends(require_role("admin", "superadmin", "boekhouder"))):
-    if user.get("staff"):
-        raise HTTPException(status_code=403, detail="Alleen een beheerder of boekhouder mag restschuld afboeken")
     if not user.get("active_company_id"):
         raise HTTPException(status_code=400, detail="Selecteer eerst een bedrijf")
     reason = body.reason.strip()
@@ -18911,7 +19629,7 @@ class CashEntryOut(CashEntryIn):
     # terug-geboekt heeft). Voor payment-rijen valt dit samen met paid_at.
     entry_date: Optional[str] = None
     # Optional velden voor unified-feed (payments worden ook als kasgeld getoond)
-    source: Optional[Literal["kasgeld", "payment"]] = "kasgeld"
+    source: Optional[Literal["kasgeld", "payment", "salary"]] = "kasgeld"
     method: Optional[str] = None
     payment_id: Optional[str] = None
     payment_ref: Optional[str] = None
@@ -18923,6 +19641,36 @@ class CashEntryOut(CashEntryIn):
     created_by_name: Optional[str] = None
     balance_after: Optional[float] = None
     excluded_from_balance: bool = False
+
+
+async def _salary_cash_entries(sc: dict) -> list:
+    entries = []
+    async for period in db.salary_periods.find({**sc, "payouts.cash_enabled": True}, {"_id": 0}):
+        for payout in period.get("payouts", []):
+            if not payout.get("cash_enabled"):
+                continue
+            description = f"Salaris {period.get('employee_name') or 'Werknemer'} · {period['period_month']:02d}-{period['period_year']}"
+            common = {"amount": payout["amount_cents"] / 100, "currency": period["currency"], "category": "salaris",
+                      "source": "salary", "created_by": payout.get("created_by"),
+                      "created_by_name": payout.get("created_by_name") or "Onbekend"}
+            entries.append({**common, "id": f"salary-{payout['id']}", "type": "out", "description": description,
+                            "created_at": payout["created_at"], "entry_date": payout["created_at"]})
+            if payout.get("reversed"):
+                entries.append({**common, "id": f"salary-reversal-{payout['id']}", "type": "in",
+                                "description": f"Terugdraaiing {description}", "created_at": payout["reversed_at"],
+                                "entry_date": payout["reversed_at"], "created_by": payout.get("reversed_by"),
+                                "created_by_name": payout.get("reversed_by_name") or "Onbekend"})
+    return entries
+
+
+async def _add_salary_cash_balance(balances: dict, sc: dict) -> None:
+    async for row in db.salary_periods.aggregate([
+        {"$match": sc}, {"$unwind": "$payouts"},
+        {"$match": {"payouts.cash_enabled": True, "payouts.reversed": False}},
+        {"$group": {"_id": "$currency", "total": {"$sum": "$payouts.amount_cents"}}},
+    ]):
+        cur = row["_id"] or "SRD"
+        balances[cur] = round(balances.get(cur, 0) - row["total"] / 100, 2)
 
 
 # =====================================================================
@@ -19067,7 +19815,10 @@ async def _list_cash_compute(user: dict):
             "_sort_at": insert_iso,   # interne sortering
         })
 
-    combined = manual + payments
+    salary_entries = await _salary_cash_entries(scope(user))
+    for entry in salary_entries:
+        entry["_sort_at"] = entry["created_at"]
+    combined = manual + payments + salary_entries
     # Sortering op echte insert-tijd → net-toegevoegde items altijd bovenaan,
     # ook wanneer de gebruiker een oudere entry_date koos of het een historische
     # payment betreft.
@@ -19126,6 +19877,8 @@ async def create_cash(body: CashEntryIn, user=Depends(get_current_user)):
 
 @api.put("/kasgeld/{eid}", response_model=CashEntryOut)
 async def update_cash(eid: str, body: CashEntryIn, user=Depends(require_role("admin", "superadmin"))):
+    if eid.startswith("salary-"):
+        raise HTTPException(status_code=400, detail="Beheer salarisuitbetalingen via Werknemers.")
     if eid.startswith("pay-"):
         raise HTTPException(status_code=400, detail="Deze regel komt uit een betaling en kan niet bewerkt worden.")
     if body.amount <= 0 or not body.description.strip():
@@ -19157,6 +19910,8 @@ async def delete_cash(cid: str, user=Depends(require_role("admin", "superadmin")
             status_code=400,
             detail="Deze regel komt uit een betaling en kan niet vanuit Kasgeld verwijderd worden. Verwijder de betaling zelf via Betalingen.",
         )
+    if cid.startswith("salary-"):
+        raise HTTPException(status_code=400, detail="Beheer salarisuitbetalingen via Werknemers.")
     await db.kasgeld.delete_one({"id": cid, **scope(user)})
     return {"ok": True}
 
@@ -19188,6 +19943,7 @@ async def cash_balance(user=Depends(get_current_user)):
     async for r in db.payments.aggregate(pay_pipeline):
         cur = r["_id"] or "SRD"
         balances[cur] = balances.get(cur, 0) + float(r.get("total") or 0)
+    await _add_salary_cash_balance(balances, scope(user))
     return balances
 
 
@@ -19218,6 +19974,7 @@ async def kiosk_cash_balance(_session=Depends(get_kiosk_session)):
     ]):
         cur = r["_id"] or "SRD"
         balances[cur] = balances.get(cur, 0) + float(r.get("total") or 0)
+    await _add_salary_cash_balance(balances, sc)
     return balances
 
 
@@ -19266,7 +20023,7 @@ async def kiosk_list_cash(_session=Depends(get_kiosk_session)):
             "created_by": p.get("kiosk_employee_id"),
             "created_by_name": creator_name,
         })
-    combined = manual + payments
+    combined = manual + payments + await _salary_cash_entries(sc)
     combined.sort(key=lambda x: x.get("created_at") or "", reverse=True)
     return combined[:200]
 
@@ -19807,6 +20564,10 @@ class EmpPushPrefsIn(EmpPushAuth):
     prefs: Optional[dict] = None
 
 
+class EmpPushStatusIn(EmpPushAuth):
+    endpoint: str
+
+
 async def _kiosk_emp_auth(kiosk: dict, employee_id: str, pin: str) -> dict:
     cid = kiosk.get("company_id")
     emp = await db.employees.find_one(
@@ -19821,7 +20582,7 @@ async def kiosk_emp_push_subscribe(body: EmpPushSubIn, kiosk=Depends(get_kiosk_s
     emp = await _kiosk_emp_auth(kiosk, body.employee_id, body.pin)
     now_iso = iso(now_utc())
     await db.emp_push_subs.update_one(
-        {"endpoint": body.endpoint},
+        {"endpoint": body.endpoint, "employee_id": emp["id"], "company_id": kiosk["company_id"]},
         {"$set": {"employee_id": emp["id"], "company_id": kiosk["company_id"], "keys": body.keys,
                   "user_agent": body.user_agent or "", "last_seen_at": now_iso},
          "$setOnInsert": {"id": new_id(), "created_at": now_iso}},
@@ -19830,11 +20591,21 @@ async def kiosk_emp_push_subscribe(body: EmpPushSubIn, kiosk=Depends(get_kiosk_s
     return {"ok": True}
 
 
+@api.post("/kiosk/push/status")
+async def kiosk_emp_push_status(body: EmpPushStatusIn, kiosk=Depends(get_kiosk_session)):
+    emp = await _kiosk_emp_auth(kiosk, body.employee_id, body.pin)
+    sub = await db.emp_push_subs.find_one({
+        "endpoint": body.endpoint, "employee_id": emp["id"], "company_id": kiosk["company_id"],
+    }, {"_id": 0, "id": 1})
+    return {"subscribed": bool(sub)}
+
+
 @api.post("/kiosk/push/unsubscribe")
-async def kiosk_emp_push_unsubscribe(body: dict, kiosk=Depends(get_kiosk_session)):
-    ep = body.get("endpoint")
-    if ep:
-        await db.emp_push_subs.delete_one({"endpoint": ep, "company_id": kiosk["company_id"]})
+async def kiosk_emp_push_unsubscribe(body: EmpPushStatusIn, kiosk=Depends(get_kiosk_session)):
+    emp = await _kiosk_emp_auth(kiosk, body.employee_id, body.pin)
+    await db.emp_push_subs.delete_one({
+        "endpoint": body.endpoint, "company_id": kiosk["company_id"], "employee_id": emp["id"],
+    })
     return {"ok": True}
 
 
@@ -20697,6 +21468,11 @@ async def get_settings(user=Depends(get_current_user)):
         out["invoicing"] = inv
     except Exception as _e:  # noqa: BLE001
         print(f"[settings] next_auto_run compute failed: {_e}")
+    if user.get("staff"):
+        return {
+            "invoicing": {"contract_payment_day": (out.get("invoicing") or {}).get("contract_payment_day")},
+            "deposit": {"rent_multiplier": (out.get("deposit") or {}).get("rent_multiplier")},
+        }
     return out
 
 
@@ -22527,6 +23303,16 @@ async def morning_briefing(user=Depends(require_role("admin"))):
     }
 
 
+from kiosk_global_search import kiosk_identity as _search_kiosk_identity, make_router as _make_kiosk_search_router  # noqa: E402
+
+
+async def _kiosk_search_identity(request: Request) -> dict:
+    # /kiosk-search authenticates the admin bearer separately from the kiosk.
+    # Reuse the normal kiosk-session validation, including cookie precedence.
+    return await _search_kiosk_identity(request, get_kiosk_session)
+
+
+api.include_router(_make_kiosk_search_router(db, get_current_user, _kiosk_search_identity, _company_has_plan_feature))
 app.include_router(api)
 
 # =====================================================================
@@ -22609,9 +23395,6 @@ app.include_router(_rent_checkout_routes.router, prefix="/api")
 from routes import power as _power_routes  # noqa: E402
 app.include_router(_power_routes.router, prefix="/api")
 
-# AI-assistent — aparte router met eigen /api/assistant/* endpoints
-from ai_assistant import router as _assistant_router  # noqa: E402
-app.include_router(_assistant_router)
 
 async def _notify_tenant_installment_paid(plan_id: str, seq: int) -> None:
     """Stuur een korte WhatsApp/SMS bevestiging naar de huurder na een
@@ -23167,9 +23950,7 @@ async def kiosk_pay_installment(
     plan_id: str, seq: int, body: _KioskPayInstallmentIn,
     _session=Depends(get_kiosk_session),
 ):
-    """Operator Kiosk medewerker int een termijn voor een huurder.
-    Indien een `employee_id` + `employee_pin` is meegegeven → pending_approval
-    zodat de admin later moet goedkeuren (zelfde patroon als kiosk_create_payment)."""
+    """Een kioskmedewerker int een termijn; de betaling wordt direct geboekt."""
     cid = _session.get("company_id")
     plan = await db.payment_plans.find_one(
         {"id": plan_id, "company_id": cid}, {"_id": 0}

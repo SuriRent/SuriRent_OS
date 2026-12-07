@@ -282,8 +282,8 @@ function MobileCashCard({ c, onDelete }) {
         <p className={`text-sm font-black whitespace-nowrap ${isIn ? 'text-emerald-600' : 'text-red-600'}`}>
           {isIn ? '+' : '−'} {fmtMoney(c.amount, c.currency)}
         </p>
-        {isPayment ? (
-          <p className="text-[9px] text-slate-400 italic mt-0.5">auto</p>
+        {isPayment || c.source === 'salary' ? (
+          <p className="text-[9px] text-slate-400 italic mt-0.5">{c.source === 'salary' ? 'Salaris · Werknemers' : 'auto'}</p>
         ) : (
           <button onClick={() => onDelete(c.id)}
             data-testid={`mi-cash-del-${c.id}`}
@@ -315,16 +315,17 @@ export default function Kasgeld() {
     catch (e) { alert(formatError(e)); }
   };
 
-  // Bron-filter — items met source==='payment' zijn geautomatiseerd, rest is handmatig
   const filtered = items.filter((c) => {
     if (filter === 'all') return true;
     if (filter === 'payment') return c.source === 'payment';
-    return c.source !== 'payment';
+    if (filter === 'salary') return c.source === 'salary';
+    return !c.source || c.source === 'kasgeld';
   });
   const counts = {
     all: items.length,
-    manual: items.filter((c) => c.source !== 'payment').length,
+    manual: items.filter((c) => !c.source || c.source === 'kasgeld').length,
     payment: items.filter((c) => c.source === 'payment').length,
+    salary: items.filter((c) => c.source === 'salary').length,
   };
 
   return (
@@ -399,6 +400,7 @@ export default function Kasgeld() {
           { k: 'all', label: 'Alles' },
           { k: 'manual', label: 'Alleen handmatig' },
           { k: 'payment', label: 'Alleen betalingen' },
+          { k: 'salary', label: 'Salaris' },
         ].map((f) => (
           <button key={f.k} onClick={() => setFilter(f.k)}
             data-testid={`cash-filter-${f.k}`}
@@ -467,8 +469,8 @@ export default function Kasgeld() {
                       {c.type === 'in' ? '+' : '−'} {fmtMoney(c.amount, c.currency)}
                     </td>
                     <td className="px-5 py-3 text-right">
-                      {isPayment ? (
-                        <span className="text-[10px] text-slate-400 italic" title="Verwijder de betaling zelf via Betalingen">auto</span>
+                      {isPayment || c.source === 'salary' ? (
+                        <span className="text-[10px] text-slate-400 italic" title={c.source === 'salary' ? 'Beheer via Werknemers' : 'Verwijder de betaling zelf via Betalingen'}>{c.source === 'salary' ? 'Salaris · Werknemers' : 'auto'}</span>
                       ) : (
                         <button onClick={() => del(c.id)} data-testid={`cash-delete-${c.id}`}
                           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-red-500">

@@ -239,6 +239,57 @@ body {
      too would double the padding and reveal the body color in the notch. */
 }
 
+@media (min-width: 768px) and (any-pointer: coarse) {
+  body.kiosk-mode button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  body.kiosk-mode :is(input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea):not(.absolute) {
+    min-height: 44px;
+  }
+  body.kiosk-mode :is(.overflow-auto, .overflow-x-auto, .overflow-y-auto, .md\:overflow-y-auto) {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (min-width: 768px) and (max-height: 700px) {
+  .kiosk-fullscreen .kiosk-ui-apartment-card {
+    min-height: 0;
+    padding: 4px;
+  }
+  .kiosk-fullscreen .kiosk-ui-apartment-card > * {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+  .kiosk-fullscreen .kiosk-ui-apartment-card > div:first-child {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+  .kiosk-fullscreen .kiosk-ui-apartment-card > div:first-child svg {
+    width: 20px;
+    height: 20px;
+  }
+  .kiosk-fullscreen .kiosk-ui-apartment-card > span:first-of-type {
+    font-size: 1rem;
+    line-height: 1.25rem;
+  }
+  .kiosk-fullscreen .kiosk-ui-apartment-card > div:nth-child(3) span {
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .kiosk-fullscreen .kiosk-ui-apartment-card > span:not(:first-of-type) {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .kiosk-fullscreen .kiosk-ui-apartment-card > span[data-testid$="-due"] {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+
 /* In standalone (installed PWA) mode: kill rubber-band scroll bounce.
    We DON'T use `position: fixed` on body here — iOS Safari has bugs where
    that breaks fixed positioning of children (modals + bottom tab bars get
@@ -696,6 +747,17 @@ body:is(.kiosk-admin-active, .kiosk-popup-active) .ksm-root label { font-size: 0
 }
 /* Kiosk Beheer-popups use the same generous surfaces and controls as the cash form. */
 .kiosk-popup-active .kiosk-fx { font-size: 16px; }
+@media (min-width: 768px) {
+  :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-werknemers-form"]) .kiosk-modal-footer { display: none; }
+}
+@media (min-width: 1024px) {
+  body :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-sms-form"], [data-testid="kiosk-popup-werknemers-form"]) {
+    width: 96vw;
+    max-width: 1400px;
+    height: 94dvh;
+    max-height: 94dvh;
+  }
+}
 .kiosk-popup-active .kiosk-fx h1 { font-size: 1.5rem; line-height: 2rem; font-weight: 900; color: #0F172A; letter-spacing: -0.02em; }
 .kiosk-popup-active .kiosk-fx :is(h2, h3) { font-size: 1.125rem; line-height: 1.625rem; font-weight: 900; }
 .kiosk-popup-active .kiosk-fx :is(.text-2xl, .text-3xl) { font-size: 1.5rem; line-height: 2rem; }

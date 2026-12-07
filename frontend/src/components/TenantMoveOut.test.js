@@ -447,7 +447,7 @@ test('a failed write-off stays visible and does not remove the debt or show succ
 });
 
 test.each([
-  { role: 'admin' }, { role: 'superadmin' }, { role: 'boekhouder' },
+  { role: 'admin' }, { role: 'superadmin' }, { role: 'boekhouder' }, { role: 'admin', staff: true },
 ])('allows the write-off action for $role', async (user) => {
   const { cleanup } = await setupOutstanding({ user });
   try {
@@ -457,7 +457,7 @@ test.each([
 });
 
 test.each([
-  { role: 'staff' }, { role: 'kiosk' }, { role: 'admin', staff: true },
+  { role: 'staff' }, { role: 'kiosk' },
 ])('does not expose writing off to employees or kiosk-only sessions: %j', async (user) => {
   const { cleanup } = await setupOutstanding({ user });
   try {

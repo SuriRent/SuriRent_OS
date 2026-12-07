@@ -366,11 +366,80 @@ test.each([true, false])('the hosted-link QR stays in the red popup with a same-
       expect(dialog.querySelector('[data-testid="uni5pay-success"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="registration-progress-step-6"]').getAttribute('aria-current')).toBe('step');
     } else {
-      expect(dialog.querySelector('[role="alert"]').textContent).toContain('De QR-code kon niet worden gelezen');
+      expect(dialog.textContent).toContain('automatisch opnieuw opgehaald');
       expect(host.querySelector('[data-testid="registration-progress-step-5"]').getAttribute('aria-current')).toBe('step');
     }
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(mockNavigate).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
+});
+
+test('registration automatically retries a missing QR for the same payment', async () => {
+  jest.useFakeTimers();
+  const payment = {
+    transaction_id: 'tx-hosted', method: 'link', payment_link: 'https://payment.uni5pay.sr/link-123',
+    qr_image: null, qr_error: 'QR tijdelijk niet beschikbaar', amount: '3000.00',
+    currency: 'SRD', mode: 'test', invoice_ids: [invoice.id],
+  };
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/saas-uni5pay/public-config') return Promise.resolve({ data: { enabled: true, methods: ['link'], hosted_qr_supported: true } });
+    if (path === '/saas-uni5pay/payment-status/tx-hosted') return Promise.resolve({ data: { ...payment, status: 'pending' } });
+    return originalGet(path);
+  });
+  api.post.mockResolvedValueOnce({ data: payment }).mockResolvedValueOnce({ data: {
+    qr_image: 'data:image/png;base64,AA==', deep_link: 'uni5pay+://payment?qrcode=000201TEST',
+  } });
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-hosted-qr"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    expect(dialog.textContent).toContain('automatisch opnieuw opgehaald');
+    expect(dialog.textContent).not.toContain('QR-code opnieuw ophalen');
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(api.post).toHaveBeenLastCalledWith('/saas-uni5pay/payment-qr/tx-hosted');
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(dialog.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe('data:image/png;base64,AA==');
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(dialog.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe('data:image/png;base64,AA==');
+  } finally {
+    await cleanup();
+    jest.useRealTimers();
+  }
+});
+
+test('registration stops automatically retrying after two failures and keeps the payment link', async () => {
+  jest.useFakeTimers();
+  const payment = {
+    transaction_id: 'tx-hosted', method: 'link', payment_link: 'https://payment.uni5pay.sr/link-123',
+    qr_image: null, qr_error: 'QR tijdelijk niet beschikbaar', amount: '3000.00',
+    currency: 'SRD', mode: 'test', invoice_ids: [invoice.id],
+  };
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/saas-uni5pay/public-config') return Promise.resolve({ data: { enabled: true, methods: ['link'], hosted_qr_supported: true } });
+    if (path === '/saas-uni5pay/payment-status/tx-hosted') return Promise.resolve({ data: { ...payment, status: 'pending' } });
+    return originalGet(path);
+  });
+  api.post.mockResolvedValueOnce({ data: payment })
+    .mockRejectedValueOnce(new Error('Uni5Pay reageert niet.'))
+    .mockRejectedValueOnce(new Error('Uni5Pay reageert niet.'));
+  const { host, cleanup } = await setup();
+  try {
+    await act(async () => host.querySelector('[data-testid="registration-payment-uni5pay-hosted-qr"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    const dialog = host.querySelector('[data-testid="registration-payment-modal"]');
+    await act(async () => jest.advanceTimersByTime(3000));
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(dialog.querySelector('[role="alert"]').textContent).toContain('Uni5Pay reageert niet.');
+    expect(dialog.querySelector('[data-testid="uni5pay-hosted-fallback"]').getAttribute('href')).toBe(payment.payment_link);
+    expect(api.post).toHaveBeenCalledTimes(3);
+    await act(async () => jest.advanceTimersByTime(15000));
+    expect(api.post).toHaveBeenCalledTimes(3);
   } finally {
     await cleanup();
     jest.useRealTimers();

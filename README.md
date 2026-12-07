@@ -150,19 +150,23 @@ Mopé voor registratiebetalingen wordt afzonderlijk ingesteld onder **Admin → 
 
 In de kiosk staan alle beheeronderdelen onder **Snel toevoegen → Beheer**; de hamburgerknop links is verwijderd. Op mobiel opent de plus het menu, op desktop de knop **Snel toevoegen** in de onderbalk. Handleiding, NFC en Kasgeld staan bij de snelle acties; de rondleiding staat bij Beheer. De bestaande rol- en pakketrechten blijven gelden.
 
+Kioskmedewerkers hebben toegang tot de kioskfuncties, maar niet tot bedrijfsinstellingen of het wijzigen van beheerdersinlog en -rechten. Via **Snel toevoegen → Beheer → Notificaties** kunnen zij browsermeldingen voor hun eigen medewerkeraccount en toestel aanzetten; op iPhone is daarvoor installatie op het beginscherm nodig. Kioskbetalingen worden direct geboekt. Deze toegang en meldingen vereisen de bijgewerkte frontend én backend.
+
+De zoekbalk op het kioskstartscherm filtert de appartementen van de geselecteerde locatie op appartementnummer, huurder, locatienaam of adres.
+
 De mobiele onderbalk is compact, met knoppen van minimaal 44 px hoog en behoud van de veilige ruimte voor de thuisknop. De mobiele kiosk volgt de actuele schermhoogte, ook als de Safari-werkbalk na terugkeer van een betaalprovider verandert, zodat er geen lege strook boven de onderbalk ontstaat. De desktopbalk blijft ongewijzigd.
 
 Het financiële overzicht gebruikt op mobiel korte labels, zoals **Achterst. (2 mnd.)** en **Maandhuur · dec 2026**, met het bedrag ernaast. Op desktop blijven de volledige omschrijvingen staan.
 
 Op het mobiele scherm **Wat wilt u betalen?** staat het numpad altijd open. Alleen de lijst met achterstallige huur, huidige maand en termijnen scrolt; het numpad en de betaalknop blijven op hun plek boven de onderste menubalk.
 
-Vanuit het financiële overzicht kan een beheerder of boekhouder met **Verhuizing starten** de bestaande vertrekprocedure openen voor de geselecteerde huurder. Vertrekdatum, openstaande facturen, borg en schade worden eerst getoond; afrekenen vereist een afzonderlijke definitieve bevestiging. Na afronden keert de kiosk terug naar de vernieuwde appartementenselectie.
+Vanuit het financiële overzicht kan een beheerder, boekhouder of kioskmedewerker met **Verhuizing starten** de bestaande vertrekprocedure openen voor de geselecteerde huurder. Vertrekdatum, openstaande facturen, borg en schade worden eerst getoond; afrekenen vereist een afzonderlijke definitieve bevestiging. Na afronden keert de kiosk terug naar de vernieuwde appartementenselectie.
 
 Blijft na de verhuizing een restschuld over, dan opent **Restschuld innen** direct vanaf de borgafrekening de bestaande betaalprocedure, zonder omweg via het archief. Openen registreert nog geen betaling; **Betaling ontvangen** bevestigt de gekozen betaalmethode. Annuleren keert terug naar de borgafrekening en de restschuld blijft openstaan. Borgverrekening verlaagt de huurschuld maar verandert het kasgeldsaldo niet: het betreft al ontvangen borg, geen nieuwe kasbeweging. Alleen een daadwerkelijke borgterugbetaling wordt als kasuitgave geboekt.
 
-Voor betalingen op een later moment staat **Restschulden** rechtstreeks op het kiosk-startscherm (bij zowel locaties als appartementen), zichtbaar voor beheerders en boekhouders. Dit overzicht toont alleen vertrokken huurders met een openstaande restschuld. Zoek op naam of vorig appartement en kies **Innen**; na het afronden van de betaling wordt de lijst vernieuwd.
+Voor betalingen op een later moment staat **Restschulden** rechtstreeks op het kiosk-startscherm (bij zowel locaties als appartementen), zichtbaar voor beheerders, boekhouders en kioskmedewerkers. Dit overzicht toont alleen vertrokken huurders met een openstaande restschuld. Zoek op naam of vorig appartement en kies **Innen**; na het afronden van de betaling wordt de lijst vernieuwd.
 
-Beheerders en boekhouders kunnen daar ook **Afboeken als oninbaar** kiezen. Een reden en een afzonderlijke definitieve bevestiging zijn verplicht. De backend controleert het getoonde bedrag en legt de volledige afboeking samen met bedrag, valuta, datum en verantwoordelijke atomair bij de huurder vast; gelijktijdig innen of nogmaals afboeken kan niet dezelfde restschuld verwerken. Er ontstaat geen betaling of kasuitgave en facturen worden niet als betaald gemarkeerd. De huurder verdwijnt uit de actieve restschuldenlijst; de afboeking blijft zichtbaar bij de facturen/historie in het huurdersarchief. Huurders met afboekingen kunnen niet permanent worden verwijderd. Afboeken is geen juridische kwijtschelding. Deze actie vereist de bijbehorende backendroute `POST /api/tenants/{tenant_id}/write-off-debt`.
+Beheerders, boekhouders en kioskmedewerkers kunnen daar ook **Afboeken als oninbaar** kiezen. Een reden en een afzonderlijke definitieve bevestiging zijn verplicht. De backend controleert het getoonde bedrag en legt de volledige afboeking samen met bedrag, valuta, datum en verantwoordelijke atomair bij de huurder vast; gelijktijdig innen of nogmaals afboeken kan niet dezelfde restschuld verwerken. Er ontstaat geen betaling of kasuitgave en facturen worden niet als betaald gemarkeerd. De huurder verdwijnt uit de actieve restschuldenlijst; de afboeking blijft zichtbaar bij de facturen/historie in het huurdersarchief. Huurders met afboekingen kunnen niet permanent worden verwijderd. Afboeken is geen juridische kwijtschelding. Deze actie vereist de bijbehorende backendroute `POST /api/tenants/{tenant_id}/write-off-debt`.
 
 **Restschuld innen** gebruikt dezelfde betaalmethodeconfiguratie en online betaalvensters als gewone kioskbetalingen: contant en bankoverschrijving zijn standaard; Stripe, Mopé en Uni5Pay+ verschijnen alleen wanneer ingeschakeld en toegestaan voor het bedrijf. Uni5Pay+ is alleen beschikbaar voor SRD. Een losse optie Pinnen wordt niet meer aangeboden. Online betalingen worden pas na providerverificatie geboekt, gekoppeld aan huurder, bedrag, valuta en betaalreferentie. Bij een mislukte boeking kan dezelfde bevestigde betaling opnieuw worden verwerkt zonder een nieuwe betaling te starten. Een ontbrekende nieuwe backend (`GET /api/kiosk/debt-payment-options`) blokkeert het starten van online restschuldbetalingen, zodat de frontend nooit eerst geld laat betalen dat een oude backend niet kan verwerken.
 
@@ -179,6 +183,8 @@ De mobiele bovenbalk en zoek-/filterbediening gebruiken geen glaseffecten of zac
 In het abonnementsvenster via de kroon staat **Pakket upgraden of downgraden** in **Huidig pakket**. **Betalen** blijft onderaan het venster zichtbaar terwijl de pakket- en factuurgegevens erboven scrollen. Bij meerdere openstaande facturen kiest u in de onderbalk welke factuur u wilt betalen.
 
 Bij **Hoe wilt u betalen?** staan de beschikbare betaalmethoden gecentreerd, ook als alleen contant beschikbaar is. Bankoverschrijving wordt hier niet aangeboden. Ingeschakelde online betaalmethoden sluiten automatisch op deze indeling aan. **Uni5Pay+ QR** opent direct de rode QR-kaart; tijdens het ophalen staat de laadindicator in diezelfde kaart. Op mobiel vult de kaart het scherm, met ruimte voor de veilige schermranden; op desktop blijft dit een popup. De betaling wordt pas verwerkt na een bevestigde betaalstatus.
+
+Voor de Uni5Pay-QR wacht de server langer op een trage betaalpagina. Lukt het ophalen niet, dan probeert de app dit automatisch maximaal twee keer opnieuw voor dezelfde bestaande betaling. Ook de link naar die betaalpagina blijft beschikbaar. Dit geldt voor de medewerkerkiosk, huurderskiosk en de losse registratie-QR. Er wordt geen nieuwe betaling aangemaakt.
 
 Bij **Uni5Pay+** (betaallink), **Mopé** en **Stripe/iDEAL** blijft de kiosk zichtbaar terwijl de provider de betaallink aanmaakt. Daarna opent direct de echte betaalpagina in een nieuw venster, zonder leeg of tijdelijk tussenscherm. Mobiele browsers kunnen dit automatisch openen blokkeren; in dat geval verschijnt een melding met een handmatige betaallink. Stripe-creditcard toont direct het betaalformulier; kaartinvoer en betaalbevestiging blijven nodig. Mislukte aanvragen openen geen betaalvenster en worden nooit als betaald verwerkt.
 
@@ -304,6 +310,12 @@ scrollen binnen hun eigen paneel. Op zeer lage schermen kan ook de
 factuurselectiekaart scrollen, zodat facturen en het bedragtoetsenbord bereikbaar
 blijven zonder de knoppen te verkleinen. Dit werkt ook in de Android-APK;
 oudere WebViews krijgen een viewport-hoogtefallback.
+
+Op desktop-aanraakschermen zijn de kioskbedieningen groter en kunnen schuifbare
+lijsten met een vinger worden bewogen. Veeg op het appartementsoverzicht naar
+links of rechts om van pagina te wisselen. Tekstvelden gebruiken het
+schermtoetsenbord van het apparaat; dat moet op het apparaat zijn ingeschakeld.
+De mobiele kioskweergave blijft ongewijzigd.
 
 ### Gekoppeld klantenscherm
 

@@ -185,7 +185,7 @@ export default function Handleiding({ onDemo }) {
               Controleer huurder, appartement, bedrag en betaalmethode nogmaals en bevestig. De kiosk toont daarna de kwitantie en het resterende saldo. Print of deel de kwitantie als de beschikbare opties en printer dat ondersteunen.
             </StepCard>
             <StepCard number="07" title="Rond af voor de volgende huurder">
-              Kies <strong>Volgende huurder</strong> of wacht tot het scherm terugkeert. Onder Snel toevoegen → Weergave kun je kiezen tussen White modus en Orange modus. Gebruik <strong>Uit</strong> om de kiosksessie op een gedeeld toestel veilig af te sluiten.
+              Kies <strong>Volgende huurder</strong> of wacht tot het scherm terugkeert. Gebruik <strong>Uit</strong> om de kiosksessie op een gedeeld toestel veilig af te sluiten.
             </StepCard>
           </div>
           <div className="mt-6 grid gap-4 md:grid-cols-2">

@@ -127,7 +127,7 @@ test.each([false, true])('hosted QR keeps the same payment and waits for confirm
   } finally { await cleanup(); }
 });
 
-test('missing hosted QR shows its error and the same payment page without creating another transaction', async () => {
+test('missing hosted QR keeps the same payment page while retrying automatically', async () => {
   const payment = {
     ...pending, qr_image: null, payment_link: 'https://payment.uni5pay.sr/pay/test',
     qr_error: 'De QR-code kon niet worden opgehaald.',
@@ -138,18 +138,99 @@ test('missing hosted QR shows its error and the same payment page without creati
   try {
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog.querySelector('[data-testid="uni5pay-qr"]')).toBeNull();
-    expect(dialog.querySelector('[role="alert"]').textContent).toBe(payment.qr_error);
+    expect(dialog.textContent).toContain('automatisch opnieuw opgehaald');
     expect(dialog.querySelector('a').href).toBe(payment.payment_link);
     expect(onPaymentView).toHaveBeenCalledWith({
       kind: 'link', method: 'uni5pay_qr', url: payment.payment_link, message: payment.qr_error, mode: 'test',
     });
     expect(api.get).toHaveBeenCalledWith('/kiosk/uni5pay/status/tx-1');
-    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post.mock.calls.filter(([url]) => url.endsWith('/request'))).toHaveLength(1);
     expect(onPaid).not.toHaveBeenCalled();
     api.get.mockResolvedValue({ data: { ...payment, status: 'paid' } });
     await act(async () => jest.advanceTimersByTime(3000));
     expect(onPaid).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post.mock.calls.filter(([url]) => url.endsWith('/request'))).toHaveLength(1);
+  } finally { await cleanup(); }
+});
+
+test.each([false, true])('automatically retries the QR for the existing payment (tenant: %s)', async (tenantPortal) => {
+  const payment = { ...pending, qr_image: null, payment_link: 'https://payment.uni5pay.sr/pay/test',
+    qr_error: 'QR tijdelijk niet beschikbaar' };
+  let resolveRetry;
+  api.post.mockResolvedValueOnce({ data: payment }).mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve; }));
+  const onPaymentView = jest.fn();
+  const { cleanup } = await setup({ tenantPortal, onPaymentView });
+  try {
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog.textContent).toContain('automatisch opnieuw opgehaald');
+    expect(dialog.textContent).not.toContain('QR-code opnieuw ophalen');
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(api.post).toHaveBeenLastCalledWith(`${tenantPortal ? '/tenant-portal' : '/kiosk'}/uni5pay/qr/tx-1`);
+    await act(async () => resolveRetry({ data: { qr_image: pending.qr_image, deep_link: 'uni5pay+://payment?qrcode=000201TEST' } }));
+    expect(dialog.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(pending.qr_image);
+    expect(dialog.textContent).not.toContain('QR tijdelijk niet beschikbaar');
+    expect(onPaymentView).toHaveBeenLastCalledWith({ kind: 'qr', method: 'uni5pay_qr', qr_image: pending.qr_image, mode: 'test' });
+    expect(api.post).toHaveBeenCalledTimes(2);
+  } finally { await cleanup(); }
+});
+
+test('two failed automatic QR retries retain the same payable link and show an error', async () => {
+  api.post.mockResolvedValueOnce({ data: { ...pending, qr_image: null,
+    payment_link: 'https://payment.uni5pay.sr/pay/test', qr_error: 'QR tijdelijk niet beschikbaar' } })
+    .mockRejectedValueOnce(new Error('Uni5Pay reageert niet.'))
+    .mockRejectedValueOnce(new Error('Uni5Pay reageert niet.'));
+  const { cleanup } = await setup();
+  try {
+    const dialog = document.querySelector('[role="dialog"]');
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(dialog.textContent).toContain('automatisch opnieuw opgehaald');
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(dialog.querySelector('[role="alert"]').textContent).toBe('Uni5Pay reageert niet.');
+    expect(dialog.querySelector('a').href).toBe('https://payment.uni5pay.sr/pay/test');
+    expect(dialog.textContent).not.toContain('QR-code opnieuw ophalen');
+    expect(api.post).toHaveBeenCalledTimes(3);
+    await act(async () => jest.advanceTimersByTime(15000));
+    expect(api.post).toHaveBeenCalledTimes(3);
+  } finally { await cleanup(); }
+});
+
+test('a later automatic retry can recover without creating another payment', async () => {
+  api.post.mockResolvedValueOnce({ data: { ...pending, qr_image: null,
+    payment_link: 'https://payment.uni5pay.sr/pay/test', qr_error: 'QR tijdelijk niet beschikbaar' } })
+    .mockRejectedValueOnce(new Error('Uni5Pay reageert niet.'))
+    .mockResolvedValueOnce({ data: { qr_image: pending.qr_image } });
+  const { cleanup } = await setup();
+  try {
+    await act(async () => jest.advanceTimersByTime(3000));
+    await act(async () => jest.advanceTimersByTime(3000));
+    expect(document.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(pending.qr_image);
+    expect(api.post.mock.calls.filter(([url]) => url.endsWith('/request'))).toHaveLength(1);
+    expect(api.post).toHaveBeenCalledTimes(3);
+  } finally { await cleanup(); }
+});
+
+test('closing the payment window cancels scheduled QR retries', async () => {
+  api.post.mockResolvedValueOnce({ data: { ...pending, qr_image: null,
+    payment_link: 'https://payment.uni5pay.sr/pay/test', qr_error: 'QR tijdelijk niet beschikbaar' } });
+  const { cleanup } = await setup();
+  await cleanup();
+  await act(async () => jest.advanceTimersByTime(10000));
+  expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test('a late QR retry does not republish a QR after the payment is confirmed', async () => {
+  const payment = { ...pending, qr_image: null, payment_link: 'https://payment.uni5pay.sr/pay/test', qr_error: 'QR tijdelijk niet beschikbaar' };
+  let resolveRetry;
+  api.post.mockResolvedValueOnce({ data: payment }).mockReturnValueOnce(new Promise((resolve) => { resolveRetry = resolve; }));
+  const onPaymentView = jest.fn();
+  const { onPaid, cleanup } = await setup({ onPaymentView });
+  try {
+    await act(async () => jest.advanceTimersByTime(3000));
+    api.get.mockResolvedValue({ data: { ...payment, status: 'paid' } });
+    await act(async () => jest.advanceTimersByTime(3000));
+    await act(async () => resolveRetry({ data: { qr_image: pending.qr_image } }));
+    expect(onPaid).toHaveBeenCalledTimes(1);
+    expect(onPaymentView).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'qr' }));
   } finally { await cleanup(); }
 });
 

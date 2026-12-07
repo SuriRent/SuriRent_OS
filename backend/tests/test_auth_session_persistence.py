@@ -72,6 +72,7 @@ def kiosk_auth():
         "verify_password": lambda pin, hashed: pin == hashed,
         "_pin_throttle_check": Mock(), "_pin_throttle_clear": Mock(), "_pin_throttle_fail": Mock(),
         "_client_ip": lambda request: "test-client", "_require_plan_feature": AsyncMock(),
+        "_invalidate_prior_sessions": AsyncMock(),
         "_set_access_cookie": Mock(), "company_id_of": lambda user: user.get("company_id"),
         "_company_billing_access": AsyncMock(return_value={"access_restricted": False}),
         "db": SimpleNamespace(
@@ -104,6 +105,17 @@ def test_employee_email_pin_and_employee_kiosk_pin_keep_the_same_account_identit
             (b"authorization", f'Bearer {result["token"]}'.encode()),
         ]})
         assert asyncio.run(kiosk_auth.get_kiosk_session(authenticated))["account_id"] == "employee:employee-a"
+    assert kiosk_auth._invalidate_prior_sessions.await_count == 2
+
+
+def test_employee_kiosk_session_is_revoked_when_employee_is_inactive(kiosk_auth):
+    token = create_token({"sub": "kiosk", "type": "kiosk", "company_id": "company-a",
+                          "account_id": "employee:employee-a"}, KIOSK_TOKEN_MIN)
+    kiosk_auth.db.employees.find_one.return_value = None
+    request = Request({"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]})
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(kiosk_auth.get_kiosk_session(request))
+    assert exc.value.status_code == 403
 
 
 @pytest.mark.parametrize("staff,expected", [(False, "user:owner-a"), (True, "employee:employee-a")])

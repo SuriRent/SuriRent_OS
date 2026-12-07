@@ -73,6 +73,76 @@ def test_hosted_qr_reads_only_the_existing_public_payment_page(monkeypatch, redi
     assert len(requests) == 1
 
 
+def test_hosted_qr_allows_slow_provider_responses_without_changing_connection_timeout(monkeypatch):
+    client = httpx.AsyncClient
+    settings = {}
+
+    def make_client(**kwargs):
+        settings.update(kwargs)
+        return client(transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, headers={"Content-Type": "text/html"},
+            text='<a href="uni5pay+://payment?qrcode=000201NATIVE">Open app</a>',
+        )), **kwargs)
+
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient", make_client)
+    asyncio.run(saas_uni5pay._hosted_payment_qr("https://payment.uni5pay.sr/link-123"))
+    assert settings["timeout"].read >= 30
+    assert settings["timeout"].connect == 5
+
+
+def test_retry_saas_qr_checks_company_and_reuses_the_existing_link(monkeypatch):
+    tx = {"id": "tx-1", "company_id": "company-a", "method": "link", "status": "pending",
+          "payment_link": "https://payment.uni5pay.sr/link-123", "qr_image": None}
+    collection = SimpleNamespace(find_one=AsyncMock(return_value=tx), update_one=AsyncMock(
+        return_value=SimpleNamespace(matched_count=1),
+    ))
+    monkeypatch.setattr(_deps, "db", SimpleNamespace(saas_uni5pay_transactions=collection))
+    monkeypatch.setattr(_deps, "company_id_of", lambda user: user.get("company_id"))
+    verify = AsyncMock(return_value="pending")
+    hosted = AsyncMock(return_value=("000201NATIVE", "uni5pay+://payment?qrcode=000201NATIVE"))
+    create = AsyncMock()
+    monkeypatch.setattr(saas_uni5pay, "_verify_and_mark_paid", verify)
+    monkeypatch.setattr(saas_uni5pay, "_hosted_payment_qr", hosted)
+    monkeypatch.setattr(saas_uni5pay, "_provider_post", create)
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(saas_uni5pay.retry_payment_qr("tx-1", {"company_id": "company-b"}))
+    assert denied.value.status_code == 404
+    verify.assert_not_awaited()
+    result = asyncio.run(saas_uni5pay.retry_payment_qr("tx-1", {"company_id": "company-a"}))
+    assert result["qr_image"].startswith("data:image/png;base64,")
+    hosted.assert_awaited_once_with(tx["payment_link"])
+    create.assert_not_awaited()
+    collection.update_one.assert_awaited_once()
+    assert collection.update_one.await_args.args[0] == {"id": "tx-1", "status": "pending"}
+
+
+def test_retry_qr_does_not_restore_a_payment_completed_during_the_fetch(monkeypatch):
+    tx = {"status": "pending", "payment_link": "https://payment.uni5pay.sr/link-123"}
+    collection = SimpleNamespace(update_one=AsyncMock(return_value=SimpleNamespace(matched_count=0)))
+    monkeypatch.setattr(saas_uni5pay, "_hosted_payment_qr", AsyncMock(
+        return_value=("000201NATIVE", "uni5pay+://payment?qrcode=000201NATIVE"),
+    ))
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(saas_uni5pay._retry_transaction_qr(tx, collection, {"id": "tx-1"}))
+    assert denied.value.status_code == 409
+
+
+def test_retry_saas_qr_does_not_fetch_a_paid_transaction(monkeypatch):
+    tx = {"id": "tx-1", "company_id": "company-a", "method": "link", "status": "pending",
+          "payment_link": "https://payment.uni5pay.sr/link-123"}
+    collection = SimpleNamespace(find_one=AsyncMock(return_value=tx), update_one=AsyncMock())
+    monkeypatch.setattr(_deps, "db", SimpleNamespace(saas_uni5pay_transactions=collection))
+    monkeypatch.setattr(_deps, "company_id_of", lambda user: user.get("company_id"))
+    monkeypatch.setattr(saas_uni5pay, "_verify_and_mark_paid", AsyncMock(return_value="paid"))
+    hosted = AsyncMock()
+    monkeypatch.setattr(saas_uni5pay, "_hosted_payment_qr", hosted)
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(saas_uni5pay.retry_payment_qr("tx-1", {"company_id": "company-a"}))
+    assert denied.value.status_code == 409
+    hosted.assert_not_awaited()
+    collection.update_one.assert_not_awaited()
+
+
 @pytest.mark.parametrize("url", [
     "https://example.test/link", "http://payment.uni5pay.sr/link",
     "https://user:password@payment.uni5pay.sr/link", "https://payment.uni5pay.sr:8080/link",

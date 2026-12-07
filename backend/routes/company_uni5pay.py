@@ -232,6 +232,16 @@ async def kiosk_status(payment_id: str, session: dict = Depends(_deps.get_kiosk_
     return _summary(await _get_payment(payment_id, session["company_id"]))
 
 
+@router.post("/kiosk/uni5pay/qr/{payment_id}")
+async def kiosk_retry_qr(payment_id: str, session: dict = Depends(_deps.get_kiosk_session)):
+    tx = await _get_payment(payment_id, session["company_id"])
+    if tx.get("method") != "qr":
+        raise HTTPException(409, "Deze betaling is niet beschikbaar voor een QR-code.")
+    return await provider._retry_transaction_qr(
+        tx, _deps.db.kiosk_uni5pay_payments, {"id": payment_id, "company_id": session["company_id"]},
+    )
+
+
 @router.post("/tenant-portal/uni5pay/request")
 async def tenant_request(body: PaymentRequestIn, tenant: dict = Depends(_deps.get_tenant_session)):
     return await _create_request(body, tenant["company_id"], tenant["id"], tenant_portal=True)
@@ -240,6 +250,17 @@ async def tenant_request(body: PaymentRequestIn, tenant: dict = Depends(_deps.ge
 @router.get("/tenant-portal/uni5pay/status/{payment_id}")
 async def tenant_status(payment_id: str, tenant: dict = Depends(_deps.get_tenant_session)):
     return _summary(await _get_payment(payment_id, tenant["company_id"], tenant["id"]))
+
+
+@router.post("/tenant-portal/uni5pay/qr/{payment_id}")
+async def tenant_retry_qr(payment_id: str, tenant: dict = Depends(_deps.get_tenant_session)):
+    tx = await _get_payment(payment_id, tenant["company_id"], tenant["id"])
+    if tx.get("method") != "qr":
+        raise HTTPException(409, "Deze betaling is niet beschikbaar voor een QR-code.")
+    return await provider._retry_transaction_qr(
+        tx, _deps.db.kiosk_uni5pay_payments,
+        {"id": payment_id, "company_id": tenant["company_id"], "tenant_id": tenant["id"]},
+    )
 
 
 @router.get("/kiosk/uni5pay/return", response_class=RedirectResponse)
