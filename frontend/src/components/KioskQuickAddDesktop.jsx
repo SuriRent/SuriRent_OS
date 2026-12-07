@@ -42,7 +42,7 @@ export function useKioskQuickAddRole(enabled) {
 
 const CATEGORIES = [
   { title: 'Service', description: 'Onderhoud en toegangsbeheer', Icon: Wrench, keys: ['maintenance', 'nfc'] },
-  { title: 'Financieel', description: 'Kas, betalingen en verbruik', Icon: Wallet, keys: ['kasgeld', 'stroom'] },
+  { title: 'Financieel', description: 'Kas, betalingen en verbruik', Icon: Wallet, keys: ['kasgeld', 'stroom', 'utility-orders'] },
   { title: 'Overzicht', description: 'Informatie en ondersteuning', Icon: LayoutGrid, keys: ['customer-display', 'manual'] },
 ];
 
@@ -51,6 +51,7 @@ const DESCRIPTIONS = {
   nfc: 'Toegang instellen',
   kasgeld: 'Kasoverzicht openen',
   stroom: 'Stroomoverzicht openen',
+  'utility-orders': 'EBS, SWM en Telesur',
   'customer-display': 'Klantoverzicht openen',
   manual: 'Hulp en instructies',
 };

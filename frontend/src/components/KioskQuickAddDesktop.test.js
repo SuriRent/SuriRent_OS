@@ -14,6 +14,7 @@ test('groups available actions, filters them and invokes the chosen action', asy
   const tiles = [
     { key: 'maintenance', label: 'Onderhoud melden', Icon: Home },
     { key: 'kasgeld', label: 'Kasgeld', Icon: Home },
+    { key: 'utility-orders', label: 'Nutsrekeningen', Icon: Home },
     { key: 'tenant', label: 'Nieuwe huurder', Icon: Home },
     { key: 'apartment', label: 'Nieuw appartement', Icon: Home },
   ];
@@ -21,6 +22,7 @@ test('groups available actions, filters them and invokes the chosen action', asy
     await act(async () => root.render(<KioskQuickAddDesktop tiles={tiles} adminTiles={[]} onPick={onPick} onClose={jest.fn()} />));
     expect(host.querySelector('[aria-label="Service"]').textContent).toContain('Onderhoud melden');
     expect(host.querySelector('[aria-label="Financieel"]').textContent).toContain('Kasgeld');
+    expect(host.querySelector('[aria-label="Financieel"]').textContent).toContain('Nutsrekeningen');
     expect(host.querySelector('[aria-label="Verhuur"]')).toBeNull();
     expect(host.querySelector('[aria-label="Vastgoed"]')).toBeNull();
     expect(host.querySelector('[aria-label="Beheer"]')).toBeNull();

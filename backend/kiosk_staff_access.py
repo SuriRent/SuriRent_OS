@@ -10,7 +10,7 @@ _STAFF_OPERATIONAL_PREFIXES = (
     "/api/invoices", "/api/payments", "/api/bank-statements",
     "/api/bank-reconciliation", "/api/payment-plans", "/api/deposits",
     "/api/maintenance", "/api/kasgeld", "/api/employees", "/api/salaries",
-    "/api/salary-payouts", "/api/email", "/api/message", "/api/sms",
+    "/api/salary-payouts", "/api/utility-orders", "/api/email", "/api/message", "/api/sms",
     "/api/rent-checkouts", "/api/power", "/api/shelly",
 )
 _STAFF_EXACT_PATHS = {

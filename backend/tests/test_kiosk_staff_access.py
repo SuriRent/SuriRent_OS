@@ -19,6 +19,7 @@ from kiosk_staff_access import check_staff_employee_change, check_staff_path
 @pytest.mark.parametrize("path,method", [
     ("/api/employees", "GET"), ("/api/employees/one", "PUT"),
     ("/api/payments", "POST"), ("/api/tenants/one/write-off-debt", "POST"),
+    ("/api/utility-orders", "POST"), ("/api/utility-orders/bills/one/paid", "PUT"),
     ("/api/admin/tenants/one/nfc-card", "PUT"), ("/api/settings", "GET"),
 ])
 def test_staff_can_access_operational_routes(path, method):
@@ -34,6 +35,7 @@ def test_staff_can_access_operational_routes(path, method):
     ("/api/auth/personal-pin/setup", "POST"), ("/api/auth/qr/claim", "POST"),
     ("/api/push/devices", "GET"), ("/api/push/preferences", "PUT"),
     ("/api/employees-extra", "POST"),
+    ("/api/utility-orders-extra", "POST"),
 ])
 def test_staff_cannot_access_settings_or_owner_account_routes(path, method):
     with pytest.raises(HTTPException) as exc:
