@@ -48,6 +48,10 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
   const [receipt, setReceipt] = useState(null);
   const storageKey = data ? `utility-order-pending:${data.company_id}` : null;
 
+  useEffect(() => () => {
+    if (receipt?.imageUrl) URL.revokeObjectURL(receipt.imageUrl);
+  }, [receipt]);
+
   const load = useCallback(async () => {
     const { data: result } = await api.get('/utility-orders');
     setData(result);
@@ -108,6 +112,17 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
     }, 'Rekening opgeslagen. Eerdere betaalopdrachten blijven ongewijzigd. Er is geen kasmutatie gemaakt.');
   };
   const toggle = (setter, id) => setter((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
+  const loadReceipt = async (id) => {
+    const base = `/utility-orders/${encodeURIComponent(id)}`;
+    const [details, image] = await Promise.all([
+      api.get(`${base}/receipt`),
+      api.get(`${base}/receipt-image`, { responseType: 'blob' }),
+    ]);
+    setReceipt({
+      id, lines: details.data.lines,
+      imageUrl: URL.createObjectURL(new Blob([image.data], { type: 'image/jpeg' })),
+    });
+  };
   const submitOrder = async () => {
     if (working.current || storageError) return;
     if (!pending && (!selectedBills.length || !selectedEmployees.length)) {
@@ -140,8 +155,7 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
       setPending(null); setSelectedBills([]); setSelectedEmployees([]);
       setTab('history');
       setMessage(`Betaalopdracht opgeslagen. Bekijk de sms- en printerstatus hieronder.`);
-      const { data: lines } = await api.get(`/utility-orders/${encodeURIComponent(order.id)}/receipt`);
-      setReceipt({ id: order.id, lines: lines.lines });
+      await loadReceipt(order.id);
     } catch (err) {
       const status = err?.response?.status;
       if (firstAttempt && !posted && status >= 400 && status < 500 && status !== 408 && status !== 429) {
@@ -154,8 +168,7 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
     } finally { working.current = false; setBusy(false); }
   };
   const showReceipt = (order) => perform(async () => {
-    const { data: result } = await api.get(`/utility-orders/${encodeURIComponent(order.id)}/receipt`);
-    setReceipt({ id: order.id, lines: result.lines });
+    await loadReceipt(order.id);
   }, '');
   const openBills = (data?.bills || []).filter((item) => item.status === 'open');
 
@@ -222,7 +235,12 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
           {order.recipients.map((recipient) => <div key={recipient.employee_id} className="text-sm">SMS {recipient.name}: {statusText[recipient.sms.status] || recipient.sms.status}</div>)}
           <div className="text-sm">Printer: {statusText[order.printing.status] || order.printing.status}{order.printing.total ? ` (${order.printing.queued}/${order.printing.total})` : ''}</div>
           <button type="button" className={`${secondary} mt-2`} disabled={busy} onClick={() => showReceipt(order)}>Bon bekijken</button>
-          {receipt?.id === order.id && <pre className="mt-3 overflow-x-auto rounded-xl bg-white p-3 text-sm leading-5">{receipt.lines.map((line, index) => <span key={index} className={`block ${line.bold ? 'font-bold' : ''} ${line.align === 'center' ? 'text-center' : ''}`}>{line.text || '\u00a0'}</span>)}</pre>}
+          {receipt?.id === order.id && <div className="mt-3">
+            <img src={receipt.imageUrl} alt="Betaalopdracht met openstaande rekeningen en totaal" className="mx-auto h-auto w-full max-w-2xl bg-white" />
+            <details className="mt-2"><summary className="cursor-pointer font-bold text-slate-700">Bon als tekst</summary>
+              <pre className="mt-2 overflow-x-auto rounded-xl bg-white p-3 text-sm leading-5">{receipt.lines.map((line, index) => <span key={index} className={`block ${line.bold ? 'font-bold' : ''} ${line.align === 'center' ? 'text-center' : ''}`}>{line.text || '\u00a0'}</span>)}</pre>
+            </details>
+          </div>}
         </div>)}
       </section>}
     </>}

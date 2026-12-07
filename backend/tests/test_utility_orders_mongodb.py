@@ -112,6 +112,9 @@ def test_utility_orders_with_isolated_mongodb(monkeypatch):
                     image = await api.get(f"/api/r/{token}")
                     assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
                     assert image.headers["cache-control"] == "private, no-store"
+                    preview = await api.get(f"/api/utility-orders/{body['request_id']}/receipt-image")
+                    assert preview.status_code == 200 and preview.headers["cache-control"] == "private, no-store"
+                    assert preview.content == image.content
                     await db.sms_receipt_links.update_one(
                         {"_id": hashlib.sha256(token.encode("ascii")).hexdigest()},
                         {"$set": {"expires_at": server.now_utc() - timedelta(seconds=1)}},
@@ -139,6 +142,7 @@ def test_utility_orders_with_isolated_mongodb(monkeypatch):
                     assert sms.await_count == 3
                     user["active_company_id"] = "company-2"
                     assert (await api.get(f"/api/utility-orders/{body['request_id']}/receipt")).status_code == 404
+                    assert (await api.get(f"/api/utility-orders/{body['request_id']}/receipt-image")).status_code == 404
                     assert (await api.put(f"/api/utility-orders/bills/{bills[0]}/paid", json={"paid": False})).status_code == 404
                     assert (await api.get("/api/utility-orders")).json()["accounts"] == []
                     user["role"] = "huurder"
