@@ -25,7 +25,7 @@ jest.mock('../../../components/KioskReceiptImageButton', () => ({
 jest.mock('../../../components/EmailDialog', () => ({ SendDialog: () => <div>Verstuur kwitantie</div> }));
 jest.mock('../../../components/KioskFx', () => ({
   KioskFxCtx: require('react').createContext(false),
-  TenantPhoto: () => null,
+  TenantPhoto: ({ tenantId, name }) => <span data-testid="tenant-photo" data-tenant-id={tenantId}>{name}</span>,
   FxEmpty: ({ text }) => <p>{text}</p>,
   FxRow: ({ testId, onClick, title }) => <button data-testid={testId} onClick={onClick}>{title}</button>,
 }));
@@ -67,6 +67,7 @@ test('desktop payments group all pages by tenant and retain individual payment a
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(get).toHaveBeenCalledWith('/payments/paged', expect.objectContaining({ params: expect.objectContaining({ offset: 1, limit: 100, q: '' }) }));
     expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(2);
+    expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:ada"] [data-testid="tenant-photo"]').dataset.tenantId).toBe('ada');
     expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:bo"]').textContent).toContain('Afgekeurd');
     expect(host.querySelector('[data-testid="pending-approve-pending"]')).not.toBeNull();
     await click('pending-approve-pending');
@@ -80,6 +81,7 @@ test('desktop payments group all pages by tenant and retain individual payment a
     expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:ada"]').textContent).toContain('KW-102');
     await click('kiosk-pay-open-tenant-tenant:ada');
+    expect(host.querySelector('[data-testid="kiosk-pay-detail"] > div [data-testid="tenant-photo"]').dataset.tenantId).toBe('ada');
     expect(host.querySelector('header [data-testid="kiosk-pay-detail-back"]')).not.toBeNull();
     expect(host.querySelectorAll('[data-testid^="kiosk-pay-line-"]')).toHaveLength(2);
     expect(host.querySelector('[data-testid="kiosk-pay-detail-table"] tbody tr').textContent).toContain('KW-102');

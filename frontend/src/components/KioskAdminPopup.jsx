@@ -37,9 +37,9 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
       <Plus className="w-4 h-4" /> {nw.label}
     </button>
   ) : null;
-  const hasDetailNavigation = id === 'facturen' || id === 'betalingen';
+  const hasDetailNavigation = id === 'facturen' || id === 'betalingen' || id === 'onderhoud' || id === 'sms';
   const headerAction = hasDetailNavigation && detailBack ? (
-    <button type="button" onClick={detailBack} data-testid={id === 'facturen' ? 'kiosk-inv-detail-back' : 'kiosk-pay-detail-back'}
+    <button type="button" onClick={detailBack} data-testid={id === 'facturen' ? 'kiosk-inv-detail-back' : id === 'betalingen' ? 'kiosk-pay-detail-back' : id === 'onderhoud' ? 'kiosk-maint-detail-back' : 'kiosk-sms-detail-back'}
       className="inline-flex h-14 shrink-0 items-center justify-center gap-2 rounded-2xl bg-slate-100 px-4 text-sm font-bold text-slate-700 hover:bg-slate-200">
       <ArrowLeft className="h-5 w-5" /> Terug
     </button>

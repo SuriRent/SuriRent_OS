@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Image, Lo
 import { fmtMoney, MONTHS_NL } from '../lib/api';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from './KioskTablePagination';
 import { KioskReceiptImageButton } from './KioskReceiptImageButton';
+import { TenantPhoto } from './KioskFx';
 
 export function paymentTenantKey(payment) {
   return payment.tenant_id ? `tenant:${payment.tenant_id}` : `payment:${payment.id}`;
@@ -17,16 +18,19 @@ function PaymentRow({ payment, groupKey, selected, onOpen, methodLabels, onEmail
   const [expanded, setExpanded] = useState(false);
   const rejected = payment.status === 'rejected';
   return <tbody>
-    <tr className="h-14 border-t border-slate-100 bg-white text-sm text-slate-900 hover:bg-orange-50/50"
+    <tr className="h-12 border-t border-slate-100 bg-white text-sm text-slate-900 hover:bg-orange-50/50"
       data-testid={selected ? `kiosk-pay-line-${payment.id}` : `kiosk-pay-tenant-${groupKey}`}>
-      <td className="break-words border-r border-slate-100 px-3 py-2">{payment.receipt_number || '—'}</td>
-      <td className="break-words border-r border-slate-100 px-3 py-2">{payment.tenant_name || 'Onbekende huurder'}</td>
-      <td className="break-words border-r border-slate-100 px-3 py-2">{payment.apartment_number || 'Geen appartement'}</td>
-      <td className="border-r border-slate-100 px-3 py-2">{payment.paid_at ? new Date(payment.paid_at).toLocaleDateString('nl-NL') : '—'}</td>
-      <td className="break-words border-r border-slate-100 px-3 py-2">{methodLabels[payment.method] || payment.method || '—'}</td>
-      <td className="whitespace-nowrap border-r border-slate-100 px-3 py-2">{fmtMoney(payment.amount, payment.currency)}</td>
-      <td className="border-r border-slate-100 px-3 py-2"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${rejected ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{rejected ? 'Afgekeurd' : 'Ontvangen'}</span></td>
-      <td className="px-3 py-2"><button type="button" onClick={() => selected ? setExpanded(!expanded) : onOpen(payment)}
+      <td className="break-words border-r border-slate-100 px-3 py-0.5">{payment.receipt_number || '—'}</td>
+      <td className="break-words border-r border-slate-100 px-3 py-0.5"><div className="flex items-center gap-2">
+        <TenantPhoto tenantId={payment.tenant_id} name={payment.tenant_name} size={36} />
+        <span>{payment.tenant_name || 'Onbekende huurder'}</span>
+      </div></td>
+      <td className="break-words border-r border-slate-100 px-3 py-0.5">{payment.apartment_number || 'Geen appartement'}</td>
+      <td className="border-r border-slate-100 px-3 py-0.5">{payment.paid_at ? new Date(payment.paid_at).toLocaleDateString('nl-NL') : '—'}</td>
+      <td className="break-words border-r border-slate-100 px-3 py-0.5">{methodLabels[payment.method] || payment.method || '—'}</td>
+      <td className="whitespace-nowrap border-r border-slate-100 px-3 py-0.5">{fmtMoney(payment.amount, payment.currency)}</td>
+      <td className="border-r border-slate-100 px-3 py-0.5"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${rejected ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{rejected ? 'Afgekeurd' : 'Ontvangen'}</span></td>
+      <td className="px-3 py-0.5"><button type="button" onClick={() => selected ? setExpanded(!expanded) : onOpen(payment)}
         data-testid={selected ? `kiosk-pay-open-payment-${payment.id}` : `kiosk-pay-open-tenant-${groupKey}`}
         aria-expanded={selected ? expanded : undefined}
         aria-label={selected ? `Bekijk acties voor betaling ${payment.receipt_number || payment.id}` : `Bekijk betalingen van ${payment.tenant_name || 'huurder'}`}
@@ -53,6 +57,7 @@ function PaymentTable({ items, selected, onOpen, methodLabels, onEmail, onDelete
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid={selected ? 'kiosk-pay-detail-table' : 'kiosk-pay-table'}>
       <table className="w-full min-w-[950px] table-fixed text-left">
+        <colgroup><col /><col /><col /><col /><col /><col /><col /><col style={{ width: '8rem' }} /></colgroup>
         <thead className="bg-slate-100 text-sm font-bold text-slate-700">
           <tr>{['Kwitantie Nr.', 'Huurder', 'Appartement', 'Datum', 'Methode', 'Bedrag', 'Status', 'Acties'].map((label) =>
             <th key={label} scope="col" className="border-r border-slate-200 px-3 py-4 last:border-r-0">{label}</th>)}</tr>
@@ -91,6 +96,7 @@ export default function KioskPaymentsDesktop({ items, loading, error, pending, o
       {selected ? (
         <>
           <div className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+            <TenantPhoto tenantId={selected[0].tenant_id} name={selected[0].tenant_name} size={56} />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-black uppercase tracking-widest text-[#FF5C00]">Huurder · Betalingen</p>
               <h1 className="mt-0.5 truncate text-xl font-black text-slate-900">{selected[0].tenant_name || 'Onbekende huurder'}</h1>

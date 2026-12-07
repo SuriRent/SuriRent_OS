@@ -5383,7 +5383,7 @@ export default function AdminDashboard() {
       '/tenants', '/apartments', '/contracts', '/invoices',
       '/locations', '/deposits', '/kasgeld',
       '/kasgeld/balance',
-      '/maintenance', '/employees', '/salaries',
+      '/maintenance', '/employees',
       '/payment-plans?status=active',
       '/companies/me/setup-status',
     ] : [],

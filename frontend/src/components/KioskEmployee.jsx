@@ -4,7 +4,7 @@
 // wake-ups vanuit de background (iOS sluit sessionStorage soms af als
 // een PWA lang niet actief is geweest). Alle betalingen worden daarna
 // automatisch gemarkeerd met `kiosk_employee_id` + `employee_pin` zodat
-// ze in pending_approval gaan.
+// ze aan de medewerker worden gekoppeld.
 //
 // Terugwaartse compatibiliteit: als er nog een oude sessionStorage-key
 // bestaat (van een vorige installatie), migreren we die naar localStorage
@@ -67,7 +67,7 @@ export function setKioskEmployee({ id, name, pin }) {
 }
 
 // Voeg employee_id+pin toe aan een /kiosk/payments POST payload zodat
-// het backend de betaling in pending_approval zet.
+// de betaling aan de medewerker wordt gekoppeld.
 export function withKioskEmployee(url) {
   const emp = getKioskEmployee();
   if (!emp) return url;

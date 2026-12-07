@@ -89,6 +89,8 @@ export function AuthProvider({ children }) {
       const { data } = await api.get('/auth/me');
       try {
         if (data?.access_token) localStorage.setItem('admin_token', data.access_token);
+        if (data?.staff) localStorage.setItem('kiosk_staff', '1');
+        else localStorage.removeItem('kiosk_staff');
       } catch { /* cookie authentication remains available */ }
       const userData = { ...data };
       delete userData.access_token;
@@ -157,6 +159,7 @@ export function AuthProvider({ children }) {
       return data;
     }
     if (data?.token) localStorage.setItem('admin_token', data.token);
+    localStorage.removeItem('kiosk_staff');
     const userData = {
       ...data.user,
       active_company: data.company || null,

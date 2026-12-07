@@ -577,21 +577,6 @@ class TestKasgeldBalance:
             requests.delete(f"{API}/kasgeld/{k['id']}", headers=_h(admin_a["token"]), timeout=15)
 
 
-# ---------- AI chat context scoped ----------
-class TestAIChatContext:
-    def test_ai_context_scoped(self, admin_a, admin_b):
-        # Just check both endpoints respond OK and don't leak; we can't easily inspect context content
-        # without LLM call cost — but we can at least confirm the endpoint returns 200 for both.
-        ra = requests.post(f"{API}/ai/chat", headers=_h(admin_a["token"]),
-                           json={"message": "hoeveel appartementen heb ik?", "include_context": True}, timeout=60)
-        rb = requests.post(f"{API}/ai/chat", headers=_h(admin_b["token"]),
-                           json={"message": "hoeveel appartementen heb ik?", "include_context": True}, timeout=60)
-        # Accept 200 or 503 (no key); we only care that it doesn't crash with leak signature
-        assert ra.status_code in (200, 401, 503), ra.text
-        assert rb.status_code in (200, 401, 503), rb.text
-
-
-
 # ---------- Admin stats scoping ----------
 class TestAdminStats:
     def test_stats_scoped_per_company(self, admin_a, admin_b, super_token):

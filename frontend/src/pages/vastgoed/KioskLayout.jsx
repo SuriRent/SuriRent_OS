@@ -65,6 +65,8 @@ import useVisualViewportPosition from '../../lib/use-visual-viewport-position';
 import { KtpPrintButton } from '../../components/KtpPrintButton';
 import { PrintChoiceMenu, usePrintOptions } from '../../components/PrintChoiceMenu';
 import { KasgeldReceiptScreen } from '../../components/KasgeldReceipt';
+import KioskKasgeldDesktop from '../../components/KioskKasgeldDesktop';
+import KioskKasgeldPaymentDelete from '../../components/KioskKasgeldPaymentDelete';
 import { NfcLinkModal } from '../../components/NfcLinkModal';
 import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
@@ -853,7 +855,7 @@ function ApartmentSelect({
 }) {
   const { isUi, isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(hasAdminAccess);
-  const canCollectDebt = hasAdminAccess && ['admin', 'superadmin', 'boekhouder'].includes(role);
+  const canCollectDebt = hasAdminAccess && ['admin', 'superadmin', 'boekhouder', 'staff'].includes(role);
   const [uiQ, setUiQ] = useState('');
   const [isDesk, setIsDesk] = useState(() => window.matchMedia('(min-width: 768px)').matches);
   const [isWideDesk, setIsWideDesk] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
@@ -1669,7 +1671,7 @@ function OverviewTenantPhoto({ src, name, testid = 'overview-tenant-photo', vari
 function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview }) {
   const { isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(isAdmin);
-  const canMoveOut = isAdmin && ['admin', 'superadmin', 'boekhouder'].includes(role);
+  const canMoveOut = isAdmin && ['admin', 'superadmin', 'boekhouder', 'staff'].includes(role);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -4006,7 +4008,7 @@ function CurrencyFlag({ currency }) {
 //   GET /kiosk/kasgeld         → laatste 200 mutations (shared endpoint)
 //   POST /kiosk/kasgeld        → nieuwe mutatie via KasgeldMutationModal
 // =====================================================================
-function KasgeldPanel({ embedded = false, ui = false }) {
+function KasgeldPanel({ embedded = false, ui = false, desktop = false }) {
   const [uiQ, setUiQ] = useState('');
   const [balances, setBalances] = useState({ SRD: 0, USD: 0, EUR: 0 });
   const [items, setItems] = useState([]);
@@ -4016,9 +4018,10 @@ function KasgeldPanel({ embedded = false, ui = false }) {
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const { isAdmin } = useContext(KioskThemeCtx);
   const role = useAdminRole(isAdmin);
-  const canManage = role === 'admin' || role === 'superadmin';
+  const canManage = role === 'admin' || role === 'superadmin' || role === 'staff';
   const [sourceFilter, setSourceFilter] = useState('all');
   const [editing, setEditing] = useState(null);
+  const [deletingPayment, setDeletingPayment] = useState(null);
   const [kasgeldPrintStatuses, setKasgeldPrintStatuses] = useState({});
   const setKasgeldPrintStatus = (id, status) => setKasgeldPrintStatuses((prev) => ({ ...prev, [id]: status }));
   const printKasgeld = async (id) => {
@@ -4038,6 +4041,15 @@ function KasgeldPanel({ embedded = false, ui = false }) {
   const removeEntry = async (it) => {
     if (!window.confirm(`Mutatie "${it.description || it.category}" verwijderen?`)) return;
     try { await api.delete(`/kasgeld/${it.id}`); load(); } catch (e) { setErr(formatError(e)); }
+  };
+  const printKasgeldPayment = async (item) => {
+    setKasgeldPrintStatus(item.id, { kind: 'sending', msg: 'Bon wordt voorbereid…' });
+    try {
+      if (!await printReceipt({ paymentId: item.payment_id, apiGet: api.get })) throw new Error('De betalingsbon kon niet worden afgedrukt.');
+      setKasgeldPrintStatus(item.id, { kind: 'ok', msg: 'Bon verzonden naar de printer.' });
+    } catch (e) {
+      setKasgeldPrintStatus(item.id, { kind: 'err', msg: formatError(e) });
+    }
   };
   const visibleItems = useMemo(() => (sourceFilter === 'all' ? items
     : items.filter((it) => (it.source || 'kasgeld') === sourceFilter)), [items, sourceFilter]);
@@ -4173,6 +4185,7 @@ function KasgeldPanel({ embedded = false, ui = false }) {
           all: items.length,
           kasgeld: items.filter((it) => (it.source || 'kasgeld') === 'kasgeld').length,
           payment: items.filter((it) => it.source === 'payment').length,
+          salary: items.filter((it) => it.source === 'salary').length,
         };
         const kStat = (cur, cardTone, glowTone, codeTone) => (
           <div key={cur} className={`kiosk-ui-stat relative min-w-0 overflow-hidden rounded-2xl border px-2.5 py-3 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] ${cardTone}`} data-testid={`kasgeld-bal-${cur}`}>
@@ -4216,6 +4229,7 @@ function KasgeldPanel({ embedded = false, ui = false }) {
                   ['all', 'Alles'],
                   ['kasgeld', 'Handmatig'],
                   ['payment', 'Betalingen'],
+                  ['salary', 'Salaris'],
                 ].map(([value, label]) => (
                   <button key={value} type="button" onClick={() => setSourceFilter(value)}
                     data-testid={`kasgeld-filter-${value}`} aria-pressed={sourceFilter === value}
@@ -4279,7 +4293,13 @@ function KasgeldPanel({ embedded = false, ui = false }) {
           </div>
         );
       })()}
-      {embedded && !ui && (
+      {embedded && !ui && desktop && <KioskKasgeldDesktop items={items} balances={balances} loading={loading} error={err}
+        sourceFilter={sourceFilter} setSourceFilter={setSourceFilter} canManage={canManage}
+        onNew={() => setShowForm(true)} onEdit={setEditing} onDelete={removeEntry}
+        onPrint={printKasgeld} onPrintPayment={printKasgeldPayment}
+        onDeletePayment={setDeletingPayment}
+        onPrintStatus={setKasgeldPrintStatus} printStatuses={kasgeldPrintStatuses} />}
+      {embedded && !ui && !desktop && (
         <div className="space-y-4" data-testid="kasgeld-fx">
           <FxStats testId="kasgeld-fx-stats" items={[
             ['SRD', Number(balances.SRD || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'orange'],
@@ -4288,7 +4308,8 @@ function KasgeldPanel({ embedded = false, ui = false }) {
           <FxTabs testPrefix="kasgeld" value={sourceFilter} onChange={setSourceFilter} tabs={[
             { v: 'all', label: 'Alles', count: items.length },
             { v: 'kasgeld', label: 'Handmatig', count: items.filter((it) => (it.source || 'kasgeld') === 'kasgeld').length },
-            { v: 'payment', label: 'Betalingen', count: items.filter((it) => it.source === 'payment').length }]} />
+            { v: 'payment', label: 'Betalingen', count: items.filter((it) => it.source === 'payment').length },
+            { v: 'salary', label: 'Salaris', count: items.filter((it) => it.source === 'salary').length }]} />
           {err && <div className="p-3 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm" data-testid="kasgeld-err">{err}</div>}
           {!err && loading && <Loader2 className="w-6 h-6 text-slate-300 mx-auto animate-spin my-6" data-testid="kasgeld-loading" />}
           {!err && !loading && visibleItems.length === 0 && <FxEmpty text="Nog geen mutaties." testId="kasgeld-empty" />}
@@ -4300,11 +4321,11 @@ function KasgeldPanel({ embedded = false, ui = false }) {
             return (
               <FxRow key={it.id} testId={`kasgeld-row-${it.id}`}
                 title={it.description || it.category || '—'}
-                sub={[dateLabel, it.source === 'payment' ? (it.method || 'Betaling') : 'Contant', creator && `Door ${creator}`, kasgeldPrintStatuses[it.id]?.msg].filter(Boolean).join(' · ')}
+                sub={[dateLabel, it.source === 'salary' ? 'Salaris · beheer via Werknemers' : it.source === 'payment' ? (it.method || 'Betaling') : 'Contant', creator && `Door ${creator}`, kasgeldPrintStatuses[it.id]?.msg].filter(Boolean).join(' · ')}
                 amount={`${isIn ? '+' : '−'}${fmtMoney(it.amount, it.currency)}`}
                 status={it.excluded_from_balance ? 'Niet in saldo' : isIn ? 'Ontvangen' : 'Uitgave'}
                 tone={it.excluded_from_balance ? 'slate' : isIn ? 'green' : 'red'}
-                actions={canManage && it.source !== 'payment' ? (
+                actions={canManage && (it.source || 'kasgeld') === 'kasgeld' ? (
                   <>
                     <PrintChoiceMenu paymentId={`kasgeld-${it.id}`} iconOnly showLocal
                       remoteUrl={`/kiosk/kasgeld/${it.id}/remote-print`}
@@ -4450,6 +4471,8 @@ function KasgeldPanel({ embedded = false, ui = false }) {
         <KasgeldEditModal entry={editing} onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); load(); }} />
       )}
+      {deletingPayment && <KioskKasgeldPaymentDelete item={deletingPayment} Shell={KioskModalShell}
+        onClose={() => setDeletingPayment(null)} onDeleted={() => { setDeletingPayment(null); load(); }} />}
     </div>
   );
 }
@@ -4858,7 +4881,7 @@ function KasgeldMutationRow({ item, canManage, onEdit, onDelete, onPrint, onPrin
   const isIn = item.type === 'in';
   const d = item.entry_date || item.created_at;
   const dateLabel = d ? new Date(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-  const sourceLabel = item.source === 'payment' ? (item.method || 'Betaling') : 'Contant';
+  const sourceLabel = item.source === 'salary' ? 'Salaris · beheer via Werknemers' : item.source === 'payment' ? (item.method || 'Betaling') : 'Contant';
   const creator = (item.created_by_name || '').trim();
   const title = item.description || item.category || '—';
   const paymentTitleParts = item.source === 'payment' ? title.match(/^(.*?)\s+—\s+(.+\s·\sMaand\s.+)$/) : null;
@@ -4889,7 +4912,7 @@ function KasgeldMutationRow({ item, canManage, onEdit, onDelete, onPrint, onPrin
         {isIn ? '+' : '−'}{item.currency} {Number(item.amount || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         {item.excluded_from_balance && <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400 text-right" data-testid={`kasgeld-row-excluded-${item.id}`}>niet in saldo</span>}
       </p>
-      {canManage && (item.source === 'payment' ? (
+      {canManage && (item.source === 'salary' ? null : item.source === 'payment' ? (
         <span className="sm:w-[68px] shrink-0 text-center text-[10px] font-bold uppercase tracking-widest text-slate-400" data-testid={`kasgeld-row-auto-${item.id}`}>auto</span>
       ) : (
         <div className="flex gap-1 shrink-0">
@@ -6008,7 +6031,7 @@ function KioskUiAdminStep({ id, onBack, children }) {
   const pageSubtitle = id === 'regelingen' ? 'Beheer betalingsregelingen'
     : id === 'facturen' ? 'Facturen per huurder'
       : id === 'onderhoud' ? 'Onderhoudstickets beheren'
-      : id === 'werknemers' ? 'Werknemers en loonstroken beheren'
+      : id === 'werknemers' ? 'Werknemers en uitbetalingen beheren'
         : id === 'notificaties' ? 'Pushmeldingen en gekoppelde apparaten'
           : id === 'sms' ? 'Bezorgstatus van verzonden berichten'
             : id === 'borg' ? 'Ontvangen en afgehandelde borgen beheren'
@@ -6790,6 +6813,7 @@ export default function KioskLayout() {
       employees: 'werknemers', notifications: 'notificaties', instellingen: 'instellingen', settings: 'instellingen', overview: 'overzicht' };
     const onTab = (e) => {
       const t = typeof e.detail === 'string' ? e.detail : e.detail?.tab;
+      if (isStaffSession() && (t === 'instellingen' || t === 'settings')) return;
       menuOrigin = null;
       setAdminPopup(null);
       if (t === 'invoices') { setShowInvoicesModal(false); setStep('admin:facturen'); }
@@ -7304,6 +7328,10 @@ export default function KioskLayout() {
       }
       else if (typeof e.detail === 'string' && e.detail.startsWith('admin:inst-') && window.innerWidth >= 768) {
         const requestedSection = e.detail.slice(11);
+        if (isStaffSession()) {
+          if (requestedSection === 'notificaties') setAdminPopup('notificaties');
+          return;
+        }
         const sectionId = requestedSection === 'stripe' || requestedSection === 'mope' || requestedSection === 'uni5pay'
           ? 'betaalmethoden' : requestedSection;
         if (availableInstellingenSections(activeCompany?.limits).some((s) => s.id === sectionId)) {
@@ -7311,7 +7339,14 @@ export default function KioskLayout() {
           setStep(`admin:inst-${sectionId}`);
         }
       }
-      else if (typeof e.detail === 'string' && e.detail.startsWith('admin:')) setAdminPopup(e.detail.slice(6));
+      else if (typeof e.detail === 'string' && e.detail.startsWith('admin:')) {
+        const page = e.detail.slice(6);
+        if (isStaffSession() && (page === 'instellingen' || page.startsWith('inst-'))) {
+          if (page === 'inst-notificaties') setAdminPopup('notificaties');
+          return;
+        }
+        setAdminPopup(page);
+      }
     };
     window.addEventListener('kiosk-nav', onNav);
     return () => window.removeEventListener('kiosk-nav', onNav);
@@ -7337,6 +7372,10 @@ export default function KioskLayout() {
       setDepositFor(null);
       setContractFor(null);
       if (route.type === 'settings') {
+        if (isStaffSession()) {
+          if (route.id === 'notificaties') setAdminPopup('notificaties');
+          return;
+        }
         if (window.innerWidth >= 768) {
           setAdminPopup(null);
           setStep(`admin:inst-${route.id}`);
@@ -7563,13 +7602,14 @@ export default function KioskLayout() {
           {step === 'admin:bankreconciliatie' && hasAdminAccess && (
             <KioskAdminPopup id="bankreconciliatie" Shell={KioskModalShell} onClose={goBack} />
           )}
-          {step.startsWith('admin:inst-') && hasAdminAccess && !isMobileViewport && (
+          {step.startsWith('admin:inst-') && hasAdminAccess && !isStaffSession() && !isMobileViewport && (
             <Suspense fallback={<Loader2 className="w-8 h-8 text-white animate-spin mx-auto my-16" />}>
               <div className="h-full min-h-0 kiosk-admin-skin"><KioskSettingsPage id={step.slice(11)} onBack={goBack} user={user} /></div>
             </Suspense>
           )}
           {step.startsWith('admin:') && step !== 'admin:appartementen' && step !== 'admin:huurders' && step !== 'admin:locaties' && step !== 'admin:contracten' && step !== 'admin:betalingen' && step !== 'admin:regelingen' && step !== 'admin:facturen' && step !== 'admin:bankreconciliatie'
             && hasAdminAccess && KIOSK_ADMIN_PAGES[step.slice(6)]
+            && !(isStaffSession() && step === 'admin:instellingen')
             && (step.slice(6) !== 'stroom' || hasPowerAccess) && (
             isMobileViewport && isUi && UI_NEW_PAGES.includes(step.slice(6))
               ? <KioskUiAdminStep id={step.slice(6)} onBack={goBack} />
@@ -7592,7 +7632,7 @@ export default function KioskLayout() {
                     <Wallet className="w-4 h-4" /> Nieuwe mutatie
                   </button>
                 )}>
-                <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4"><KasgeldPanel embedded /></div></KioskFxCtx.Provider>
+                <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4"><KasgeldPanel embedded desktop={!isMobileViewport} /></div></KioskFxCtx.Provider>
               </KioskModalShell>
             )
           )}
@@ -7719,7 +7759,7 @@ export default function KioskLayout() {
       {contractFor && (
         <KioskContractSignModal Shell={KioskModalShell} tenantId={contractFor} onClose={() => setContractFor(null)} />
       )}
-      {adminPopup && hasAdminAccess && (
+      {adminPopup && hasAdminAccess && !(isStaffSession() && (adminPopup === 'instellingen' || adminPopup.startsWith('inst-'))) && (
         <KioskAdminPopup id={adminPopup} Shell={KioskModalShell} onClose={() => { setAdminPopup(null); returnToMenu(); }} />
       )}
       {showPaymentsViewer && (

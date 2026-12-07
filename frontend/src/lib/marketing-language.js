@@ -364,7 +364,6 @@ const EN_TRANSLATIONS = {
   'Progressive Web App': 'Progressive Web App',
   'op je toestel': 'on your device',
   'Direct vanuit je startscherm — geen App Store, geen Play Store. Werkt op iPhone, Android, Mac en Windows als een native app.': 'Launch it from your home screen — no App Store or Play Store required. Works like a native app on iPhone, Android, Mac and Windows.',
-  'Of installeer de AI-Assistent': 'Or install the AI Assistant',
   'Waarom installeren?': 'Why install?',
   'Tik op de Deel-knop onderaan Safari.': 'Tap the Share button at the bottom of Safari.',
   'Kies “Zet op beginscherm” uit de lijst.': 'Choose “Add to Home Screen” from the list.',

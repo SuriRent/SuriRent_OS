@@ -165,13 +165,18 @@ def test_authorized_write_off_is_atomic_audited_and_never_a_payment_or_cash_expe
 
 
 @pytest.mark.parametrize("user", [
-    None, {"role": "tenant"}, {"role": "kiosk"}, {"role": "admin", "staff": True},
+    None, {"role": "tenant"}, {"role": "kiosk"},
 ])
 def test_unauthorized_users_cannot_write_off(store, user):
     store.state.user = user
     assert write_off(store).status_code in (401, 403)
     store.db.tenants.find_one.assert_not_awaited()
     store.db.tenants.update_one.assert_not_awaited()
+
+
+def test_staff_can_write_off_archived_debt(store):
+    store.state.user["staff"] = True
+    assert write_off(store).status_code == 200
 
 
 @pytest.mark.parametrize("change", [{"company_id": "other-company"}, {"status": "active"}])

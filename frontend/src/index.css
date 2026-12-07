@@ -748,10 +748,10 @@ body:is(.kiosk-admin-active, .kiosk-popup-active) .ksm-root label { font-size: 0
 /* Kiosk Beheer-popups use the same generous surfaces and controls as the cash form. */
 .kiosk-popup-active .kiosk-fx { font-size: 16px; }
 @media (min-width: 768px) {
-  :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"]) .kiosk-modal-footer { display: none; }
+  :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-werknemers-form"]) .kiosk-modal-footer { display: none; }
 }
 @media (min-width: 1024px) {
-  body :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"]) {
+  body :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-sms-form"], [data-testid="kiosk-popup-werknemers-form"]) {
     width: 96vw;
     max-width: 1400px;
     height: 94dvh;

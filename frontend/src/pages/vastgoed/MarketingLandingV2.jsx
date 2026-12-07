@@ -1239,12 +1239,6 @@ function InstallPwaSection({ install, installed, platform, showIosModal, setShow
                 <EditableText path={installed ? 'marketing.install.installed_label' : 'marketing.install.button_label'} fallback={label} as="span" label="Installatie · Knop" />
                 {!installed && <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />}
               </button>
-              <EditableLink path="marketing.install.assistant_href" href="/assistent" label="Installatie · Assistentlink"
-                data-testid="marketing-assistent-pwa-link"
-                className="inline-flex items-center gap-2 px-5 py-4 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-sm border border-white/20 transition-all">
-                <EditableText path="marketing.install.assistant_link" fallback="Of installeer de AI-Assistent" as="span" label="Installatie · Assistentlink" />
-                <ArrowRight className="w-4 h-4" />
-              </EditableLink>
             </div>
 
             <div className="mt-8 grid grid-cols-3 gap-3 max-w-md">

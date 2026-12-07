@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../../lib/api';
+import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
 import SmsHistory from './SmsHistory';
 
 jest.mock('../../../lib/api', () => ({
@@ -32,6 +33,8 @@ test('toont afleverstatus en ververst het SMS-overzicht', async () => {
 });
 
 test('kiosk toont geen statistiekkaarten en behoudt statusfilters', async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
   api.get.mockResolvedValue({ data: [
     { id: 'delivered', purpose: 'Factuur', to: '+5971111111', status: 'DELIVRD' },
     { id: 'failed', purpose: 'Herinnering', to: '+5972222222', status: 'UNDELIV' },
@@ -52,6 +55,76 @@ test('kiosk toont geen statistiekkaarten en behoudt statusfilters', async () => 
     expect(host.querySelector('[data-testid="sms-refresh"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('desktop groepeert per nummer en toont alle berichten met paginering in details', async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  api.get.mockResolvedValue({ data: [
+    ...Array.from({ length: 10 }, (_, index) => ({
+      purpose: `Bericht ${index}`, to: '+5971111111', status: index === 9 ? 'FAILED' : 'DELIVRD',
+    })),
+    ...Array.from({ length: 8 }, (_, index) => ({ purpose: 'Factuur', to: `+597222222${index}`, status: 'accepted' })),
+  ] });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const onClose = jest.fn();
+  const Shell = ({ children, headerAction }) => <div><header>{headerAction || <button onClick={onClose}>Sluiten</button>}</header>{children}</div>;
+  try {
+    await act(async () => root.render(<KioskAdminPopup id="sms" Shell={Shell} onClose={onClose} />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(8);
+    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
+    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(1);
+    await act(async () => host.querySelector('[data-testid="sms-filter-issues"]').click());
+    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="sms-recipient-row"]').textContent).toContain('Bericht 9');
+    await act(async () => host.querySelector('[data-testid="sms-recipient-row"] button').click());
+    expect(host.querySelector('[data-testid="sms-detail-row"]').textContent).toContain('Bericht 9');
+    expect(host.querySelectorAll('[data-testid="sms-detail-row"]')).toHaveLength(8);
+    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
+    expect(host.querySelectorAll('[data-testid="sms-detail-row"]')).toHaveLength(2);
+    await act(async () => host.querySelector('header [data-testid="kiosk-sms-detail-back"]').click());
+    expect(host.querySelector('[data-testid="kiosk-sms-table"]')).not.toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    const search = host.querySelector('[data-testid="sms-search"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'niet aanwezig');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('[data-testid="sms-empty"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('desktop houdt onbekende ontvangers apart en toont laadfouten', async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  api.get.mockResolvedValueOnce({ data: [
+    { purpose: 'Eerste', status: 'UNKNOWN' }, { purpose: 'Tweede', status: 'UNKNOWN' },
+  ] }).mockRejectedValueOnce(new Error('Netwerkfout'));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory embedded />));
+    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(2);
+    await act(async () => host.querySelector('[data-testid="sms-refresh"]').click());
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Ophalen mislukt');
+  } finally {
+    await act(async () => root.unmount());
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });

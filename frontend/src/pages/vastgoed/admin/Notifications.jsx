@@ -9,6 +9,7 @@ import { playSuccessPing, playErrorBuzz, playSwoosh, playApproveConfirm } from '
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { AndroidAppMeldingen } from '../../../components/AndroidAppMeldingen';
 import { ApprovalSignatureCard } from '../../../components/ApprovalSignatureCard';
+import KioskEmployeePush from '../../../components/KioskEmployeePush';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -112,6 +113,11 @@ function BillReminders({ embedded = false }) {
 }
 
 export default function Notifications({ embedded = false }) {
+  const isStaff = localStorage.getItem('kiosk_staff') === '1';
+  return isStaff ? <KioskEmployeePush embedded /> : <AdminNotifications embedded={embedded} />;
+}
+
+function AdminNotifications({ embedded = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const { clearBadge } = useBadge();
   const [supported, setSupported] = useState(true);

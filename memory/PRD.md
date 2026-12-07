@@ -168,6 +168,8 @@ Visueel getest op 390×844 met Alles-geselecteerd + geopende numpad — alle 10 
 Visueel getest op 390×844: PaySelect toont alleen huur-items (geen Boetes), geen donkere balk, en de numpad `0`-rij zit netjes boven de safe-area.
 
 
+> De afzonderlijke AI-assistent, de bijbehorende API en PWA zijn verwijderd. Historische vermeldingen hieronder beschrijven eerdere functionaliteit; bestaande gegevens zijn niet verwijderd.
+
 ## Latest Feature (2026-02-28) — PWA score boost (manifest + SW + offline)
 
 **Manifest** (statisch `/public/manifest.json` + `/public/assistent-manifest.json` + dynamic `/api/pwa/manifest`):
