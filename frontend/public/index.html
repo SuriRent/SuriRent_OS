@@ -178,7 +178,7 @@
 
     <!-- PWA -->
     <!-- Manifest wordt door de rol-detectie inline JS hieronder ingesteld
-         (naar /manifest.json OF /assistent-manifest.json OF een branded
+         (naar /manifest.json OF een branded
          /api/pwa/manifest?slug=…). Belangrijk: we starten met een LEGE
          href zodat Chrome/Safari niet per ongeluk de generieke
          /manifest.json capture'n voordat de swap uitvoert. -->
@@ -301,8 +301,7 @@
             beheer:    { name: 'Beheer',         theme: '#F7F8FA', icon: 'beheer'    },
             superadmin:{ name: 'Superadmin',      theme: '#F3F8F5', icon: 'superadmin' },
             kiosk:     { name: 'Kiosk',          theme: '#F6F7FB', icon: 'kioskpwa'  },
-            huurder:   { name: 'Huurder',        theme: '#FFFFFF', icon: 'huurder'   },
-            assistent: { name: 'SuriRent Assistent', theme: '#FFFFFF', icon: 'assistent' }
+            huurder:   { name: 'Huurder',        theme: '#FFFFFF', icon: 'huurder'   }
           };
           var p = (location.pathname || '').toLowerCase();
           var RESERVED = ['admin','kiosk','login','demo','huurder','klant','onderteken','onderteken-huurder','qr-link','c','api','assets','static','vastgoed','superadmin','assistent'];
@@ -314,7 +313,6 @@
           var sub = '/' + pathParts.slice(routeStart).join('/');
           var role = 'beheer';
           if (sub === '/superadmin' || sub.indexOf('/superadmin/') === 0) role = 'superadmin';
-          else if (sub === '/assistent' || sub.indexOf('/assistent') === 0) role = 'assistent';
           // BELANGRIJK: specifieke routes EERST (kiosk/klant, kiosk/huurder)
           // VOORDAT we de algemene /kiosk match doen, anders worden
           // /kiosk/huurder en /kiosk/klant verkeerd als 'kiosk' herkend.
@@ -362,20 +360,10 @@
             slug = seg[0];
           }
           if (manifest) {
-            // Voor de aparte AI-assistent app gebruiken we het statische
-            // /assistent-manifest.json (aparte start_url + scope + icons).
-            // Zo installeert de gebruiker EEN aparte PWA vanuit /assistent.
-            if (role === 'assistent') {
-              manifest.setAttribute('href', '/assistent-manifest.json');
-            } else {
-              // Stabiele backend-URL met slug+role query — vervangt de oude
-              // blob-URL approach (die alleen tijdens document-sessie geldig
-              // was). Hierdoor kan een geïnstalleerde PWA de manifest later
-              // refresht en blijft `start_url` in het bedrijfs-context.
-              var manifestUrl = '/api/pwa/manifest?role=' + encodeURIComponent(role);
-              if (slug) manifestUrl += '&slug=' + encodeURIComponent(slug);
-              manifest.setAttribute('href', manifestUrl);
-            }
+            // Stabiele backend-URL behoudt de bedrijfscontext van de PWA.
+            var manifestUrl = '/api/pwa/manifest?role=' + encodeURIComponent(role);
+            if (slug) manifestUrl += '&slug=' + encodeURIComponent(slug);
+            manifest.setAttribute('href', manifestUrl);
           }
           var t = document.querySelector('meta[name="apple-mobile-web-app-title"]');
           if (t) t.setAttribute('content', cfg.name);

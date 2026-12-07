@@ -86,11 +86,11 @@ async def ensure_started(db: AsyncIOMotorDatabase) -> None:
     _started = True
 
 
-async def publish(channel: str, payload: dict) -> None:
-    """Publiceert een event naar het kanaal. Bereikt alle replica's die
-    op deze DB verbonden zijn. Fire-and-forget — errors worden gelogd
-    maar propageren niet, zodat de aanroepende request niet hangt."""
+async def publish(channel: str, payload: dict, *, strict: bool = False) -> None:
+    """Publiceert naar alle replica's. Met strict=True worden fouten doorgegeven."""
     if not channel or _coll is None:
+        if strict:
+            raise RuntimeError("Eventbus is niet beschikbaar")
         return
     try:
         await _coll.insert_one({
@@ -100,6 +100,8 @@ async def publish(channel: str, payload: dict) -> None:
         })
     except Exception as exc:  # noqa: BLE001
         _logger.warning("event_bus.publish fout op kanaal %s: %s", channel, exc)
+        if strict:
+            raise
 
 
 def subscribe(channel: str, *, maxsize: int = 100) -> asyncio.Queue:

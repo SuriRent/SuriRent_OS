@@ -18,6 +18,7 @@ import SignaturePad from '../../../components/SignaturePad';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
 import NumPad from '../../../components/NumPad';
 import { playApproveConfirm, playErrorBuzz, playSwoosh } from '../../../lib/tap-sounds';
+import KioskPaymentsDesktop from '../../../components/KioskPaymentsDesktop';
 
 // =====================================================================
 // Helpers
@@ -429,7 +430,7 @@ function PaymentRow({ p, onOpen }) {
 // grote "Terug"-pil, hoofdcard met naam + bedrag, sub-cards voor
 // betaalgegevens en gekoppelde factuur. Sub-card "Acties" onderaan.
 // =====================================================================
-function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false }) {
+function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, showBackButton = true }) {
   const p = payment;
   const [detailTab, setDetailTab] = useState('overzicht');
   const [linkedInvoice, setLinkedInvoice] = useState(null);
@@ -527,10 +528,10 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false }
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <span className={`rounded-full px-3 py-1 text-xs font-black ${statusBadge.cls}`}>{statusBadge.l}</span>
-              <button onClick={onBack} data-testid="payment-detail-back"
+              {showBackButton && <button onClick={onBack} data-testid="payment-detail-back"
                 className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
                 <ArrowLeft className="h-4 w-4" /> Terug
-              </button>
+              </button>}
             </div>
           </section>
           <div className="flex shrink-0 gap-2 overflow-x-auto rounded-2xl border border-slate-100 bg-white p-2 shadow-sm"
@@ -992,7 +993,14 @@ function MonthStepper({ year, month, onPrev, onNext, isCurrent, count, sum, curr
 // =====================================================================
 // Main page
 // =====================================================================
-export default function Payments({ embedded = false, kioskLayout = false, onBack }) {
+export default function Payments({ embedded = false, kioskLayout = false, onBack, onDetailNavigationChange }) {
+  const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  useEffect(() => {
+    const updateViewport = () => setDesktopViewport(window.innerWidth >= 768);
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
+  const desktopKiosk = embedded && !kioskLayout && desktopViewport;
   // SWR cache: 3 endpoints parallel — bij tabwissel data instant uit cache
   const today = useMemo(() => new Date(), []);
   // Maand-picker — default = huidige maand. Pijltjes stappen 1 maand terug/vooruit.
@@ -1023,6 +1031,39 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [tab] = useState('month'); // altijd op Maand; vandaag-tab/methodes verwijderd
   const [detailPayment, setDetailPayment] = useState(null);
+  const [selectedTenant, setSelectedTenant] = useState(null);
+  const [desktopPage, setDesktopPage] = useState(1);
+  const [desktopDetailPage, setDesktopDetailPage] = useState(1);
+  const [desktopItems, setDesktopItems] = useState([]);
+  const [desktopLoading, setDesktopLoading] = useState(false);
+  const [desktopError, setDesktopError] = useState('');
+  const [desktopRevision, setDesktopRevision] = useState(0);
+  useEffect(() => {
+    if (!desktopKiosk) return undefined;
+    let active = true;
+    setDesktopLoading(true);
+    setDesktopError('');
+    const fetchAll = async () => {
+      const items = [];
+      let offset = 0;
+      while (true) {
+        const { data } = await api.get('/payments/paged', { params: {
+          start: pagedParams.start, end: pagedParams.end, today_start: pagedParams.today_start, q: '', offset, limit: 100,
+        } });
+        if (!Array.isArray(data?.items) || typeof data.has_more !== 'boolean') throw new Error('De betalingsdienst gaf een ongeldig antwoord.');
+        items.push(...data.items);
+        if (!data.has_more) return items;
+        if (!data.items.length) throw new Error('De volgende pagina met betalingen ontbreekt.');
+        offset += data.items.length;
+      }
+    };
+    fetchAll().then((items) => {
+      if (active) { setDesktopItems(items); setDesktopLoading(false); }
+    }).catch((error) => {
+      if (active) { setDesktopItems([]); setDesktopError(formatError(error, 'Betalingen konden niet worden geladen.')); setDesktopLoading(false); }
+    });
+    return () => { active = false; };
+  }, [desktopKiosk, pagedParams.start, pagedParams.end, pagedParams.today_start, desktopRevision]);
   // Melding aangetikt → open direct de betaling (of het goedkeuringsscherm).
   useDeepLink('payment', async (id) => {
     try {
@@ -1035,8 +1076,19 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
   const toggleExpandMobile = (id) => setExpanded((cur) => (cur === id ? null : id));
 
   const load = useCallback(async () => {
+    if (desktopKiosk) setDesktopRevision((revision) => revision + 1);
     await Promise.all([refetchP(), refetchT(), refetchPend()]);
-  }, [refetchP, refetchT, refetchPend]);
+  }, [desktopKiosk, refetchP, refetchT, refetchPend]);
+  const closePaymentDetail = useCallback(() => { setDetailPayment(null); load(); }, [load]);
+  const closeDesktopDetail = useCallback(() => {
+    if (detailPayment) closePaymentDetail();
+    else setSelectedTenant(null);
+  }, [detailPayment, closePaymentDetail]);
+  useEffect(() => {
+    if (!onDetailNavigationChange) return undefined;
+    onDetailNavigationChange(desktopKiosk && !creating && (selectedTenant || detailPayment) ? closeDesktopDetail : null);
+    return () => onDetailNavigationChange(null);
+  }, [onDetailNavigationChange, desktopKiosk, creating, selectedTenant, detailPayment, closeDesktopDetail]);
   // Aparte lichte refresh — alleen `pending_approval` fetchen. Wordt door
   // de 3s auto-refresh gebruikt zodat we niet elke 3s /payments én /tenants
   // meepakken (dat verspilde bandbreedte en veroorzaakte flikker op andere
@@ -1076,6 +1128,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
     const onOpen = (e) => {
       setPrefillInvoice(e?.detail?.invoice || null);
       setDetailPayment(null);
+      setSelectedTenant(null);
       setCreating(true);
     };
     window.addEventListener('quick-pay-open', onOpen);
@@ -1161,8 +1214,9 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
           <div className={kioskLayout ? 'mx-auto flex min-h-full max-w-7xl flex-col gap-3' : ''}>
             <PaymentDetail
               payment={detailPayment}
-              kioskMode={kioskLayout}
-              onBack={() => { setDetailPayment(null); load(); }}
+              kioskMode={kioskLayout || desktopKiosk}
+              showBackButton={!desktopKiosk || !onDetailNavigationChange}
+              onBack={closePaymentDetail}
               onEmail={(item) => setEmailing(item)}
               onDelete={(item) => setDeleting(item)}
             />
@@ -1311,6 +1365,15 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
             </section>
           </div>
         </div>
+      ) : desktopKiosk ? (
+        <KioskPaymentsDesktop items={desktopItems} loading={desktopLoading} error={desktopError}
+          pending={pending} onApprove={setApproveFor} search={search} setSearch={setSearch}
+          year={selectedYear} month={selectedMonth} stepMonth={stepMonth} isCurrentMonth={isCurrentMonth}
+          selectedKey={selectedTenant} onSelectTenant={setSelectedTenant} onOpenPayment={setDetailPayment}
+          onNew={() => { setPrefillInvoice(null); setCreating(true); }} methodLabels={METHOD_LABELS}
+          showBackButton={!onDetailNavigationChange} onBack={() => setSelectedTenant(null)}
+          page={desktopPage} setPage={setDesktopPage} detailPage={desktopDetailPage} setDetailPage={setDesktopDetailPage}
+          onEmail={setEmailing} onDelete={setDeleting} />
       ) : embedded ? (
         <>
           <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"

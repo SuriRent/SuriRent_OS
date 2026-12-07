@@ -6,6 +6,8 @@ import { Plus, X, Check, Loader2, Wrench, Trash2, Play, RotateCcw, Search } from
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
+import KioskMaintenanceDesktop, { maintenanceApartmentKey } from '../../../components/KioskMaintenanceDesktop';
+import { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
 
 function PageHeader({ title, subtitle, action }) {
   return (
@@ -116,29 +118,73 @@ const STATUS_LABELS = {
   open: 'Open', in_progress: 'In behandeling', done: 'Afgerond',
 };
 
-export default function Maintenance({ embedded = false }) {
+export default function Maintenance({ embedded = false, onDetailNavigationChange }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   // SWR + SSE live-sync — geen polling meer, geen 30s intervals.
-  const { data: itemsRaw, mutate: refetchItems } = useApiSWR('/maintenance');
-  const { data: aptsRaw, mutate: refetchApts } = useApiSWR('/apartments');
-  const items = itemsRaw || [];
-  const apartments = aptsRaw || [];
+  const { data: itemsRaw, error: itemsError, isValidating: itemsValidating, mutate: refetchItems } = useApiSWR('/maintenance');
+  const { data: aptsRaw, error: aptsError, mutate: refetchApts } = useApiSWR('/apartments');
+  const items = Array.isArray(itemsRaw) ? itemsRaw : [];
+  const apartments = Array.isArray(aptsRaw) ? aptsRaw : [];
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState('all');
   const [fxQ, setFxQ] = useState('');
-  useDeepLink('maintenance', (id) => { setFilter('all'); flashElement(`[data-testid="maint-card-${id}"]`); });
+  const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  const [selectedApartment, setSelectedApartment] = useState(null);
+  const [page, setPage] = useState(1);
+  const [detailPage, setDetailPage] = useState(1);
+  const [pendingTicket, setPendingTicket] = useState(null);
+  const [actionError, setActionError] = useState('');
+  const desktopKiosk = embedded && desktopViewport;
+  useEffect(() => {
+    const update = () => setDesktopViewport(window.innerWidth >= 768);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  useDeepLink('maintenance', (id) => {
+    setFilter('all');
+    if (desktopKiosk) { setFxQ(''); setPendingTicket(id); }
+    else flashElement(`[data-testid="maint-card-${id}"]`);
+  });
+  useEffect(() => {
+    if (!pendingTicket || !Array.isArray(itemsRaw) || itemsValidating) return;
+    const ticket = itemsRaw.find((item) => item.id === pendingTicket);
+    if (ticket) {
+      const key = maintenanceApartmentKey(ticket);
+      const index = itemsRaw.filter((item) => maintenanceApartmentKey(item) === key).findIndex((item) => item.id === pendingTicket);
+      setSelectedApartment(key);
+      setDetailPage(Math.floor(index / KIOSK_TABLE_PAGE_SIZE) + 1);
+      flashElement(`[data-testid="maint-card-${pendingTicket}"]`);
+    } else {
+      setActionError('Het onderhoudsticket kon niet worden gevonden.');
+    }
+    setPendingTicket(null);
+  }, [pendingTicket, itemsRaw, itemsValidating]);
+  const closeDetail = useCallback(() => setSelectedApartment(null), []);
+  useEffect(() => {
+    if (!onDetailNavigationChange) return undefined;
+    onDetailNavigationChange(desktopKiosk && selectedApartment ? closeDetail : null);
+    return () => onDetailNavigationChange(null);
+  }, [onDetailNavigationChange, desktopKiosk, selectedApartment, closeDetail]);
+  useEffect(() => {
+    if (selectedApartment && Array.isArray(itemsRaw) && !itemsRaw.some((item) => maintenanceApartmentKey(item) === selectedApartment)) {
+      setSelectedApartment(null);
+    }
+  }, [itemsRaw, selectedApartment]);
 
   const load = useCallback(async () => {
     await Promise.all([refetchItems(), refetchApts()]);
   }, [refetchItems, refetchApts]);
 
   const updateStatus = async (id, status) => {
-    await api.post(`/maintenance/${id}/status`, { status });
-    load();
+    setActionError('');
+    try { await api.post(`/maintenance/${id}/status`, { status }); await load(); }
+    catch (e) { setActionError(formatError(e, 'Status bijwerken mislukt.')); }
   };
   const del = async (id) => {
     if (!(await askConfirm('Ticket verwijderen?'))) return;
-    await api.delete(`/maintenance/${id}`); load();
+    setActionError('');
+    try { await api.delete(`/maintenance/${id}`); await load(); }
+    catch (e) { setActionError(formatError(e, 'Ticket verwijderen mislukt.')); }
   };
 
   useEffect(() => {
@@ -148,6 +194,23 @@ export default function Maintenance({ embedded = false }) {
   }, []);
 
   const filtered = filter === 'all' ? items : items.filter((i) => i.status === filter);
+
+  if (desktopKiosk) {
+    const dataError = itemsError || aptsError;
+    const invalidData = (itemsRaw !== undefined && !Array.isArray(itemsRaw)) || (aptsRaw !== undefined && !Array.isArray(aptsRaw));
+    return <div className="space-y-4" data-testid="maintenance-page">
+      {confirmNode}
+      {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+      <KioskMaintenanceDesktop items={Array.isArray(itemsRaw) ? itemsRaw : []} apartments={Array.isArray(aptsRaw) ? aptsRaw : []}
+        loading={!dataError && (itemsRaw === undefined || aptsRaw === undefined)}
+        error={dataError ? formatError(dataError, 'Onderhoud kon niet worden geladen.') : invalidData ? 'De onderhoudsdienst gaf een ongeldig antwoord.' : ''}
+        filter={filter} setFilter={setFilter} search={fxQ} setSearch={setFxQ} selectedKey={selectedApartment}
+        onSelect={setSelectedApartment} onBack={closeDetail} showBackButton={!onDetailNavigationChange}
+        page={page} setPage={setPage} detailPage={detailPage} setDetailPage={setDetailPage}
+        onNew={() => setCreating(true)} onStatus={updateStatus} onDelete={del} />
+      {creating && <MaintenanceForm apartments={apartments} onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
+    </div>;
+  }
 
   if (embedded) {
     const n = fxQ.trim().toLowerCase();
@@ -165,6 +228,7 @@ export default function Maintenance({ embedded = false }) {
     return (
       <div className="space-y-4" data-testid="maintenance-page">
         {confirmNode}
+        {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="maintenance-list-panel">
           <div className="flex items-center justify-between gap-2">
@@ -224,6 +288,7 @@ export default function Maintenance({ embedded = false }) {
   return (
     <div>
       {confirmNode}
+      {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
       {!embedded && <PageHeader title="Onderhoud" subtitle={`${items.length} tickets, ${items.filter((i) => i.status !== 'done').length} actief`}
         action={
           <button onClick={() => setCreating(true)} data-testid="maint-new-btn"

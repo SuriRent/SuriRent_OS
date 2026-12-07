@@ -2214,7 +2214,7 @@ def payslip_pdf(salary: dict, employee: dict) -> bytes:
         ("Werknemer", employee.get("name", "")),
         ("Functie", employee.get("role") or "—"),
         ("Periode", period_label),
-        ("Uitbetaald op", _fmt_date_nl(salary.get("paid_at"))),
+        ("Opgemaakt op", _fmt_date_nl(salary.get("paid_at"))),
     ], gap_after=14, accent=accent)
 
     el.append(Paragraph("LOONSPECIFICATIE", s["SectionHead"]))
@@ -2228,7 +2228,7 @@ def payslip_pdf(salary: dict, employee: dict) -> bytes:
         rows.append(("Inhoudingen", "- " + _fmt_money(salary.get("deductions", 0), cur)))
     _two_col_block(el, rows, label_col_mm=80, gap_after=6, accent=accent)
 
-    _amount_block(el, "Netto uitbetaald", salary.get("net", 0), cur, accent=accent)
+    _amount_block(el, "Netto salaris", salary.get("net", 0), cur, accent=accent)
 
     if salary.get("note"):
         el.append(Spacer(1, 10))

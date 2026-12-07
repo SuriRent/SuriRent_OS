@@ -47,6 +47,51 @@ def payment_invoice_ids(payment):
     return ids if len(ids) == 1 else set()
 
 
+async def receipt_numbers_for_invoices(db, invoices, company_scope):
+    by_id = {invoice["id"]: invoice for invoice in invoices if invoice.get("id")}
+    if not by_id:
+        return {}, []
+    ids = list(by_id)
+    payments = await db.payments.find(
+        {
+            **company_scope,
+            "status": {"$in": ["approved", None]},
+            "$or": [
+                {"invoice_id": {"$in": ids}},
+                {"invoice_ids": {"$in": ids}},
+                {"allocations.invoice_id": {"$in": ids}},
+            ],
+        },
+        {"_id": 0, "company_id": 1, "tenant_id": 1, "receipt_number": 1,
+         "invoice_id": 1, "invoice_ids": 1, "allocations": 1},
+    ).to_list(None)
+    receipts = {}
+    ambiguous = set()
+    for payment in payments:
+        receipt = payment.get("receipt_number")
+        if not receipt:
+            continue
+        linked_ids = payment_invoice_ids(payment)
+        possible = set(payment.get("invoice_ids") or [])
+        if payment.get("invoice_id"):
+            possible.add(payment["invoice_id"])
+        candidates = linked_ids | possible
+        matching = {
+            invoice_id for invoice_id in candidates if invoice_id in by_id
+            and by_id[invoice_id].get("tenant_id")
+            and by_id[invoice_id].get("company_id")
+            and by_id[invoice_id].get("tenant_id") == payment.get("tenant_id")
+            and by_id[invoice_id].get("company_id") == payment.get("company_id")
+        }
+        linked = linked_ids & matching
+        for invoice_id in linked:
+            receipts.setdefault(invoice_id, set()).add(receipt)
+        if not linked and not payment.get("allocations"):
+            if len(possible) > 1 and possible & matching:
+                ambiguous.add(receipt)
+    return {invoice_id: sorted(numbers) for invoice_id, numbers in receipts.items()}, sorted(ambiguous)
+
+
 def with_invoice_fine_label(description, payment):
     amount = payment.get("invoice_fine_amount") or 0
     if amount <= 0:

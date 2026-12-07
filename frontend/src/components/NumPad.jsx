@@ -15,8 +15,9 @@ import { Delete } from 'lucide-react';
  *  - maxDecimals: max aantal decimalen na de punt (default 2)
  *  - testIdPrefix: prefix voor data-testid attributen
  *  - buttonClassName: optionele extra classes voor de toetsen
+ *  - disabled: schakel alle toetsen uit
  */
-export default function NumPad({ value = '', onChange, allowDecimal = true, maxDecimals = 2, testIdPrefix = 'npad', buttonClassName = '' }) {
+export default function NumPad({ value = '', onChange, allowDecimal = true, maxDecimals = 2, testIdPrefix = 'npad', buttonClassName = '', disabled = false }) {
   const press = (ch) => {
     const cur = String(value || '');
     if (ch === '⌫') {
@@ -56,9 +57,11 @@ export default function NumPad({ value = '', onChange, allowDecimal = true, maxD
         const isSpecial = k === '.' || k === '00';
         return (
           <button key={k} type="button"
+            disabled={disabled}
+            aria-label={isBackspace ? 'Laatste cijfer verwijderen' : undefined}
             onClick={() => press(k)}
             data-testid={`${testIdPrefix}-key-${k === '⌫' ? 'back' : k === '.' ? 'dot' : k}`}
-            className={`h-14 rounded-2xl font-black text-2xl transition active:scale-95 select-none touch-manipulation ${
+            className={`h-14 rounded-2xl font-black text-2xl transition active:scale-95 select-none touch-manipulation disabled:opacity-50 ${
               isBackspace
                 ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center'
                 : isSpecial

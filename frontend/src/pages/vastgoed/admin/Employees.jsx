@@ -1,51 +1,39 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { FxRow, FxEmpty, FxIconBtn, useKioskFx } from '../../../components/KioskFx';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
-import { Plus, X, Check, Loader2, FileText, Users as UsersIcon, Trash2, Pencil, Receipt, KeyRound, ShieldCheck, Sparkles, Search } from 'lucide-react';
-import { api, formatError, fmtMoney, MONTHS_NL } from '../../../lib/api';
+import { Banknote, Plus, X, Check, Loader2, Users as UsersIcon, Trash2, Pencil, KeyRound, ShieldCheck, Search } from 'lucide-react';
+import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
+import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
+import EmployeePayout, { SalaryPeriodControls } from '../../../components/EmployeePayout';
 
-function EmpActions({ e, load, onPin, onEdit, onDelete }) {
+function EmpActions({ e, onPin, onEdit, onDelete }) {
   const fx = useKioskFx();
+  const protectedAdmin = localStorage.getItem('kiosk_staff') === '1' && (e.app_role || 'admin') === 'admin';
   const btn = 'inline-flex items-center justify-center w-10 h-10 md:w-8 md:h-8 rounded-lg';
-  const toggleAiFx = async () => {
-    try { await api.put(`/assistant/employees/${e.id}/access`, { enabled: !e.ai_assistant_enabled }); await load(); } catch (ex) { alert(formatError(ex)); }
-  };
   if (fx) {
     return (
       <>
-        <FxIconBtn onClick={toggleAiFx} title={e.ai_assistant_enabled ? 'AI-assistent uit' : 'AI-assistent aan'} testId={`emp-ai-toggle-${e.id}`}>
-          <Sparkles className={`w-4 h-4 ${e.ai_assistant_enabled ? 'text-[#FF5C00]' : ''}`} /></FxIconBtn>
-        <FxIconBtn onClick={() => onPin(e)} title={e.has_kiosk_pin ? 'PIN wijzigen' : 'PIN instellen'} testId={`emp-pin-${e.id}`}>
-          <KeyRound className={`w-4 h-4 ${e.has_kiosk_pin ? 'text-emerald-600' : 'text-amber-600'}`} /></FxIconBtn>
+        {!protectedAdmin && <FxIconBtn onClick={() => onPin(e)} title={e.has_kiosk_pin ? 'PIN wijzigen' : 'PIN instellen'} testId={`emp-pin-${e.id}`}>
+          <KeyRound className={`w-4 h-4 ${e.has_kiosk_pin ? 'text-emerald-600' : 'text-amber-600'}`} /></FxIconBtn>}
         <FxIconBtn onClick={() => onEdit(e)} title="Bewerken" testId={`emp-edit-${e.id}`}><Pencil className="w-4 h-4" /></FxIconBtn>
-        <FxIconBtn onClick={() => onDelete(e.id)} danger title="Verwijderen" testId={`emp-delete-${e.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
+        {!protectedAdmin && <FxIconBtn onClick={() => onDelete(e.id)} danger title="Verwijderen" testId={`emp-delete-${e.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>}
       </>
     );
   }
-  const toggleAi = async () => {
-    try {
-      await api.put(`/assistant/employees/${e.id}/access`, { enabled: !e.ai_assistant_enabled });
-      await load();
-    } catch (ex) { alert(formatError(ex)); }
-  };
   return (
     <div className="inline-flex items-center gap-1">
-      <button onClick={toggleAi} data-testid={`emp-ai-toggle-${e.id}`} title={e.ai_assistant_enabled ? 'AI-assistent uit' : 'AI-assistent aan'}
-        className={`${btn} ${e.ai_assistant_enabled ? 'bg-orange-50 hover:bg-orange-100 text-[#FF5C00]' : 'bg-slate-50 hover:bg-slate-100 text-slate-400'}`}>
-        <Sparkles className="w-3.5 h-3.5" />
-      </button>
-      <button onClick={() => onPin(e)} data-testid={`emp-pin-${e.id}`} title={e.has_kiosk_pin ? 'PIN wijzigen' : 'PIN instellen'}
+      {!protectedAdmin && <button onClick={() => onPin(e)} data-testid={`emp-pin-${e.id}`} title={e.has_kiosk_pin ? 'PIN wijzigen' : 'PIN instellen'}
         className={`${btn} ${e.has_kiosk_pin ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700' : 'bg-amber-50 hover:bg-amber-100 text-amber-700'}`}>
         <KeyRound className="w-3.5 h-3.5" />
-      </button>
+      </button>}
       <button onClick={() => onEdit(e)} data-testid={`emp-edit-${e.id}`} className={`${btn} bg-slate-100 hover:bg-slate-200 text-slate-600`}>
         <Pencil className="w-3.5 h-3.5" />
       </button>
-      <button onClick={() => onDelete(e.id)} data-testid={`emp-delete-${e.id}`} className={`${btn} bg-red-50 hover:bg-red-100 text-red-500`}>
+      {!protectedAdmin && <button onClick={() => onDelete(e.id)} data-testid={`emp-delete-${e.id}`} className={`${btn} bg-red-50 hover:bg-red-100 text-red-500`}>
         <Trash2 className="w-3.5 h-3.5" />
-      </button>
+      </button>}
     </div>
   );
 }
@@ -63,8 +51,10 @@ function PageHeader({ title, subtitle, action, hideTitle = false }) {
 }
 
 function EmployeeForm({ initial, onCancel, onSaved }) {
+  const isStaff = localStorage.getItem('kiosk_staff') === '1';
+  const protectedAdmin = isStaff && initial && (initial.app_role || 'admin') === 'admin';
   const [data, setData] = useState(() => ({
-    name: '', role: '', app_role: 'admin', phone: '', email: '', monthly_salary: 0, currency: 'SRD', active: true,
+    name: '', role: '', app_role: isStaff ? 'kiosk' : 'admin', phone: '', email: '', monthly_salary: 0, currency: 'SRD', active: true,
     ...(initial || {}), password: '', pin: '',
   }));
   const isNew = !initial?.id;
@@ -78,7 +68,7 @@ function EmployeeForm({ initial, onCancel, onSaved }) {
     if (data.password && !data.email.trim()) { setError('Vul een e-mailadres in om een login aan te maken.'); return; }
     setLoading(true);
     try {
-      const { id, created_at, has_kiosk_pin, has_login, ai_assistant_enabled, ...rest } = data;
+      const { id, created_at, has_kiosk_pin, has_login, ...rest } = data;
       const payload = { ...rest, monthly_salary: parseFloat(data.monthly_salary) || 0,
         password: data.password || null, pin: data.pin || null };
       if (initial?.id) {
@@ -94,7 +84,7 @@ function EmployeeForm({ initial, onCancel, onSaved }) {
   const APP_ROLES = [
     { value: 'admin', label: 'Beheerder', desc: 'Volledige toegang, betalingen direct geboekt' },
     { value: 'boekhouder', label: 'Boekhouder', desc: 'Betalingen direct geboekt, financiën' },
-    { value: 'kiosk', label: 'Kiosk medewerker', desc: 'Betalingen via kiosk → goedkeuring vereist' },
+    { value: 'kiosk', label: 'Kiosk medewerker', desc: 'Toegang tot de kiosk behalve instellingen; betalingen direct geboekt' },
   ];
   return (
     <KeyboardSafeModal onClose={onCancel} testId="employee-modal" maxWidthClass="sm:max-w-lg">
@@ -115,8 +105,9 @@ function EmployeeForm({ initial, onCancel, onSaved }) {
           <div>
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-1.5 block">Systeemrol *</label>
             <div className="grid grid-cols-1 gap-2">
-              {APP_ROLES.map((r) => (
+              {APP_ROLES.filter((r) => !isStaff || protectedAdmin || r.value !== 'admin').map((r) => (
                 <button key={r.value} type="button" onClick={() => setData({ ...data, app_role: r.value })}
+                  disabled={protectedAdmin}
                   data-testid={`emp-approle-${r.value}`}
                   className={`text-left p-3 rounded-xl border-2 transition ${data.app_role === r.value ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 hover:border-slate-300'}`}>
                   <div className="flex items-center justify-between">
@@ -142,12 +133,12 @@ function EmployeeForm({ initial, onCancel, onSaved }) {
             </div>
             <div>
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">E-mail</label>
-              <input type="email" value={data.email} onChange={(e) => setData({ ...data, email: e.target.value })} data-testid="emp-email"
+              <input type="email" disabled={protectedAdmin} value={data.email} onChange={(e) => setData({ ...data, email: e.target.value })} data-testid="emp-email"
                 className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
             </div>
           </div>
-          <LoginFields data={data} setData={setData} isNew={isNew} hasLogin={initial?.has_login} />
-          <div className="grid grid-cols-3 gap-3">
+          {!protectedAdmin && <LoginFields data={data} setData={setData} isNew={isNew} hasLogin={initial?.has_login} />}
+          <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Maandsalaris</label>
               <input type="number" step="0.01" value={data.monthly_salary} onChange={(e) => setData({ ...data, monthly_salary: e.target.value })}
@@ -163,7 +154,7 @@ function EmployeeForm({ initial, onCancel, onSaved }) {
             </div>
           </div>
           <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-            <input type="checkbox" checked={data.active} onChange={(e) => setData({ ...data, active: e.target.checked })} className="w-4 h-4 accent-[#FF5C00]" />
+            <input type="checkbox" disabled={protectedAdmin} checked={data.active} onChange={(e) => setData({ ...data, active: e.target.checked })} className="w-4 h-4 accent-[#FF5C00]" />
             Actief in dienst
           </label>
         </div>
@@ -212,236 +203,217 @@ function LoginFields({ data, setData, isNew, hasLogin }) {
   );
 }
 
-function SalaryForm({ employees, onCancel, onSaved }) {
-  const today = new Date();
-  const [data, setData] = useState({
-    employee_id: '', gross: 0, advance: 0, deductions: 0, currency: 'SRD',
-    period_month: today.getMonth() + 1, period_year: today.getFullYear(), note: '',
-  });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  // Auto-fill salary from employee record
-  useEffect(() => {
-    if (data.employee_id) {
-      const e = employees.find((x) => x.id === data.employee_id);
-      if (e && data.gross === 0) setData((d) => ({ ...d, gross: e.monthly_salary, currency: e.currency }));
-    }
-  }, [data.employee_id, data.gross, employees]);
-
-  const activeEmployees = useMemo(() => employees.filter((e) => e.active), [employees]);
-
-  const net = (parseFloat(data.gross) || 0) - (parseFloat(data.advance) || 0) - (parseFloat(data.deductions) || 0);
-
-  const save = async () => {
-    setLoading(true); setError('');
-    try {
-      const { data: r } = await api.post('/salaries', {
-        ...data,
-        gross: parseFloat(data.gross) || 0,
-        advance: parseFloat(data.advance) || 0,
-        deductions: parseFloat(data.deductions) || 0,
-        period_month: parseInt(data.period_month),
-        period_year: parseInt(data.period_year),
-      });
-      onSaved(r);
-    } catch (e) { setError(formatError(e)); }
-    finally { setLoading(false); }
-  };
-  return (
-    <KeyboardSafeModal onClose={onCancel} testId="salary-modal" maxWidthClass="sm:max-w-lg">
-      <KeyboardSafeModal.Header>
-        <div className="flex items-center justify-between">
-          <h3 className="text-xl font-black text-slate-900">Nieuwe loonstrook</h3>
-          <button onClick={onCancel} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
-        </div>
-      </KeyboardSafeModal.Header>
-      <KeyboardSafeModal.Body>
-        {error && <div className="mb-4 p-2.5 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm">{error}</div>}
-        <div className="space-y-3">
-          <div>
-            <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Werknemer *</label>
-            <select value={data.employee_id} onChange={(e) => setData({ ...data, employee_id: e.target.value, gross: 0 })}
-              data-testid="sal-employee" required
-              className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
-              <option value="">— Kies werknemer —</option>
-              {activeEmployees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Maand</label>
-              <select value={data.period_month} onChange={(e) => setData({ ...data, period_month: e.target.value })}
-                data-testid="sal-month"
-                className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
-                {MONTHS_NL.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Jaar</label>
-              <input type="number" value={data.period_year} onChange={(e) => setData({ ...data, period_year: e.target.value })}
-                data-testid="sal-year"
-                className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Bruto</label>
-              <input type="number" step="0.01" value={data.gross} onChange={(e) => setData({ ...data, gross: e.target.value })}
-                data-testid="sal-gross"
-                className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
-            </div>
-            <div>
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Voorschot</label>
-              <input type="number" step="0.01" value={data.advance} onChange={(e) => setData({ ...data, advance: e.target.value })}
-                data-testid="sal-advance"
-                className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
-            </div>
-            <div>
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Inhouding</label>
-              <input type="number" step="0.01" value={data.deductions} onChange={(e) => setData({ ...data, deductions: e.target.value })}
-                data-testid="sal-deductions"
-                className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
-            </div>
-          </div>
-          <div className="bg-gradient-to-r from-[#FFF4EC] to-[#FFE6D3] border border-[#FF5C00]/30 rounded-xl p-3 row-label-value items-center">
-            <span className="text-xs font-bold uppercase tracking-widest text-[#C74600]">Netto uitbetaling</span>
-            <span className="text-2xl font-black text-slate-900 tracking-tight">{fmtMoney(net, data.currency)}</span>
-          </div>
-          <div>
-            <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Notitie</label>
-            <input value={data.note} onChange={(e) => setData({ ...data, note: e.target.value })} data-testid="sal-note"
-              className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
-          </div>
-        </div>
-      </KeyboardSafeModal.Body>
-      <KeyboardSafeModal.Footer className="flex gap-3">
-        <button onClick={onCancel} className="flex-1 h-12 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Annuleren</button>
-        <button onClick={save} disabled={loading || !data.employee_id} data-testid="sal-save"
-          className="flex-1 h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50">
-          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-          Loonstrook opslaan
-        </button>
-      </KeyboardSafeModal.Footer>
-    </KeyboardSafeModal>
-  );
+function EmployeesDesktop({ employees, loading, error, query, setQuery, page, setPage, onNewEmployee,
+  onPin, onEdit, onDelete, payroll, payrollControls, onPayout }) {
+  const term = query.trim().toLowerCase();
+  const filteredEmployees = employees.filter((e) => !term || [e.name, e.role, e.phone, e.email, e.app_role]
+    .filter(Boolean).join(' ').toLowerCase().includes(term));
+  const rows = filteredEmployees;
+  const start = (Math.min(page, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE))) - 1) * KIOSK_TABLE_PAGE_SIZE;
+  const periodFor = (id) => payroll?.periods?.find((period) => period.employee_id === id);
+  const th = 'border-r border-slate-200 px-3 py-4 last:border-r-0';
+  const td = 'break-words border-r border-slate-100 px-3 py-3 last:border-r-0';
+  return <section className="space-y-4 pb-2" data-testid="kiosk-emp-list">
+    {payrollControls}
+      <div className="flex flex-wrap gap-3">
+        <label className="flex min-h-14 min-w-[220px] flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
+          <Search className="h-5 w-5 shrink-0 text-slate-400" />
+          <input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} data-testid="employee-search"
+            aria-label="Zoek werknemers" placeholder="Zoek werknemer, rol of contact…"
+            className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
+          {query && <button type="button" onClick={() => { setQuery(''); setPage(1); }} aria-label="Zoekopdracht wissen" className="flex h-11 w-11 items-center justify-center"><X className="h-4 w-4" /></button>}
+        </label>
+        <button type="button" onClick={onNewEmployee} data-testid="emp-new-btn"
+          className="inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white"><Plus className="h-4 w-4" /> Nieuwe werknemer</button>
+      </div>
+      <div data-testid="emp-filter-bar"><span className="inline-flex min-h-11 items-center rounded-xl bg-[#FF5C00] px-4 text-sm font-bold text-white">Personeel {employees.length}</span></div>
+    {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
+    {loading && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
+    {!loading && !error && <>
+      <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid="kiosk-emp-table">
+        <table className="w-full min-w-[1000px] table-fixed text-left">
+          <thead className="bg-slate-100 text-sm font-bold text-slate-700"><tr>
+            {['Naam', 'Functie', 'Rol', 'Contact', 'Salaris', 'Uitbetaald', 'Open', 'Status', 'Acties']
+              .map((label) => <th key={label} scope="col" className={`${th} ${label === 'Acties' ? 'w-[300px]' : ''}`}>{label}</th>)}
+          </tr></thead>
+          <tbody>{rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((row) =>
+            <tr key={row.id} data-testid={`emp-row-${row.id}`} className="border-t border-slate-100 bg-white text-sm text-slate-900">
+              <td className={td}>{row.name}</td><td className={td}>{row.role || '—'}</td>
+              <td className={td}><RoleBadge appRole={row.app_role} hasKioskPin={row.has_kiosk_pin} /></td>
+              <td className={td}>{[row.phone, row.email].filter(Boolean).join(' · ') || '—'}</td>
+              <td className={td}>{fmtMoney(periodFor(row.id)?.salary ?? row.monthly_salary, periodFor(row.id)?.currency || row.currency)}</td>
+              <td className={td}>{payroll ? fmtMoney(periodFor(row.id)?.paid ?? 0, periodFor(row.id)?.currency || row.currency) : '—'}</td>
+              <td className={td}>{payroll ? fmtMoney(periodFor(row.id)?.remaining ?? row.monthly_salary, periodFor(row.id)?.currency || row.currency) : '—'}</td>
+              <td className={td}><span className={`rounded-full px-3 py-1 text-xs font-bold ${row.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>{row.active ? 'Actief' : 'Inactief'}</span></td>
+              <td className={td}><div className="flex flex-nowrap gap-2 whitespace-nowrap">
+                <button type="button" onClick={() => onPayout(row)} disabled={!payroll}
+                  data-testid={`salary-payout-open-${row.id}`} className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[#FF5C00] px-3 text-sm font-bold text-white disabled:opacity-50"><Banknote className="h-4 w-4" /> Uitbetaling</button>
+                <EmpActions e={row} onPin={onPin} onEdit={onEdit} onDelete={onDelete} />
+              </div></td>
+            </tr>)}</tbody>
+        </table>
+      </div>
+      {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500">Geen werknemers gevonden.</p>}
+      <KioskTablePagination count={rows.length} page={page} setPage={setPage} unit="werknemers" label="Pagina's werknemers" />
+    </>}
+  </section>;
 }
 
 export default function Employees({ embedded = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   // SWR + SSE live-sync — geen useEffect fetch, geen polling.
-  const { data: empRaw, mutate: refetchEmp } = useApiSWR('/employees');
-  const { data: salRaw, mutate: refetchSal } = useApiSWR('/salaries');
-  const employees = empRaw || [];
-  const salaries = salRaw || [];
-  const [view, setView] = useState('employees'); // employees | salaries
+  const { data: empRaw, error: empError, mutate: refetchEmp } = useApiSWR('/employees');
+  const employees = Array.isArray(empRaw) ? empRaw : [];
   const [editing, setEditing] = useState(null);
   const [creatingEmp, setCreatingEmp] = useState(false);
-  const [creatingSal, setCreatingSal] = useState(false);
   const [pinFor, setPinFor] = useState(null);
   const [fxQ, setFxQ] = useState('');
+  const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  const [page, setPage] = useState(1);
+  const [actionError, setActionError] = useState('');
+  const [salaryPeriod, setSalaryPeriod] = useState(() => {
+    const now = new Date();
+    return { month: now.getMonth() + 1, year: now.getFullYear() };
+  });
+  const [payoutFor, setPayoutFor] = useState(null);
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [reverseBusy, setReverseBusy] = useState(false);
+  const { data: payrollRaw, error: payrollError, mutate: refetchPayroll } = useApiSWR(
+    `/salary-payouts?period_month=${salaryPeriod.month}&period_year=${salaryPeriod.year}`, { keepPreviousData: false },
+  );
+  const payroll = payrollRaw && Array.isArray(payrollRaw.periods) && typeof payrollRaw.cash_enabled === 'boolean' ? payrollRaw : null;
+  const desktopKiosk = embedded && desktopViewport;
   useEffect(() => {
-    const onNew = () => (view === 'employees' ? setCreatingEmp(true) : setCreatingSal(true));
+    const update = () => setDesktopViewport(window.innerWidth >= 768);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  useEffect(() => {
+    const onNew = () => setCreatingEmp(true);
     window.addEventListener('kiosk-emp-new', onNew);
     return () => window.removeEventListener('kiosk-emp-new', onNew);
-  }, [view]);
+  }, []);
 
   const load = useCallback(async () => {
-    await Promise.all([refetchEmp(), refetchSal()]);
-  }, [refetchEmp, refetchSal]);
+    await refetchEmp();
+  }, [refetchEmp]);
 
   const delEmp = async (id) => {
     if (!(await askConfirm('Werknemer verwijderen?'))) return;
-    await api.delete(`/employees/${id}`); load();
+    setActionError('');
+    try { await api.delete(`/employees/${id}`); await load(); }
+    catch (e) { setActionError(formatError(e, 'Werknemer verwijderen mislukt.')); }
   };
-  const delSal = async (id) => {
-    if (!(await askConfirm('Loonstrook verwijderen?'))) return;
-    await api.delete(`/salaries/${id}`); load();
+  const setCashEnabled = async (enabled) => {
+    setSettingsBusy(true); setActionError('');
+    try { await api.put('/salary-payouts/settings', { cash_enabled: enabled }); await refetchPayroll(); }
+    catch (e) { setActionError(formatError(e, 'Instelling opslaan mislukt.')); }
+    finally { setSettingsBusy(false); }
   };
-  const apiBase = `${process.env.REACT_APP_BACKEND_URL}/api`;
+  const reversePayout = async (period, payout, confirmed = false) => {
+    if (reverseBusy || (!confirmed && !(await askConfirm('Uitbetaling terugdraaien? Een gekoppelde kasuitgave wordt ook teruggedraaid.')))) return null;
+    setReverseBusy(true); setActionError('');
+    try {
+      await api.post(`/salary-payouts/${period.id}/${payout.id}/reverse`);
+      await refetchPayroll();
+      return null;
+    } catch (e) {
+      const message = formatError(e, 'Uitbetaling terugdraaien mislukt.');
+      setActionError(message);
+      return message;
+    } finally { setReverseBusy(false); }
+  };
+  const stepSalaryMonth = (step) => setSalaryPeriod(({ month, year }) => {
+    const date = new Date(year, month - 1 + step, 1);
+    return { month: date.getMonth() + 1, year: date.getFullYear() };
+  });
+  const payrollControls = <SalaryPeriodControls month={salaryPeriod.month} year={salaryPeriod.year} onStep={stepSalaryMonth}
+    cashEnabled={payroll?.cash_enabled ?? false} settingsLoading={settingsBusy || !payroll} onCashChange={setCashEnabled} />;
+  const payrollMessage = payrollError ? formatError(payrollError, 'Salarisuitbetalingen konden niet worden geladen.')
+    : payrollRaw !== undefined && !payroll ? 'De salarisdienst gaf een ongeldig antwoord.' : '';
+  const payrollLoading = !payroll && !payrollMessage && <p className="text-sm text-slate-500">Salarisgegevens laden...</p>;
+  const payoutModal = payoutFor && payroll && <EmployeePayout employee={payoutFor} kiosk={embedded}
+    period={payroll.periods.find((p) => p.employee_id === payoutFor.id)} month={salaryPeriod.month} year={salaryPeriod.year}
+    cashEnabled={payroll.cash_enabled} onCancel={() => setPayoutFor(null)} onReverse={reversePayout}
+    onSaved={refetchPayroll} />;
+  if (desktopKiosk) {
+    const dataError = empError;
+    const invalidData = empRaw !== undefined && !Array.isArray(empRaw);
+    return <div className="space-y-4" data-testid="employees-page">
+      {confirmNode}
+      {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+      {payrollMessage && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{payrollMessage}</p>}
+      {payrollLoading}
+      <EmployeesDesktop employees={employees} loading={!dataError && empRaw === undefined}
+        error={dataError ? formatError(dataError, 'Werknemers konden niet worden geladen.') : invalidData ? 'De personeelsdienst gaf een ongeldig antwoord.' : ''}
+        query={fxQ} setQuery={setFxQ} page={page} setPage={setPage}
+        onNewEmployee={() => setCreatingEmp(true)}
+        onPin={setPinFor} onEdit={setEditing} onDelete={delEmp}
+        payroll={payroll} payrollControls={payrollControls} onPayout={setPayoutFor} />
+      {payoutModal}
+      {(editing || creatingEmp) && <EmployeeForm initial={editing}
+        onCancel={() => { setEditing(null); setCreatingEmp(false); }}
+        onSaved={() => { setEditing(null); setCreatingEmp(false); load(); }} />}
+      {pinFor && <KioskPinModal employee={pinFor} onCancel={() => setPinFor(null)} onSaved={() => { setPinFor(null); load(); }} />}
+    </div>;
+  }
 
   if (embedded) {
     const n = fxQ.trim().toLowerCase();
     const filteredEmployees = employees.filter((e) => !n || [e.name, e.role, e.phone, e.email, e.app_role]
       .filter(Boolean).join(' ').toLowerCase().includes(n));
-    const filteredSalaries = salaries.filter((s) => !n
-      || `${s.employee_name || ''} ${MONTHS_NL[s.period_month - 1] || ''} ${s.period_year || ''}`.toLowerCase().includes(n));
-    const listCount = view === 'employees' ? filteredEmployees.length : filteredSalaries.length;
+    const listCount = filteredEmployees.length;
     return (
       <div className="space-y-4" data-testid="employees-page">
         {confirmNode}
+        {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+        {payrollMessage && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{payrollMessage}</p>}
+        {payrollLoading}
+        {payrollControls}
+        {payoutModal}
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="employee-list-panel">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <h2 className="font-black tracking-tight text-slate-900">{view === 'employees' ? 'Werknemers' : 'Loonstroken'}</h2>
+              <h2 className="font-black tracking-tight text-slate-900">Werknemers</h2>
               <p className="text-sm text-slate-500">Beheer personeel en salaris</p>
             </div>
             <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]"
-              data-testid="employee-list-count">{listCount} {view === 'employees' ? (listCount === 1 ? 'werknemer' : 'werknemers') : (listCount === 1 ? 'loonstrook' : 'loonstroken')}</span>
+              data-testid="employee-list-count">{listCount} {listCount === 1 ? 'werknemer' : 'werknemers'}</span>
           </div>
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar" data-testid="emp-filter-bar">
-            {[
-              { v: 'employees', label: 'Personeel', count: employees.length },
-              { v: 'salaries', label: 'Loonstroken', count: salaries.length },
-            ].map(({ v, label, count }) => (
-              <button key={v} type="button" onClick={() => setView(v)}
-                data-testid={`view-${v}`}
-                className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold transition ${
-                  view === v ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}>
-                {label}<span className="ml-1.5 opacity-80">{count}</span>
-              </button>
-            ))}
-          </div>
+          <div data-testid="emp-filter-bar"><span className="inline-flex rounded-full bg-[#FF5C00] px-3 py-2 text-xs font-bold text-white">Personeel <span className="ml-1.5 opacity-80">{employees.length}</span></span></div>
           <div className="apt-search-field flex h-12 min-w-0 items-center rounded-2xl border bg-slate-50 px-3 transition focus-within:border-orange-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
             <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
             <input value={fxQ} onChange={(e) => setFxQ(e.target.value)}
-              placeholder={view === 'employees' ? 'Zoek werknemer, rol of contact…' : 'Zoek werknemer of maand…'}
-              data-testid="employee-search" aria-label="Zoek werknemers of loonstroken"
+              placeholder="Zoek werknemer, rol of contact…"
+              data-testid="employee-search" aria-label="Zoek werknemers"
               className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
             {fxQ && <button type="button" onClick={() => setFxQ('')} aria-label="Zoekopdracht wissen"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
               <X className="h-4 w-4" />
             </button>}
           </div>
-          {view === 'employees' ? (
-            filteredEmployees.length === 0 ? <FxEmpty text={employees.length ? 'Geen werknemers gevonden.' : 'Geen werknemers.'} testId="emp-empty" />
+          {filteredEmployees.length === 0 ? <FxEmpty text={employees.length ? 'Geen werknemers gevonden.' : 'Geen werknemers.'} testId="emp-empty" />
               : (
                 <div className="space-y-2">
                   {filteredEmployees.map((e) => (
                     <FxRow key={e.id} testId={`emp-card-${e.id}`} title={e.name}
                       sub={[e.role, ({ kiosk: 'Kiosk', admin: 'Beheerder', boekhouder: 'Boekhouder' })[e.app_role] || e.app_role].filter(Boolean).join(' · ') || '—'}
-                      meta={[e.phone, e.email].filter(Boolean).join(' · ') || undefined}
-                      amount={fmtMoney(e.monthly_salary, e.currency)} status={e.active ? 'Actief' : 'Inactief'} tone={e.active ? 'green' : 'slate'}
-                      actions={<EmpActions e={e} load={load} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />} />
+                      meta={<>{[e.phone, e.email].filter(Boolean).join(' · ')}{payroll && (() => {
+                        const period = payroll.periods.find((p) => p.employee_id === e.id);
+                        return <span className="block">Uitbetaald {fmtMoney(period?.paid ?? 0, period?.currency || e.currency)} · Open {fmtMoney(period?.remaining ?? e.monthly_salary, period?.currency || e.currency)}</span>;
+                      })()}</>}
+                      amount={fmtMoney(payroll?.periods.find((p) => p.employee_id === e.id)?.salary ?? e.monthly_salary, payroll?.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)} status={e.active ? 'Actief' : 'Inactief'} tone={e.active ? 'green' : 'slate'}
+                      actions={<><button type="button" disabled={!payroll} onClick={() => setPayoutFor(e)} data-testid={`salary-payout-open-${e.id}`}
+                        className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-[#FF5C00] px-3 text-sm font-bold text-white disabled:opacity-50"><Banknote className="h-4 w-4" /> Uitbetaling</button>
+                        <EmpActions e={e} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} /></>} />
                   ))}
                 </div>
-              )
-          ) : (
-            filteredSalaries.length === 0 ? <FxEmpty text={salaries.length ? 'Geen loonstroken gevonden.' : 'Geen loonstroken.'} testId="sal-empty" />
-              : (
-                <div className="space-y-2">
-                  {filteredSalaries.map((s) => (
-                    <FxRow key={s.id} testId={`sal-row-${s.id}`} title={s.employee_name}
-                      sub={<span className="capitalize">{MONTHS_NL[s.period_month - 1]} {s.period_year}</span>}
-                      meta={`Bruto ${fmtMoney(s.gross, s.currency)} · Aftrek ${fmtMoney(s.advance + s.deductions, s.currency)}`}
-                      amount={fmtMoney(s.net, s.currency)} status="Netto" tone="green"
-                      actions={<>
-                        <FxIconBtn href={`${apiBase}/salaries/${s.id}/pdf`} title="PDF" testId={`sal-pdf-${s.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
-                        <FxIconBtn onClick={() => delSal(s.id)} danger title="Verwijderen" testId={`sal-delete-${s.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
-                      </>} />
-                  ))}
-                </div>
-              )
-          )}
+              )}
         </section>
         {(editing || creatingEmp) && <EmployeeForm initial={editing}
           onCancel={() => { setEditing(null); setCreatingEmp(false); }}
           onSaved={() => { setEditing(null); setCreatingEmp(false); load(); }} />}
-        {creatingSal && <SalaryForm employees={employees}
-          onCancel={() => setCreatingSal(false)}
-          onSaved={() => { setCreatingSal(false); load(); }} />}
         {pinFor && <KioskPinModal employee={pinFor}
           onCancel={() => setPinFor(null)}
           onSaved={() => { setPinFor(null); load(); }} />}
@@ -452,33 +424,20 @@ export default function Employees({ embedded = false }) {
   return (
     <div>
       {confirmNode}
-      <PageHeader hideTitle={embedded} title="Werknemers" subtitle={`${employees.filter((e) => e.active).length} actief, ${salaries.length} loonstroken`}
+      {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+      {payrollMessage && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{payrollMessage}</p>}
+      {payrollLoading}
+      {payrollControls}
+      {payoutModal}
+      <PageHeader hideTitle={embedded} title="Werknemers" subtitle={`${employees.filter((e) => e.active).length} actief`}
         action={embedded ? null : (
-          view === 'employees' ? (
-            <button onClick={() => setCreatingEmp(true)} data-testid="emp-new-btn"
+          <button onClick={() => setCreatingEmp(true)} data-testid="emp-new-btn"
               className="w-full sm:w-auto justify-center inline-flex items-center gap-2 px-5 py-3 bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold rounded-xl shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)]">
               <Plus className="w-4 h-4" /> Nieuwe werknemer
-            </button>
-          ) : (
-            <button onClick={() => setCreatingSal(true)} data-testid="sal-new-btn"
-              className="w-full sm:w-auto justify-center inline-flex items-center gap-2 px-5 py-3 bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold rounded-xl shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)]">
-              <Plus className="w-4 h-4" /> Nieuwe loonstrook
-            </button>
-          )
+          </button>
         )}
       />
-      <div className="flex gap-2 mb-4" data-testid="emp-filter-bar">
-        <button onClick={() => setView('employees')} data-testid="view-employees"
-          className={`px-4 py-2 rounded-xl font-bold text-sm ${view === 'employees' ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
-          <UsersIcon className="w-4 h-4 inline mr-1.5" /> Personeel
-        </button>
-        <button onClick={() => setView('salaries')} data-testid="view-salaries"
-          className={`px-4 py-2 rounded-xl font-bold text-sm ${view === 'salaries' ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
-          <Receipt className="w-4 h-4 inline mr-1.5" /> Loonstroken
-        </button>
-      </div>
-
-      {view === 'employees' ? (
+      <div className="mb-4" data-testid="emp-filter-bar"><span className="inline-flex rounded-xl bg-[#FF5C00] px-4 py-2 text-sm font-bold text-white"><UsersIcon className="mr-1.5 h-4 w-4" /> Personeel</span></div>
         <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_1px_4px_-2px_rgba(15,23,42,0.06)] overflow-hidden">
           {employees.length === 0 ? (
             <div className="p-10 text-center"><UsersIcon className="w-10 h-10 text-slate-300 mx-auto mb-3" />
@@ -503,8 +462,11 @@ export default function Employees({ embedded = false }) {
                   </div>
                   {(e.email || e.phone) && <p className="mt-2 text-xs text-slate-500 break-all">{[e.phone, e.email].filter(Boolean).join(' · ')}</p>}
                   <div className="mt-3 flex items-center justify-between gap-2">
-                    <p className="font-black text-slate-900">{fmtMoney(e.monthly_salary, e.currency)}</p>
-                    <EmpActions e={e} load={load} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />
+                    <p className="font-black text-slate-900">{fmtMoney(payroll?.periods.find((p) => p.employee_id === e.id)?.salary ?? e.monthly_salary, payroll?.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)}</p>
+                    {payroll && <p className="text-xs text-slate-500">Uitbetaald {fmtMoney(payroll.periods.find((p) => p.employee_id === e.id)?.paid ?? 0, payroll.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)} · Open {fmtMoney(payroll.periods.find((p) => p.employee_id === e.id)?.remaining ?? e.monthly_salary, payroll.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)}</p>}
+                    <button type="button" disabled={!payroll} onClick={() => setPayoutFor(e)} data-testid={`salary-payout-open-${e.id}`}
+                      className="rounded-xl bg-[#FF5C00] px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Uitbetaling</button>
+                    <EmpActions e={e} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />
                   </div>
                 </div>
               ))}
@@ -534,14 +496,17 @@ export default function Employees({ embedded = false }) {
                     <td className="px-5 py-3 hidden md:table-cell text-slate-500 text-xs">
                       <p>{e.phone || '—'}</p><p>{e.email}</p>
                     </td>
-                    <td className="px-5 py-3 text-right font-bold text-slate-900">{fmtMoney(e.monthly_salary, e.currency)}</td>
+                    <td className="px-5 py-3 text-right font-bold text-slate-900">{fmtMoney(payroll?.periods.find((p) => p.employee_id === e.id)?.salary ?? e.monthly_salary, payroll?.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)}
+                      {payroll && <span className="block text-xs font-normal text-slate-500">Uitbetaald {fmtMoney(payroll.periods.find((p) => p.employee_id === e.id)?.paid ?? 0, payroll.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)} · Open {fmtMoney(payroll.periods.find((p) => p.employee_id === e.id)?.remaining ?? e.monthly_salary, payroll.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)}</span>}</td>
                     <td className="px-5 py-3">
                       <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${e.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                         {e.active ? 'Actief' : 'Inactief'}
                       </span>
                     </td>
                     <td className="px-5 py-3 text-right">
-                      <EmpActions e={e} load={load} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />
+                      <button type="button" disabled={!payroll} onClick={() => setPayoutFor(e)} data-testid={`salary-payout-open-${e.id}`}
+                        className="rounded-xl bg-[#FF5C00] px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Uitbetaling</button>
+                      <EmpActions e={e} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />
                     </td>
                   </tr>
                 ))}
@@ -550,56 +515,10 @@ export default function Employees({ embedded = false }) {
             </>
           )}
         </div>
-      ) : (
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_1px_4px_-2px_rgba(15,23,42,0.06)] overflow-hidden">
-          {salaries.length === 0 ? (
-            <div className="p-10 text-center"><Receipt className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-              <p className="text-slate-500 font-semibold">Geen loonstroken.</p></div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-orange-50/50 text-left">
-                <tr className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                  <th className="px-3 sm:px-5 py-3">Werknemer</th>
-                  <th className="px-5 py-3">Periode</th>
-                  <th className="px-5 py-3 text-right hidden md:table-cell">Bruto</th>
-                  <th className="px-5 py-3 text-right hidden md:table-cell">Aftrek</th>
-                  <th className="px-5 py-3 text-right">Netto</th>
-                  <th className="px-5 py-3 text-right">Acties</th>
-                </tr>
-              </thead>
-              <tbody>
-                {salaries.map((s) => (
-                  <tr key={s.id} data-testid={`sal-row-${s.id}`} className="border-t border-orange-50 hover:bg-orange-50/30">
-                    <td className="px-5 py-3 font-bold text-slate-900">{s.employee_name}</td>
-                    <td className="px-5 py-3 text-slate-500 text-xs capitalize">{MONTHS_NL[s.period_month - 1]} {s.period_year}</td>
-                    <td className="px-5 py-3 text-right hidden md:table-cell text-slate-700">{fmtMoney(s.gross, s.currency)}</td>
-                    <td className="px-5 py-3 text-right hidden md:table-cell text-slate-500">{fmtMoney(s.advance + s.deductions, s.currency)}</td>
-                    <td className="px-5 py-3 text-right font-black text-slate-900">{fmtMoney(s.net, s.currency)}</td>
-                    <td className="px-5 py-3 text-right space-x-1">
-                      <a href={`${apiBase}/salaries/${s.id}/pdf`} target="_blank" rel="noreferrer"
-                        data-testid={`sal-pdf-${s.id}`}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600" title="PDF">
-                        <FileText className="w-3.5 h-3.5" />
-                      </a>
-                      <button onClick={() => delSal(s.id)} data-testid={`sal-delete-${s.id}`}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-red-500">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
 
       {(editing || creatingEmp) && <EmployeeForm initial={editing}
         onCancel={() => { setEditing(null); setCreatingEmp(false); }}
         onSaved={() => { setEditing(null); setCreatingEmp(false); load(); }} />}
-      {creatingSal && <SalaryForm employees={employees}
-        onCancel={() => setCreatingSal(false)}
-        onSaved={() => { setCreatingSal(false); load(); }} />}
       {pinFor && <KioskPinModal employee={pinFor}
         onCancel={() => setPinFor(null)}
         onSaved={() => { setPinFor(null); load(); }} />}

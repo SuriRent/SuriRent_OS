@@ -55,7 +55,7 @@ def test_company_overview_counts_only_net_open_balances_by_currency(monkeypatch)
     assert match["paid_at"] == {"$gte": "2026-11-01T03:00:00+00:00", "$lt": "2026-12-01T03:00:00+00:00"}
 
 
-def test_only_company_admin_can_save_utility_amounts(monkeypatch):
+def test_company_admin_and_staff_can_save_utility_amounts(monkeypatch):
     import server
 
     update = AsyncMock(return_value=SimpleNamespace(matched_count=1))
@@ -63,10 +63,10 @@ def test_only_company_admin_can_save_utility_amounts(monkeypatch):
     body = server.KioskUtilityAmounts(company_id="company-a", period="2025-11", ebs=125.5, swm=0, telesur=None)
     admin = {"role": "admin", "active_company_id": "company-a"}
     assert asyncio.run(server.kiosk_utility_edit_access(admin)) == {"company_id": "company-a"}
-    assert asyncio.run(server.kiosk_utility_edit_access({**admin, "staff": True})) == {"company_id": None}
+    assert asyncio.run(server.kiosk_utility_edit_access({**admin, "staff": True})) == {"company_id": "company-a"}
     assert asyncio.run(server.kiosk_utility_edit_access(None)) == {"company_id": None}
 
-    for unauthorized in ({**admin, "staff": True}, {**admin, "active_company_id": "company-b"}, {**admin, "role": "boekhouder"}):
+    for unauthorized in ({**admin, "active_company_id": "company-b"}, {**admin, "role": "boekhouder"}):
         with pytest.raises(HTTPException) as exc:
             asyncio.run(server.kiosk_save_utility_amounts(body, unauthorized))
         assert exc.value.status_code == 403

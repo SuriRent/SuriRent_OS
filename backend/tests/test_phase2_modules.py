@@ -1,4 +1,4 @@
-"""Phase 2 tests: AI chat, PWA push, removed payment PDFs, and receipt verification."""
+"""Phase 2 tests: removed assistant, PWA push, payment PDFs, and receipt verification."""
 import os
 import pytest
 import requests
@@ -21,51 +21,18 @@ def auth_headers(admin_token):
     return {"Authorization": f"Bearer {admin_token}", "Content-Type": "application/json"}
 
 
-# --------- AI chat ---------
-class TestAIChat:
-    def test_unauthorized(self):
-        r = requests.post(f"{BASE_URL}/api/ai/chat", json={"message": "Hoi"}, timeout=10)
-        assert r.status_code == 401
-
-    def test_chat_and_session_persistence(self, auth_headers):
-        sid = "TEST_PH2_AI_SESSION"
-        # Cleanup before
-        requests.delete(f"{BASE_URL}/api/ai/sessions/{sid}", headers=auth_headers, timeout=10)
-
-        r = requests.post(f"{BASE_URL}/api/ai/chat",
-                          headers=auth_headers,
-                          json={"message": "Welke huurders heb ik?", "session_id": sid},
-                          timeout=60)
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert body["session_id"] == sid
-        assert isinstance(body["reply"], str) and len(body["reply"]) > 5
-        assert isinstance(body["history"], list) and len(body["history"]) >= 2
-
-        # Second call - should preserve context
-        r2 = requests.post(f"{BASE_URL}/api/ai/chat",
-                           headers=auth_headers,
-                           json={"message": "Hoeveel zijn dat er in totaal?", "session_id": sid},
-                           timeout=60)
-        assert r2.status_code == 200, r2.text
-        body2 = r2.json()
-        assert len(body2["history"]) >= 4
-
-    def test_get_history(self, auth_headers):
-        sid = "TEST_PH2_AI_SESSION"
-        r = requests.get(f"{BASE_URL}/api/ai/sessions/{sid}", headers=auth_headers, timeout=10)
-        assert r.status_code == 200
-        data = r.json()
-        assert "messages" in data
-        assert len(data["messages"]) >= 4
-
-    def test_delete_session(self, auth_headers):
-        sid = "TEST_PH2_AI_SESSION"
-        r = requests.delete(f"{BASE_URL}/api/ai/sessions/{sid}", headers=auth_headers, timeout=10)
-        assert r.status_code == 200
-        r2 = requests.get(f"{BASE_URL}/api/ai/sessions/{sid}", headers=auth_headers, timeout=10)
-        assert r2.status_code == 200
-        assert r2.json().get("messages") == []
+# --------- Removed assistant ---------
+@pytest.mark.parametrize(("method", "path"), [
+    ("get", "/api/assistant/me"),
+    ("post", "/api/assistant/chat"),
+    ("post", "/api/assistant/stt"),
+    ("post", "/api/assistant/tts"),
+    ("put", "/api/assistant/employees/example/access"),
+    ("post", "/api/ai/chat"),
+])
+def test_assistant_endpoints_removed(method, path):
+    response = requests.request(method, f"{BASE_URL}{path}", timeout=10)
+    assert response.status_code == 404
 
 
 # --------- PWA Push ---------

@@ -136,6 +136,7 @@ function _flushLiveChanges() {
       kasgeld: ['/kasgeld/balance'],
       employees: ['/salaries'],
       salaries: ['/employees'],
+      'salary-payouts': ['/kasgeld', '/kasgeld/balance', '/admin/stats'],
       maintenance: ['/apartments'],
       kiosk: ['/apartments', '/locations', '/tenants', '/contracts', '/payments', '/invoices', '/payment-plans', '/kasgeld', '/kasgeld/balance'],
       'tenant-portal': ['/payments', '/invoices', '/payment-plans', '/tenants', '/apartments', '/contracts', '/maintenance'],

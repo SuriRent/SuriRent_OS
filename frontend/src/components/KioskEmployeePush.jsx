@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, BellOff, Loader2, X } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, formatError } from '../lib/api';
 import { getKioskEmployee } from './KioskEmployee';
 
 function urlBase64ToUint8Array(base64String) {
@@ -13,7 +13,7 @@ function urlBase64ToUint8Array(base64String) {
 const auth = (emp) => ({ employee_id: emp.id, pin: emp.pin });
 
 // Medewerker zet meldingen aan op dit toestel en kiest welke meldingen binnenkomen.
-export default function KioskEmployeePush({ className = '' }) {
+export default function KioskEmployeePush({ className = '', embedded = false }) {
   const [emp, setEmp] = useState(getKioskEmployee());
   const [open, setOpen] = useState(false);
   const [on, setOn] = useState(false);
@@ -32,19 +32,27 @@ export default function KioskEmployeePush({ className = '' }) {
     try {
       const { data } = await api.post('/kiosk/push/preferences', auth(e));
       setCats(data.categories || []);
-    } catch { /* ignore */ }
+    } catch (error) { setMsg(formatError(error, 'Meldingsvoorkeuren laden mislukt.')); }
   }, []);
 
   useEffect(() => {
-    if (!open || !emp || !supported) return;
+    if ((!open && !embedded) || !emp || !supported) return;
     navigator.serviceWorker.ready
       .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => setOn(!!sub && Notification.permission === 'granted'))
-      .catch(() => {});
+      .then(async (sub) => {
+        if (!sub || Notification.permission !== 'granted') { setOn(false); return; }
+        const { data } = await api.post('/kiosk/push/status', { ...auth(emp), endpoint: sub.endpoint });
+        setOn(data.subscribed === true);
+      })
+      .catch((error) => setMsg(formatError(error, 'Meldingsstatus laden mislukt.')));
     loadPrefs(emp);
-  }, [open, emp, supported, loadPrefs]);
+  }, [open, embedded, emp, supported, loadPrefs]);
 
-  if (!emp || !supported) return null;
+  if (!emp || !supported) return embedded
+    ? <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">{!emp
+      ? 'Log opnieuw in met uw medewerkers-PIN om meldingen in te stellen.'
+      : 'Meldingen zijn niet beschikbaar op dit toestel. Op een iPhone moet de app eerst aan het beginscherm zijn toegevoegd.'}</p>
+    : null;
 
   const enable = async () => {
     setBusy(true); setMsg('');
@@ -69,7 +77,7 @@ export default function KioskEmployeePush({ className = '' }) {
       });
       setOn(true);
     } catch (e) {
-      setMsg(e?.message || 'Aanzetten mislukt');
+      setMsg(formatError(e, 'Aanzetten mislukt'));
     } finally { setBusy(false); }
   };
 
@@ -79,18 +87,23 @@ export default function KioskEmployeePush({ className = '' }) {
       const reg = await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.getSubscription();
       if (sub) {
-        await api.post('/kiosk/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
-        await sub.unsubscribe().catch(() => {});
+        await api.post('/kiosk/push/unsubscribe', { ...auth(emp), endpoint: sub.endpoint });
       }
       setOn(false);
-    } finally { setBusy(false); }
+    } catch (error) { setMsg(formatError(error, 'Uitzetten mislukt')); }
+    finally { setBusy(false); }
   };
 
   const toggleCat = async (id, enabled) => {
     const next = cats.map((c) => (c.id === id ? { ...c, enabled } : c));
     setCats(next);
     const prefs = Object.fromEntries(next.map((c) => [c.id, c.enabled]));
-    await api.post('/kiosk/push/preferences', { ...auth(emp), prefs }).catch(() => loadPrefs(emp));
+    try {
+      await api.post('/kiosk/push/preferences', { ...auth(emp), prefs });
+    } catch (error) {
+      await loadPrefs(emp);
+      setMsg(formatError(error, 'Meldingsvoorkeuren opslaan mislukt.'));
+    }
   };
 
   const test = async () => {
@@ -101,20 +114,13 @@ export default function KioskEmployeePush({ className = '' }) {
     } catch { setMsg('Testmelding mislukt'); }
   };
 
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)} aria-label="Meldingen" data-testid="kiosk-emp-push-btn"
-        className={`w-10 h-10 rounded-full flex items-center justify-center text-white bg-white/15 hover:bg-white/25 ${className}`}>
-        {on ? <Bell className="w-5 h-5" /> : <BellOff className="w-5 h-5" />}
-      </button>
-      {open && (
-        <div className="fixed inset-0 z-[200] bg-white overflow-y-auto" data-testid="kiosk-emp-push-modal">
-          <div className="w-full min-h-full p-5 pb-24 text-slate-900 max-w-2xl mx-auto" onClick={(e) => e.stopPropagation()}>
+  const content = (
+          <div className={`w-full min-h-full ${embedded ? '' : 'p-5 pb-24'} text-slate-900 max-w-2xl mx-auto`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-lg font-black">Meldingen · {emp.name || 'Medewerker'}</h3>
-              <button type="button" onClick={() => setOpen(false)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center">
+              {!embedded && <button type="button" onClick={() => setOpen(false)} aria-label="Sluiten" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center">
                 <X className="w-4 h-4" />
-              </button>
+              </button>}
             </div>
             <button type="button" onClick={on ? disable : enable} disabled={busy}
               className={`w-full rounded-xl flex items-center justify-center gap-2 py-3 text-sm font-bold ${
@@ -127,7 +133,7 @@ export default function KioskEmployeePush({ className = '' }) {
                 Stuur testmelding
               </button>
             )}
-            {msg && <p className="mt-2 text-xs font-semibold text-slate-600">{msg}</p>}
+            {msg && <p role="status" className="mt-2 text-xs font-semibold text-slate-600">{msg}</p>}
             <div className="mt-4 space-y-2">
               {cats.map((c) => (
                 <label key={c.id} className="flex items-start justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2 cursor-pointer">
@@ -141,6 +147,17 @@ export default function KioskEmployeePush({ className = '' }) {
               ))}
             </div>
           </div>
+  );
+  if (embedded) return <div data-testid="kiosk-emp-push-settings">{content}</div>;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} aria-label="Meldingen" data-testid="kiosk-emp-push-btn"
+        className={`w-10 h-10 rounded-full flex items-center justify-center text-white bg-white/15 hover:bg-white/25 ${className}`}>
+        {on ? <Bell className="w-5 h-5" /> : <BellOff className="w-5 h-5" />}
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-[200] bg-white overflow-y-auto" data-testid="kiosk-emp-push-modal">
+          {content}
         </div>
       )}
     </>

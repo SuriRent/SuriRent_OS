@@ -295,7 +295,7 @@ async def _hosted_payment_qr(payment_link: str) -> tuple[str, str]:
     if parsed.scheme != "https" or parsed.netloc not in {"payment.uni5pay.sr", "payment.uni5pay.sr:443"}:
         raise HTTPException(502, "Uni5Pay gaf geen geldige betaalpagina voor de QR-code terug.")
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0), follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=5.0), follow_redirects=False) as client:
             async with client.stream("GET", payment_link, headers={"Accept": "text/html"}) as response:
                 if not response.is_success or "text/html" not in response.headers.get("content-type", "").lower():
                     raise HTTPException(502, "De Uni5Pay-betaalpagina kon niet worden gelezen voor de QR-code.")
@@ -310,6 +310,19 @@ async def _hosted_payment_qr(payment_link: str) -> tuple[str, str]:
         return _qr_from_hosted_html(content.decode("utf-8"))
     except UnicodeDecodeError:
         raise HTTPException(502, "De Uni5Pay-betaalpagina is niet leesbaar voor de QR-code.")
+
+
+async def _retry_transaction_qr(tx: dict, collection, query: dict) -> dict:
+    if tx.get("status") != "pending" or not tx.get("payment_link"):
+        raise HTTPException(409, "Deze betaling is niet meer beschikbaar voor een QR-code.")
+    if tx.get("qr_image"):
+        return {"qr_image": tx["qr_image"], "deep_link": tx.get("deep_link")}
+    content, deep_link = await _hosted_payment_qr(tx["payment_link"])
+    fields = {"qr_image": _qr_image_data(content), "deep_link": deep_link, "qr_error": None}
+    result = await collection.update_one({**query, "status": "pending"}, {"$set": fields})
+    if not result.matched_count:
+        raise HTTPException(409, "Deze betaling is niet meer beschikbaar voor een QR-code.")
+    return fields
 
 
 async def _verified_provider_status(tx: dict, api_key: str) -> str:
@@ -520,6 +533,21 @@ async def payment_status(transaction_id: str, user: dict = Depends(_deps.get_cur
         "invoice_ids": tx.get("invoice_ids") or [tx["invoice_id"]],
         "invoices": [_inv_summary(invoice) for invoice in invoices],
     }
+
+
+@router.post("/saas-uni5pay/payment-qr/{transaction_id}")
+async def retry_payment_qr(transaction_id: str, user: dict = Depends(_deps.get_current_user)):
+    collection = _deps.db.saas_uni5pay_transactions
+    tx = await collection.find_one({"id": transaction_id}, {"_id": 0})
+    if not tx or (user.get("role") != "superadmin" and tx.get("company_id") != _deps.company_id_of(user)):
+        raise HTTPException(404, "Betaling niet gevonden.")
+    if tx.get("method") != "link":
+        raise HTTPException(409, "Deze betaling is niet beschikbaar voor een QR-code.")
+    if tx.get("status") == "pending":
+        status = await _verify_and_mark_paid(tx)
+        if status != "pending":
+            raise HTTPException(409, "Deze betaling is niet meer beschikbaar voor een QR-code.")
+    return await _retry_transaction_qr(tx, collection, {"id": transaction_id})
 
 
 @router.post("/saas-uni5pay/notify")

@@ -511,7 +511,7 @@ export function ArchivedTenants({ onChanged, outstandingOnly = false }) {
   const [query, setQuery] = useState('');
   const { user } = useAuth();
   const canDelete = !outstandingOnly && ['admin', 'superadmin'].includes(user?.role);
-  const canWriteOff = !user?.staff && ['admin', 'superadmin', 'boekhouder'].includes(user?.role);
+  const canWriteOff = ['admin', 'superadmin', 'boekhouder'].includes(user?.role);
   const remove = async (t) => {
     if (!window.confirm(`${t.name} permanent verwijderen? Facturen, contracten, borg en foto's worden gewist. Ontvangen betalingen blijven in kasgeld staan.`)) return;
     setErr('');
