@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { X, Share, Plus } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
+import { getPreferredRole, isStandalonePWA } from './pwaRole';
 
 /**
  * Registers the service worker on mount.
@@ -104,6 +105,47 @@ export function useRegisterServiceWorker() {
 
 const DISMISS_KEY = 'surirent_pwa_install_dismissed_at';
 const DISMISS_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+
+export function useClearBeheerBadgeOnOpen() {
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const isBeheer = params.get('view') === 'admin' ||
+      (/\/admin(\/|$)/.test(window.location.pathname) && !window.location.pathname.includes('/superadmin')) ||
+      (params.get('view') !== 'superadmin' && getPreferredRole() === 'admin');
+    if (!isStandalonePWA() || !isBeheer || navigator.webdriver) return undefined;
+
+    let disposed = false;
+    let generation = 0;
+    const clear = () => {
+      const current = ++generation;
+      if (!('serviceWorker' in navigator)) {
+        navigator.clearAppBadge?.().catch((error) => console.warn('[badge] clear failed:', error));
+        return;
+      }
+      const controller = navigator.serviceWorker.controller;
+      if (controller) {
+        controller.postMessage({ type: 'CLEAR_BADGE' });
+        return;
+      }
+      navigator.clearAppBadge?.().catch((error) => console.warn('[badge] clear failed:', error));
+      navigator.serviceWorker.ready.then((registration) => {
+        if (!disposed && current === generation && !document.hidden) {
+          registration.active?.postMessage({ type: 'CLEAR_BADGE' });
+        }
+      }).catch((error) => console.warn('[badge] service worker unavailable:', error));
+    };
+    const onVisibility = () => {
+      if (document.hidden) generation += 1;
+      else clear();
+    };
+    if (!document.hidden) clear();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+}
 
 /**
  * useBadge() — luistert naar BADGE_CHANGED van de service worker en
