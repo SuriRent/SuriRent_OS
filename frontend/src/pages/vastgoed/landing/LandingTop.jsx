@@ -54,8 +54,8 @@ function Logo() {
   const { editMode } = useEditable();
   return (
     <button onClick={() => (location.pathname === '/' ? goToSection('home') : navigate(editMode ? '/?edit=1&landing=1' : '/'))} className="flex items-center gap-2.5 shrink-0" data-testid="topheader-logo">
-      <span className="w-12 h-12 rounded-xl bg-[#FF5C00] p-2 shrink-0 shadow-[0_6px_14px_-6px_rgba(255,92,0,0.7)]">
-        <EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/mark-white.png" alt="" className="w-full h-full object-contain" />
+      <span className="w-12 h-12 rounded-xl shrink-0 shadow-[0_6px_14px_-6px_rgba(255,92,0,0.7)]">
+        <EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/kioskapp-512.png" alt="" className="w-full h-full object-contain rounded-xl" />
       </span>
       <span className="text-[28px] lg:text-[32px] font-black tracking-tight leading-none" style={{ color: NAVY }}>
         <EditableText path="v2.brand.name_prefix" fallback="Suri" as="span" />

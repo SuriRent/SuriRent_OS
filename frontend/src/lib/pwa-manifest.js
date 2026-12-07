@@ -21,7 +21,7 @@ const ROLE_CONFIG = {
   },
   kiosk: {
     name: 'SuriRent Kiosk', shortName: 'Kiosk',
-    theme: '#2563EB', icon: 'kioskpwa',
+    theme: '#2563EB', icon: 'kioskapp',
   },
   huurder: {
     name: 'SuriRent Huurder', shortName: 'Huurder',

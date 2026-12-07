@@ -1361,9 +1361,9 @@ function Footer({ onLogin, apk }) {
         <div className="grid md:grid-cols-4 gap-8 lg:gap-10">
           <div className="md:col-span-2">
             <div className="flex items-center gap-2.5 mb-4">
-              <span className="w-9 h-9 rounded-lg bg-[#FF5C00] p-1.5">
-                <EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/mark-white.png"
-                  alt="" className="w-full h-full object-contain" />
+              <span className="w-9 h-9 rounded-lg">
+                <EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/kioskapp-512.png"
+                  alt="" className="w-full h-full object-contain rounded-lg" />
               </span>
               <span className="text-base font-black text-white">
                 <EditableText path="v2.brand.name_prefix" fallback="Suri" as="span" />
@@ -1667,8 +1667,8 @@ export default function MarketingLandingV2() {
     return (
       <div className="min-h-screen bg-white flex items-center justify-center" data-testid="marketing-skeleton">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-[#FF5C00] flex items-center justify-center shadow-lg animate-pulse">
-            <img loading="lazy" src="/kiosk-icons/mark-white.png" alt="SuriRent" className="w-9 h-9" />
+          <div className="w-16 h-16 rounded-2xl shadow-lg animate-pulse">
+            <img loading="lazy" src="/kiosk-icons/kioskapp-512.png" alt="SuriRent" className="w-full h-full rounded-2xl" />
           </div>
           <div className="h-2 w-24 rounded-full bg-orange-100 overflow-hidden">
             <div className="h-full bg-[#FF5C00] w-1/2 animate-[loader_1.2s_ease-in-out_infinite]" />

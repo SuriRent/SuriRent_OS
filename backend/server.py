@@ -23846,7 +23846,7 @@ _PWA_ROLE_MANIFEST: dict[str, dict] = {
                 "short_name": "Kiosk",
                 "description": "Open de SuriRent-kiosk.",
                 "url": "/kiosk?source=pwa",
-                "icons": [{"src": "/kiosk-icons/kioskpwa-192.png", "sizes": "192x192", "type": "image/png"}],
+                "icons": [{"src": "/kiosk-icons/kioskapp-192.png", "sizes": "192x192", "type": "image/png"}],
             },
         ],
     },
@@ -23888,10 +23888,10 @@ _PWA_ROLE_MANIFEST: dict[str, dict] = {
         "id": "/?app=kiosk",
         "prefer_related_applications": False,
         "icons": [
-            {"src": "/kiosk-icons/kioskpwa-72.png",  "sizes": "72x72",   "type": "image/png", "purpose": "any"},
-            {"src": "/kiosk-icons/kioskpwa-144.png", "sizes": "144x144", "type": "image/png", "purpose": "any"},
-            {"src": "/kiosk-icons/kioskpwa-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
-            {"src": "/kiosk-icons/kioskpwa-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/kiosk-icons/kioskapp-72.png",  "sizes": "72x72",   "type": "image/png", "purpose": "any"},
+            {"src": "/kiosk-icons/kioskapp-144.png", "sizes": "144x144", "type": "image/png", "purpose": "any"},
+            {"src": "/kiosk-icons/kioskapp-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/kiosk-icons/kioskapp-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
         ],
     },
 }

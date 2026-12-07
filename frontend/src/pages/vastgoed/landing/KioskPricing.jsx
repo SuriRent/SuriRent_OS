@@ -14,7 +14,7 @@ function TabletMockup() {
         <div className="flex-1 bg-white rounded-r-[22px] p-4 flex flex-col">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5">
-              <span className="w-6 h-6 rounded-md bg-[#FF5C00] p-[4px]"><EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/mark-white.png" alt="" className="w-full h-full" /></span>
+              <span className="w-6 h-6 rounded-md"><EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/kioskapp-512.png" alt="" className="w-full h-full object-contain rounded-md" /></span>
               <span className="text-[12px] font-black" style={{ color: NAVY }}>
                 <EditableText path="v2.brand.name_prefix" fallback="Suri" as="span" label="Merk · Voorvoegsel" />
                 <EditableText path="v2.brand.name_suffix" fallback="Rent" as="span" label="Merk · Achtervoegsel" className="text-[#FF5C00]" />
