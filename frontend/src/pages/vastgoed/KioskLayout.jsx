@@ -71,7 +71,7 @@ import { NfcLinkModal } from '../../components/NfcLinkModal';
 import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
 import KioskQuickAddDesktop, { useKioskQuickAddRole } from '../../components/KioskQuickAddDesktop';
-import KioskUtilityOrders from '../../components/KioskUtilityOrders';
+import KioskUtilityOrders, { requestId as utilityRequestId } from '../../components/KioskUtilityOrders';
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
@@ -4040,7 +4040,8 @@ function KasgeldPanel({ embedded = false, ui = false, desktop = false }) {
     }
   };
   const removeEntry = async (it) => {
-    if (!window.confirm(`Mutatie "${it.description || it.category}" verwijderen?`)) return;
+    const warning = it.utility_linked ? '\nDe gekoppelde nutsrekeningen worden weer opengezet.' : '';
+    if (!window.confirm(`Mutatie "${it.description || it.category}" verwijderen?${warning}`)) return;
     try { await api.delete(`/kasgeld/${it.id}`); load(); } catch (e) { setErr(formatError(e)); }
   };
   const printKasgeldPayment = async (item) => {
@@ -4948,40 +4949,31 @@ const KASGELD_CATEGORIES = {
     ] },
   ],
   out: [
-    { group: 'Onderhoud & reparaties (vastgoed)', options: [
-      ['onderhoud_loodgieterswerk', 'Loodgieterswerk'],
-      ['onderhoud_elektriciteit', 'Elektra en reparaties'],
-      ['onderhoud_airco', 'Airco-onderhoud'],
-      ['onderhoud_schilderwerk', 'Schilderwerk en kleine bouwkundige aanpassingen'],
-    ] },
-    { group: 'Nutsvoorzieningen (algemeen / leegstand)', options: [
-      ['nutsvoorzieningen_algemeen', 'EBS / SWM gemeenschappelijke ruimtes of leegstand'],
-      ['internet_wifi', 'Internet / Wi-Fi'],
-    ] },
-    { group: 'Schoonmaak & verbruiksartikelen', options: [
-      ['schoonmaak_verbruiksartikelen', 'Schoonmaakmiddelen en verbruiksartikelen'],
-      ['terreinonderhoud', 'Glazenwasser / terreinonderhoud'],
-    ] },
-    { group: 'Beheers- & administratiekosten', options: [
-      ['bankkosten', 'Bankkosten'],
-      ['kantoorbenodigdheden', 'Kantoorbenodigdheden en kasrollen'],
-    ] },
-    { group: 'Belastingen & vergunningen', options: [
-      ['belastingen_vergunningen', 'Huurwaarde-/grondbelasting en vergunningen'],
-    ] },
-    { group: 'Onvoorzien', options: [
-      ['onvoorzien_diversen', 'Onvoorzien / diversen'],
+    { group: 'Uitgaven', options: [
+      ['onderhoud_reparaties', 'Onderhoud & reparaties'],
+      ['nutsvoorzieningen', 'Nutsvoorzieningen'],
+      ['schoonmaak_terreinonderhoud', 'Schoonmaak & terreinonderhoud'],
+      ['beheer_administratie', 'Beheer & administratie'],
+      ['overige_kosten', 'Overige kosten'],
     ] },
   ],
 };
 const kasgeldCategoryOptions = (type) => KASGELD_CATEGORIES[type].flatMap(({ options }) => options);
 const kasInput = 'w-full h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-orange-500 outline-none text-base bg-white';
 
-function KasgeldEditModal({ entry, onClose, onSaved }) {
+function kasgeldCents(value) {
+  const match = String(value).replace(',', '.').match(/^(\d+)(?:\.(\d{0,2}))?$/);
+  return match ? BigInt(match[1]) * 100n + BigInt((match[2] || '').padEnd(2, '0')) : null;
+}
+
+function utilityCashMoney(cents) {
+  const value = BigInt(cents);
+  return `SRD ${(value / 100n).toLocaleString('nl-NL')},${String(value % 100n).padStart(2, '0')}`;
+}
+
+export function KasgeldEditModal({ entry, onClose, onSaved }) {
   const editCategories = kasgeldCategoryOptions(entry.type);
-  const initialCategory = editCategories.some(([value]) => value === entry.category)
-    ? entry.category
-    : editCategories[0][0];
+  const initialCategory = entry.category || editCategories[0][0];
   const [f, setF] = useState({
     type: entry.type, amount: String(entry.amount ?? ''), currency: entry.currency || 'SRD',
     description: entry.description || '', category: initialCategory,
@@ -5012,29 +5004,32 @@ function KasgeldEditModal({ entry, onClose, onSaved }) {
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-2">
           {[['in', 'Inkomsten', ArrowUpRight], ['out', 'Uitgaven', ArrowDownLeft]].map(([v, l, Icon]) => (
-            <button key={v} type="button" onClick={() => setF({ ...f, type: v, category: kasgeldCategoryOptions(v)[0][0] })} data-testid={`kasgeld-edit-type-${v}`}
+            <button key={v} type="button" disabled={entry.utility_linked} onClick={() => setF({ ...f, type: v, category: kasgeldCategoryOptions(v)[0][0] })} data-testid={`kasgeld-edit-type-${v}`}
               className={`h-12 rounded-xl font-black text-sm inline-flex items-center justify-center gap-2 border-2 ${f.type === v ? 'border-orange-500 bg-orange-500 text-white' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
               <Icon className="w-5 h-5" /> {l}
             </button>
           ))}
         </div>
         <div className="grid grid-cols-[1fr_7rem] gap-2">
-          <input inputMode="decimal" value={f.amount} onChange={set('amount')} data-testid="kasgeld-edit-amount" placeholder="Bedrag" className={kasInput} />
-          <select value={f.currency} onChange={set('currency')} data-testid="kasgeld-edit-currency" className={kasInput}>
+          <input inputMode="decimal" value={f.amount} disabled={entry.utility_linked} onChange={set('amount')} data-testid="kasgeld-edit-amount" placeholder="Bedrag" className={kasInput} />
+          <select value={f.currency} disabled={entry.utility_linked} onChange={set('currency')} data-testid="kasgeld-edit-currency" className={kasInput}>
             {['SRD', 'USD', 'EUR'].map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <input value={f.description} onChange={set('description')} data-testid="kasgeld-edit-desc" placeholder="Omschrijving" className={kasInput} />
         <div className="grid grid-cols-2 gap-2">
-          <select value={f.category} onChange={set('category')} data-testid="kasgeld-edit-cat" className={kasInput}>
+          <select value={f.category} disabled={entry.utility_linked} onChange={set('category')} data-testid="kasgeld-edit-cat" className={kasInput}>
+            {f.type === entry.type && entry.category && !editCategories.some(([value]) => value === entry.category) &&
+              <option value={entry.category}>{entry.category.replace(/_/g, ' ')}</option>}
             {KASGELD_CATEGORIES[f.type].map(({ group, options }) => (
               <optgroup key={group} label={group}>
-                {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {options.map(([value, label]) => <option key={value} value={value} disabled={value === 'nutsvoorzieningen' && entry.category !== value}>{label}</option>)}
               </optgroup>
             ))}
           </select>
           <input type="date" value={f.entry_date} onChange={set('entry_date')} data-testid="kasgeld-edit-date" className={kasInput} />
         </div>
+        {entry.utility_linked && <p className="text-xs text-slate-600">Verwijder deze mutatie om de gekoppelde nutsrekeningen weer open te zetten of het bedrag te wijzigen.</p>}
         {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2" data-testid="kasgeld-edit-err">{err}</p>}
       </div>
     </KioskModalShell>
@@ -5091,7 +5086,7 @@ function KasgeldMonthPicker({ groups, selected, onPick, onClose }) {
     </div>, document.body);
 }
 
-function KasgeldMutationModal({ onClose, onSaved, canBackdate = false, ui = false }) {
+export function KasgeldMutationModal({ onClose, onSaved, canBackdate = false, ui = false }) {
   const [step, setStep] = useState('amount');  // 'amount' | 'details'
   const [type, setType] = useState('in');
   const [amount, setAmount] = useState('');
@@ -5104,12 +5099,29 @@ function KasgeldMutationModal({ onClose, onSaved, canBackdate = false, ui = fals
   const [err, setErr] = useState('');
   const sheetRef = useRef(null);
   const descInputRef = useRef(null);
+  const utilityRequestRef = useRef(null);
+  const [utilityTotal, setUtilityTotal] = useState(null);
+  const [utilityError, setUtilityError] = useState('');
+  const [utilityRefresh, setUtilityRefresh] = useState(0);
+  const utilitySelected = type === 'out' && category === 'nutsvoorzieningen';
   const keyboardOpen = useKeyboardOpen();
   const fullPageDetails = ui && step === 'details';
   useVisualViewportPosition(sheetRef, 640, {
     settleDelay: ui ? 120 : 0,
     pinToTop: fullPageDetails,
   });
+
+  useEffect(() => {
+    if (!utilitySelected) return undefined;
+    let active = true;
+    setUtilityTotal(null);
+    setUtilityError('');
+    const useAdmin = canBackdate && !getKioskEmployee()?.id;
+    api.get(useAdmin ? '/kasgeld/utility-total' : '/kiosk/kasgeld/utility-total')
+      .then(({ data }) => { if (active) setUtilityTotal(data); })
+      .catch((e) => { if (active) setUtilityError(formatError(e)); });
+    return () => { active = false; };
+  }, [utilitySelected, canBackdate, utilityRefresh]);
 
   useEffect(() => {
     const body = document.body;
@@ -5155,16 +5167,41 @@ function KasgeldMutationModal({ onClose, onSaved, canBackdate = false, ui = fals
     const n = parseFloat(String(amount).replace(',', '.'));
     if (!n || n <= 0) { setErr('Bedrag moet groter dan 0 zijn'); setStep('amount'); return; }
     if (!description.trim()) { setErr('Omschrijving is verplicht'); return; }
+    if (utilitySelected) {
+      if (currency !== 'SRD') { setErr('Nutsrekeningen kunnen alleen in SRD worden geboekt.'); return; }
+      if (!utilityTotal || !utilityTotal.count) { setErr('Er zijn geen openstaande nutsrekeningen beschikbaar.'); return; }
+      const cents = kasgeldCents(amount);
+      if (cents === null || cents !== kasgeldCents(String(n)) || cents !== BigInt(utilityTotal.total_cents)) {
+        setErr(`Het bedrag moet exact gelijk zijn aan ${utilityCashMoney(utilityTotal.total_cents)}.`);
+        return;
+      }
+      if (!utilityRequestRef.current) {
+        if (!globalThis.crypto?.randomUUID && !globalThis.crypto?.getRandomValues) {
+          setErr('Dit apparaat kan geen veilig aanvraagnummer maken. Gebruik een ondersteunde browser.');
+          return;
+        }
+        utilityRequestRef.current = utilityRequestId();
+      }
+    }
     setSaving(true); setErr('');
     try {
       const useAdmin = canBackdate && !getKioskEmployee()?.id;
       const { data } = await api.post(useAdmin ? '/kasgeld' : withKioskEmployee('/kiosk/kasgeld'), {
         type, amount: n, currency,
         description: description.trim(), category,
+        ...(utilitySelected ? { request_id: utilityRequestRef.current } : {}),
         ...(canBackdate && entryDate ? { entry_date: entryDate } : {}),
       });
       setSaved(data);
-    } catch (e) { setErr(formatError(e)); }
+    } catch (e) {
+      setErr(utilitySelected && !e?.response
+        ? 'Geen antwoord ontvangen. Probeer opnieuw met dezelfde gegevens; controleer ook het kasgeld en de nutsrekeningen.'
+        : formatError(e));
+      if (utilitySelected && [400, 409].includes(e?.response?.status)) {
+        utilityRequestRef.current = null;
+        setUtilityRefresh((v) => v + 1);
+      }
+    }
     finally { setSaving(false); }
   };
 
@@ -5310,6 +5347,14 @@ function KasgeldMutationModal({ onClose, onSaved, canBackdate = false, ui = fals
                 ))}
               </select>
             </label>
+
+            {utilitySelected && <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-3 text-sm text-slate-800" data-testid="kasgeld-utility-total">
+              <p>Alle openstaande nutsrekeningen worden gekoppeld en als betaald gemarkeerd.</p>
+              {utilityTotal ? <p className="mt-1 font-black">{utilityTotal.count} openstaand · {utilityCashMoney(utilityTotal.total_cents)}</p>
+                : utilityError ? <p className="mt-1 text-red-700">{utilityError} <button type="button" className="underline" onClick={() => setUtilityRefresh((v) => v + 1)}>Opnieuw laden</button></p>
+                  : <p className="mt-1">Totaal laden…</p>}
+              {currency !== 'SRD' && <p className="mt-1 font-bold text-red-700">Kies SRD bij het bedrag.</p>}
+            </div>}
 
             {canBackdate && (
               <label className="block min-w-0 w-full">
@@ -6047,7 +6092,7 @@ function KioskUiAdminStep({ id, onBack, children }) {
   );
 }
 
-function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, headerAction, wide = false, tall = false, xwide = false, fullscreenMobile = false }) {
+function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, footerClassName = '', headerAction, wide = false, tall = false, xwide = false, fullscreenMobile = false, clipMobileOverflow = false }) {
   const [host, setHost] = useState(null);
   const modalRef = useRef(null);
   const { colorMode } = useContext(KioskThemeCtx);
@@ -6061,7 +6106,7 @@ function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testI
       <div ref={modalRef} onClick={(e) => e.stopPropagation()}
         className={`kiosk-standard-form absolute inset-x-0 top-0 w-full h-full ${fullscreenMobile
           ? `${tall ? 'md:h-[88dvh]' : 'md:h-auto'} ${xwide ? 'md:max-w-[42rem] lg:max-w-5xl' : wide ? 'md:max-w-[42rem]' : 'md:max-w-md'} md:max-h-[90dvh] md:rounded-2xl md:static md:inset-auto`
-          : `${tall ? 'sm:h-[88dvh]' : 'sm:h-auto'} ${xwide ? 'sm:max-w-[42rem] lg:max-w-5xl' : wide ? 'sm:max-w-[42rem]' : 'sm:max-w-md'} sm:max-h-[90dvh] sm:rounded-2xl sm:static sm:inset-auto`} bg-white flex flex-col overflow-hidden`}
+          : `${tall ? 'sm:h-[88dvh]' : 'sm:h-auto'} ${xwide ? 'sm:max-w-[42rem] lg:max-w-5xl' : wide ? 'sm:max-w-[42rem]' : 'sm:max-w-md'} sm:max-h-[90dvh] sm:rounded-2xl sm:static sm:inset-auto`} bg-white flex flex-col overflow-hidden ${clipMobileOverflow ? 'max-md:overflow-clip' : ''}`}
         data-testid={`${testId}-form`}>
         <ModalHostContext.Provider value={tall ? host : null}>
         <div className="kiosk-modal-head kiosk-theme-header flex-none flex items-center justify-between gap-3 px-5 pb-4 bg-white border-b border-slate-100"
@@ -6090,7 +6135,7 @@ function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testI
           {typeof children === 'function' ? children({ accent: 'focus:border-orange-500' }) : children}
         </div>
         {footer && (
-          <div className="kiosk-modal-footer flex-none border-t border-slate-100 px-5 py-3 bg-white"
+          <div className={`kiosk-modal-footer flex-none border-t border-slate-100 px-5 py-3 bg-white ${footerClassName}`}
             style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}>
             {footer}
           </div>
