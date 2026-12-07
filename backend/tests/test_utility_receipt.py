@@ -30,7 +30,11 @@ def test_printer_receipt_groups_connections_and_preserves_totals():
     assert all(any(number in row for row in text) for number in ("000364138", "000364144", "000364148", "000449528"))
     assert all(any(amount in row for row in text) for amount in ("20.011,89", "93,50", "3.996,25", "24.101,64"))
     assert text.index("EBS STROOM") < text.index("SWM WATER") < text.index("TELESUR INTERNET")
-    assert "TOTAAL TE BETALEN" in text and "GEEN BETALINGSBEWIJS" in text
+    assert "TOTAAL TE BETALEN" in text
+    joined = " ".join(text)
+    for removed in ("OPENSTAANDE REKENINGEN", "GEEN BETALINGSBEWIJS", "Maand:", "Opdracht:", "Controleer of"):
+        assert removed not in joined
+    assert "test-order" not in joined
     assert all(len(line["text"]) <= 21 for line in lines)
     assert all(line["align"] in ("left", "center") for line in lines)
 
@@ -63,7 +67,11 @@ def test_image_contains_original_fields_totals_and_keeps_long_values_inside_bord
     assert image.format == "PNG" and image.width == 960
     texts = [text for text, _ in text_boxes]
     assert all(item in texts for item in ("BETAALOPDRACHT", "EBS STROOM", "SWM WATER",
-                                          "TELESUR INTERNET", "TOTAAL TE BETALEN", "GEEN BETALINGSBEWIJS"))
+                                          "TELESUR INTERNET", "TOTAAL TE BETALEN"))
+    joined = " ".join(texts)
+    for removed in ("OPENSTAANDE REKENINGEN", "GEEN BETALINGSBEWIJS", "Maand:", "Opdracht:", "Controleer of"):
+        assert removed not in joined
+    assert "test-order" not in joined
     assert "SRD 10.000.024.101,64" in texts
     assert sum(text.count("9") for text in texts) >= 80
     assert sum(text.count("8") for text in texts) >= 80

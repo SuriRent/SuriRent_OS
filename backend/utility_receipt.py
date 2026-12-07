@@ -37,8 +37,7 @@ def utility_receipt_lines(order, company_name, width=21):
 
     lines = wrap(company_name, align="center", bold=True, size="large")
     lines += [line("BETAALOPDRACHT", "center", True)]
-    lines += wrap("OPENSTAANDE REKENINGEN", align="center", bold=True)
-    lines += [line("GEEN BETALINGSBEWIJS", "center"), line("-" * width)]
+    lines += [line("-" * width)]
     for provider, title, bills in _sections(order):
         lines += [line(title, bold=True)]
         groups = defaultdict(list)
@@ -55,7 +54,6 @@ def utility_receipt_lines(order, company_name, width=21):
                     lines += wrap(f"Adres: {account['address']}")
                 if account.get("name"):
                     lines += wrap(f"Naam: {account['name']}")
-                lines += wrap(f"Maand: {bill['period']}")
         if provider == "ebs" or len(bills) > 1:
             lines += wrap(f"Subtotaal: {_money(sum(bill['amount_cents'] for bill in bills))}", bold=True)
         lines += [line("-" * width)]
@@ -63,8 +61,6 @@ def utility_receipt_lines(order, company_name, width=21):
     lines += wrap(_money(sum(bill["amount_cents"] for bill in order["bills"])), bold=True)
     lines += [line("-" * width)]
     lines += wrap(f"Datum: {order['created_at'][:10]}")
-    lines += wrap(f"Opdracht: {order['id']}")
-    lines += wrap("Controleer of de rekening nog openstaat.", align="center")
     lines += [line(""), line("")]
     return lines
 
@@ -138,9 +134,8 @@ def render_utility_receipt_png(order, company_name):
 
     ops.append(("icon",))
     text(225, y, "BETAALOPDRACHT", title_font)
-    text(225, y + 67, "OPENSTAANDE REKENINGEN", bold_font)
-    text(225, y + 110, "TER VERWERKING BOEKHOUDING", body_font)
-    y = 240
+    text(225, y + 67, "TER VERWERKING BOEKHOUDING", body_font)
+    y = 220
     rule(y)
     y += 28
     for provider, heading, bills in _sections(order):
@@ -159,7 +154,6 @@ def render_utility_receipt_png(order, company_name):
                     wrapped(f"Adres: {account['address']}", small_font, step=34)
                 if account.get("name"):
                     wrapped(f"Naam: {account['name']}", small_font, step=34)
-                wrapped(f"Maand: {bill['period']}", small_font, step=34)
                 y += 7
         if provider == "ebs" or len(bills) > 1:
             rule(y)
@@ -182,9 +176,6 @@ def render_utility_receipt_png(order, company_name):
     y += 25
     wrapped(company_name, bold_font)
     wrapped(f"Datum: {order['created_at'][:10]}", small_font, step=34)
-    wrapped(f"Opdracht: {order['id']}", small_font, step=34)
-    wrapped("GEEN BETALINGSBEWIJS", bold_font)
-    wrapped("Controleer of de rekening nog openstaat.", small_font, step=34)
     height = y + 65
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
