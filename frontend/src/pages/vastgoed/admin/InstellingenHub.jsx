@@ -76,12 +76,12 @@ export const RENDER = {
   'bon-printer': () => <BonPrinter />,
   'kiosk-apparaten': () => <KioskDevices />,
   website: () => <WebsiteSettings />,
-  notificaties: () => <Notifications embedded />,
+  notificaties: (visible) => <Notifications embedded active={visible} />,
   backup: () => <BackupRestore />,
   domein: () => <SettingsPage initialSection="domain" hideSubNav />,
 };
 
-export default function InstellingenHub({ embedded = false, section = null }) {
+export default function InstellingenHub({ embedded = false, section = null, visible = true }) {
   const location = useLocation();
   const navigate = useBrandedNavigate();
   const { activeCompany } = useAuth();
@@ -137,7 +137,7 @@ export default function InstellingenHub({ embedded = false, section = null }) {
         </div>
       </div>
       <div className="min-w-0 w-full" data-testid={`instellingen-content-${current.id}`} key={current.id}>
-        {RENDER[current.id]()}
+        {RENDER[current.id](visible)}
       </div>
     </div>
   );

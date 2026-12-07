@@ -555,6 +555,7 @@ async def lifespan(app: FastAPI):
     await db.users.create_index("email", unique=True)
     await db.kiosk_id_owners.create_index("kiosk_id", unique=True)
     await db.users.create_index([("company_id", 1), ("role", 1)])
+    await db.notifications.create_index([("company_id", 1), ("user_id", 1), ("type", 1), ("created_at", -1), ("id", -1)])
     await db.apartments.create_index("number")
     await db.apartments.create_index("company_id")
     await db.tenants.create_index("name")
@@ -20533,6 +20534,45 @@ def _push_category(data: dict | None) -> str | None:
     return _PUSH_KIND_CATEGORY.get(d.get("kind"))
 
 
+async def _record_admin_notification(company_id: str, user_ids: list, title: str, body: str, data: dict | None = None):
+    if not company_id or not user_ids:
+        return
+    category = _push_category(data)
+    created_at = iso(now_utc())
+    records = [{
+        "id": new_id(), "company_id": company_id, "user_id": user_id,
+        "type": "admin_push", "category": category or "other",
+        "title": title, "body": body, "created_at": created_at,
+    } for user_id in set(user_ids)]
+    try:
+        await db.notifications.insert_many(records)
+    except Exception:
+        _logging.exception("Failed to store admin notification history for company %s", company_id)
+
+
+@api.get("/push/history")
+async def push_history(before: Optional[str] = None, user=Depends(get_current_user)):
+    if user.get("staff") or user.get("role") not in ("admin", "owner", "boekhouder"):
+        raise HTTPException(status_code=403, detail="Onvoldoende rechten")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    query = {"company_id": cid, "user_id": user["id"], "type": "admin_push"}
+    if before:
+        previous = await db.notifications.find_one({**query, "id": before}, {"_id": 0, "created_at": 1, "id": 1})
+        if not previous:
+            raise HTTPException(status_code=404, detail="Melding niet gevonden")
+        query["$or"] = [
+            {"created_at": {"$lt": previous["created_at"]}},
+            {"created_at": previous["created_at"], "id": {"$lt": previous["id"]}},
+        ]
+    cursor = db.notifications.find(query, {
+        "_id": 0, "id": 1, "title": 1, "body": 1, "category": 1, "created_at": 1,
+    }).sort([("created_at", -1), ("id", -1)]).limit(51)
+    items = [item async for item in cursor]
+    return {"items": items[:50], "next_before": items[49]["id"] if len(items) > 50 else None}
+
+
 class PushPrefsIn(BaseModel):
     prefs: dict
 
@@ -20906,14 +20946,18 @@ async def _notify_company_admins(company_id: str, title: str, body: str, data: d
     else:
         user_query["company_id"] = company_id
     admin_ids = []
+    history_ids = []
     push_cat = _push_category(data)
     async for u in db.users.find(
         user_query,
-        {"_id": 0, "id": 1, "push_prefs": 1},
+        {"_id": 0, "id": 1, "company_id": 1, "disabled": 1, "push_prefs": 1},
     ):
         if push_cat and (u.get("push_prefs") or {}).get(push_cat) is False:
             continue
         admin_ids.append(u["id"])
+        if u.get("company_id") == company_id and not u.get("disabled"):
+            history_ids.append(u["id"])
+    await _record_admin_notification(company_id, history_ids, title, body, data)
     # SSE ALTIJD broadcasten (ook als er geen push-subs of admin_ids zijn),
     # zodat open admin-tabs live updates krijgen zonder OS-push setup. Voorheen
     # returnde deze functie vroeg als er geen push-subs waren, waardoor de
@@ -21476,6 +21520,8 @@ class PushTestIn(BaseModel):
 @api.post("/push/test")
 async def push_test(body: PushTestIn, user=Depends(get_current_user)):
     """Send a test push to all subscriptions of current admin."""
+    if not user.get("staff") and user.get("role") in ("admin", "owner", "boekhouder"):
+        await _record_admin_notification(company_id_of(user), [user["id"]], body.title, body.body, {"kind": "test"})
     sent = 0
     failed = 0
     cursor = db.push_subs.find({"user_id": user["id"]}, {"_id": 0})
@@ -21500,6 +21546,8 @@ async def push_notify_overdue(user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
     overdue = await _company_overdue_tenants(cid)
     msg = _overdue_summary_text(overdue)
+    if not user.get("staff") and user.get("role") in ("admin", "owner", "boekhouder"):
+        await _record_admin_notification(cid, [user["id"]], "Achterstallige huur", msg, {"kind": "overdue"})
     sent = 0
     async for sub in db.push_subs.find({"user_id": user["id"]}, {"_id": 0}):
         result = send_push(
