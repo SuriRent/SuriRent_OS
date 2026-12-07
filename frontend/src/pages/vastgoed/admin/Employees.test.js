@@ -2,17 +2,21 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../../lib/api';
 import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
+import { ModalHostContext } from '../../../components/KeyboardSafeModal';
 import Employees from './Employees';
 
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 let mockEmployees;
 let mockError;
 let mockPayroll;
+let originalMatchMedia;
 jest.mock('../../../lib/swr', () => ({
   useApiSWR: (url) => ({ data: url === '/employees' ? mockEmployees : mockPayroll, error: url === '/employees' ? mockError : null, mutate: mockRefetch }),
 }));
 
 beforeEach(() => {
+  originalMatchMedia = window.matchMedia;
+  window.matchMedia = () => ({ matches: true });
   mockEmployees = Array.from({ length: 9 }, (_, i) => ({
     id: `e${i}`, name: i === 1 ? 'Persoon 0' : `Persoon ${i}`, role: 'Beheer', app_role: 'admin',
     phone: '12345', email: 'test@example.com', monthly_salary: 1000, currency: 'SRD', active: true,
@@ -20,6 +24,40 @@ beforeEach(() => {
   mockError = null;
   mockPayroll = { periods: [], cash_enabled: false };
   localStorage.clear();
+});
+
+afterEach(() => {
+  window.matchMedia = originalMatchMedia;
+});
+
+test('uitbetaling opent als aparte popup boven de personeelslijst', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const width = window.innerWidth;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ModalHostContext.Provider value={host}><Employees embedded /></ModalHostContext.Provider>));
+    await act(async () => host.querySelector('[data-testid="salary-payout-open-e0"]').click());
+    const popup = document.querySelector('[data-testid="salary-payout-modal"]');
+    expect(popup.parentElement).toBe(document.body);
+    expect(host.querySelector('[data-testid="salary-payout-modal"]')).toBeNull();
+    expect(popup.textContent).toContain('Voer het uitbetalingsbedrag in');
+    expect(popup.firstElementChild.className).toContain('items-end');
+    for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'dot', '0', 'back']) {
+      expect(popup.querySelector(`[data-testid="salary-payout-npad-key-${key}"]`)).not.toBeNull();
+    }
+    await act(async () => popup.querySelector('[aria-label="Sluiten"]').click());
+    expect(document.querySelector('[data-testid="salary-payout-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="emp-row-e0"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });
 
 test('kioskmedewerker kan personeel beheren zonder beheerderlogin te wijzigen', async () => {
@@ -60,21 +98,22 @@ test('een onzekere uitbetaling wordt na sluiten met dezelfde aanvraag opnieuw ge
   try {
     await act(async () => root.render(<Employees embedded />));
     await act(async () => host.querySelector('[data-testid="salary-payout-open-e0"]').click());
-    const input = document.body.querySelector('[data-testid="salary-payout-amount"]');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '250');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    const key = async (value) => act(async () => document.body.querySelector(`[data-testid="salary-payout-npad-key-${value}"]`).click());
+    await key('2'); await key('5'); await key('0'); await key('dot'); await key('7'); await key('3'); await key('4');
+    expect(document.body.querySelector('[data-testid="salary-payout-amount-display"]').textContent).toContain('250.73');
+    await key('back');
+    expect(document.body.querySelector('[data-testid="salary-payout-amount-display"]').textContent).toContain('250.7');
     await act(async () => document.body.querySelector('[data-testid="salary-payout-save"]').click());
     expect(document.body.textContent).toContain('Netwerkfout');
     const first = post.mock.calls[0][1];
+    expect(first.amount).toBe('250.7');
     await act(async () => document.body.querySelector('[aria-label="Sluiten"]').click());
     await act(async () => host.querySelector('[data-testid="salary-payout-open-e0"]').click());
-    expect(document.body.querySelector('[data-testid="salary-payout-amount"]').disabled).toBe(true);
+    expect(document.body.querySelector('[data-testid="salary-payout-npad-key-2"]').disabled).toBe(true);
     await act(async () => document.body.querySelector('[data-testid="salary-payout-save"]').click());
     expect(post.mock.calls[1][1]).toEqual(first);
     expect(document.body.textContent).toContain('eerdere poging blijft onbevestigd');
-    expect(document.body.querySelector('[data-testid="salary-payout-amount"]').disabled).toBe(true);
+    expect(document.body.querySelector('[data-testid="salary-payout-npad-key-2"]').disabled).toBe(true);
     await act(async () => document.body.querySelector('[data-testid="salary-payout-save"]').click());
     expect(post.mock.calls[2][1]).toEqual(first);
   } finally {
@@ -85,6 +124,65 @@ test('een onzekere uitbetaling wordt na sluiten met dezelfde aanvraag opnieuw ge
     if (cryptoDescriptor) Object.defineProperty(globalThis, 'crypto', cryptoDescriptor);
     else delete globalThis.crypto;
     window.matchMedia = matchMedia;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('kioskuitbetaling weigert bedragen boven het openstaande salaris', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const post = jest.spyOn(api, 'post');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    mockPayroll.periods = [{ id: 'period-e0', employee_id: 'e0', salary: 1000, paid: 250, remaining: 750, currency: 'SRD', payouts: [] }];
+    await act(async () => root.render(<Employees embedded />));
+    await act(async () => host.querySelector('[data-testid="salary-payout-open-e0"]').click());
+    for (const digit of ['7', '5', '1']) {
+      await act(async () => document.body.querySelector(`[data-testid="salary-payout-npad-key-${digit}"]`).click());
+    }
+    await act(async () => document.body.querySelector('[data-testid="salary-payout-save"]').click());
+    expect(document.body.querySelector('[role="alert"]').textContent).toContain('niet hoger dan het openstaande salaris');
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    post.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test.each([
+  [{ sms: { status: 'accepted' }, print: { status: 'queued' } }, 'SMS met bon aangeboden', 'afdrukken is nog niet bevestigd'],
+  [{ sms: { status: 'unavailable' }, print: { status: 'unavailable' } }, 'SMS niet verzonden', 'Geen actieve kioskprinter'],
+])('toont de status van salarisbon en printopdracht', async (delivery, smsText, printText) => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { randomUUID: () => '12345678-1234-4234-8234-123456789abc' } });
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { payouts: [{ id: '12345678-1234-4234-8234-123456789abc', delivery }] } });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Employees embedded />));
+    await act(async () => host.querySelector('[data-testid="salary-payout-open-e0"]').click());
+    await act(async () => document.body.querySelector('[data-testid="salary-payout-npad-key-1"]').click());
+    await act(async () => document.body.querySelector('[data-testid="salary-payout-save"]').click());
+    const result = document.body.querySelector('[data-testid="salary-payout-delivery"]');
+    expect(result.textContent).toContain(smsText);
+    expect(result.textContent).toContain(printText);
+    expect(document.body.querySelector('[data-testid="salary-payout-save"]')).toBeNull();
+    expect(localStorage.length).toBe(0);
+    await act(async () => [...document.querySelectorAll('[data-testid="salary-payout-modal"] button')].find((button) => button.textContent === 'Klaar').click());
+    expect(document.body.querySelector('[data-testid="salary-payout-modal"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    post.mockRestore();
+    if (cryptoDescriptor) Object.defineProperty(globalThis, 'crypto', cryptoDescriptor);
+    else delete globalThis.crypto;
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
@@ -117,7 +215,12 @@ test('desktop toont personeel en uitbetalingen zonder loonstroken', async () => 
     ]);
     expect(host.querySelector('[data-testid="emp-open-e0"]')).toBeNull();
     await click('salary-payout-open-e0');
-    expect(document.body.querySelector('[data-testid="salary-payout-payout-e0"]')).not.toBeNull();
+    await act(async () => document.body.querySelector('[data-testid="salary-payout-history"]').click());
+    expect(document.body.querySelector('[data-testid="salary-payout-payout-e0"]').textContent).toContain('250');
+    await act(async () => document.body.querySelector('[data-testid="salary-reverse-payout-e0"]').click());
+    expect(document.body.querySelector('[data-testid="salary-reverse-confirm"]')).not.toBeNull();
+    await act(async () => [...document.querySelectorAll('[data-testid="salary-payout-modal"] button')].find((button) => button.textContent === 'Terug').click());
+    expect(document.body.querySelector('[data-testid="salary-payout-npad-grid"]')).not.toBeNull();
     await act(async () => document.body.querySelector('[data-testid="salary-payout-modal"] [aria-label="Sluiten"]').click());
     await click('emp-pin-e0');
     expect(document.body.querySelector('[data-testid="kiosk-pin-modal"]').textContent).toContain('Persoon 0');

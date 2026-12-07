@@ -872,7 +872,13 @@ async def lifespan(app: FastAPI):
 
     from routes.rent_checkout import poll_pending
     rent_checkout_task = asyncio.create_task(poll_pending())
+    salary_delivery_task = asyncio.create_task(_salary_delivery_loop())
     yield
+    salary_delivery_task.cancel()
+    try:
+        await salary_delivery_task
+    except asyncio.CancelledError:
+        pass
     rent_checkout_task.cancel()
     try:
         await rent_checkout_task
@@ -13288,14 +13294,17 @@ async def kiosk_printers_online(_session=Depends(get_kiosk_session)):
     return await _online_printers(_session["company_id"])
 
 
-async def _publish_remote_print(cid: str, printer_id: str, payload: dict) -> str:
+async def _publish_remote_print(cid: str, printer_id: str, payload: dict, *, strict: bool = False) -> str:
     """Printopdracht strikt binnen het bedrijf: printer moet van dit bedrijf zijn én online."""
     prn = await db.kiosk_printers.find_one({"id": printer_id, "company_id": cid, "revoked": {"$ne": True}}, {"_id": 0, "id": 1})
     if not prn or printer_id not in {p["id"] for p in await _online_printers(cid)}:
         raise HTTPException(status_code=409, detail="Deze KT-V520 is niet online")
     job_id = str(uuid.uuid4())
-    await _kb_publish(_kiosk_admin_channel(cid), {**payload, "type": "REMOTE_PRINT", "job_id": job_id,
-                                                  "company_id": cid, "target": printer_id})
+    event = {**payload, "type": "REMOTE_PRINT", "job_id": job_id, "company_id": cid, "target": printer_id}
+    if strict:
+        await _kb_publish(_kiosk_admin_channel(cid), event, strict=True)
+    else:
+        await _kb_publish(_kiosk_admin_channel(cid), event)
     return job_id
 
 
@@ -15718,6 +15727,16 @@ async def sms_receipt_image(token: str):
         if not invoice:
             raise HTTPException(status_code=404, detail="Factuur niet beschikbaar")
         response = await _invoice_image_response(invoice)
+    elif link.get("document_type") == "salary_payout":
+        try:
+            period_id, payout_id = link["salary_payout_id"].split(":", 1)
+        except (KeyError, ValueError):
+            raise HTTPException(status_code=404, detail="Bon niet beschikbaar")
+        period, payout = await _find_salary_payout(link["company_id"], period_id, payout_id)
+        data = await _salary_receipt_data(period, payout)
+        png = await asyncio.to_thread(_render_receipt_png, data)
+        jpg = await asyncio.to_thread(_receipt_png_to_jpg, png)
+        response = Response(content=jpg, media_type="image/jpeg")
     else:
         payment = await db.payments.find_one({
             "id": link["payment_id"], "company_id": link["company_id"],
@@ -18227,6 +18246,145 @@ def _salary_period_out(doc: dict) -> dict:
     }
 
 
+async def _find_salary_payout(cid: str, period_id: str, payout_id: str):
+    period = await db.salary_periods.find_one({"id": period_id, "company_id": cid}, {"_id": 0})
+    payout = next((p for p in (period or {}).get("payouts", []) if p["id"] == payout_id), None)
+    if not payout:
+        raise HTTPException(status_code=404, detail="Uitbetaling niet gevonden")
+    return period, payout
+
+
+async def _salary_receipt_data(period: dict, payout: dict) -> dict:
+    import textwrap
+
+    company = await db.companies.find_one({"id": period["company_id"]}, {"_id": 0, "name": 1}) or {}
+    settings = await db.company_settings.find_one({"company_id": period["company_id"]}, {"_id": 0, "receipts": 1}) or {}
+    font_size, fonts, zoom = _receipt_fonts(settings.get("receipts") or {})
+    width = 21
+    amount = f"{Decimal(payout['amount_cents']) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    def line(text, align="left", bold=False, size="normal"):
+        return {"text": text, "align": align, "bold": bold, "size": size}
+
+    def wrapped(text, **options):
+        return [line(part, **options) for part in textwrap.wrap(str(text), width=width) or [""]]
+
+    dt = datetime.fromisoformat(payout["created_at"].replace("Z", "+00:00"))
+    date = dt.astimezone(timezone(timedelta(hours=-3))).strftime("%d-%m-%Y %H:%M")
+    lines = wrapped(company.get("name") or "SuriRent", align="center", bold=True, size="large")
+    lines += [line("SALARIS UITBETALING", "center", True), line("-" * width)]
+    lines += wrapped(f"Bon: {payout['id']}")
+    lines += wrapped(f"Datum: {date}")
+    lines += wrapped(f"Werknemer: {period.get('employee_name') or 'Werknemer'}")
+    lines += wrapped(f"Periode: {period['period_month']:02d}-{period['period_year']}")
+    lines += [line("-" * width)] + wrapped(f"Uitbetaald: {period['currency']} {amount}", bold=True)
+    if payout.get("reversed"):
+        lines += [line("-" * width), line("TERUGGEDRAAID", "center", True)]
+    lines += [line(""), line("")]
+    return {
+        "template": "lines", "receipt_type": "salary", "printer": "kt-v520",
+        "paper_width": 58, "cols": width, "lines": lines,
+        "lettergrootte": font_size, "textZoom": zoom,
+        "fontSizes": {"tekst": fonts[0], "bedrijfsnaam": fonts[1], "kwitantie": fonts[2], "bedrag": fonts[3]},
+    }
+
+
+async def _salary_delivery_claim(period: dict, payout_id: str, channel: str) -> bool:
+    result = await db.salary_periods.update_one(
+        {"id": period["id"], "company_id": period["company_id"],
+         "payouts": {"$elemMatch": {"id": payout_id, "reversed": False, f"delivery.{channel}.status": "pending"}}},
+        {"$set": {f"payouts.$.delivery.{channel}.status": "sending"}},
+    )
+    return bool(result.modified_count)
+
+
+async def _salary_delivery_set(period: dict, payout_id: str, channel: str, result: dict):
+    await db.salary_periods.update_one(
+        {"id": period["id"], "company_id": period["company_id"], "payouts.id": payout_id},
+        {"$set": {f"payouts.$.delivery.{channel}": result}},
+    )
+
+
+async def _cancel_reversed_salary_delivery(period: dict, payout_id: str):
+    for channel in ("sms", "print"):
+        await db.salary_periods.update_one(
+            {"id": period["id"], "company_id": period["company_id"],
+             "payouts": {"$elemMatch": {"id": payout_id, "reversed": True, f"delivery.{channel}.status": "pending"}}},
+            {"$set": {f"payouts.$.delivery.{channel}.status": "cancelled"}},
+        )
+
+
+async def _process_salary_delivery(period: dict, payout_id: str) -> dict:
+    cid = period["company_id"]
+    payout = next(p for p in period["payouts"] if p["id"] == payout_id)
+    if payout.get("reversed"):
+        await _cancel_reversed_salary_delivery(period, payout_id)
+    if await _salary_delivery_claim(period, payout_id, "sms"):
+        sending = False
+        try:
+            employee = await db.employees.find_one({"id": period["employee_id"], "company_id": cid}, {"_id": 0, "phone": 1}) or {}
+            phone = (employee.get("phone") or "").strip()
+            cfg = await get_company_section(cid, "messente")
+            if not phone or not cfg.get("enabled") or not (cfg.get("sms_from") or "").strip():
+                await _salary_delivery_set(period, payout_id, "sms", {"status": "unavailable"})
+            else:
+                from messente_service import _validate_number
+                _validate_number(phone)
+                text = f"Salarisuitbetaling {period['currency']} {Decimal(payout['amount_cents']) / 100:.2f}."
+                message = await _sms_document_message(cid, "salary_payout", f"{period['id']}:{payout_id}", text)
+                sending = True
+                await _send_company_sms(cid, cfg, phone, message, "Salarisuitbetaling")
+                await _salary_delivery_set(period, payout_id, "sms", {"status": "accepted"})
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Salarisbon-SMS mislukt of onbevestigd voor uitbetaling %s", payout_id)
+            await _salary_delivery_set(period, payout_id, "sms", {"status": "unconfirmed" if sending else "failed"})
+    if await _salary_delivery_claim(period, payout_id, "print"):
+        try:
+            printers = await _online_printers(cid)
+            if not printers:
+                await _salary_delivery_set(period, payout_id, "print", {"status": "unavailable"})
+            else:
+                data = await _salary_receipt_data(period, payout)
+                queued = 0
+                for printer in printers:
+                    try:
+                        await _publish_remote_print(cid, printer["id"], {"salary_payout_id": payout_id, "data": data}, strict=True)
+                        queued += 1
+                    except Exception:
+                        _logging.getLogger("uvicorn.error").exception("Salarisbon printopdracht mislukt voor printer %s", printer["id"])
+                await _salary_delivery_set(period, payout_id, "print", {
+                    "status": "queued" if queued == len(printers) else "partial" if queued else "failed",
+                    "queued": queued, "total": len(printers),
+                })
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Salarisbon printen mislukt voor uitbetaling %s", payout_id)
+            await _salary_delivery_set(period, payout_id, "print", {"status": "unconfirmed"})
+    current = await db.salary_periods.find_one({"id": period["id"], "company_id": cid}, {"_id": 0})
+    return _salary_period_out(current)
+
+
+async def _recover_salary_deliveries():
+    pending = {"$or": [{"delivery.sms.status": "pending"}, {"delivery.print.status": "pending"}]}
+    periods = await db.salary_periods.find({"payouts": {"$elemMatch": pending}}, {"_id": 0}).to_list(100)
+    for period in periods:
+        for payout in period.get("payouts", []):
+            delivery = payout.get("delivery") or {}
+            if any((delivery.get(channel) or {}).get("status") == "pending" for channel in ("sms", "print")):
+                try:
+                    await _process_salary_delivery(period, payout["id"])
+                except Exception:
+                    _logging.getLogger("uvicorn.error").exception("Herstel salarisbon mislukt voor uitbetaling %s", payout["id"])
+
+
+async def _salary_delivery_loop():
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await _recover_salary_deliveries()
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Herstel salarisbonnen mislukt")
+
+
 @api.get("/salary-payouts")
 async def list_salary_payouts(period_month: int = Query(ge=1, le=12), period_year: int = Query(ge=2000, le=9999),
                               user=Depends(get_current_user)):
@@ -18264,7 +18422,7 @@ async def create_salary_payout(body: SalaryPayoutIn, user=Depends(deny_boekhoude
     if previous:
         if previous["amount_cents"] != amount_cents or previous["cash_enabled"] != body.cash_enabled:
             raise HTTPException(status_code=409, detail="Deze uitbetaling is al met andere gegevens geregistreerd.")
-        return _salary_period_out(existing)
+        return await _process_salary_delivery(existing, str(body.request_id))
     employee = await db.employees.find_one({"id": body.employee_id, "company_id": cid}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Werknemer niet gevonden")
@@ -18290,7 +18448,8 @@ async def create_salary_payout(body: SalaryPayoutIn, user=Depends(deny_boekhoude
     now = iso(now_utc())
     payout = {"id": str(body.request_id), "amount_cents": amount_cents, "created_at": now,
               "created_by": user.get("id"), "created_by_name": user.get("name") or user.get("email") or "Beheerder",
-              "cash_enabled": cash_enabled, "reversed": False}
+              "cash_enabled": cash_enabled, "reversed": False,
+              "delivery": {"sms": {"status": "pending"}, "print": {"status": "pending"}}}
     if not existing:
         try:
             period = {
@@ -18299,9 +18458,10 @@ async def create_salary_payout(body: SalaryPayoutIn, user=Depends(deny_boekhoude
                 "currency": employee.get("currency") or "SRD", "payouts": [payout],
             }
             await db.salary_periods.insert_one(period)
-            return _salary_period_out(period)
         except DuplicateKeyError:
             pass
+        else:
+            return await _process_salary_delivery(period, payout["id"])
     updated = await db.salary_periods.find_one_and_update(
         {**key, "payouts.id": {"$ne": payout["id"]},
          "$expr": {"$lte": [{"$add": ["$paid_cents", amount_cents]}, "$salary_cents"]}},
@@ -18312,9 +18472,9 @@ async def create_salary_payout(body: SalaryPayoutIn, user=Depends(deny_boekhoude
         current = await db.salary_periods.find_one(key, {"_id": 0})
         duplicate = next((p for p in (current or {}).get("payouts", []) if p["id"] == payout["id"]), None)
         if duplicate and duplicate["amount_cents"] == amount_cents and duplicate["cash_enabled"] == body.cash_enabled:
-            return _salary_period_out(current)
+            return await _process_salary_delivery(current, payout["id"])
         raise HTTPException(status_code=409, detail="Uitbetaling niet geregistreerd: controleer het openstaande bedrag en probeer opnieuw.")
-    return _salary_period_out(updated)
+    return await _process_salary_delivery(updated, payout["id"])
 
 
 @api.post("/salary-payouts/{period_id}/{payout_id}/reverse")
@@ -18338,6 +18498,10 @@ async def reverse_salary_payout(period_id: str, payout_id: str, user=Depends(den
     )
     if not updated:
         raise HTTPException(status_code=409, detail="Deze uitbetaling is al teruggedraaid.")
+    try:
+        await _cancel_reversed_salary_delivery(updated, payout_id)
+    except Exception:
+        _logging.getLogger("uvicorn.error").exception("Annuleren salarisbon mislukt voor uitbetaling %s", payout_id)
     return _salary_period_out(updated)
 
 

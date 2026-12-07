@@ -22,7 +22,7 @@ import { setIosStatusBar } from '../lib/ios-status-bar';
 // Binnen een host (bv. kiosk-popup) opent het venster ín die popup i.p.v. over het hele scherm.
 export const ModalHostContext = createContext(null);
 
-export default function KeyboardSafeModal({ onClose, testId, children, className = '', maxWidthClass = 'sm:max-w-md' }) {
+export default function KeyboardSafeModal({ onClose, testId, children, className = '', maxWidthClass = 'sm:max-w-md', bottomSheet = false }) {
   const host = useContext(ModalHostContext);
   const kioskForm = Boolean(host || (typeof document !== 'undefined' && (
     document.body.classList.contains('kiosk-mode')
@@ -67,6 +67,19 @@ export default function KeyboardSafeModal({ onClose, testId, children, className
         {children}
       </div>
     ), host);
+  }
+  if (bottomSheet) {
+    return createPortal(
+      <div className={`ksm-root ${kioskForm ? 'kiosk-form' : ''} keyboard-opaque-backdrop fixed inset-0 z-[9999] overflow-hidden bg-slate-950/35 backdrop-blur-sm sm:bg-black/60 ${className}`}
+        data-testid={testId || 'ksm-modal'}>
+        <div ref={sheetRef} onClick={onClose} className="absolute inset-0 flex items-end justify-center sm:items-center sm:p-4">
+          <div onClick={(e) => e.stopPropagation()}
+            className={`flex w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl max-h-[calc(var(--visual-viewport-height,94dvh)-24px)] sm:max-h-[90vh] ${maxWidthClass} sm:rounded-2xl`}>
+            {children}
+          </div>
+        </div>
+      </div>, document.body,
+    );
   }
   return createPortal((
     <div

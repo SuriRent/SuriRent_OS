@@ -332,10 +332,10 @@ export default function Employees({ embedded = false }) {
   const payrollMessage = payrollError ? formatError(payrollError, 'Salarisuitbetalingen konden niet worden geladen.')
     : payrollRaw !== undefined && !payroll ? 'De salarisdienst gaf een ongeldig antwoord.' : '';
   const payrollLoading = !payroll && !payrollMessage && <p className="text-sm text-slate-500">Salarisgegevens laden...</p>;
-  const payoutModal = payoutFor && payroll && <EmployeePayout employee={payoutFor}
+  const payoutModal = payoutFor && payroll && <EmployeePayout employee={payoutFor} kiosk={embedded}
     period={payroll.periods.find((p) => p.employee_id === payoutFor.id)} month={salaryPeriod.month} year={salaryPeriod.year}
     cashEnabled={payroll.cash_enabled} onCancel={() => setPayoutFor(null)} onReverse={reversePayout}
-    onSaved={async () => { await refetchPayroll(); setPayoutFor(null); }} />;
+    onSaved={refetchPayroll} />;
   if (desktopKiosk) {
     const dataError = empError;
     const invalidData = empRaw !== undefined && !Array.isArray(empRaw);
