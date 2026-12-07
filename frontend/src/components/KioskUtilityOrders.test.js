@@ -19,12 +19,17 @@ test('retries an uncertain order using the same stored request and shows deliver
   const root = createRoot(host);
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   const previousCrypto = globalThis.crypto;
+  const previousCreateObjectURL = URL.createObjectURL;
+  const previousRevokeObjectURL = URL.revokeObjectURL;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.crypto = { randomUUID: () => '820cc141-4bd0-4c33-80b1-e77bb38747a9' };
+  URL.createObjectURL = jest.fn(() => 'blob:receipt');
+  URL.revokeObjectURL = jest.fn();
   const order = { id: 'order-1', created_at: '2026-03-01', bills: overview.bills,
     recipients: [{ employee_id: 'e1', name: 'Werknemer', sms: { status: 'accepted' } }], printing: { status: 'unavailable' } };
   const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({
-    data: url.endsWith('/receipt') ? { lines: [{ text: 'BETAALOPDRACHT', bold: true, align: 'center' }] } : overview,
+    data: url.endsWith('/receipt') ? { lines: [{ text: 'BETAALOPDRACHT', bold: true, align: 'center' }] }
+      : url.endsWith('/receipt-image') ? new Blob(['image']) : overview,
   }));
   const post = jest.spyOn(api, 'post').mockRejectedValueOnce(new Error('Netwerkfout'))
     .mockImplementationOnce(() => { overview.orders = [order]; return Promise.resolve({ data: order }); });
@@ -47,12 +52,17 @@ test('retries an uncertain order using the same stored request and shows deliver
     expect(host.textContent).toContain('Aangeboden aan sms-provider');
     expect(host.textContent).toContain('Niet beschikbaar');
     expect(host.textContent).toContain('BETAALOPDRACHT');
+    expect(host.querySelector('img[alt^="Betaalopdracht"]').getAttribute('src')).toBe('blob:receipt');
+    expect(get).toHaveBeenCalledWith('/utility-orders/order-1/receipt-image', { responseType: 'blob' });
   } finally {
     await act(async () => root.unmount());
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:receipt');
     host.remove(); get.mockRestore(); post.mockRestore(); localStorage.removeItem('utility-order-pending:test-company');
     overview.orders = [];
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
     globalThis.crypto = previousCrypto;
+    URL.createObjectURL = previousCreateObjectURL;
+    URL.revokeObjectURL = previousRevokeObjectURL;
   }
 });
 
