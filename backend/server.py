@@ -54,6 +54,7 @@ from landing_content import (
 )
 from billing_access import billing_access_state
 from messente_service import whatsapp_variables
+from utility_receipt import render_utility_receipt_png, utility_receipt_lines
 
 # =====================================================================
 # Config
@@ -15760,9 +15761,7 @@ async def sms_receipt_image(token: str):
         }, {"_id": 0})
         if not order:
             raise HTTPException(status_code=404, detail="Betaalopdracht niet beschikbaar")
-        png = await asyncio.to_thread(_render_receipt_png, await _utility_order_receipt(order))
-        jpg = await asyncio.to_thread(_receipt_png_to_jpg, png)
-        response = Response(content=jpg, media_type="image/jpeg")
+        response = await _utility_order_image_response(order)
     else:
         payment = await db.payments.find_one({
             "id": link["payment_id"], "company_id": link["company_id"],
@@ -18685,50 +18684,23 @@ async def update_utility_bill_paid(bill_id: str, body: UtilityPaidIn, user=Depen
 
 
 async def _utility_order_receipt(order: dict) -> dict:
-    import textwrap
-
     company = await db.companies.find_one({"id": order["company_id"]}, {"_id": 0, "name": 1}) or {}
     settings = await db.company_settings.find_one({"company_id": order["company_id"]}, {"_id": 0, "receipts": 1}) or {}
     font_size, fonts, zoom = _receipt_fonts(settings.get("receipts") or {})
     width = 21
-
-    def line(text, align="left", bold=False, size="normal"):
-        return {"text": text, "align": align, "bold": bold, "size": size}
-
-    def wrap(text, **options):
-        return [line(part, **options) for part in textwrap.wrap(str(text), width=width) or [""]]
-
-    def money(cents):
-        return "SRD " + f"{Decimal(cents) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-    lines = wrap(company.get("name") or "SuriRent", align="center", bold=True, size="large")
-    lines += [line("BETAALOPDRACHT", "center", True), line("GEEN BETALINGSBEWIJS", "center"), line("-" * width)]
-    lines += wrap(f"Opdracht: {order['id']}")
-    lines += wrap(f"Datum: {order['created_at'][:10]}")
-    for provider, label in (("ebs", "EBS STROOM"), ("swm", "SWM WATER"), ("telesur", "TELESUR INTERNET")):
-        bills = [bill for bill in order["bills"] if bill["account"]["provider"] == provider]
-        if not bills:
-            continue
-        lines += [line("-" * width), line(label, bold=True)]
-        for bill in bills:
-            account = bill["account"]
-            lines += wrap(f"Klantnr: {account['customer_number']}")
-            if account.get("connection_number"):
-                lines += wrap(f"Aansl.nr: {account['connection_number']}")
-            if account.get("address"):
-                lines += wrap(f"Adres: {account['address']}")
-            if account.get("name"):
-                lines += wrap(f"Naam: {account['name']}")
-            lines += wrap(f"Maand: {bill['period']}")
-            lines += wrap(money(bill["amount_cents"]), bold=True)
-        lines += wrap(f"Subtotaal: {money(sum(bill['amount_cents'] for bill in bills))}", bold=True)
-    lines += [line("-" * width)]
-    lines += wrap(f"TOTAAL: {money(sum(bill['amount_cents'] for bill in order['bills']))}", bold=True)
-    lines += [line("-" * width)] + wrap("Controleer of de rekening nog openstaat.", align="center")
-    lines += [line(""), line("")]
+    lines = utility_receipt_lines(order, company.get("name") or "SuriRent", width)
     return {"template": "lines", "receipt_type": "utility_order", "printer": "kt-v520", "paper_width": 58,
             "cols": width, "lines": lines, "lettergrootte": font_size, "textZoom": zoom,
             "fontSizes": {"tekst": fonts[0], "bedrijfsnaam": fonts[1], "kwitantie": fonts[2], "bedrag": fonts[3]}}
+
+
+async def _utility_order_image_response(order: dict) -> Response:
+    company = await db.companies.find_one({"id": order["company_id"]}, {"_id": 0, "name": 1}) or {}
+    png = await asyncio.to_thread(render_utility_receipt_png, order, company.get("name") or "SuriRent")
+    jpg = await asyncio.to_thread(_receipt_png_to_jpg, png)
+    return Response(content=jpg, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+    })
 
 
 @api.get("/utility-orders/{order_id}/receipt")
@@ -18737,6 +18709,14 @@ async def utility_order_receipt(order_id: str, user=Depends(get_current_user)):
     if not order:
         raise HTTPException(status_code=404, detail="Betaalopdracht niet gevonden.")
     return await _utility_order_receipt(order)
+
+
+@api.get("/utility-orders/{order_id}/receipt-image")
+async def utility_order_receipt_image(order_id: str, user=Depends(get_current_user)):
+    order = await db.utility_orders.find_one({"id": order_id, "company_id": _utility_company(user)}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Betaalopdracht niet gevonden.")
+    return await _utility_order_image_response(order)
 
 
 async def _utility_order_process(order: dict) -> dict:
