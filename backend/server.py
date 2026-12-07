@@ -20663,6 +20663,14 @@ class EmpPushStatusIn(EmpPushAuth):
     endpoint: str
 
 
+class EmpPushDevicesIn(EmpPushAuth):
+    endpoint: Optional[str] = None
+
+
+class EmpPushRemoveDeviceIn(EmpPushAuth):
+    device_id: str
+
+
 async def _kiosk_emp_auth(kiosk: dict, employee_id: str, pin: str) -> dict:
     cid = kiosk.get("company_id")
     emp = await db.employees.find_one(
@@ -20704,12 +20712,51 @@ async def kiosk_emp_push_unsubscribe(body: EmpPushStatusIn, kiosk=Depends(get_ki
     return {"ok": True}
 
 
-@api.post("/kiosk/push/test")
-async def kiosk_emp_push_test(body: EmpPushAuth, kiosk=Depends(get_kiosk_session)):
+@api.post("/kiosk/push/devices")
+async def kiosk_emp_push_devices(body: EmpPushDevicesIn, kiosk=Depends(get_kiosk_session)):
     emp = await _kiosk_emp_auth(kiosk, body.employee_id, body.pin)
-    sent = await _notify_kiosk_employees(kiosk["company_id"], "SuriRent kiosk", "Meldingen werken op dit toestel!",
-                                         {"kind": "test"}, only_emp_id=emp["id"])
-    return {"sent": sent}
+    items = []
+    query = {"employee_id": emp["id"], "company_id": kiosk["company_id"]}
+    async for sub in db.emp_push_subs.find(query, {"_id": 0}).sort("created_at", -1):
+        items.append({
+            "id": sub["id"],
+            "label": _device_label_from_ua(sub.get("user_agent", "")),
+            "created_at": sub.get("created_at"),
+            "current": bool(body.endpoint and sub.get("endpoint") == body.endpoint),
+        })
+    return items
+
+
+@api.post("/kiosk/push/devices/remove")
+async def kiosk_emp_push_remove_device(body: EmpPushRemoveDeviceIn, kiosk=Depends(get_kiosk_session)):
+    emp = await _kiosk_emp_auth(kiosk, body.employee_id, body.pin)
+    result = await db.emp_push_subs.delete_one({
+        "id": body.device_id, "employee_id": emp["id"], "company_id": kiosk["company_id"],
+    })
+    if not result.deleted_count:
+        raise HTTPException(status_code=404, detail="Apparaat niet gevonden.")
+    return {"ok": True}
+
+
+@api.post("/kiosk/push/test")
+@api.post("/kiosk/push/test-device")
+async def kiosk_emp_push_test(body: EmpPushStatusIn, kiosk=Depends(get_kiosk_session)):
+    emp = await _kiosk_emp_auth(kiosk, body.employee_id, body.pin)
+    query = {"endpoint": body.endpoint, "employee_id": emp["id"], "company_id": kiosk["company_id"]}
+    sub = await db.emp_push_subs.find_one(query, {"_id": 0})
+    if not sub:
+        raise HTTPException(status_code=404, detail="Dit apparaat is niet geregistreerd. Zet meldingen opnieuw aan.")
+    result = await asyncio.to_thread(
+        send_push, {"endpoint": sub["endpoint"], "keys": sub["keys"]},
+        "SuriRent kiosk", "Dit is een testmelding voor dit apparaat.",
+        {"audience": "kiosk", "url": "/kiosk", "kind": "test"},
+    )
+    if result is PushResult.EXPIRED:
+        await db.emp_push_subs.delete_one(query)
+        raise HTTPException(status_code=410, detail="De registratie is verlopen. Zet meldingen opnieuw aan op dit apparaat.")
+    if result is not PushResult.SENT:
+        raise HTTPException(status_code=502, detail="De testmelding kon niet worden aangeboden. Probeer het opnieuw.")
+    return {"sent": 1}
 
 
 @api.post("/kiosk/push/preferences")
@@ -20751,7 +20798,9 @@ async def _notify_kiosk_employees(company_id: str, title: str, body: str, data: 
                 send_push, {"endpoint": sub["endpoint"], "keys": sub["keys"]}, title, body, payload,
             )
             if result is PushResult.EXPIRED:
-                await db.emp_push_subs.delete_one({"endpoint": sub["endpoint"]})
+                await db.emp_push_subs.delete_one({
+                    "endpoint": sub["endpoint"], "employee_id": sub["employee_id"], "company_id": company_id,
+                })
             return result is PushResult.SENT
 
         res = await asyncio.gather(*[_one(s) for s in subs], return_exceptions=True)
