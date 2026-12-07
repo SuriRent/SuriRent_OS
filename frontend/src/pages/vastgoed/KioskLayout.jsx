@@ -805,7 +805,7 @@ function KioskApartmentAvatar({ src, name, number, className }) {
         <img src={src} alt={name || ''} data-testid={`apt-${number}-photo`}
           className="h-full w-full object-cover" onError={() => setFailedSrc(src)} />
       ) : (
-        <Building2 className="h-7 w-7 text-orange-500 md:h-9 md:w-9" aria-hidden="true" />
+        <Building2 className="h-7 w-7 max-h-[70%] max-w-[70%] text-orange-500 md:h-9 md:w-9" aria-hidden="true" />
       )}
     </div>
   );
@@ -1181,8 +1181,8 @@ function ApartmentSelect({
               return (
                 <button key={a.id} onClick={() => setLinkApt(a)} data-testid={`apt-${a.number}-vacant`}
                   className="kiosk-ui-apartment-card group bg-white/90 flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 hover:bg-white transition border-2 border-dashed border-slate-300 hover:border-orange-500">
-                  <div className="rounded-full flex items-center justify-center w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-slate-100 group-hover:bg-orange-50">
-                    <Home className="w-7 h-7 md:w-9 md:h-9 text-slate-400 group-hover:text-orange-500" />
+                  <div className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300">
+                    <Home className="w-7 h-7 max-h-[70%] max-w-[70%] md:w-9 md:h-9 text-orange-500" />
                   </div>
                   <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-500 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
                   <span className="text-xs sm:text-sm md:text-base text-slate-600 font-bold mb-2 md:mb-3">Vrij</span>
@@ -1200,7 +1200,7 @@ function ApartmentSelect({
                 src={photoSrc}
                 name={a.tenant_name}
                 number={a.number}
-                className="rounded-full flex items-center justify-center overflow-hidden w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300"
+                className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center overflow-hidden w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300"
               />
               <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-900 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
               <div className="flex items-center gap-1 md:gap-1.5 text-slate-700 mb-2 md:mb-3 max-w-full">
