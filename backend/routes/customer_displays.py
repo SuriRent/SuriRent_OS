@@ -5,7 +5,7 @@ import hashlib
 import secrets
 from datetime import date, datetime, timezone
 from typing import Literal, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -46,6 +46,7 @@ class DisplayPayment(BaseModel):
     mode: Optional[Literal["test", "live"]] = None
     qr_image: Optional[str] = Field(default=None, max_length=2_000_000, pattern=r"^data:image/png;base64,")
     url: Optional[str] = Field(default=None, max_length=4096)
+    deep_link: Optional[str] = Field(default=None, max_length=16384)
     publishable_key: Optional[str] = Field(default=None, max_length=256)
     client_secret: Optional[str] = Field(default=None, max_length=256)
     amount_label: Optional[str] = Field(default=None, max_length=80)
@@ -58,6 +59,18 @@ class DisplayPayment(BaseModel):
             parsed = urlsplit(value)
             if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
                 raise ValueError("Een beveiligde betaalpagina is vereist.")
+        return value
+
+    @field_validator("deep_link")
+    @classmethod
+    def safe_uni5pay_deep_link(cls, value):
+        if value is not None:
+            parsed = urlsplit(value)
+            codes = parse_qs(parsed.query).get("qrcode", [])
+            if (parsed.scheme != "uni5pay+" or parsed.netloc != "payment" or parsed.path
+                    or parsed.fragment or len(codes) != 1 or not codes[0].startswith("000201")
+                    or len(codes[0]) > 4096):
+                raise ValueError("Een geldige Uni5Pay-appkoppeling is vereist.")
         return value
 
 
