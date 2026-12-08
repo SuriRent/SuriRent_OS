@@ -432,6 +432,7 @@ function AppRoutes() {
       <Route path="/kiosk" element={<KioskLayout />} />
       <Route path="/kiosk/huurder" element={<TenantKioskLayout />} />
       <Route path="/kiosk/klant" element={<CustomerDisplay />} />
+      <Route path="/klantenscherm" element={<CustomerDisplay />} />
       <Route path="/c/:slug/*" element={<BrandedRouteTree />} />
       <Route path="/onderteken/:token" element={<ContractSignPage />} />
       <Route path="/onderteken-huurder/:token" element={<TenantSignaturePage />} />
@@ -490,6 +491,7 @@ function HybridRoutes() {
       <Route path="/kiosk" element={<KioskLayout />} />
       <Route path="/kiosk/huurder" element={<TenantKioskLayout />} />
       <Route path="/kiosk/klant" element={<CustomerDisplay />} />
+      <Route path="/klantenscherm" element={<CustomerDisplay />} />
       <Route path="/assistent" element={<Navigate to="/login" replace />} />
       <Route path="/c/:slug/*" element={<BrandedRouteTree />} />
       <Route path="/onderteken/:token" element={<ContractSignPage />} />
@@ -603,6 +605,7 @@ export default function App() {
             <Route path="/kiosk" element={<Navigate to={`/${slug}/kiosk`} replace />} />
             <Route path="/kiosk/huurder" element={<Navigate to={`/${slug}/kiosk/huurder`} replace />} />
             <Route path="/kiosk/klant" element={<CustomerDisplay />} />
+            <Route path="/klantenscherm" element={<CustomerDisplay />} />
             <Route path="/huurder" element={<Navigate to={`/${slug}/kiosk/huurder`} replace />} />
             <Route path="/onderteken/:token" element={<ContractSignPage />} />
             <Route path="/onderteken-huurder/:token" element={<TenantSignaturePage />} />

@@ -540,7 +540,7 @@ test('an existing QR payment can still be checked in registration without starti
     expect(qrCard).not.toBeNull();
     expect(qrCard.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(qrImage);
     expect(qrCard.querySelector('img[alt="Uni5Pay+"]').getAttribute('src')).toBe('/payment-logos/uni5pay.webp');
-    expect(qrCard.querySelector('[data-testid="uni5pay-qr-merchant"]').textContent).toContain('SuriRent');
+    expect(qrCard.querySelector('[data-testid="uni5pay-qr-merchant"]')).toBeNull();
     expect(qrCard.textContent).toContain('Scan om te betalen');
     expect(qrCard.textContent).toContain('Testmodus');
     const dialog = host.querySelector('[data-testid="registration-payment-modal"]');

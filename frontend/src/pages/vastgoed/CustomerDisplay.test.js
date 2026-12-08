@@ -2,7 +2,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import CustomerDisplay from './CustomerDisplay';
 import { customerDisplayRequest } from '../../lib/customer-display';
+import { Html5Qrcode } from 'html5-qrcode';
 
+jest.mock('html5-qrcode', () => ({ Html5Qrcode: jest.fn() }));
 jest.mock('../../lib/customer-display', () => ({
   ...jest.requireActual('../../lib/customer-display'), customerDisplayRequest: jest.fn(),
 }));
@@ -20,6 +22,7 @@ const reply = (state = financialState) => ({
   company_name: 'Kewalbansing', name: 'Kassa 1', connected: true, choosing: false, state,
 });
 let root, host, previous;
+let scanner, scan;
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -33,6 +36,12 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   customerDisplayRequest.mockResolvedValue(reply());
+  scanner = {
+    isScanning: true,
+    start: jest.fn((camera, config, onScan) => { scan = onScan; return Promise.resolve(); }),
+    stop: jest.fn(() => Promise.resolve()),
+  };
+  Html5Qrcode.mockImplementation(() => scanner);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -43,6 +52,76 @@ afterEach(async () => {
   localStorage.clear();
   window.history.replaceState({}, '', '/');
   globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+});
+
+test('fixed address scans the account QR and restores the verified pairing after reopening', async () => {
+  window.history.replaceState({}, '', '/klantenscherm');
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(host.querySelector('[data-testid="customer-display-setup"]')).not.toBeNull();
+  await act(async () => host.querySelector('button').click());
+  expect(scanner.start).toHaveBeenCalledTimes(1);
+  customerDisplayRequest.mockResolvedValue(reply({
+    ...financialState, payment: { kind: 'qr', method: 'uni5pay_qr', qr_image: 'data:image/png;base64,fixture' },
+  }));
+  await act(async () => scan(`https://app.surirent.sr/bedrijf/kiosk/klant?display=${id}#token=limited-token`));
+  expect(scanner.stop).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem('customer_display_active_id')).toBe(id);
+  expect(host.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe('data:image/png;base64,fixture');
+  expect(window.location.pathname).toBe('/klantenscherm');
+  expect(window.location.search + window.location.hash).toBe('');
+  await act(async () => root.unmount());
+  customerDisplayRequest.mockClear();
+  root = createRoot(host);
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(customerDisplayRequest.mock.calls[0].slice(0, 2)).toEqual([id, 'limited-token']);
+  expect(host.textContent).toContain('Kewalbansing');
+});
+
+test('invalid or revoked pairing is not saved and can be retried', async () => {
+  window.history.replaceState({}, '', '/klantenscherm');
+  await act(async () => root.render(<CustomerDisplay />));
+  await act(async () => host.querySelector('button').click());
+  await act(async () => scan('https://example.com/other'));
+  expect(host.querySelector('[role="alert"]').textContent).toContain('geen geldige');
+  expect(customerDisplayRequest).not.toHaveBeenCalled();
+  customerDisplayRequest.mockRejectedValueOnce(new Error('Koppeling niet geldig.'));
+  await act(async () => scan(`https://app.surirent.sr/kiosk/klant?display=${id}#token=bad-token`));
+  expect(host.querySelector('[role="alert"]').textContent).toContain('Koppeling niet geldig');
+  expect(localStorage.getItem('customer_display_active_id')).toBeNull();
+  expect(localStorage.getItem(`customer_display_token_${id}`)).toBeNull();
+  customerDisplayRequest.mockResolvedValue(reply());
+  await act(async () => scan(`https://app.surirent.sr/kiosk/klant?display=${id}#token=valid-token`));
+  expect(localStorage.getItem(`customer_display_token_${id}`)).toBe('valid-token');
+});
+
+test('camera failure offers manual pairing without exposing the token in the URL', async () => {
+  window.history.replaceState({}, '', '/klantenscherm');
+  scanner.start.mockRejectedValue(new Error('Permission denied'));
+  await act(async () => root.render(<CustomerDisplay />));
+  await act(async () => host.querySelector('button').click());
+  expect(host.querySelector('[role="alert"]').textContent).toContain('Camera niet beschikbaar');
+  const input = host.querySelector('#customer-display-pair-link');
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  await act(async () => {
+    setValue.call(input, `https://app.surirent.sr/kiosk/klant?display=${id}#token=limited-token`);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => host.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(host.textContent).toContain('Kewalbansing');
+  expect(window.location.href).not.toContain('limited-token');
+});
+
+test('connection errors do not erase a saved pairing, and explicit re-pairing clears it', async () => {
+  window.history.replaceState({}, '', '/klantenscherm');
+  localStorage.setItem('customer_display_active_id', id);
+  localStorage.setItem(`customer_display_token_${id}`, 'limited-token');
+  customerDisplayRequest.mockRejectedValue(new Error('Offline'));
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await act(async () => root.render(<CustomerDisplay />));
+  expect(localStorage.getItem('customer_display_active_id')).toBe(id);
+  await act(async () => host.querySelector('.cd-repair').click());
+  expect(localStorage.getItem('customer_display_active_id')).toBeNull();
+  expect(host.querySelector('[data-testid="customer-display-setup"]')).not.toBeNull();
 });
 
 test('paired customer chooses a method but cannot change amount or confirm cash received', async () => {

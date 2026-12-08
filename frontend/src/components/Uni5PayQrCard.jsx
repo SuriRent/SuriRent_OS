@@ -1,4 +1,3 @@
-import { CheckoutBrandHeader } from './CheckoutBrandHeader';
 import { Loader2 } from 'lucide-react';
 
 export default function Uni5PayQrCard({ qrImage, mode, compact = false, fullscreenMobile = false, loading = false, children }) {
@@ -15,9 +14,6 @@ export default function Uni5PayQrCard({ qrImage, mode, compact = false, fullscre
             : loading ? <div role="status" className="uni5pay-qr-loading mx-auto mt-3 flex aspect-square w-full max-w-60 flex-col items-center justify-center gap-3 text-sm font-bold text-slate-500">
               <Loader2 className="h-8 w-8 animate-spin" /> QR-code laden...
             </div> : <p className="py-6 text-sm text-slate-500">QR-code niet beschikbaar</p>}
-        </div>
-        <div className="mt-3 flex shrink-0 justify-center border-t border-slate-100 pt-3 [&>div]:mb-0">
-          <CheckoutBrandHeader light testid="uni5pay-qr-merchant" />
         </div>
       </div>
       {children || <p className="mt-4 shrink-0 text-xl font-black tracking-tight text-white sm:text-2xl">{loading ? 'QR-code wordt opgehaald' : 'Scan om te betalen'}</p>}

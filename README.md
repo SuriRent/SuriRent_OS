@@ -334,6 +334,16 @@ klantenscherm bewaart de toegang in de browser, ook na opnieuw openen. Houd het
 kassavenster open voor live synchronisatie. Gebruik HTTPS buiten de lokale
 ontwikkelomgeving.
 
+Voor een klantenscherm-APK kan `https://app.surirent.sr/klantenscherm` als vast
+startadres worden gebruikt. Open de app op de terminal, kies **QR-code scannen**
+en scan de koppel-QR op de kassa. Als de camera niet beschikbaar is, kan de
+volledige koppeling ook worden geplakt. Na controle wordt de koppeling in de
+browseropslag van de terminal bewaard; opnieuw openen van het vaste startadres
+herstelt haar. Gebruik HTTPS en geef de browser of Android-WebView cameratoegang.
+Bij een verbroken of ingetrokken koppeling kan op het scherm opnieuw gekoppeld
+worden; een netwerkstoring verwijdert de bestaande koppeling niet automatisch.
+De APK of WebView moet browseropslag behouden en cameratoegang ondersteunen.
+
 Bestaande, tabbladgebonden koppelingen worden eenmalig aan het account gekoppeld
 wanneer de oorspronkelijke kiosk met de update wordt geopend. De bestaande
 klanttabletlink blijft daarbij ongewijzigd. Een oude medewerkersessie zonder
