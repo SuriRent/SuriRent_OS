@@ -58,6 +58,7 @@ test('operator QR uses one request in StrictMode and waits for verified status',
     expect(api.post).toHaveBeenCalledWith('/kiosk/uni5pay/request', { ...payload, method: 'qr' });
     const dialog = document.querySelector('[data-testid="kiosk-uni5pay-panel"]');
     expect(dialog.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(pending.qr_image);
+    expect(dialog.querySelector('[data-testid="uni5pay-qr-merchant"]')).toBeNull();
     expect(dialog.textContent).toContain('Testmodus');
     expect(dialog.querySelectorAll('button')).toHaveLength(1);
     expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
