@@ -260,6 +260,12 @@ def test_projection_rejects_admin_fields_financial_mutation_and_executable_urls(
         displays.ChooseMethod(revision="checkout-1", method="contant", paid=True, amount=1)
     with pytest.raises(ValidationError):
         displays.DisplayPayment(kind="link", method="uni5pay_link", url="javascript:alert(1)")
+    for link in ("javascript:alert(1)", "uni5pay+://other?qrcode=000201test",
+                 "uni5pay+://payment?qrcode=000201test&qrcode=000201other"):
+        with pytest.raises(ValidationError):
+            displays.DisplayPayment(kind="qr", method="uni5pay_qr", deep_link=link)
+    assert displays.DisplayPayment(kind="qr", method="uni5pay_qr",
+        deep_link="uni5pay+://payment?qrcode=000201test").deep_link == "uni5pay+://payment?qrcode=000201test"
     with pytest.raises(ValidationError):
         state(total=float("inf"))
     with pytest.raises(ValidationError):

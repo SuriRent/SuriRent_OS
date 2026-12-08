@@ -108,7 +108,11 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
       onPaymentView?.({
         kind: nativeQr ? 'qr' : 'link', method: `uni5pay_${method}`,
         ...(data.mode ? { mode: data.mode } : {}),
-        ...(nativeQr ? { qr_image: data.qr_image } : { url: data.payment_link }),
+        ...(nativeQr ? {
+          qr_image: data.qr_image,
+          ...(data.payment_link ? { url: data.payment_link } : {}),
+          ...(data.deep_link ? { deep_link: data.deep_link } : {}),
+        } : { url: data.payment_link }),
         ...(data.qr_error ? { message: data.qr_error } : {}),
       });
       checkRef.current = () => check(data.id);
@@ -138,6 +142,8 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
         if (!active || !mountedRef.current || completedRef.current) return;
         setPayment((current) => ({ ...current, ...data, qr_error: null }));
         callbacks.current.onPaymentView?.({ kind: 'qr', method: `uni5pay_${method}`, qr_image: data.qr_image,
+          ...(payment.payment_link ? { url: payment.payment_link } : {}),
+          ...(data.deep_link ? { deep_link: data.deep_link } : {}),
           ...(payment.mode ? { mode: payment.mode } : {}) });
         setRetryingQr(false);
       } catch (err) {

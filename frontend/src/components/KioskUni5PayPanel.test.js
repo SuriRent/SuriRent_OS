@@ -119,6 +119,7 @@ test.each([false, true])('hosted QR keeps the same payment and waits for confirm
     expect(openKioskPaymentPage).not.toHaveBeenCalled();
     expect(onPaymentView).toHaveBeenCalledWith({
       kind: 'qr', method: 'uni5pay_qr', qr_image: payment.qr_image, mode: 'test',
+      url: payment.payment_link, deep_link: payment.deep_link,
     });
     expect(onPaid).not.toHaveBeenCalled();
     api.get.mockResolvedValue({ data: { ...payment, status: 'paid' } });
@@ -170,7 +171,10 @@ test.each([false, true])('automatically retries the QR for the existing payment 
     await act(async () => resolveRetry({ data: { qr_image: pending.qr_image, deep_link: 'uni5pay+://payment?qrcode=000201TEST' } }));
     expect(dialog.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(pending.qr_image);
     expect(dialog.textContent).not.toContain('QR tijdelijk niet beschikbaar');
-    expect(onPaymentView).toHaveBeenLastCalledWith({ kind: 'qr', method: 'uni5pay_qr', qr_image: pending.qr_image, mode: 'test' });
+    expect(onPaymentView).toHaveBeenLastCalledWith({
+      kind: 'qr', method: 'uni5pay_qr', qr_image: pending.qr_image, mode: 'test',
+      url: payment.payment_link, deep_link: 'uni5pay+://payment?qrcode=000201TEST',
+    });
     expect(api.post).toHaveBeenCalledTimes(2);
   } finally { await cleanup(); }
 });
