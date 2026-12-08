@@ -3026,8 +3026,7 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
           {planMessage && <p role="status" className="shrink-0 rounded-lg bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-800">{planMessage}</p>}
 
           {/* Alleen de facturenlijst scrolt; het numpad blijft onderaan staan. */}
-          <div data-testid="mobile-custom-keypad" className="md:hidden shrink-0 mt-1.5 bg-white border border-slate-200 rounded-xl overflow-hidden"
-            style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}>
+          <div data-testid="mobile-custom-keypad" className="md:hidden shrink-0 mt-1.5 bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="w-full flex items-center gap-2 px-3 py-2.5 text-sm">
               <span className="flex items-center gap-2 text-slate-700 font-medium">
                 <Hash className="w-4 h-4" />
