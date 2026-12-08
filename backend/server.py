@@ -567,6 +567,7 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index([("company_id", 1), ("paid_at", -1)])
     await db.sms_history.create_index([("company_id", 1), ("created_at", -1)])
     await db.sms_receipt_links.create_index("expires_at", expireAfterSeconds=0)
+    await db.tenant_kiosk_pairings.create_index("expires_at", expireAfterSeconds=0)
     await db.payments.create_index([("tenant_id", 1), ("paid_at", -1)])
     await db.payments.create_index([("company_id", 1), ("status", 1)])
     await db.payments.create_index([("company_id", 1), ("status", 1), ("paid_at", -1)])
@@ -1828,6 +1829,57 @@ def _is_demo_account(user: dict) -> bool:
 
 QR_SESSION_TTL_MIN = 5  # noqa — anti-replay window
 
+
+@api.post("/tenant-kiosk/pairing")
+async def tenant_kiosk_pairing_create():
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    await db.tenant_kiosk_pairings.insert_one({
+        "_id": hashlib.sha256(token.encode()).hexdigest(),
+        "status": "pending",
+        "expires_at": now + timedelta(minutes=QR_SESSION_TTL_MIN),
+    })
+    return {"token": token, "expires_in": QR_SESSION_TTL_MIN * 60}
+
+
+@api.get("/tenant-kiosk/pairing/{token}")
+async def tenant_kiosk_pairing_status(token: str):
+    pairing = await db.tenant_kiosk_pairings.find_one({
+        "_id": hashlib.sha256(token.encode()).hexdigest(),
+        "expires_at": {"$gt": datetime.now(timezone.utc)},
+    })
+    if not pairing:
+        raise HTTPException(status_code=404, detail="QR-code verlopen. Vraag een nieuwe aan.")
+    if pairing["status"] == "claimed":
+        return {"status": "claimed", "slug": pairing["slug"]}
+    return {"status": "pending"}
+
+
+@api.post("/tenant-kiosk/pairing/{token}/claim")
+async def tenant_kiosk_pairing_claim(token: str, user=Depends(get_current_user)):
+    if user.get("staff") or user.get("role") not in ("admin", "owner", "superadmin"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder kan de huurderskiosk activeren.")
+    company_id = company_id_of(user)
+    if not company_id:
+        raise HTTPException(status_code=400, detail="Selecteer eerst een bedrijf.")
+    company = await db.companies.find_one({"id": company_id}, {"_id": 0, "slug": 1})
+    if not company or not company.get("slug"):
+        raise HTTPException(status_code=400, detail="Bedrijf niet gevonden of heeft geen bedrijfscode.")
+    now = datetime.now(timezone.utc)
+    result = await db.tenant_kiosk_pairings.update_one(
+        {
+            "_id": hashlib.sha256(token.encode()).hexdigest(),
+            "status": "pending",
+            "expires_at": {"$gt": now},
+        },
+        {"$set": {
+            "status": "claimed", "slug": company["slug"],
+            "expires_at": now + timedelta(minutes=QR_SESSION_TTL_MIN),
+        }},
+    )
+    if not result.modified_count:
+        raise HTTPException(status_code=400, detail="QR-code is verlopen of al gebruikt.")
+    return {"ok": True}
 
 
 @api.post("/auth/qr/create")
