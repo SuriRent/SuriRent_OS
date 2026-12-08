@@ -92,14 +92,14 @@
     <meta property="og:description" content="Complete verhuur- en vastgoedbeheer-software voor Suriname. Vastgoed, huurders, contracten, facturen en betalingen in één platform." />
     <meta property="og:url" content="https://surirent.sr/" />
     <meta property="og:locale" content="nl_NL" />
-    <meta property="og:image" content="https://surirent.sr/kiosk-icons/kiosk-512.png" />
+    <meta property="og:image" content="https://surirent.sr/kiosk-icons/kioskapp-512.png" />
     <meta property="og:image:alt" content="SuriRent — Vastgoedbeheer Platform Suriname" />
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="SuriRent — Vastgoedbeheer voor Suriname" />
     <meta name="twitter:description" content="Beheer vastgoed, huurders, facturen en betalingen digitaal via SuriRent." />
-    <meta name="twitter:image" content="https://surirent.sr/kiosk-icons/kiosk-512.png" />
+    <meta name="twitter:image" content="https://surirent.sr/kiosk-icons/kioskapp-512.png" />
 
     <!-- Gestructureerde data — Organization + SoftwareApplication zodat
          Google, ChatGPT en andere AI-assistenten SuriRent herkennen als
@@ -114,7 +114,7 @@
           "name": "SuriRent N.V.",
           "alternateName": "SuriRent",
           "url": "https://surirent.sr",
-          "logo": "https://surirent.sr/kiosk-icons/kiosk-512.png",
+          "logo": "https://surirent.sr/kiosk-icons/kioskapp-512.png",
           "description": "SuriRent N.V. is een Surinaams technologiebedrijf gespecialiseerd in vastgoedbeheer- en verhuursoftware. Het platform digitaliseert vastgoedbeheer, huurderbeheer, contracten, facturatie en betalingsbeheer voor verhuurders in Suriname.",
           "areaServed": { "@type": "Country", "name": "Suriname" },
           "knowsAbout": ["Vastgoedbeheer", "Property Management", "Huurderbeheer", "Contractbeheer", "Facturatie", "Betalingsbeheer", "Verhuursoftware"],
@@ -183,9 +183,9 @@
          href zodat Chrome/Safari niet per ongeluk de generieke
          /manifest.json capture'n voordat de swap uitvoert. -->
     <link rel="manifest" href="" />
-    <link rel="icon" href="/kiosk-icons/kiosk-favicon.ico" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/kiosk-icons/kiosk-192.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/kiosk-icons/kiosk-512.png" />
+    <link rel="icon" type="image/png" href="/kiosk-icons/kioskapp-192.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/kiosk-icons/kioskapp-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/kiosk-icons/kioskapp-512.png" />
 
     <!-- Preconnect naar de backend zodat de eerste /api/auth/me fetch geen
          DNS+TLS-handshake meer hoeft te doen bij PWA-opstart. Scheelt
@@ -300,11 +300,11 @@
           var ROLES = {
             beheer:    { name: 'Beheer',         theme: '#F7F8FA', icon: 'beheer'    },
             superadmin:{ name: 'Superadmin',      theme: '#F3F8F5', icon: 'superadmin' },
-            kiosk:     { name: 'Kiosk',          theme: '#F6F7FB', icon: 'kioskpwa'  },
+            kiosk:     { name: 'Kiosk',          theme: '#F6F7FB', icon: 'kioskapp'  },
             huurder:   { name: 'Huurder',        theme: '#FFFFFF', icon: 'huurder'   }
           };
           var p = (location.pathname || '').toLowerCase();
-          var RESERVED = ['admin','kiosk','login','demo','huurder','klant','onderteken','onderteken-huurder','qr-link','c','api','assets','static','vastgoed','superadmin','assistent'];
+          var RESERVED = ['admin','kiosk','login','demo','huurder','klant','onderteken','onderteken-huurder','qr-link','c','api','assets','static','vastgoed','app','superadmin','assistent'];
           var pathParts = p.split('/').filter(Boolean);
           var firstSegment = pathParts[0] || '';
           var routeStart = firstSegment === 'c' ? 2

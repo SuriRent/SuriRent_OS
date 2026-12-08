@@ -53,7 +53,7 @@ const COMP_PILL = {
   down: 'bg-red-50 text-red-700 ring-red-200',
 };
 
-export default function StatusPill() {
+export default function StatusPill({ placement = 'bottom' }) {
   const [data, setData] = useState(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -121,7 +121,7 @@ export default function StatusPill() {
       </button>
 
       {open && (
-        <div className="absolute top-full right-0 mt-2 w-[320px] bg-white rounded-xl shadow-2xl border border-slate-100 overflow-hidden z-50"
+        <div className={`absolute right-0 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-2xl border border-slate-100 overflow-hidden z-50 ${placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'}`}
           data-testid="status-pill-panel">
           <div className="px-4 py-3 border-b border-slate-100 flex items-center gap-2.5">
             <Icon className={`w-5 h-5 ${theme.text}`} />

@@ -56,7 +56,7 @@
       "short_name": "Kiosk",
       "description": "Open de selfservice terminal voor huurders (PIN vereist)",
       "url": "/login?source=pwa&target=kiosk",
-      "icons": [{ "src": "/kiosk-icons/kiosk-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/kiosk-icons/kioskapp-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Beheer",

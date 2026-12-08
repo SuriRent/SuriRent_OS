@@ -14,7 +14,7 @@ function TabletMockup() {
         <div className="flex-1 bg-white rounded-r-[22px] p-4 flex flex-col">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5">
-              <span className="w-6 h-6 rounded-md bg-[#FF5C00] p-[4px]"><EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/mark-white.png" alt="" className="w-full h-full" /></span>
+              <span className="w-6 h-6 rounded-md"><EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/kioskapp-512.png" alt="" className="w-full h-full object-contain rounded-md" /></span>
               <span className="text-[12px] font-black" style={{ color: NAVY }}>
                 <EditableText path="v2.brand.name_prefix" fallback="Suri" as="span" label="Merk · Voorvoegsel" />
                 <EditableText path="v2.brand.name_suffix" fallback="Rent" as="span" label="Merk · Achtervoegsel" className="text-[#FF5C00]" />
@@ -85,7 +85,7 @@ export function KioskShowcase({ steps }) {
   return (
     <section id="kiosk" className="relative bg-[#FBF8F5] py-16 lg:py-24 overflow-hidden" data-testid="kiosk-section">
       <div className="absolute -top-32 -right-32 w-[520px] h-[520px] rounded-full opacity-25 blur-3xl pointer-events-none" style={{ background: 'radial-gradient(circle, #FF8A3D, transparent 65%)' }} />
-      <div className="relative max-w-[1440px] mx-auto px-5 lg:px-10 2xl:px-[120px]">
+      <div className="relative max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px]">
         <div className="grid lg:grid-cols-[minmax(0,1fr),minmax(0,1.05fr)] gap-10 items-center">
           <div>
             <EditableText path="v2.kiosk.eyebrow" fallback="Kiosk PWA" as="p" label="Startpagina · Kiosk label"
@@ -101,7 +101,7 @@ export function KioskShowcase({ steps }) {
           </div>
           <TabletStage />
         </div>
-        <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="mt-10 grid sm:grid-cols-2 gap-5">
           {steps.map((t, i) => (
             <div key={t.num} data-testid={`kiosk-step-${i}`}
               className="group bg-white rounded-xl p-4 shadow-[0_8px_24px_-14px_rgba(11,27,63,0.18)] hover:-translate-y-0.5 hover:shadow-[0_18px_36px_-16px_rgba(11,27,63,0.28)] transition-[transform,box-shadow]">
@@ -138,7 +138,7 @@ export function PriceAdvisor({ plans, onChoose, onEnterprise }) {
   const set = (v) => setRaw(String(Math.max(1, Math.round(v) || 1)));
   const max = plan?.limits?.max_apartments;
   return (
-    <div className="max-w-4xl mx-auto mb-12 rounded-2xl bg-white p-5 sm:p-7 shadow-[0_18px_40px_-20px_rgba(11,27,63,0.25)] grid md:grid-cols-[1.1fr,1fr] gap-6 items-center" data-testid="price-advisor">
+    <div className="max-w-4xl mx-auto mb-12 lg:mb-7 rounded-2xl bg-white p-5 sm:p-7 lg:p-5 shadow-[0_18px_40px_-20px_rgba(11,27,63,0.25)] grid md:grid-cols-[1.1fr,1fr] gap-6 items-center" data-testid="price-advisor">
       <div>
         <p className="text-[12px] font-black tracking-[0.08em] uppercase text-[#FF5C00] flex items-center gap-1.5"><Sparkles className="w-4 h-4" /> <EditableText path="marketing.pricing.advisor.eyebrow" fallback="Prijsvergelijker" as="span" label="Prijzen · Vergelijkerlabel" /></p>
         <EditableText path="marketing.pricing.advisor.question" fallback="Hoeveel appartementen beheert u?" as="p" label="Prijzen · Vergelijkervraag" className="mt-1.5 text-xl font-black" style={{ color: NAVY }} />
@@ -158,7 +158,7 @@ export function PriceAdvisor({ plans, onChoose, onEnterprise }) {
           className="mt-4 w-full accent-[#FF5C00]" />
         <div className="flex justify-between text-[11px] font-semibold text-slate-400"><span>1</span><span>250</span><span>500</span><span>750+</span></div>
       </div>
-      <div className="rounded-xl bg-[#FBF8F5] p-5" data-testid="price-advisor-result">
+      <div className="rounded-xl bg-[#FBF8F5] p-5 lg:p-4" data-testid="price-advisor-result">
         <EditableText path="marketing.pricing.advisor.result_label" fallback="Ons advies" as="p" label="Prijzen · Advieslabel" className="text-[11px] font-bold uppercase tracking-wide text-slate-400" />
         {plan ? (
           <>
@@ -170,7 +170,7 @@ export function PriceAdvisor({ plans, onChoose, onEnterprise }) {
             <EditableText path="marketing.pricing.advisor.limit_description" fallback={max === -1 || max == null ? 'Onbeperkt appartementen' : `Tot ${new Intl.NumberFormat(language === 'en' ? 'en-US' : 'nl-NL').format(max)} appartementen`}
               as="p" label="Prijzen · Limiettoelichting" className="mt-1 text-xs text-slate-500" />
             <button type="button" onClick={() => onChoose(plan.id)} data-testid="price-advisor-cta"
-              className="mt-4 w-full h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E65300] text-white text-sm font-black inline-flex items-center justify-center gap-2">
+              className="mt-4 lg:mt-2 w-full h-12 lg:h-10 rounded-xl bg-[#FF5C00] hover:bg-[#E65300] text-white text-sm font-black inline-flex items-center justify-center gap-2">
               <EditableText path="marketing.pricing.advisor.choose_button" fallback={`Kies ${plan.name}`} as="span" label="Prijzen · Adviesknop" /> <ArrowRight className="w-4 h-4" /></button>
           </>
         ) : (
@@ -180,7 +180,7 @@ export function PriceAdvisor({ plans, onChoose, onEnterprise }) {
             <EditableText path="marketing.pricing.advisor.enterprise_description" fallback={`Voor ${new Intl.NumberFormat(language === 'en' ? 'en-US' : 'nl-NL').format(n)} appartementen maken wij een offerte op maat.`}
               as="p" multiline label="Prijzen · Maatwerkomschrijving" className="mt-1 text-xs text-slate-500" />
             <button type="button" onClick={onEnterprise} data-testid="price-advisor-cta"
-              className="mt-4 w-full h-12 rounded-xl bg-[#0B1B3F] hover:bg-[#FF5C00] text-white text-sm font-black inline-flex items-center justify-center gap-2">
+              className="mt-4 lg:mt-2 w-full h-12 lg:h-10 rounded-xl bg-[#0B1B3F] hover:bg-[#FF5C00] text-white text-sm font-black inline-flex items-center justify-center gap-2">
               <EditableText path="marketing.pricing.advisor.enterprise_button" fallback="Vraag offerte aan" as="span" label="Prijzen · Offerteknop" /> <ArrowRight className="w-4 h-4" /></button>
           </>
         )}

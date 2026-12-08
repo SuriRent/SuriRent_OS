@@ -3185,6 +3185,19 @@ async def billing_me(user=Depends(get_current_user)):
         pending_invoice = await db.subscription_invoices.find_one(
             {"id": c["pending_invoice_id"]}, {"_id": 0}
         )
+    registration_customer = None
+    if status == "pending_payment" and not c.get("subscription_started_at"):
+        owner_email = c.get("owner_email") or user.get("email") or ""
+        owner = await db.users.find_one(
+            {"company_id": cid, "email": owner_email}, {"_id": 0, "name": 1}
+        )
+        registration_customer = {
+            "company_name": c.get("name") or "",
+            "name": (owner or {}).get("name") or "",
+            "email": owner_email,
+            "phone": c.get("telefoon") or "",
+            "address": c.get("address") or "",
+        }
     return {
         "status": status,
         "access_restricted": access["access_restricted"],
@@ -3200,6 +3213,7 @@ async def billing_me(user=Depends(get_current_user)):
         "currency": plan["currency"],
         "country": c.get("country"),
         "company_name": c.get("name"),
+        "registration_customer": registration_customer,
         "pending_plan_id": pending_plan_id,
         "pending_plan": pending_plan,
         "pending_plan_effective_at": c.get("pending_plan_effective_at"),
@@ -23846,7 +23860,7 @@ _PWA_ROLE_MANIFEST: dict[str, dict] = {
                 "short_name": "Kiosk",
                 "description": "Open de SuriRent-kiosk.",
                 "url": "/kiosk?source=pwa",
-                "icons": [{"src": "/kiosk-icons/kioskpwa-192.png", "sizes": "192x192", "type": "image/png"}],
+                "icons": [{"src": "/kiosk-icons/kioskapp-192.png", "sizes": "192x192", "type": "image/png"}],
             },
         ],
     },
@@ -23888,10 +23902,10 @@ _PWA_ROLE_MANIFEST: dict[str, dict] = {
         "id": "/?app=kiosk",
         "prefer_related_applications": False,
         "icons": [
-            {"src": "/kiosk-icons/kioskpwa-72.png",  "sizes": "72x72",   "type": "image/png", "purpose": "any"},
-            {"src": "/kiosk-icons/kioskpwa-144.png", "sizes": "144x144", "type": "image/png", "purpose": "any"},
-            {"src": "/kiosk-icons/kioskpwa-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
-            {"src": "/kiosk-icons/kioskpwa-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/kiosk-icons/kioskapp-72.png",  "sizes": "72x72",   "type": "image/png", "purpose": "any"},
+            {"src": "/kiosk-icons/kioskapp-144.png", "sizes": "144x144", "type": "image/png", "purpose": "any"},
+            {"src": "/kiosk-icons/kioskapp-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/kiosk-icons/kioskapp-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
         ],
     },
 }

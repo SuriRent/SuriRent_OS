@@ -6,10 +6,11 @@ import {
 } from 'lucide-react';
 import { useRegisterWizard } from './MobileAuthShell';
 import { savePendingGoogleRegistration } from '../lib/registration-payment';
+import { getPath, useEditable } from '../lib/landing-editable';
+import { MARKETING_HERO_BACKGROUND } from '../lib/marketing-assets';
 import PasswordStrength from './PasswordStrength';
 
 const NAVY = '#0B1B3F';
-const SIDE_BG = 'https://static.prod-images.emergentagent.com/jobs/112f335e-34a5-41f6-964a-ace72b419b81/images/8fd0820e710c9c08a218c561eeb2f6ed295804eb31b14dc848100e36f54ed61f.jpeg';
 
 const T = {
   nl: {
@@ -131,6 +132,8 @@ function Stepper({ step, labels }) {
 }
 
 function SidePanel({ t, footer }) {
+  const { content } = useEditable();
+  const background = getPath(content, 'v3.hero.background', MARKETING_HERO_BACKGROUND) || MARKETING_HERO_BACKGROUND;
   useEffect(() => {
     if (document.getElementById('caveat-font')) return;
     const link = document.createElement('link');
@@ -141,8 +144,8 @@ function SidePanel({ t, footer }) {
   }, []);
   return (
     <aside className={`${footer ? 'registration-sidebar-with-footer' : ''} relative w-[420px] xl:w-[460px] shrink-0 overflow-hidden text-white flex flex-col px-14 pt-24 pb-10 [@media(max-height:820px)]:pt-10 [@media(max-height:820px)]:pb-5 [@media(max-height:680px)]:px-10`} data-testid="register-side">
-      <img src={SIDE_BG} alt="" className="absolute inset-0 w-full h-full object-cover" />
-      <div className="absolute inset-0" style={{ background: 'linear-gradient(160deg, rgba(11,27,63,0.97) 0%, rgba(11,27,63,0.88) 45%, rgba(11,27,63,0.55) 100%)' }} />
+      <img src={background} alt="" className="absolute inset-0 w-full h-full object-cover object-right" />
+      <div className="absolute inset-0" style={{ background: 'linear-gradient(160deg, rgba(11,27,63,0.94) 0%, rgba(11,27,63,0.82) 45%, rgba(11,27,63,0.62) 100%)' }} />
       <div className="absolute -top-20 -left-20 w-40 h-40 bg-[#FF5C00] rotate-45" />
       <div className="absolute -bottom-32 -right-16 w-[380px] h-[170px] rounded-[50%] bg-gradient-to-r from-[#FF5C00] to-[#FF8A3D] opacity-90 blur-[2px]" />
       <div className="registration-sidebar-copy relative flex-1 flex flex-col">
