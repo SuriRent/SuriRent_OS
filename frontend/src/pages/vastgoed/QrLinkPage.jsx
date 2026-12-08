@@ -1,7 +1,7 @@
 // QrLinkPage — wordt geopend wanneer een geauthenticeerde gebruiker
 // een QR scant via de native camera (deep-link). Bevestigt en claimt
 // de desktop sessie.
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useBrandedNavigate } from '../../lib/branded-nav';
 import { api, formatError } from '../../lib/api';
@@ -11,13 +11,23 @@ export default function QrLinkPage() {
   const [params] = useSearchParams();
   const nav = useBrandedNavigate();
   const token = params.get('token');
-  const [status, setStatus] = useState(token ? 'idle' : 'invalid'); // idle | claiming | success | error | invalid
+  const isTenantKiosk = useRef(params.get('type') === 'tenant-kiosk'
+    || (!!token && sessionStorage.getItem('pending_tenant_kiosk_qr') === token)).current;
+  const [status, setStatus] = useState(token ? (isTenantKiosk ? 'checking' : 'idle') : 'invalid');
   const [error, setError] = useState('');
+  const [companyName, setCompanyName] = useState('');
 
   const claim = useCallback(async () => {
     if (!token) return;
     setStatus('claiming');
     try {
+      if (isTenantKiosk) {
+        await api.post(`/tenant-kiosk/pairing/${encodeURIComponent(token)}/claim`);
+        sessionStorage.removeItem('pending_tenant_kiosk_qr');
+        sessionStorage.removeItem('pending_qr_token');
+        setStatus('success');
+        return;
+      }
       // Gebruik bearer-auth (standaard via interceptor) of fallback op
       // het device-bound QR token zodat scannen vanaf PWA ook werkt na
       // sessie-vervaltermijn.
@@ -32,7 +42,7 @@ export default function QrLinkPage() {
       setError(formatError(e, 'QR sessie kon niet worden geclaimd.'));
       setStatus('error');
     }
-  }, [token]);
+  }, [token, isTenantKiosk]);
 
   // Geen auth? Stuur naar login en bewaar token in sessionStorage zodat
   // we na inloggen alsnog kunnen claimen. ALS al ingelogd: auto-claim direct
@@ -40,6 +50,26 @@ export default function QrLinkPage() {
   // /qr-link?token=X → /login → submit → terug naar /qr-link?token=X).
   useEffect(() => {
     if (!token) return;
+    if (isTenantKiosk) {
+      let alive = true;
+      api.get('/auth/me').then(({ data }) => {
+        if (alive) {
+          setCompanyName(data?.active_company?.name || '');
+          setStatus('idle');
+        }
+      }).catch((e) => {
+        if (!alive) return;
+        if (e?.response?.status === 401) {
+          sessionStorage.setItem('pending_qr_token', token);
+          sessionStorage.setItem('pending_tenant_kiosk_qr', token);
+          nav('/login?view=admin');
+        } else {
+          setError(formatError(e, 'Uw aanmelding kon niet worden gecontroleerd.'));
+          setStatus('error');
+        }
+      });
+      return () => { alive = false; };
+    }
     const t = localStorage.getItem('admin_token') || localStorage.getItem('kiosk_token');
     const dqt = localStorage.getItem('device_qr_token');
     if (!t && !dqt) {
@@ -56,7 +86,7 @@ export default function QrLinkPage() {
       try { sessionStorage.removeItem('pending_qr_token'); } catch { /* ignore */ }
       claim();
     }
-  }, [token, nav, claim]);
+  }, [token, nav, claim, isTenantKiosk]);
 
   if (status === 'invalid') {
     return (
@@ -81,24 +111,34 @@ export default function QrLinkPage() {
         </div>
         {status === 'idle' && (
           <>
-            <h1 className="text-xl font-black text-slate-900">Desktop inloggen?</h1>
+            <h1 className="text-xl font-black text-slate-900">{isTenantKiosk ? 'Huurderskiosk activeren?' : 'Desktop inloggen?'}</h1>
             <p className="text-sm text-slate-600 mt-2 mb-6">
-              U staat op het punt om uw desktop sessie van SuriRent in te loggen via deze telefoon.
+              {isTenantKiosk
+                ? `Koppel ${companyName || 'uw bedrijf'} aan deze huurderskiosk. De kiosk krijgt geen beheerdersrechten.`
+                : 'U staat op het punt om uw desktop sessie van SuriRent in te loggen via deze telefoon.'}
             </p>
             <button onClick={claim} data-testid="qr-link-confirm"
               className="w-full h-12 rounded-xl bg-[#FF5C00] hover:bg-[#C74600] text-white font-black text-sm transition-colors flex items-center justify-center gap-2">
-              <Smartphone className="w-4 h-4" /> Bevestig en log in
+              <Smartphone className="w-4 h-4" /> {isTenantKiosk ? 'Bevestig en activeer' : 'Bevestig en log in'}
             </button>
-            <button onClick={() => nav('/')}
+            <button onClick={() => {
+              if (isTenantKiosk) {
+                sessionStorage.removeItem('pending_tenant_kiosk_qr');
+                sessionStorage.removeItem('pending_qr_token');
+              }
+              nav('/');
+            }}
               className="mt-3 text-sm text-slate-500 hover:text-slate-700 font-bold">
               Annuleren
             </button>
           </>
         )}
-        {status === 'claiming' && (
+        {(status === 'claiming' || status === 'checking') && (
           <div className="py-6">
             <Loader2 className="w-8 h-8 mx-auto animate-spin text-[#FF5C00]" />
-            <p className="text-sm font-bold text-slate-700 mt-3">Desktop wordt ingelogd…</p>
+            <p className="text-sm font-bold text-slate-700 mt-3">
+              {status === 'checking' ? 'Aanmelding controleren…' : isTenantKiosk ? 'Kiosk wordt geactiveerd…' : 'Desktop wordt ingelogd…'}
+            </p>
           </div>
         )}
         {status === 'success' && (
@@ -106,8 +146,8 @@ export default function QrLinkPage() {
             <div className="w-14 h-14 mx-auto mb-3 rounded-full bg-emerald-100 flex items-center justify-center">
               <Check className="w-8 h-8 text-emerald-600" strokeWidth={3} />
             </div>
-            <h1 className="text-xl font-black text-slate-900">Desktop ingelogd!</h1>
-            <p className="text-sm text-slate-600 mt-2">U kunt nu uw computer gebruiken.</p>
+            <h1 className="text-xl font-black text-slate-900">{isTenantKiosk ? 'Huurderskiosk geactiveerd!' : 'Desktop ingelogd!'}</h1>
+            <p className="text-sm text-slate-600 mt-2">{isTenantKiosk ? 'Uw bedrijf is gekoppeld. Huurders kunnen de kiosk nu gebruiken.' : 'U kunt nu uw computer gebruiken.'}</p>
           </>
         )}
         {status === 'error' && (
