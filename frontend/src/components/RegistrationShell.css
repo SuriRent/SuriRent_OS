@@ -220,8 +220,7 @@
   .registration-summary-header { gap: 24px; }
   .registration-summary-plan { flex: 1; }
   .registration-desktop-layout .registration-summary-icon,
-  .registration-desktop-layout .registration-summary-total,
-  .registration-desktop-layout .registration-account-notice { display: none; }
+  .registration-desktop-layout .registration-summary-total { display: none; }
   .registration-desktop-layout .registration-summary-name {
     overflow-wrap: anywhere;
     font-size: 18px;
@@ -330,6 +329,11 @@
   .registration-desktop-layout .registration-progress-item { gap: 6px; }
   .registration-desktop-layout .registration-progress-label { font-size: 12px; }
   .registration-desktop-layout .registration-payment-layout { gap: 10px; }
+  .registration-desktop-layout .registration-created-notice { padding: 6px 10px; }
+  .registration-desktop-layout .registration-created-notice dl { margin-top: 4px; }
+  .registration-desktop-layout .registration-payment-layout:has(.registration-created-notice) { gap: 6px; }
+  .registration-desktop-layout .registration-payment-layout:has(.registration-created-notice) .registration-payment-options { margin-top: 6px; }
+  .registration-desktop-layout .registration-payment-layout:has(.registration-created-notice) [data-testid="registration-payment-actions"] { margin-top: 6px; padding-top: 6px; }
   .registration-desktop-layout .registration-payment-methods > h2 { font-size: 20px; line-height: 24px; }
   .registration-desktop-layout .registration-summary-name { font-size: 16px; line-height: 20px; }
   .registration-desktop-layout .registration-summary-description { font-size: 11px; line-height: 14px; }

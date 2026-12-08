@@ -61,7 +61,7 @@ export default function Handleiding({ onDemo }) {
     <main className="bg-[#F8F9FC] text-[#0B1B3F]" data-testid="manual-page">
       <section className="relative isolate overflow-hidden bg-white">
         <div className="absolute -right-32 -top-40 -z-10 h-[520px] w-[520px] rounded-full bg-[#FF5C00]/10 blur-3xl" />
-        <div className="mx-auto max-w-[1200px] px-5 py-14 sm:px-8 sm:py-20 lg:px-10 lg:py-24">
+        <div className="mx-auto max-w-[1200px] xl:max-w-[1340px] 2xl:max-w-[1480px] px-5 py-14 sm:px-8 sm:py-20 lg:px-10 lg:py-24 2xl:px-[70px]">
           <p className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3.5 py-2 text-xs font-black uppercase tracking-[0.16em] text-[#E65300]">
             <BookOpen className="h-4 w-4" /> <EditableText path="marketing.manual.hero.eyebrow" fallback="SuriRent handleiding" as="span" label="Handleiding · Label" />
           </p>
@@ -84,7 +84,7 @@ export default function Handleiding({ onDemo }) {
         </div>
       </section>
 
-      <div className="mx-auto grid max-w-[1280px] gap-8 px-5 py-10 sm:px-8 sm:py-14 lg:grid-cols-[230px_minmax(0,1fr)] lg:px-10">
+      <div className="mx-auto grid max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] gap-8 px-5 py-10 sm:px-8 sm:py-14 lg:grid-cols-[230px_minmax(0,1fr)] lg:px-10 2xl:px-[70px]">
         <aside className="lg:sticky lg:top-24 lg:self-start" aria-label="Handleiding navigatie">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <EditableText path="marketing.manual.navigation.heading" fallback="In deze handleiding" as="p" label="Handleiding · Navigatiekop" className="mb-3 px-2 text-xs font-black uppercase tracking-[0.14em] text-slate-400" />
@@ -348,7 +348,7 @@ export default function Handleiding({ onDemo }) {
         </section>
         </div>
       </div>
-      <div className="mx-auto max-w-[1200px] px-5 pb-10 sm:px-8 lg:px-10">
+      <div className="mx-auto max-w-[1200px] xl:max-w-[1340px] 2xl:max-w-[1480px] px-5 pb-10 sm:px-8 lg:px-10 2xl:px-[70px]">
         <p className="flex items-start gap-2 text-xs leading-5 text-slate-500">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
           <EditableText path="marketing.manual.disclaimer" fallback="De exacte opties kunnen verschillen per accountrol, abonnement, ingestelde betaalmethoden en aangesloten apparaten. Volg altijd de actuele instructies op het scherm."

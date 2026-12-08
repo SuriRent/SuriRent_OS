@@ -9,13 +9,11 @@
 //   DELETE /api/superadmin/plans/{id}      — (soft) delete
 
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Save, Trash2, X, Loader2, Package, Check } from 'lucide-react';
+import { Save, Trash2, Loader2, Package } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
+import { PLAN_MODULES } from '../../../lib/plan-modules';
 
-function LimitsEditor({ value, onChange, primary = '#047857' }) {
-  // value = { max_apartments, max_tenants, max_locations, max_employees,
-  //           allow_kiosk, allow_ocr, allow_power, allow_stripe, allow_mope, allow_branding,
-  //           allow_custom_domain, allow_marketing_site, allow_backup }
+function LimitsEditor({ value, onChange }) {
   const v = value || {};
   const set = (k, val) => onChange({ ...v, [k]: val });
   const numericFields = [
@@ -23,18 +21,6 @@ function LimitsEditor({ value, onChange, primary = '#047857' }) {
     { key: 'max_tenants', label: 'Max huurders' },
     { key: 'max_locations', label: 'Max locaties' },
     { key: 'max_employees', label: 'Max medewerkers' },
-  ];
-  const booleanFields = [
-    { key: 'allow_kiosk', label: 'Kiosk terminal' },
-    { key: 'allow_ocr', label: 'AI-OCR (Gemini)' },
-    { key: 'allow_power', label: 'Stroombeheer' },
-    { key: 'allow_stripe', label: 'Stripe betalingen' },
-    { key: 'allow_mope', label: 'Mopé betalingen' },
-    { key: 'allow_uni5pay', label: 'Uni5Pay+ QR & betaallink' },
-    { key: 'allow_branding', label: 'White-label branding' },
-    { key: 'allow_custom_domain', label: 'Eigen domein' },
-    { key: 'allow_marketing_site', label: 'Marketing website' },
-    { key: 'allow_backup', label: 'Backup & Herstel' },
   ];
   return (
     <div className="space-y-3 bg-slate-50 rounded-xl p-3">
@@ -56,48 +42,30 @@ function LimitsEditor({ value, onChange, primary = '#047857' }) {
           </div>
         ))}
       </div>
-      <div className="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2">
-        {booleanFields.map((f) => (
-          <label key={f.key} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 hover:border-orange-400 cursor-pointer">
-            <input type="checkbox" checked={!!v[f.key]}
-              onChange={(e) => set(f.key, e.target.checked)}
-              data-testid={`plan-feature-${f.key}`}
-              className="w-4 h-4 accent-orange-500" />
-            <span className="text-sm font-bold text-slate-700">{f.label}</span>
-          </label>
-        ))}
-      </div>
     </div>
   );
 }
 
-function FeaturesEditor({ value, onChange, primary = '#047857' }) {
-  const items = Array.isArray(value) ? value : [];
-  const update = (idx, v) => {
-    const next = [...items];
-    next[idx] = v;
-    onChange(next);
-  };
-  const add = () => onChange([...items, '']);
-  const remove = (idx) => onChange(items.filter((_, i) => i !== idx));
+function ModulesEditor({ value, onChange, planId }) {
+  const v = value || {};
+  const kioskRequired = planId === 'starter' || planId === 'professional';
   return (
-    <div className="space-y-2">
-      {items.map((f, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <Check className="w-4 h-4 shrink-0" style={{ color: primary }} />
-          <input value={f} onChange={(e) => update(i, e.target.value)}
-            data-testid={`plan-feature-input-${i}`}
-            className="min-w-0 flex-1 h-9 px-3 rounded-lg border border-slate-200 focus:border-orange-500 outline-none text-sm" />
-          <button onClick={() => remove(i)} data-testid={`plan-feature-remove-${i}`}
-            className="w-9 h-9 rounded-lg hover:bg-red-50 text-red-500 flex items-center justify-center">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      ))}
-      <button onClick={add} data-testid="plan-feature-add"
-        className="text-xs font-bold text-orange-600 hover:text-orange-700 flex items-center gap-1">
-        <Plus className="w-3.5 h-3.5" /> Feature toevoegen
-      </button>
+    <div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2">
+        {PLAN_MODULES.map((f) => {
+          const required = kioskRequired && f.key === 'allow_kiosk';
+          return (
+            <label key={f.key} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 hover:border-orange-400 cursor-pointer">
+              <input type="checkbox" checked={required || !!v[f.key]} disabled={required}
+                onChange={(e) => onChange({ ...v, [f.key]: e.target.checked })}
+                data-testid={`plan-feature-${f.key}`}
+                className="w-4 h-4 accent-orange-500" />
+              <span className="text-sm font-bold text-slate-700">{f.label}</span>
+            </label>
+          );
+        })}
+      </div>
+      {kioskRequired && <p className="mt-2 text-[11px] text-slate-500">Kiosk is altijd inbegrepen bij Starter en Professional.</p>}
     </div>
   );
 }
@@ -211,13 +179,13 @@ function PlanCard({ plan, onSave, onDelete, isNew = false, onCancel }) {
         </div>
 
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Features (zichtbaar in pricing)</label>
-          <FeaturesEditor value={draft.features || []} onChange={(v) => update('features', v)} />
+          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Modules (zichtbaar in pricing)</label>
+          <ModulesEditor value={draft.limits || {}} onChange={(v) => update('limits', v)} planId={draft.id} />
         </div>
 
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Limieten & Functies</label>
-          <p className="text-[11px] text-slate-400 mb-2">Bepaal hoeveel een bedrijf mag aanmaken en welke premium features beschikbaar zijn. Gebruik ∞ voor onbeperkt.</p>
+          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Limieten</label>
+          <p className="text-[11px] text-slate-400 mb-2">Bepaal hoeveel een bedrijf mag aanmaken. Gebruik ∞ voor onbeperkt.</p>
           <LimitsEditor value={draft.limits || {}} onChange={(v) => update('limits', v)} />
         </div>
 

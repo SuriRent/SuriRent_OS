@@ -17,21 +17,32 @@ import MarketingWhatsAppButton from '../../components/MarketingWhatsAppButton';
 import RegisterModal from '../../components/RegisterModal';
 import { useHidePwaSplash } from '../../lib/use-hide-pwa-splash';
 import { translateMarketingText } from '../../lib/marketing-language';
+import { PLAN_MODULES } from '../../lib/plan-modules';
 import { landingEditorParentOrigin } from '../../lib/env';
 import { LandingHeader, LandingHero, LandingFeatures } from './landing/LandingTop';
 import { KioskShowcase, PriceAdvisor } from './landing/KioskPricing';
 import Handleiding from '../marketing/Handleiding';
 
-const APK_URL = `${process.env.REACT_APP_BACKEND_URL}/api/public/apk/download`;
+const APK_URL = `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/apk/download`;
 
 // Nieuwste APK-release (superadmin upload); null = geen knop tonen.
 function useLatestApk() {
   const [rel, setRel] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
   useEffect(() => {
-    fetch(`${process.env.REACT_APP_BACKEND_URL}/api/public/apk/latest`)
-      .then((r) => r.json()).then((d) => setRel(d?.release || null)).catch(() => {});
+    let active = true;
+    fetch(`${process.env.REACT_APP_BACKEND_URL || ''}/api/public/apk/latest`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((d) => { if (active) setRel(d?.release || null); })
+      .catch(() => { if (active) setError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
-  return rel;
+  return { rel, loading, error };
 }
 
 function ApkDownloadButton({ rel, variant, testid }) {
@@ -39,12 +50,14 @@ function ApkDownloadButton({ rel, variant, testid }) {
   const mb = `${(rel.size / 1024 / 1024).toFixed(0)} MB`;
   const cls = variant === 'footer'
     ? 'inline-flex items-center gap-2 text-[#FF8A3D] hover:text-orange-300 font-bold'
+    : variant === 'page'
+      ? 'inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-5 py-3 text-sm font-bold text-white hover:bg-[#E65300] transition-colors'
     : 'inline-flex items-center justify-center gap-2 h-12 lg:h-13 px-6 rounded-md bg-white hover:bg-orange-50 text-[#0B1B3F] text-sm lg:text-base font-black transition-colors';
   return (
     <EditableLink path={`marketing.download.${variant || 'primary'}.href`} href={APK_URL} download label="Marketing · Androiddownloadlink" data-testid={testid} className={cls}>
       <Download className="w-5 h-5" />
       <EditableText path={`marketing.download.${variant || 'primary'}.label`} fallback="Download de Android-app" as="span" label="Marketing · Androiddownload knop" />
-      <span className={`text-xs font-bold ${variant === 'footer' ? 'text-white/40' : 'text-slate-500'}`}>v{rel.version} · {mb}</span>
+      <span className={`text-xs font-bold ${variant === 'footer' || variant === 'page' ? 'text-white/70' : 'text-slate-500'}`}>v{rel.version} · {mb}</span>
     </EditableLink>
   );
 }
@@ -99,7 +112,7 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
     if (!location.hash) return undefined;
     const timer = setTimeout(() => {
       const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-      if (target) window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - 136, behavior: 'smooth' });
+      if (target) window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - 84, behavior: 'smooth' });
     }, 100);
     return () => clearTimeout(timer);
   }, [location.hash]);
@@ -109,7 +122,7 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
       <section className="relative isolate overflow-hidden bg-[#FBF8F5]">
         <div className="absolute -right-40 -top-56 -z-10 h-[620px] w-[620px] rounded-full bg-[#FF5C00]/10 blur-3xl" />
         <div className="absolute -bottom-56 left-1/4 -z-10 h-[460px] w-[460px] rounded-full bg-[#E8EEF8]/80 blur-3xl" />
-        <div className="relative mx-auto grid max-w-[1440px] items-center gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[0.85fr,1.15fr] lg:gap-16 lg:px-10 lg:py-24 2xl:px-[120px]">
+        <div className="relative mx-auto grid max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] items-center gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[0.85fr,1.15fr] lg:gap-16 lg:px-10 lg:py-24 2xl:px-[70px]">
           <div className="relative z-10">
             <div className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-white/80 px-3.5 py-2 text-xs font-black text-[#E65300] shadow-sm">
               <span className="h-2 w-2 rounded-full bg-[#FF5C00]" /> <EditableText path="marketing.features.hero.eyebrow" fallback="Het SuriRent platform" as="span" label="Functies · Intro label" />
@@ -160,7 +173,7 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
       </section>
 
       <section className="border-y border-slate-100 bg-white">
-        <div className="mx-auto grid max-w-[1440px] gap-3 px-5 py-7 sm:grid-cols-3 sm:px-8 lg:px-10 2xl:px-[120px]">
+        <div className="mx-auto grid max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] gap-3 px-5 py-7 sm:grid-cols-3 sm:px-8 lg:px-10 2xl:px-[70px]">
           {[
             ['feature-1', MapPin, 'Locaties en woningen'],
             ['feature-3', Wallet, 'Huur en betalingen'],
@@ -181,9 +194,9 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
         const reverse = index % 2 === 1;
         return (
           <section key={feature.id} id={feature.id}
-            className={index % 2 === 0 ? 'scroll-mt-36 bg-[#FBF8F5]' : 'scroll-mt-36 bg-white'}
+            className={index % 2 === 0 ? 'scroll-mt-20 bg-[#FBF8F5]' : 'scroll-mt-20 bg-white'}
             data-testid={`feature-detail-${index}`}>
-            <div className={`mx-auto grid max-w-[1440px] items-center gap-10 px-5 py-16 sm:px-8 lg:grid-cols-2 lg:gap-20 lg:px-10 lg:py-24 2xl:px-[120px] ${reverse ? 'lg:[&>*:first-child]:order-2' : ''}`}>
+            <div className={`mx-auto grid max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] items-center gap-10 px-5 py-16 sm:px-8 lg:grid-cols-2 lg:gap-20 lg:px-10 lg:py-24 2xl:px-[70px] ${reverse ? 'lg:[&>*:first-child]:order-2' : ''}`}>
               <div>
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-orange-100 bg-white text-[#FF5C00] shadow-[0_12px_24px_-18px_rgba(255,92,0,0.7)]">
                   <Icon className="h-6 w-6" strokeWidth={1.9} />
@@ -223,8 +236,8 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
         );
       })}
 
-      <section className="bg-[#0B1B3F] px-5 py-14 text-white sm:px-8 lg:px-10 lg:py-16 2xl:px-[120px]">
-        <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
+      <section className="bg-[#0B1B3F] px-5 py-14 text-white sm:px-8 lg:px-10 lg:py-16 2xl:px-[70px]">
+        <div className="mx-auto flex max-w-[1200px] xl:max-w-[1260px] 2xl:max-w-[1340px] flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
           <div>
             <EditableText path="marketing.features.cta.eyebrow" fallback="Klaar voor meer overzicht?" as="p" label="Functies · CTA label" className="text-xs font-black uppercase tracking-[0.2em] text-[#FF8A3D]" />
             <EditableText path="marketing.features.cta.title" fallback="Breng je vastgoedbeheer samen in SuriRent." as="h2" label="Functies · CTA titel" className="mt-2 text-2xl font-black tracking-tight sm:text-3xl" />
@@ -280,15 +293,6 @@ const LIMIT_LABELS = [
   { key: 'max_locations',  label: 'locaties' },
   { key: 'max_employees',  label: 'medewerkers' },
 ];
-const FEATURE_LABELS = [
-  { key: 'allow_kiosk',    label: 'Kiosk terminal' },
-  { key: 'allow_ocr',      label: 'AI-OCR (Gemini)' },
-  { key: 'allow_power',    label: 'Stroombeheer' },
-  { key: 'allow_branding', label: 'White-label branding' },
-  { key: 'allow_custom_domain', label: 'Eigen domein' },
-  { key: 'allow_marketing_site', label: 'Marketing website' },
-  { key: 'allow_backup',   label: 'Backup & Herstel' },
-];
 const fmtLimit = (v, language) => (v === -1 || v == null ? '∞' : new Intl.NumberFormat(language === 'en' ? 'en-US' : 'nl-NL').format(v));
 
 function formatAmount(n, language) {
@@ -299,7 +303,7 @@ function formatAmount(n, language) {
   }
 }
 
-function PricingSection({ onDemo, onWhatsApp, onRegister, editMode }) {
+export function PricingSection({ onDemo, onWhatsApp, onRegister, editMode }) {
   const { language } = useEditable();
   const [plans, setPlans] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -357,12 +361,12 @@ function PricingSection({ onDemo, onWhatsApp, onRegister, editMode }) {
 
   if (!loaded) {
     return (
-      <section id="pricing" className="bg-slate-50 py-16 lg:py-24">
-        <div className="max-w-[1280px] mx-auto px-5 lg:px-10">
-          <div className="text-center max-w-2xl mx-auto mb-12">
+      <section id="pricing" className="bg-slate-50 py-16 lg:py-14">
+        <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px]">
+          <div className="text-center max-w-4xl mx-auto mb-12 lg:mb-6">
             <EditableText path="v2.pricing.eyebrow" fallback="Prijzen" as="p" label="Prijzen · Label" className="text-xs font-black tracking-[0.3em] uppercase text-[#FF5C00] mb-3" />
             <EditableText path="v2.pricing.title" fallback="Eerlijk geprijsd voor elk vastgoedbedrijf." as="h2" label="Prijzen · Titel"
-              className="text-3xl lg:text-5xl font-black tracking-tight text-[#0B1B3F] leading-tight" />
+              className="text-3xl lg:text-4xl font-black tracking-tight text-[#0B1B3F] leading-tight" />
           </div>
           <div className="grid md:grid-cols-3 gap-4">
             {[0, 1, 2].map((i) => (
@@ -379,45 +383,48 @@ function PricingSection({ onDemo, onWhatsApp, onRegister, editMode }) {
   }
 
   return (
-    <section id="pricing" className="bg-slate-50 py-16 lg:py-24">
-      <div className="max-w-[1280px] mx-auto px-5 lg:px-10">
-        <div className="text-center max-w-2xl mx-auto mb-12">
+    <section id="pricing" className="bg-slate-50 py-16 lg:py-14">
+      <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px]">
+        <div className="text-center max-w-4xl mx-auto mb-12 lg:mb-6">
           <EditableText path="v2.pricing.eyebrow" fallback="Prijzen" as="p"
             className="text-xs font-black tracking-[0.3em] uppercase text-[#FF5C00] mb-3" />
           <EditableText path="v2.pricing.title" fallback="Eerlijk geprijsd voor elk vastgoedbedrijf."
             as="h2"
-            className="text-3xl lg:text-5xl font-black tracking-tight text-[#0B1B3F] leading-tight" />
+            className="text-3xl lg:text-4xl font-black tracking-tight text-[#0B1B3F] leading-tight" />
         </div>
         <PriceAdvisor plans={plans} onChoose={(id) => (onRegister ? onRegister(id) : onDemo())} onEnterprise={() => setShowEnterprise(true)} />
-        <div className="grid md:grid-cols-3 gap-4">
+        <div className="grid md:grid-cols-3 gap-5">
           {plans.map((p) => (
             <div key={p.name}
               data-testid={`plan-${p.name.toLowerCase()}`}
-              className={`relative rounded-2xl p-7 transition-all ${
+              className={`relative rounded-[24px] border bg-white p-7 lg:p-6 transition-shadow ${
                 p.highlight
-                  ? 'bg-[#0B1B3F] text-white shadow-[0_30px_60px_-20px_rgba(15,15,15,0.4)] md:-translate-y-3'
-                  : 'bg-white border border-slate-200 hover:border-[#FF5C00] hover:shadow-[0_18px_36px_-15px_rgba(255,92,0,0.2)]'
+                  ? 'border-[#FF8A3D] shadow-[0_18px_42px_-22px_rgba(255,92,0,0.45)]'
+                  : 'border-slate-200 shadow-[0_12px_30px_-24px_rgba(11,27,63,0.3)] hover:shadow-[0_18px_36px_-22px_rgba(11,27,63,0.3)]'
               }`}>
-              {p.highlight && (
-                <div className="absolute top-0 right-7 -translate-y-1/2 px-3 py-1 rounded-md text-[10px] font-black tracking-widest uppercase bg-[#FF5C00] text-white">
-                  <EditableText path={`marketing.pricing.plans.${p.id || p.name}.badge`} fallback="Aanbevolen" as="span" label={`Prijzen · ${p.name} label`} />
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFF2E9] text-[#E65300]"><Building2 className="h-5 w-5" /></span>
+                  <p className="text-sm font-black tracking-wide uppercase text-[#0B1B3F]">{translateMarketingText(p.name, language)}</p>
                 </div>
-              )}
-              <p className={`text-sm font-black tracking-wider uppercase mb-4 ${p.highlight ? 'text-[#FF8A3D]' : 'text-[#FF5C00]'}`}>
-                {translateMarketingText(p.name, language)}
-              </p>
-              <div className="flex items-baseline gap-1.5">
-                <span className={`text-5xl lg:text-6xl font-black tracking-tighter ${p.highlight ? 'text-white' : 'text-[#0B1B3F]'}`}>
+                {p.highlight && (
+                  <span className="rounded-full bg-[#FFF2E9] px-3 py-1.5 text-[10px] font-black tracking-wide uppercase text-[#C84900]">
+                    <EditableText path={`marketing.pricing.plans.${p.id || p.name}.badge`} fallback="Aanbevolen" as="span" label={`Prijzen · ${p.name} label`} />
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-baseline gap-1.5">
+                <span className="text-5xl font-black tracking-tighter text-[#0B1B3F]">
                   {p.price === 'Custom' ? translateMarketingText('Op maat', language) : p.price}
                 </span>
                 {p.price !== 'Custom' && (
-                  <span className={`text-sm font-bold ${p.highlight ? 'text-white/50' : 'text-slate-500'}`}>
+                  <span className="text-sm font-bold text-slate-500">
                     {translateMarketingText(p.sub, language)}
                   </span>
                 )}
               </div>
               <EditableText path={`marketing.pricing.plans.${p.id || p.name}.description`} fallback={p.desc} as="p" multiline label={`Prijzen · ${p.name} omschrijving`}
-                className={`mt-3 text-sm leading-relaxed ${p.highlight ? 'text-white/70' : 'text-slate-600'}`} />
+                className="mt-3 text-sm leading-relaxed text-slate-600" />
               <button onClick={() => {
                   if (p.name === 'Enterprise') { setShowEnterprise(true); return; }
                   // Bezoeker koos een concreet plan → open register-wizard
@@ -427,58 +434,30 @@ function PricingSection({ onDemo, onWhatsApp, onRegister, editMode }) {
                   if (onRegister) onRegister(planId); else onDemo();
                 }}
                 data-testid={`plan-cta-${(p.id || p.name).toString().toLowerCase()}`}
-                className={`mt-6 w-full h-12 rounded-md text-sm font-black transition-colors flex items-center justify-center gap-2 ${
+                className={`mt-6 lg:mt-4 w-full h-12 rounded-xl text-sm font-black transition-colors flex items-center justify-center gap-2 ${
                   p.highlight
-                    ? 'bg-[#FF5C00] hover:bg-[#FF8A3D] text-white'
-                    : 'bg-[#0B1B3F] hover:bg-[#FF5C00] text-white'
+                    ? 'bg-[#FF5C00] hover:bg-[#E65300] text-white shadow-[0_10px_24px_-12px_rgba(255,92,0,0.8)]'
+                    : 'border border-slate-200 bg-white text-[#0B1B3F] hover:border-[#FF5C00] hover:text-[#E65300]'
                 }`}>
                 <EditableText path={`marketing.pricing.plans.${p.id || p.name}.cta`} fallback={p.cta} as="span" label={`Prijzen · ${p.name} knop`} /> <ArrowRight className="w-4 h-4" />
               </button>
-              <ul className={`mt-6 space-y-2.5 pt-6 border-t ${p.highlight ? 'border-white/10' : 'border-slate-100'}`}>
-                {p.features.map((f, index) => (
-                  <li key={`${p.id || p.name}-${index}`} className={`text-sm flex items-start gap-2.5 ${p.highlight ? 'text-white/85' : 'text-[#0B1B3F]'}`}>
-                    <ChevronRight className={`w-4 h-4 mt-0.5 shrink-0 ${p.highlight ? 'text-[#FF8A3D]' : 'text-[#FF5C00]'}`} strokeWidth={3} />
-                    <EditableText path={`marketing.pricing.plans.${p.id || p.name}.features.${index}`} fallback={f} as="span" label={`Prijzen · ${p.name} voordeel ${index + 1}`} />
-                  </li>
-                ))}
-              </ul>
-              {/* Limieten & Functies — direct zichtbaar op elke plan-kaart zodat
-                  bezoekers per pakket zien hoeveel appartementen/huurders/etc.
-                  ze mogen aanmaken en welke premium-modules erbij zitten. */}
-              {p.limits && Object.keys(p.limits).length > 0 && (
-                <div className={`mt-5 pt-4 border-t ${p.highlight ? 'border-white/10' : 'border-slate-100'}`}
+              {p.limits != null && (
+                <div className="mt-6 border-t border-slate-100 pt-5"
                   data-testid={`plan-limits-${p.id}`}>
-                  <p className={`text-[10px] font-black tracking-widest uppercase mb-2 ${p.highlight ? 'text-white/50' : 'text-slate-400'}`}>
-                    <EditableText path="marketing.pricing.limits_heading" fallback="Limieten" as="span" label="Prijzen · Limietenkop" />
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {LIMIT_LABELS.map((f, index) => (
-                      <div key={f.key} className={`flex items-baseline justify-between gap-2 rounded px-2 py-1 ${p.highlight ? 'bg-white/5' : 'bg-slate-50'}`}>
-                        <span className={`text-[11px] ${p.highlight ? 'text-white/60' : 'text-slate-500'}`}>
-                          <EditableText path={`marketing.pricing.limit_labels.${index}`} fallback={f.label} as="span" label={`Prijzen · Limietlabel ${index + 1}`} />
-                        </span>
-                        <span className={`text-sm font-black font-mono tabular-nums ${p.highlight ? 'text-white' : 'text-slate-900'}`}>
-                          {fmtLimit(p.limits[f.key], language)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <p className={`text-[10px] font-black tracking-widest uppercase mt-4 mb-2 ${p.highlight ? 'text-white/50' : 'text-slate-400'}`}>
+                  <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-slate-500">
                     <EditableText path="marketing.pricing.modules_heading" fallback="Modules" as="span" label="Prijzen · Moduleskop" />
                   </p>
                   <div className="grid grid-cols-1 gap-1">
-                    {FEATURE_LABELS.map((f, featureIndex) => {
+                    {PLAN_MODULES.map((f, featureIndex) => {
                       const on = !!p.limits[f.key];
                       return (
-                        <div key={f.key} className={`flex items-center gap-2 text-[12px] ${on
-                          ? (p.highlight ? 'text-white/90' : 'text-slate-800')
-                          : (p.highlight ? 'text-white/30 line-through' : 'text-slate-300 line-through')}`}>
+                        <div key={f.key} className={`flex items-center gap-2 text-[12px] ${on ? 'text-slate-800' : 'text-slate-400 line-through'}`}>
                           {on ? (
-                            <span className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${p.highlight ? 'bg-emerald-500 text-white' : 'bg-emerald-500 text-white'}`}>
+                            <span className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 bg-emerald-500 text-white">
                               <Check className="w-2.5 h-2.5" strokeWidth={4} />
                             </span>
                           ) : (
-                            <span className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${p.highlight ? 'bg-white/10 text-white/30' : 'bg-slate-200 text-slate-400'}`}>
+                            <span className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 bg-slate-200 text-slate-500">
                               <X className="w-2.5 h-2.5" strokeWidth={4} />
                             </span>
                           )}
@@ -487,7 +466,36 @@ function PricingSection({ onDemo, onWhatsApp, onRegister, editMode }) {
                       );
                     })}
                   </div>
+                  {Object.keys(p.limits).length > 0 && (
+                    <>
+                      <p className="mb-2 mt-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
+                        <EditableText path="marketing.pricing.limits_heading" fallback="Limieten" as="span" label="Prijzen · Limietenkop" />
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {LIMIT_LABELS.map((f, index) => (
+                          <div key={f.key} className="flex items-baseline justify-between gap-2 rounded bg-slate-50 px-2 py-1">
+                            <span className="text-[11px] text-slate-500">
+                              <EditableText path={`marketing.pricing.limit_labels.${index}`} fallback={f.label} as="span" label={`Prijzen · Limietlabel ${index + 1}`} />
+                            </span>
+                            <span className="text-sm font-black font-mono tabular-nums text-slate-900">
+                              {fmtLimit(p.limits[f.key], language)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
+              )}
+              {p.limits == null && (
+                <ul className="mt-6 space-y-2.5 border-t border-slate-100 pt-6">
+                  {p.features.map((f, index) => (
+                    <li key={`${p.id || p.name}-${index}`} className="flex items-start gap-2.5 text-sm text-slate-700">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#FFF2E9] text-[#E65300]"><Check className="h-2.5 w-2.5" strokeWidth={3} /></span>
+                      <EditableText path={`marketing.pricing.plans.${p.id || p.name}.features.${index}`} fallback={f} as="span" label={`Prijzen · ${p.name} voordeel ${index + 1}`} />
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
           ))}
@@ -724,7 +732,7 @@ function ContactPage({ editMode }) {
     <main data-testid="contact-page">
       <section className="relative isolate overflow-hidden bg-[#FBF8F5]">
         <div className="absolute -right-36 -top-40 -z-10 h-[520px] w-[520px] rounded-full bg-[#FF5C00]/10 blur-3xl" />
-        <div className="mx-auto grid max-w-[1440px] items-center gap-8 px-5 py-14 sm:px-8 lg:grid-cols-[1fr,auto] lg:px-10 lg:py-20 2xl:px-[120px]">
+        <div className="mx-auto grid max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] items-center gap-8 px-5 py-14 sm:px-8 lg:grid-cols-[1fr,auto] lg:px-10 lg:py-20 2xl:px-[70px]">
           <div>
             <p className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-white/80 px-3.5 py-2 text-xs font-black uppercase tracking-[0.16em] text-[#E65300]">
               <span className="h-2 w-2 rounded-full bg-[#FF5C00]" />               <EditableText path="marketing.contact.eyebrow" fallback="Contact" as="span" label="Contact · Label" />
@@ -749,7 +757,7 @@ function ContactPage({ editMode }) {
       </section>
 
       <section className="bg-white py-12 sm:py-16 lg:py-20">
-        <div className="mx-auto grid max-w-[1440px] items-start gap-8 px-5 sm:px-8 lg:grid-cols-[0.95fr,1.05fr] lg:gap-10 lg:px-10 2xl:px-[120px]">
+        <div className="mx-auto grid max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] items-start gap-8 px-5 sm:px-8 lg:grid-cols-[0.95fr,1.05fr] lg:gap-10 lg:px-10 2xl:px-[70px]">
           <div className="space-y-6">
             <div className="rounded-[24px] border border-slate-100 bg-[#F8FAFC] p-2 shadow-[0_24px_60px_-40px_rgba(11,27,63,0.36)]">
               <div className="relative overflow-hidden rounded-[18px]">
@@ -867,7 +875,7 @@ function AboutPage({ onDemo, onRegister }) {
     <main className="overflow-hidden bg-[#F8F9FC]" data-testid="about-page">
       <section className="relative isolate">
         <div className="absolute -right-36 -top-40 -z-10 h-[520px] w-[520px] rounded-full bg-[#FF5C00]/10 blur-3xl" />
-        <div className="mx-auto grid max-w-[1440px] items-center gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[1.05fr,0.95fr] lg:px-10 lg:py-24 2xl:px-[120px]">
+        <div className="mx-auto grid max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] items-center gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[1.05fr,0.95fr] lg:px-10 lg:py-24 2xl:px-[70px]">
           <div>
             <p className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-white/80 px-3.5 py-2 text-xs font-black uppercase tracking-[0.16em] text-[#E65300]">
               <span className="h-2 w-2 rounded-full bg-[#FF5C00]" /> <EditableText path="marketing.about.eyebrow" fallback="Over SuriRent" as="span" label="Over ons · Label" />
@@ -934,8 +942,8 @@ function AboutPage({ onDemo, onRegister }) {
         </div>
       </section>
 
-      <section className="bg-white px-5 py-16 sm:px-8 lg:px-10 lg:py-20 2xl:px-[120px]">
-        <div className="mx-auto max-w-[1200px]">
+      <section className="bg-white px-5 py-16 sm:px-8 lg:px-10 lg:py-20 2xl:px-[70px]">
+        <div className="mx-auto max-w-[1200px] xl:max-w-[1260px] 2xl:max-w-[1340px]">
           <div className="max-w-3xl">
             <EditableText path="marketing.about.why.eyebrow" fallback="Waarom SuriRent" as="p" label="Over ons · Waarom label" className="text-xs font-black uppercase tracking-[0.18em] text-[#E65300]" />
             <EditableText path="marketing.about.why.title" fallback="Gebouwd voor het dagelijkse beheer." as="h2" label="Over ons · Waarom titel" className="mt-3 text-3xl font-black tracking-tight text-[#0B1B3F] sm:text-4xl" />
@@ -954,8 +962,8 @@ function AboutPage({ onDemo, onRegister }) {
         </div>
       </section>
 
-      <section className="px-5 py-16 sm:px-8 lg:px-10 lg:py-20 2xl:px-[120px]">
-        <div className="mx-auto grid max-w-[1200px] gap-10 lg:grid-cols-[0.8fr,1.2fr] lg:items-start">
+      <section className="px-5 py-16 sm:px-8 lg:px-10 lg:py-20 2xl:px-[70px]">
+        <div className="mx-auto grid max-w-[1200px] xl:max-w-[1260px] 2xl:max-w-[1340px] gap-10 lg:grid-cols-[0.8fr,1.2fr] lg:items-start">
           <div>
             <EditableText path="marketing.about.platform.eyebrow" fallback="Eén platform" as="p" label="Over ons · Platformlabel" className="text-xs font-black uppercase tracking-[0.18em] text-[#E65300]" />
             <EditableText path="marketing.about.platform.title" fallback="Van losse administratie naar helder overzicht." as="h2" label="Over ons · Platformtitel" className="mt-3 text-3xl font-black tracking-tight text-[#0B1B3F] sm:text-4xl" />
@@ -976,8 +984,8 @@ function AboutPage({ onDemo, onRegister }) {
         </div>
       </section>
 
-      <section className="px-5 pb-16 sm:px-8 lg:px-10 lg:pb-20 2xl:px-[120px]">
-        <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-6 rounded-[28px] bg-[#0B1B3F] p-7 text-white sm:p-10 lg:flex-row lg:items-center">
+      <section className="px-5 pb-16 sm:px-8 lg:px-10 lg:pb-20 2xl:px-[70px]">
+        <div className="mx-auto flex max-w-[1200px] xl:max-w-[1260px] 2xl:max-w-[1340px] flex-col items-start justify-between gap-6 rounded-[28px] bg-[#0B1B3F] p-7 text-white sm:p-10 lg:flex-row lg:items-center">
           <div>
             <EditableText path="marketing.about.cta.eyebrow" fallback="SuriRent voor verhuurders" as="p" label="Over ons · CTA label" className="text-xs font-black uppercase tracking-[0.18em] text-[#FF8A3D]" />
             <EditableText path="marketing.about.cta.title" fallback="Klaar om je verhuurbeheer overzichtelijker te maken?" as="h2" label="Over ons · CTA titel" className="mt-3 max-w-2xl text-2xl font-black tracking-tight sm:text-3xl" />
@@ -1038,7 +1046,7 @@ function LegalPage({ pathname }) {
     <main className="bg-white" data-testid={`legal-page-${pathname.slice(1)}`}>
       <section className="relative isolate overflow-hidden bg-[#FBF8F5]">
         <div className="absolute -right-36 -top-40 -z-10 h-[520px] w-[520px] rounded-full bg-[#FF5C00]/10 blur-3xl" />
-        <div className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 lg:px-10 lg:py-20 2xl:px-[120px]">
+        <div className="mx-auto max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] px-5 py-14 sm:px-8 lg:px-10 lg:py-20 2xl:px-[70px]">
           <p className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-white/80 px-3.5 py-2 text-xs font-black uppercase tracking-[0.16em] text-[#E65300]">
             <span className="h-2 w-2 rounded-full bg-[#FF5C00]" />
             <EditableText path={`marketing.legal.${pathname.slice(1)}.eyebrow`} fallback={content.eyebrow} as="span" label={`${content.title} · Label`} />
@@ -1050,7 +1058,7 @@ function LegalPage({ pathname }) {
             className="mt-5 max-w-3xl text-base leading-relaxed text-slate-600 sm:text-lg" />
         </div>
       </section>
-      <section className="bg-white px-5 py-12 sm:px-8 sm:py-16 lg:px-10 lg:py-20 2xl:px-[120px]">
+      <section className="bg-white px-5 py-12 sm:px-8 sm:py-16 lg:px-10 lg:py-20 2xl:px-[70px]">
         <div className="mx-auto max-w-4xl">
           <div className="mb-8 flex items-start gap-3 rounded-2xl border border-orange-200 bg-orange-50/70 p-4 text-sm leading-relaxed text-[#7C3514]">
             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white font-black text-[#FF5C00]">!</span>
@@ -1149,7 +1157,8 @@ function PersistentInstallBanner({ deferredPrompt, platform, installed, onInstal
 function detectPlatform() {
   if (typeof navigator === 'undefined') return 'unknown';
   const ua = navigator.userAgent || '';
-  const isIOS = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+  const isIOS = (/iPad|iPhone|iPod/.test(ua)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) && !window.MSStream;
   if (isIOS) return 'ios';
   if (/Android/.test(ua)) return 'android';
   if (/Windows|Macintosh|Linux/.test(ua)) return 'desktop';
@@ -1214,7 +1223,7 @@ function InstallPwaSection({ install, installed, platform, showIosModal, setShow
 
   return (
     <section id="download" className="bg-[#0B1B3F] text-white py-16 lg:py-24">
-      <div className="max-w-[1280px] mx-auto px-5 lg:px-10">
+      <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px]">
         <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
           <div>
             <p className="text-xs font-black tracking-[0.24em] uppercase text-[#FF8A3D] mb-3">
@@ -1351,19 +1360,127 @@ function InstallPwaSection({ install, installed, platform, showIosModal, setShow
   );
 }
 
+export function DownloadPage({ apk, apkLoading, apkError, pwaInstall, editMode }) {
+  const { platform, installed, install, showIosModal, setShowIosModal } = pwaInstall;
+  return (
+    <main data-testid="marketing-download-page">
+      <section className="overflow-hidden bg-[#FBF8F5]">
+        <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px] pt-12 pb-16 lg:pt-20 lg:pb-24">
+          <div className="grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
+            <div className="max-w-xl">
+              <EditableText path="marketing.download_page.eyebrow" fallback="SuriRent op jouw toestel" as="p" label="Download · Label"
+                className="inline-flex rounded-lg bg-[#FCE9DC] px-3 py-2 text-xs font-black uppercase tracking-[0.14em] text-[#E65300]" />
+              <h1 className="mt-5 text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-[1.05]">
+                <EditableText path="marketing.download_page.title" fallback="Download de app." as="span" label="Download · Titel" />
+                <br /><EditableText path="marketing.download_page.highlight" fallback="Werk waar je wilt." as="span" label="Download · Titelaccent" className="text-[#FF5C00]" />
+              </h1>
+              <EditableText path="marketing.download_page.subtitle"
+                fallback="Kies de installatie die past bij jouw toestel en houd je vastgoedbeheer altijd dichtbij."
+                as="p" multiline label="Download · Introductie" className="mt-5 max-w-lg text-lg leading-relaxed text-slate-500" />
+              <EditableLink path="marketing.download_page.hero.link" href="#download-opties" label="Download · Link installatieopties"
+                className="mt-7 inline-flex items-center gap-2 rounded-xl bg-[#FF5C00] px-6 py-3.5 text-sm font-bold text-white shadow-[0_10px_24px_-12px_rgba(255,92,0,0.8)] transition-colors hover:bg-[#E65300]">
+                <EditableText path="marketing.download_page.hero.link_label" fallback="Bekijk installatieopties" as="span" label="Download · Knop installatieopties" /> <ArrowRight className="h-4 w-4" />
+              </EditableLink>
+            </div>
+            <div className="relative flex h-[240px] sm:h-[320px] items-center justify-center overflow-hidden rounded-[32px] bg-gradient-to-br from-[#13254D] to-[#0B1B3F] p-5 sm:p-8" data-testid="download-hero-visual">
+              <div aria-hidden="true" className="absolute -right-12 -top-20 h-56 w-56 rounded-full bg-[#FF5C00]/25 blur-3xl" />
+              <div className="relative w-[86%] max-w-[390px] -translate-x-5 sm:-translate-x-8 rounded-xl border-[6px] border-[#273246] bg-[#273246] shadow-2xl">
+                <EditableImage path="marketing.download_page.hero.desktop_image" fallback="/marketing/device-laptop-screen.png"
+                  alt="SuriRent op een laptopscherm" label="Download · Laptopafbeelding"
+                  wrapperClassName="block w-full" className="block w-full rounded-md" />
+              </div>
+              <div className="absolute bottom-5 right-[5%] w-[22%] max-w-[112px] rotate-[5deg] overflow-hidden rounded-[20px] border-[5px] border-[#202938] bg-white shadow-2xl sm:bottom-7">
+                <EditableImage path="marketing.download_page.hero.phone_image" fallback="/marketing/device-phone-screen.jpg"
+                  alt="SuriRent op een telefoon" label="Download · Telefoonafbeelding"
+                  wrapperClassName="block w-full" className="block w-full" />
+              </div>
+            </div>
+          </div>
+          <div id="download-opties" className="scroll-mt-24 mt-12 lg:mt-16">
+            <EditableText path="marketing.download_page.options.eyebrow" fallback="Kies jouw toestel" as="p" label="Download · Opties label" className="text-xs font-black uppercase tracking-[0.16em] text-[#E65300]" />
+            <EditableText path="marketing.download_page.options.heading" fallback="SuriRent, op jouw manier." as="h2" label="Download · Opties titel" className="mt-2 text-2xl sm:text-3xl font-black tracking-tight" />
+          </div>
+          <div className="mt-6 grid gap-5 md:grid-cols-3">
+            <article className="flex flex-col overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-[0_12px_36px_-24px_rgba(11,27,63,0.3)]">
+              <div className="relative flex h-36 items-center justify-center overflow-hidden bg-[#FFF1E7]" aria-hidden="true">
+                <div className="absolute -right-4 -top-14 h-40 w-40 rounded-full bg-[#FF5C00]/10" />
+                <div className="h-40 w-[82px] translate-y-6 overflow-hidden rounded-[18px] border-[5px] border-[#263044] bg-white shadow-xl">
+                  <img src="/marketing/device-phone-screen.jpg" alt="" className="w-full" loading="lazy" />
+                </div>
+                <span className="absolute left-5 top-5 rounded-full bg-white px-3 py-1 text-[11px] font-black uppercase tracking-wider text-[#E65300]">Android · APK</span>
+              </div>
+              <div className="flex flex-1 flex-col p-6">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]"><Smartphone className="h-5 w-5" /></span>
+                <EditableText path="marketing.download_page.android.title" fallback="Android" as="h2" label="Download · Android titel" className="mt-5 text-xl font-black" />
+                <EditableText path="marketing.download_page.android.description" fallback="Download de Android-app als APK of installeer SuriRent via je browser." as="p" multiline label="Download · Android toelichting" className="mt-2 text-sm leading-relaxed text-slate-500" />
+                <div className="mt-6">
+                  {apkLoading ? <p className="text-sm text-slate-500">Android-download controleren…</p>
+                    : apkError ? <p className="text-sm text-slate-600">De Android-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
+                      : apk ? <ApkDownloadButton rel={apk} variant="page" testid="download-page-apk" />
+                        : <p className="text-sm text-slate-600">Er is momenteel geen APK beschikbaar.</p>}
+                </div>
+              </div>
+            </article>
+            <article className="flex flex-col overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-[0_12px_36px_-24px_rgba(11,27,63,0.3)]">
+              <div className="relative flex h-36 items-center justify-center overflow-hidden bg-[#EDF2FA]" aria-hidden="true">
+                <div className="absolute -right-4 -top-14 h-40 w-40 rounded-full bg-[#0B1B3F]/5" />
+                <div className="h-40 w-[82px] translate-y-6 overflow-hidden rounded-[18px] border-[5px] border-[#263044] bg-white shadow-xl">
+                  <img src="/marketing/device-phone-screen.jpg" alt="" className="w-full" loading="lazy" />
+                </div>
+                <span className="absolute left-5 top-5 rounded-full bg-white px-3 py-1 text-[11px] font-black uppercase tracking-wider text-[#0B1B3F]">iOS · PWA</span>
+              </div>
+              <div className="flex flex-1 flex-col p-6">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]"><Apple className="h-5 w-5" /></span>
+                <EditableText path="marketing.download_page.ios.title" fallback="iPhone en iPad" as="h2" label="Download · iOS titel" className="mt-5 text-xl font-black" />
+                <EditableText path="marketing.download_page.ios.description" fallback="Installeer de webapp via Safari, zonder App Store." as="p" multiline label="Download · iOS toelichting" className="mt-2 text-sm leading-relaxed text-slate-500" />
+                <EditableText path="marketing.download_page.ios.instructions" fallback="Open SuriRent in Safari, tik op Deel en kies ‘Zet op beginscherm’." as="p" multiline label="Download · iOS instructies" className="mt-6 text-sm font-semibold leading-relaxed text-[#0B1B3F]" />
+              </div>
+            </article>
+            <article className="flex flex-col overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-[0_12px_36px_-24px_rgba(11,27,63,0.3)]">
+              <div className="relative flex h-36 items-center justify-center overflow-hidden bg-[#F1F4F7]" aria-hidden="true">
+                <div className="absolute -right-4 -top-14 h-40 w-40 rounded-full bg-[#0B1B3F]/5" />
+                <div className="w-[165px] translate-y-5 overflow-hidden rounded-t-lg border-[5px] border-[#263044] bg-white shadow-xl">
+                  <img src="/marketing/device-laptop-screen.png" alt="" className="w-full" loading="lazy" />
+                </div>
+                <span className="absolute left-5 top-5 rounded-full bg-white px-3 py-1 text-[11px] font-black uppercase tracking-wider text-[#0B1B3F]">Windows · PWA</span>
+              </div>
+              <div className="flex flex-1 flex-col p-6">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]"><Monitor className="h-5 w-5" /></span>
+                <EditableText path="marketing.download_page.desktop.title" fallback="Windows en desktop" as="h2" label="Download · Desktop titel" className="mt-5 text-xl font-black" />
+                <EditableText path="marketing.download_page.desktop.description" fallback="Installeer SuriRent als desktopapp via Chrome of Edge." as="p" multiline label="Download · Desktop toelichting" className="mt-2 text-sm leading-relaxed text-slate-500" />
+                <div className="mt-6">
+                  {platform === 'desktop' ? (
+                    <button type="button" onClick={install} disabled={installed} data-testid="download-page-desktop-install"
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#0B1B3F] px-5 py-3 text-sm font-bold text-white hover:bg-[#13254D] disabled:opacity-60">
+                      <Download className="h-4 w-4" /> {installed ? 'App is geïnstalleerd' : 'Installeer de webapp'}
+                    </button>
+                  ) : <p className="text-sm font-semibold leading-relaxed text-[#0B1B3F]">Open deze pagina op je computer en kies ‘App installeren’ in Chrome of Edge.</p>}
+                  <p className="mt-3 text-xs text-slate-500">Een Windows EXE is momenteel niet beschikbaar.</p>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+      <InstallPwaSection install={install} installed={installed} platform={platform}
+        showIosModal={showIosModal} setShowIosModal={setShowIosModal} editMode={editMode} />
+    </main>
+  );
+}
+
 // =============================================================================
 // Footer
 // =============================================================================
 function Footer({ onLogin, apk }) {
   return (
     <footer className="bg-[#0B1B3F] text-white/60">
-      <div className="max-w-[1280px] mx-auto px-5 lg:px-10 py-12 lg:py-16">
+      <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px] py-12 lg:py-16">
         <div className="grid md:grid-cols-4 gap-8 lg:gap-10">
           <div className="md:col-span-2">
             <div className="flex items-center gap-2.5 mb-4">
-              <span className="w-9 h-9 rounded-lg bg-[#FF5C00] p-1.5">
-                <EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/mark-white.png"
-                  alt="" className="w-full h-full object-contain" />
+              <span className="w-9 h-9 rounded-lg">
+                <EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/kioskapp-512.png"
+                  alt="" className="w-full h-full object-contain rounded-lg" />
               </span>
               <span className="text-base font-black text-white">
                 <EditableText path="v2.brand.name_prefix" fallback="Suri" as="span" />
@@ -1453,9 +1570,8 @@ function Footer({ onLogin, apk }) {
               </span>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <EditableText path="marketing.footer.status" fallback="Alle systemen operationeel" as="span" label="Footer · Platformstatus" className="text-xs font-semibold text-white/40" />
+          <div className="ml-auto rounded-lg bg-white">
+            <StatusPill placement="top" />
           </div>
         </div>
       </div>
@@ -1484,6 +1600,10 @@ const SEO_DEFAULTS = {
     title: 'Handleiding | SuriRent',
     description: 'Bekijk de SuriRent-handleiding voor de inrichting, medewerkerskiosk, huurdersportaal en het beheer.',
   },
+  '/app/download': {
+    title: 'Download de app | SuriRent',
+    description: 'Download SuriRent voor Android of installeer de webapp op iPhone, iPad en desktop.',
+  },
   '/algemene-voorwaarden': {
     title: 'Algemene voorwaarden | SuriRent',
     description: 'Bekijk de algemene voorwaarden voor het gebruik van SuriRent.',
@@ -1502,6 +1622,7 @@ function MarketingSeo({ pathname }) {
     '/contact': 'contact',
     '/over-ons': 'about',
     '/handleiding': 'manual',
+    '/app/download': 'download',
     '/algemene-voorwaarden': 'terms',
     '/privacy': 'privacy',
   })[pathname] || 'home';
@@ -1542,7 +1663,7 @@ export default function MarketingLandingV2() {
   const navigate = useNavigate();
   const location = useLocation();
   const pwaInstall = usePwaInstall();
-  const apk = useLatestApk();
+  const { rel: apk, loading: apkLoading, error: apkError } = useLatestApk();
 
   // Edit mode wordt geactiveerd via ?edit=1 (alleen wanneer pagina in iframe
   // staat van de LiveLandingEditor superadmin tool).
@@ -1562,6 +1683,7 @@ export default function MarketingLandingV2() {
   const showContactPage = location.pathname === '/contact';
   const showAboutPage = location.pathname === '/over-ons';
   const showManualPage = location.pathname === '/handleiding';
+  const showDownloadPage = location.pathname === '/app/download';
   const showLegalPage = Boolean(LEGAL_CONTENT[location.pathname]);
 
   useEffect(() => {
@@ -1570,7 +1692,7 @@ export default function MarketingLandingV2() {
   }, []);
 
   useEffect(() => {
-    if (['/functies', '/contact', '/over-ons', '/handleiding', '/algemene-voorwaarden', '/privacy'].includes(location.pathname)) {
+    if (['/functies', '/contact', '/over-ons', '/handleiding', '/app/download', '/algemene-voorwaarden', '/privacy'].includes(location.pathname)) {
       window.scrollTo(0, 0);
     }
   }, [location.pathname]);
@@ -1667,8 +1789,8 @@ export default function MarketingLandingV2() {
     return (
       <div className="min-h-screen bg-white flex items-center justify-center" data-testid="marketing-skeleton">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-[#FF5C00] flex items-center justify-center shadow-lg animate-pulse">
-            <img loading="lazy" src="/kiosk-icons/mark-white.png" alt="SuriRent" className="w-9 h-9" />
+          <div className="w-16 h-16 rounded-2xl shadow-lg animate-pulse">
+            <img loading="lazy" src="/kiosk-icons/kioskapp-512.png" alt="SuriRent" className="w-full h-full rounded-2xl" />
           </div>
           <div className="h-2 w-24 rounded-full bg-orange-100 overflow-hidden">
             <div className="h-full bg-[#FF5C00] w-1/2 animate-[loader_1.2s_ease-in-out_infinite]" />
@@ -1697,7 +1819,12 @@ export default function MarketingLandingV2() {
             onInstall={pwaInstall.install} />
         )}
         <LandingHeader onLogin={onLogin} onRegister={onRegister} />
-        {showManualPage ? (
+        {showDownloadPage ? (
+          <>
+            <DownloadPage apk={apk} apkLoading={apkLoading} apkError={apkError} pwaInstall={pwaInstall} editMode={editMode} />
+            <Footer onLogin={onLogin} apk={apk} />
+          </>
+        ) : showManualPage ? (
           <>
             <Handleiding onDemo={onDemo} />
             <Footer onLogin={onLogin} apk={apk} />

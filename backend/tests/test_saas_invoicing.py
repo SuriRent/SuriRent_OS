@@ -227,6 +227,42 @@ def _initialize_saas_payment_routes():
         from routes import saas_mope, saas_stripe, saas_uni5pay
 
 
+def test_billing_returns_registration_customer_only_for_pending_registration():
+    from billing_access import billing_access_state
+
+    source = ast.parse((Path(__file__).parents[1] / "server.py").read_text(encoding="utf-8-sig"))
+    handler = next(node for node in source.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "billing_me")
+    handler.decorator_list = []
+    handler.args.defaults = []
+    db = _Database()
+    db.companies.documents.append({
+        "id": "company-1", "name": "Voorbeeld", "plan": "starter",
+        "billing_status": "pending_payment", "owner_email": "owner@example.test",
+        "telefoon": "123", "address": "Straat 1", "pending_invoice_id": "invoice-1",
+    })
+    db.users.documents.append({"company_id": "company-1", "email": "owner@example.test", "name": "Eigenaar"})
+    db.subscription_invoices.documents.append({"id": "invoice-1", "status": "open"})
+    namespace = {
+        "db": db,
+        "company_id_of": lambda user: user["company_id"],
+        "apply_scheduled_plan_change": AsyncMock(side_effect=lambda database, company, now: company),
+        "_plan_for_company": AsyncMock(return_value={"amount": 100, "currency": "SRD"}),
+        "billing_access_state": billing_access_state,
+        "now_utc": lambda: datetime.now(timezone.utc),
+        "datetime": datetime,
+    }
+    exec(compile(ast.Module(body=[handler], type_ignores=[]), "<billing me>", "exec"), namespace)
+    user = {"company_id": "company-1", "email": "other@example.test"}
+    result = asyncio.run(namespace["billing_me"](user))
+    assert result["registration_customer"] == {
+        "company_name": "Voorbeeld", "name": "Eigenaar", "email": "owner@example.test",
+        "phone": "123", "address": "Straat 1",
+    }
+    db.companies.documents[0]["billing_status"] = "active"
+    result = asyncio.run(namespace["billing_me"](user))
+    assert result["registration_customer"] is None
+
+
 class SaaSPlanChangeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

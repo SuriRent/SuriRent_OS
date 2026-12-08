@@ -14,6 +14,7 @@ jest.mock('../lib/api', () => ({
   api: { get: jest.fn() },
   formatError: (error, fallback) => error?.message || fallback,
 }));
+jest.mock('../lib/auth', () => ({ useAuth: () => ({ user: { name: 'Jan Klant', email: 'klant@example.test' } }) }));
 jest.mock('./SaaSStripeCheckout', () => (props) => (
   <div data-testid="inline-stripe">
     {props.method}
@@ -120,6 +121,77 @@ test('shows the subscription, payment progression, and available methods', async
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('shows created account and customer details for the unpaid registration invoice', async () => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me' ? Promise.resolve({
+    data: {
+      status: 'pending_payment',
+      pending_invoice: { id: 'invoice-123' },
+      plan: { name: 'Starter', amount: 100, currency: 'SRD' },
+      registration_customer: {
+        company_name: 'Voorbeeld Vastgoed', name: 'Jan Klant', email: 'klant@example.test',
+        phone: '+597 1234567', address: 'Voorbeeldstraat 1',
+      },
+    },
+  }) : originalGet(path));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment />));
+    const notice = host.querySelector('[data-testid="registration-created-notice"]');
+    expect(notice.textContent).toContain('Je account is aangemaakt.');
+    expect(notice.textContent).toContain('Betaal de eerste factuur');
+    expect(notice.textContent).toContain('na bevestiging van de betaling');
+    const details = host.querySelector('[data-testid="registration-customer-details"]');
+    for (const value of ['Voorbeeld Vastgoed', 'Jan Klant', 'klant@example.test', '+597 1234567', 'Voorbeeldstraat 1']) {
+      expect(details.textContent).toContain(value);
+    }
+    expect(details.textContent).not.toMatch(/wachtwoord|PIN/i);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('does not show a registration notice for an existing subscription', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment />));
+    expect(host.querySelector('[data-testid="registration-created-notice"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('shows available account details when the billing response has no customer summary', async () => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me' ? Promise.resolve({
+    data: { status: 'pending_payment', pending_invoice: { id: 'invoice-123' }, company_name: 'Voorbeeld Vastgoed' },
+  }) : originalGet(path));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment />));
+    const details = host.querySelector('[data-testid="registration-customer-details"]');
+    expect(details.textContent).toContain('Voorbeeld Vastgoed');
+    expect(details.textContent).toContain('Jan Klant');
+    expect(details.textContent).toContain('klant@example.test');
+  } finally {
+    await act(async () => root.unmount());
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
