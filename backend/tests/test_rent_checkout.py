@@ -889,12 +889,93 @@ def test_explicit_paid_invoices_never_create_a_different_invoice(store):
         "_next_receipt_number": AsyncMock(return_value="B001"), "new_id": lambda: "payment-a",
         "iso": lambda date: date.isoformat(), "now_utc": checkout._now, "asyncio": asyncio,
         "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+        "_allocate_payment_to_invoices": AsyncMock(return_value=0),
     })
     asyncio.run(create(PaymentIn(tenant_id="tenant-a", amount=100, currency="SRD",
                                 method="mope", invoice_ids=["invoice-a"]), company_id="company-a"))
     store.apartments.find_one.assert_not_awaited()
     assert len(store.invoices.rows) == 1
     assert store.payments.rows[0]["credit_remaining"] == 100
+
+
+@pytest.mark.parametrize("ids,currency,status", [
+    ([], "SRD", 400),
+    (["invoice-a", "invoice-a"], "SRD", 400),
+    (["missing"], "SRD", 404),
+    (["invoice-a"], "EUR", 400),
+])
+def test_tenant_invoice_selection_rejects_invalid_or_foreign_invoices(store, ids, currency, status):
+    validate = server_function("_validate_tenant_payment_invoices", {"db": store, "HTTPException": HTTPException})
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(validate(ids, {"id": "tenant-a", "company_id": "company-a"}, currency))
+    assert error.value.status_code == status
+    with pytest.raises(HTTPException) as foreign:
+        asyncio.run(validate(["invoice-a"], {"id": "other-tenant", "company_id": "company-a"}, "SRD"))
+    assert foreign.value.status_code == 404
+
+
+@pytest.mark.parametrize("paid_before_approval,expected_credit", [(False, 0), (True, 60)])
+def test_tenant_pending_payment_approval_allocates_only_selected_invoices(store, paid_before_approval, expected_credit):
+    first = store.invoices.rows[0]
+    first.update({"id": "unselected", "amount": 100, "period_month": 1})
+    store.invoices.rows.extend([
+        {**first, "id": "invoice-b", "amount": 40, "period_month": 2},
+        {**first, "id": "invoice-c", "amount": 60, "period_month": 3,
+         "paid_amount": 60 if paid_before_approval else 0,
+         "status": "paid" if paid_before_approval else "open"},
+    ])
+    payment = {
+        "id": "payment-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "status": "approving", "category": "huur", "method": "pin", "currency": "SRD",
+        "amount": 100, "invoice_ids": ["invoice-b", "invoice-c"], "receipt_number": "B001",
+    }
+    store.payments.rows.append(copy.deepcopy(payment))
+    context = {
+        "db": store, "Optional": Optional, "List": List, "asyncio": asyncio,
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+        "_enrich_payment": AsyncMock(side_effect=lambda p: p),
+    }
+    for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices", "_approve_claimed"):
+        server_function(function, context)
+    asyncio.run(context["_approve_claimed"](payment, None, "admin", "Beheerder", None))
+    result = store.payments.rows[0]
+    assert result["status"] == "approved"
+    assert result.get("credit_remaining", 0) == expected_credit
+    assert sum(a["amount"] for a in result["allocations"]) + expected_credit == 100
+    assert {a["invoice_id"] for a in result["allocations"]} <= {"invoice-b", "invoice-c"}
+    assert store.invoices.rows[0]["paid_amount"] == 0
+
+
+def test_tenant_pending_payment_does_not_approve_untracked_allocation(store):
+    payment = {
+        "id": "payment-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "status": "approving", "category": "huur", "method": "pin", "currency": "SRD",
+        "amount": 100, "invoice_ids": ["invoice-a"],
+    }
+    store.payments.rows.append(copy.deepcopy(payment))
+    approve = server_function("_approve_claimed", {
+        "db": store, "HTTPException": HTTPException, "iso": lambda date: date.isoformat(),
+        "now_utc": checkout._now, "_allocate_payment_to_invoices": AsyncMock(return_value=100),
+    })
+    with pytest.raises(HTTPException, match="onvolledig"):
+        asyncio.run(approve(payment, None, "admin", "Beheerder", None))
+    assert store.payments.rows[0]["status"] == "approving"
+
+
+def test_online_selected_payment_with_untracked_allocation_is_saved_for_review(store):
+    create = server_function("_create_payment_doc", {
+        "Optional": Optional, "PaymentIn": PaymentIn, "db": store, "HTTPException": HTTPException,
+        "_next_receipt_number": AsyncMock(return_value="B001"), "new_id": lambda: "payment-a",
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now, "asyncio": asyncio,
+        "_allocate_payment_to_invoices": AsyncMock(return_value=100),
+    })
+    with pytest.raises(HTTPException, match="onvolledig"):
+        asyncio.run(create(PaymentIn(tenant_id="tenant-a", amount=100, currency="SRD",
+                                    method="mope", invoice_ids=["invoice-a"]), company_id="company-a"))
+    assert store.payments.rows[0]["status"] == "allocation_review"
+    assert store.payments.rows[0]["invoice_ids"] == ["invoice-a"]
 
 
 @pytest.mark.parametrize("paid_amounts,expected_credit", [((0, 0), 0), ((20, 40), 60), ((40, 60), 100)])

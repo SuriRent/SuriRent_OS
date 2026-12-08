@@ -7726,14 +7726,13 @@ async def tenant_portal_directory(company_id: Optional[str] = None, company_slug
         raise HTTPException(status_code=400, detail="Bedrijfscontext ontbreekt")
     tenants = await db.tenants.find(
         {"company_id": cid, "pin_hash": {"$exists": True, "$ne": None}, "status": {"$ne": "archived"}},
-        {"_id": 0, "id": 1,         "name": 1, "apartment_id": 1, "avatar_url": 1},
+        {"_id": 0, "id": 1, "name": 1, "apartment_id": 1},
     ).to_list(2000)
     aids = list({t["apartment_id"] for t in tenants if t.get("apartment_id")})
     apts = await db.apartments.find({"id": {"$in": aids}}, {"_id": 0, "id": 1, "number": 1}).to_list(None) if aids else []
     numbers = {a["id"]: a.get("number") or "" for a in apts}
     items = [
-        {"id": t["id"], "name": t.get("name") or "", "apartment": numbers.get(t.get("apartment_id"), ""),
-         "avatar_url": t.get("avatar_url") or ""}
+        {"id": t["id"], "name": t.get("name") or "", "apartment": numbers.get(t.get("apartment_id"), "")}
         for t in tenants
     ]
     items.sort(key=lambda i: (i["apartment"] == "", str(i["apartment"]).lower(), i["name"].lower()))
@@ -8551,6 +8550,17 @@ async def _ocr_and_auto_approve_payment(*, payment_id: str, statement_id: str,
     p = await db.payments.find_one({"id": payment_id}, {"_id": 0})
     if not p or p.get("status") != "pending_approval":
         return
+    if p.get("invoice_ids"):
+        try:
+            await _approve_payment_core(
+                {"id": payment_id}, None, "ocr", "OCR auto-approve", via="ocr",
+            )
+        except HTTPException as exc:
+            if exc.status_code == 400:
+                return
+            raise
+        await db.payments.update_one({"id": payment_id}, {"$set": {"auto_approved": True}})
+        return
     approved_at = iso(now_utc())
 
     matched_invoice = None
@@ -8653,6 +8663,7 @@ class TenantPaymentIn(BaseModel):
     period_year: Optional[int] = None
     note: Optional[str] = ""
     invoice_id: Optional[str] = None
+    invoice_ids: Optional[list[str]] = None
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
     uni5pay_transaction_id: Optional[str] = None
@@ -9049,8 +9060,23 @@ async def tenant_portal_invoices(tenant=Depends(get_tenant_session)):
     """Open + recent paid invoices voor de ingelogde huurder."""
     docs = await db.invoices.find(
         {"tenant_id": tenant["id"]}, {"_id": 0}
-    ).sort([("period_year", -1), ("period_month", -1)]).to_list(200)
-    return [await _enrich_invoice(d) for d in docs]
+    ).sort([("period_year", -1), ("period_month", -1)]).to_list(None)
+    return await _enrich_invoices_batch(docs)
+
+
+async def _validate_tenant_payment_invoices(invoice_ids: list, tenant: dict, currency: str, allow_unavailable: bool = False):
+    if not invoice_ids or len(set(invoice_ids)) != len(invoice_ids) or any(not iid for iid in invoice_ids):
+        raise HTTPException(status_code=400, detail="Ongeldige factuurselectie")
+    docs = await db.invoices.find(
+        {"id": {"$in": invoice_ids}, "tenant_id": tenant["id"], "company_id": tenant["company_id"]},
+        {"_id": 0, "id": 1, "currency": 1, "status": 1, "archived": 1},
+    ).to_list(len(invoice_ids))
+    if not allow_unavailable and len(docs) != len(invoice_ids):
+        raise HTTPException(status_code=404, detail="Een geselecteerde factuur is niet gevonden")
+    if not allow_unavailable and any((doc.get("currency") or "SRD") != currency for doc in docs):
+        raise HTTPException(status_code=400, detail="Selecteer facturen met dezelfde valuta")
+    if not allow_unavailable and any(doc.get("archived") or doc.get("status") in ("cancelled", "archived", "void") for doc in docs):
+        raise HTTPException(status_code=400, detail="Een geselecteerde factuur is niet meer beschikbaar")
 
 
 @api.post("/tenant-portal/payments", response_model=PaymentOut)
@@ -9063,6 +9089,13 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
       • bank_country: "SR" of "NL"
       • Factuur blijft open tot OCR auto-approve of admin manual approve
     """
+    if body.invoice_ids is not None:
+        if body.invoice_id or body.category != "huur":
+            raise HTTPException(status_code=400, detail="Ongeldige combinatie van factuurselectie en categorie")
+        await _validate_tenant_payment_invoices(
+            body.invoice_ids, tenant, body.currency,
+            allow_unavailable=body.method in ("creditcard", "mope", "uni5pay_link", "uni5pay_qr"),
+        )
     is_bank = body.method == "bank"
     needs_proof = is_bank
     proof_label = "Bankafschrift"
@@ -9126,6 +9159,7 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
         stripe_payment_intent_id=body.stripe_payment_intent_id,
         mope_payment_request_id=body.mope_payment_request_id,
         uni5pay_transaction_id=body.uni5pay_transaction_id,
+        invoice_ids=body.invoice_ids,
     )
     payment_status = "pending_approval" if (needs_proof or body.method == "pin") else "approved"
     doc = await _create_payment_doc(
@@ -11198,8 +11232,12 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         # selectie) → match alleen tegen die set zodat de allocatie binnen
         # de selectie blijft. Oudst-eerst binnen die selectie.
         if explicit_invoice_ids:
+            currency_query = ({"$or": [{"currency": "SRD"}, {"currency": None}, {"currency": ""}]}
+                              if body.currency == "SRD" else {"currency": body.currency})
             matched_invoice = await db.invoices.find_one(
-                {**inv_q, "id": {"$in": explicit_invoice_ids}},
+                {**inv_q, "id": {"$in": explicit_invoice_ids},
+                 **currency_query, "archived": {"$ne": True},
+                 "status": {"$nin": ["paid", "cancelled", "archived", "void"]}},
                 {"_id": 0}, sort=[("period_year", 1), ("period_month", 1)],
             )
         elif body.period_month and body.period_year:
@@ -11300,6 +11338,10 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         "approved_at": approved_at,
         "approved_by_user_id": approved_by_user_id,
     }
+    if explicit_invoice_ids:
+        doc["invoice_ids"] = explicit_invoice_ids
+        if status == "approved" and body.category in ("huur", "vooruitbetaling"):
+            doc["status"] = "allocation_review"
     # Vooruitbetaling zonder gekoppelde factuur: bewaar het bedrag als
     # beschikbaar krediet zodat de volgende factuur-generatie het automatisch
     # kan verrekenen (FIFO oudst eerst). MET gekoppelde factuur (frontend geeft
@@ -11308,21 +11350,37 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     # logica zet dan zelf `credit_remaining` als er nog iets overblijft.
     # Zijn expliciet geselecteerde huurfacturen intussen voldaan, dan blijft
     # ook die betaling krediet in plaats van een nieuwe factuur te maken.
-    if (status == "approved" and not matched_invoice
-            and (body.category == "vooruitbetaling" or (body.category == "huur" and explicit_invoice_ids))):
+    if status == "approved" and not matched_invoice and body.category == "vooruitbetaling" and not explicit_invoice_ids:
         doc["credit_remaining"] = float(body.amount or 0)
         doc["credit_applied_at"] = None
-        if body.category == "huur":
-            doc["credit_origin"] = "overflow"
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
     await db.payments.insert_one(doc)
     doc.pop("_id", None)
-    if status == "approved":
-        asyncio.create_task(_notify_tenant_payment(dict(doc)))
     # Factuur sluiten — alleen voor approved payments. Pending betalingen krijgen
     # bij goedkeuring alsnog de invoice-koppeling via /payments/{id}/approve.
-    if matched_invoice and status == "approved":
+    if explicit_invoice_ids and status == "approved" and body.category in ("huur", "vooruitbetaling"):
+        eligible = await db.invoices.find({
+            "id": {"$in": explicit_invoice_ids}, "tenant_id": body.tenant_id,
+            "company_id": company_id or tenant.get("company_id"),
+            **currency_query, "archived": {"$ne": True},
+            "status": {"$nin": ["paid", "cancelled", "archived", "void"]},
+        }, {"_id": 0, "id": 1}).to_list(None)
+        allocated = await _allocate_payment_to_invoices(
+            [inv["id"] for inv in eligible], float(body.amount or 0), payment_id=doc["id"],
+            paid_at=paid_at, method=body.method, receipt_number=receipt_no,
+        )
+        stored = await db.payments.find_one({"id": doc["id"]}, {"_id": 0, "allocations": 1}) or {}
+        tracked = sum(float(a.get("amount") or 0) for a in stored.get("allocations") or [])
+        if abs(tracked - allocated) >= 0.005:
+            raise HTTPException(status_code=502, detail="De ontvangen betaling vereist controle: factuurtoewijzing is onvolledig.")
+        credit = round(float(body.amount or 0) - allocated, 2)
+        allocation_update = {"status": "approved"}
+        if credit > 0:
+            allocation_update.update({"credit_remaining": credit, "credit_origin": "overflow"})
+        await db.payments.update_one({"id": doc["id"]}, {"$set": allocation_update})
+        doc.update(allocation_update)
+    elif matched_invoice and status == "approved":
         try:
             # Bereken hoeveel deze specifieke factuur nog open heeft. Als de
             # betaling MEER is dan het openstaande bedrag van deze factuur,
@@ -11395,6 +11453,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     if auto_invoice_created:
         asyncio.create_task(_notify_auto_invoice_sms(matched_invoice, tenant))
     if status == "approved":
+        asyncio.create_task(_notify_tenant_payment(dict(doc)))
         await _reconcile_power_after_payment(doc.get("company_id"))
     return doc
 
@@ -11709,7 +11768,8 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
     try:
         return await _approve_claimed(p, signature, uid, uname, via)
     except BaseException:
-        await db.payments.update_one({"id": p["id"], "status": "approving"}, {"$set": {"status": "pending_approval"}})
+        next_status = "allocation_review" if p.get("invoice_ids") else "pending_approval"
+        await db.payments.update_one({"id": p["id"], "status": "approving"}, {"$set": {"status": next_status}})
         raise
 
 
@@ -11718,7 +11778,8 @@ async def _approve_claimed(p: dict, signature: str | None, uid: str, uname: str,
     approved_at = iso(now_utc())
     # Probeer alsnog een openstaande factuur te matchen bij approval.
     matched_invoice = None
-    if p.get("category") == "huur":
+    selected_invoices = p.get("invoice_ids") if p.get("category") == "huur" else None
+    if p.get("category") == "huur" and not selected_invoices:
         cid = p.get("company_id")
         # PERIOD-STRICT: wanneer de payment een periode heeft → match ALLEEN
         # die periode's factuur, ongeacht status. Voorkomt dat een payment
@@ -11749,6 +11810,29 @@ async def _approve_claimed(p: dict, signature: str | None, uid: str, uname: str,
     }
     if via:
         update["approved_via"] = via
+    if selected_invoices:
+        query = {
+            "id": {"$in": selected_invoices}, "tenant_id": p["tenant_id"],
+            "company_id": p.get("company_id"), "archived": {"$ne": True},
+            "status": {"$nin": ["paid", "cancelled", "archived", "void"]},
+        }
+        invoices = await db.invoices.find(query, {"_id": 0, "id": 1, "currency": 1}).to_list(None)
+        ids = [inv["id"] for inv in invoices if (inv.get("currency") or "SRD") == (p.get("currency") or "SRD")]
+        current = await db.payments.find_one({"id": pid}, {"_id": 0, "allocations": 1}) or {}
+        already_allocated = sum(float(a.get("amount") or 0) for a in current.get("allocations") or [])
+        remaining = max(0.0, round(float(p.get("amount") or 0) - already_allocated, 2))
+        allocated_ids = {a.get("invoice_id") for a in current.get("allocations") or []}
+        allocated = await _allocate_payment_to_invoices(
+            [iid for iid in ids if iid not in allocated_ids], remaining, payment_id=pid, paid_at=approved_at,
+            method=p.get("method"), receipt_number=p.get("receipt_number"),
+        )
+        current = await db.payments.find_one({"id": pid}, {"_id": 0, "allocations": 1}) or {}
+        tracked = sum(float(a.get("amount") or 0) for a in current.get("allocations") or [])
+        if abs(tracked - already_allocated - allocated) >= 0.005:
+            raise HTTPException(status_code=502, detail="Factuurtoewijzing is onvolledig; controleer de betaling.")
+        credit = round(remaining - allocated, 2)
+        if credit > 0:
+            update.update({"credit_remaining": credit, "credit_origin": "overflow"})
     if matched_invoice:
         update["invoice_id"] = matched_invoice["id"]
         update["invoice_number"] = matched_invoice.get("invoice_number")
