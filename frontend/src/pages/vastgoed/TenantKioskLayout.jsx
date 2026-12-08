@@ -25,6 +25,7 @@ import useKeyboardOpen from '../../lib/use-keyboard-open';
 import { startTenantLive, stopTenantLive } from '../../lib/tenant-live';
 
 const TENANT_TOKEN_KEY = 'tenant_token';
+const TENANT_KIOSK_COMPANY_KEY = 'tenant_kiosk_company_slug';
 const PIN_LENGTH = 4;
 
 const slideVariants = {
@@ -1978,27 +1979,57 @@ function ContactView({ overview, branding }) {
 }
 
 // =====================================================================
-// COMPANY PICKER — fallback wanneer geen branding gedetecteerd is
+// COMPANY PAIRING
 // =====================================================================
 function CompanyPicker({ onPicked }) {
-  const [slug, setSlug] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pairing, setPairing] = useState(null);
   const [error, setError] = useState('');
-  const submit = async (e) => {
-    e?.preventDefault?.();
-    const s = slug.trim().toLowerCase();
-    if (!s) { setError('Vul een bedrijfscode in.'); return; }
-    setBusy(true); setError('');
-    try {
-      const data = await fetchBranding(s);
-      if (!data) {
-        setError('Onbekende bedrijfscode — controleer de spelling.');
-        return;
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    let timer;
+    setPairing(null);
+    setError('');
+    const start = async () => {
+      try {
+        const { data } = await api.post('/tenant-kiosk/pairing');
+        if (!active) return;
+        const url = new URL('/qr-link', window.location.origin);
+        url.searchParams.set('token', data.token);
+        url.searchParams.set('type', 'tenant-kiosk');
+        setPairing(url.toString());
+        const poll = async () => {
+          try {
+            const result = await api.get(`/tenant-kiosk/pairing/${encodeURIComponent(data.token)}`);
+            if (!active) return;
+            if (result.data.status === 'claimed') {
+              const { data: company } = await api.get(`/public/companies/${encodeURIComponent(result.data.slug)}/branding`);
+              if (!active) return;
+              localStorage.setItem(TENANT_KIOSK_COMPANY_KEY, company.slug);
+              applyBranding(company);
+              onPicked(company);
+              return;
+            }
+            timer = setTimeout(poll, 2000);
+          } catch (e) {
+            if (!active) return;
+            if (e?.response?.status === 404) {
+              setAttempt((value) => value + 1);
+            } else {
+              setError(formatError(e, 'De kiosk kon niet worden gekoppeld.'));
+            }
+          }
+        };
+        timer = setTimeout(poll, 2000);
+      } catch (e) {
+        if (active) setError(formatError(e, 'De QR-code kon niet worden geladen.'));
       }
-      applyBranding(data);
-      onPicked(data);
-    } finally { setBusy(false); }
-  };
+    };
+    start();
+    return () => { active = false; clearTimeout(timer); };
+  }, [attempt, onPicked]);
+
   return (
     <div className="min-h-full w-full flex flex-col items-center justify-center px-5 py-10"
       data-testid="tk-company-picker">
@@ -2006,21 +2037,22 @@ function CompanyPicker({ onPicked }) {
         <div className="w-16 h-16 rounded-2xl bg-orange-50 mx-auto flex items-center justify-center mb-4">
           <Building2 className="w-8 h-8 text-[#FF5C00]" />
         </div>
-        <h2 className="text-2xl font-black text-slate-900">Welk bedrijf?</h2>
+        <h2 className="text-2xl font-black text-slate-900">Huurderskiosk activeren</h2>
         <p className="text-sm text-slate-500 mt-2 mb-5">
-          Voer de bedrijfscode in (bv. <code className="bg-slate-100 px-1 rounded">surirent</code>) of
-          scan de QR-sticker bij uw voordeur.
+          Laat de beheerder deze QR-code met een telefoon scannen en de koppeling bevestigen.
         </p>
-        <form onSubmit={submit} className="space-y-3">
-          <input value={slug} onChange={(e) => setSlug(e.target.value)} autoFocus
-            placeholder="bedrijfscode" data-testid="tk-slug-input"
-            className="w-full h-14 px-4 rounded-2xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none text-center text-lg font-bold tracking-wider" />
-          {error && <p className="text-sm font-bold text-red-600">{error}</p>}
-          <button type="submit" disabled={busy} data-testid="tk-slug-submit"
-            className="w-full h-14 rounded-2xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] text-white font-black text-base shadow-lg active:scale-95 transition disabled:opacity-50">
-            {busy ? <Loader2 className="w-5 h-5 animate-spin mx-auto" /> : 'Doorgaan'}
-          </button>
-        </form>
+        {pairing && !error ? (
+          <div className="inline-flex p-4 bg-white border-2 border-slate-100 rounded-2xl" data-testid="tk-pairing-qr">
+            <QRCodeSVG value={pairing} size={220} style={{ maxWidth: '100%', height: 'auto' }} />
+          </div>
+        ) : !error ? <Loader2 className="w-8 h-8 animate-spin mx-auto text-[#FF5C00]" /> : null}
+        {error ? (
+          <div role="alert" className="mt-4">
+            <p className="text-sm font-bold text-red-600">{error}</p>
+            <button onClick={() => setAttempt((value) => value + 1)}
+              className="mt-3 rounded-xl bg-[#FF5C00] text-white font-bold px-5 py-3">Opnieuw proberen</button>
+          </div>
+        ) : <p className="text-xs font-bold text-slate-400 mt-4">Wachten op bevestiging van de beheerder…</p>}
       </div>
     </div>
   );
@@ -2096,6 +2128,8 @@ export default function TenantKioskLayout() {
   const [searchParams] = useSearchParams();
   const aptId = searchParams.get('apt');
   const tenantIdParam = searchParams.get('t');
+  const isGenericKiosk = window.location.pathname.replace(/\/+$/, '') === '/kiosk/huurder'
+    && !aptId && !tenantIdParam;
   const [authed, setAuthed] = useState(() => !!localStorage.getItem(TENANT_TOKEN_KEY));
   const [view, setView] = useState('dashboard');
   const viewHistory = useRef({ entries: ['dashboard'], index: 0 });
@@ -2106,7 +2140,7 @@ export default function TenantKioskLayout() {
   const [loading, setLoading] = useState(false);
   const [prefill, setPrefill] = useState(null);
   const [tenantSetup, setTenantSetup] = useState(null); // { tenant_id, name, has_pin }
-  const [branding, setBranding] = useState(() => readCachedBranding());
+  const [branding, setBranding] = useState(() => isGenericKiosk ? null : readCachedBranding());
   const navigateView = (nextView, { reset = false, replace = false } = {}) => {
     const history = viewHistory.current;
     if (reset) {
@@ -2149,9 +2183,38 @@ export default function TenantKioskLayout() {
 
   // 1) Branding laden — primary color toepassen voor de hele kiosk-achtergrond
   const [needsCompanyPick, setNeedsCompanyPick] = useState(false);
+  const [brandingLoading, setBrandingLoading] = useState(true);
+  const [brandingError, setBrandingError] = useState('');
+  const [brandingAttempt, setBrandingAttempt] = useState(0);
+  const handleCompanyPicked = useCallback((data) => {
+    setBranding(data);
+    setNeedsCompanyPick(false);
+  }, []);
   useEffect(() => {
     let alive = true;
     (async () => {
+      setBrandingLoading(true);
+      setBrandingError('');
+      if (isGenericKiosk) {
+        const pairedSlug = localStorage.getItem(TENANT_KIOSK_COMPANY_KEY);
+        if (!pairedSlug) {
+          setNeedsCompanyPick(true);
+          setBrandingLoading(false);
+          return;
+        }
+        try {
+          const { data } = await api.get(`/public/companies/${encodeURIComponent(pairedSlug)}/branding`);
+          if (!alive) return;
+          applyBranding(data);
+          setBranding(data);
+          setNeedsCompanyPick(false);
+        } catch (e) {
+          if (alive) setBrandingError(formatError(e, 'Bedrijf kon niet worden geladen.'));
+        } finally {
+          if (alive) setBrandingLoading(false);
+        }
+        return;
+      }
       const slug = detectCompanySlug();
       let data = slug ? await fetchBranding(slug) : null;
       if (!data) data = await fetchBrandingByHost();
@@ -2171,9 +2234,10 @@ export default function TenantKioskLayout() {
         // Geen context én geen QR — toon picker.
         setNeedsCompanyPick(true);
       }
+      setBrandingLoading(false);
     })();
     return () => { alive = false; };
-  }, [aptId, tenantIdParam]);
+  }, [aptId, tenantIdParam, isGenericKiosk, brandingAttempt]);
 
   // 2a) QR-mode prefill via ?apt= (legacy: hele appartement)
   useEffect(() => {
@@ -2329,12 +2393,20 @@ export default function TenantKioskLayout() {
         <TenantTopBar branding={branding} subtitle={nfcOn ? 'Inloggen met NFC' : 'Kies uw appartement'} />
         <div className="flex-1" style={{ paddingTop: 'calc(var(--kiosk-sat, 0px) + 72px)', paddingBottom: 96 }}>
           <AnimatePresence mode="wait">
-            <motion.div key={needsCompanyPick ? 'picker' : 'login'} variants={slideVariants}
+            <motion.div key={brandingLoading ? 'loading' : brandingError ? 'error' : needsCompanyPick ? 'picker' : 'login'} variants={slideVariants}
               initial="enter" animate="center" exit="exit"
               transition={{ duration: 0.25 }}
               className="min-h-full w-full">
-              {needsCompanyPick && !prefill?.email && !tenantSetup ? (
-                <CompanyPicker onPicked={(data) => { setBranding(data); setNeedsCompanyPick(false); }} />
+              {brandingLoading ? (
+                <div className="flex justify-center p-12"><Loader2 className="w-10 h-10 animate-spin text-white" /></div>
+              ) : brandingError ? (
+                <div role="alert" className="mx-auto max-w-md rounded-3xl bg-white p-8 text-center">
+                  <p className="font-bold text-red-600">{brandingError}</p>
+                  <button className="mt-4 rounded-xl bg-[#FF5C00] px-5 py-3 font-bold text-white"
+                    onClick={() => setBrandingAttempt((value) => value + 1)}>Opnieuw proberen</button>
+                </div>
+              ) : needsCompanyPick && !prefill?.email && !tenantSetup ? (
+                <CompanyPicker onPicked={handleCompanyPicked} />
               ) : (
                 <LoginView branding={branding} mode={loginMode}
                   prefill={prefill || (tenantSetup ? { firstName: tenantSetup.firstName } : null)}
@@ -2343,7 +2415,7 @@ export default function TenantKioskLayout() {
             </motion.div>
           </AnimatePresence>
         </div>
-        <TenantBottomBar
+        {!brandingLoading && !brandingError && !needsCompanyPick && <TenantBottomBar
           keyboardOpen={keyboardOpen}
           canBack={nfcOn} canNext={!nfcOn}
           onBack={() => setLoginMode('pin')} onNext={() => setLoginMode('nfc')}
@@ -2351,7 +2423,7 @@ export default function TenantKioskLayout() {
             { id: 'pin', label: 'Appartement', icon: HomeIcon, active: !nfcOn, onClick: () => setLoginMode('pin') },
             { id: 'nfc', label: 'NFC', icon: Smartphone, active: nfcOn, onClick: () => setLoginMode('nfc') },
             { id: 'close', label: 'Sluiten', icon: X, onClick: () => { setLoginMode('pin'); window.scrollTo?.(0, 0); } },
-          ]} />
+          ]} />}
       </div>
     );
   }
