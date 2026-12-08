@@ -127,6 +127,7 @@ test('connection errors do not erase a saved pairing, and explicit re-pairing cl
 test('paired customer chooses a method but cannot change amount or confirm cash received', async () => {
   await act(async () => root.render(<CustomerDisplay />));
   expect(host.textContent).toContain('Jan Pieterse');
+  expect(host.querySelector('.cd-method-amount').textContent).toBe(host.querySelector('.cd-amount').textContent);
   expect(window.location.hash).toBe('');
   expect(customerDisplayRequest.mock.calls[0].slice(0, 2)).toEqual([id, 'limited-token']);
   expect(host.querySelector('[data-testid="customer-method-bank"]')).toBeNull();
@@ -288,14 +289,28 @@ test('viewing invoice details keeps the same card form mounted and returning nev
   expect(customerDisplayRequest).toHaveBeenCalledTimes(1);
 });
 
-test('native QR content is unchanged, with the merchant identity instead of a platform logo', async () => {
+test('Uni5Pay QR opens in the branded view and can be reopened without starting another payment', async () => {
   const qr = 'data:image/png;base64,fixture';
-  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, payment: { kind: 'qr', method: 'uni5pay_qr', qr_image: qr, mode: 'test' } }));
+  const payment = { kind: 'qr', method: 'uni5pay_qr', qr_image: qr, mode: 'test',
+    url: 'https://payment.uni5pay.sr/pay/test', deep_link: 'uni5pay+://payment?qrcode=000201fixture' };
+  customerDisplayRequest.mockResolvedValue(reply({ ...financialState, payment }));
   await act(async () => root.render(<CustomerDisplay />));
   expect(host.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(qr);
+  expect(host.querySelector('[data-testid="uni5pay-qr-card"]').textContent).toContain('Wij accepteren');
   expect(host.textContent).toContain('Testmodus');
+  expect(host.querySelector('.cd-uni5pay-amount').textContent).toContain('6.000');
+  expect(host.querySelector('.cd-uni5pay-links a').getAttribute('href')).toBe(payment.deep_link);
+  expect(host.querySelector('.cd-uni5pay-links a:last-child').getAttribute('href')).toBe(payment.url);
   expect(host.textContent).not.toContain('SuriRent');
   expect(host.textContent).not.toContain('Betaling ontvangen');
+  expect(document.activeElement).toBe(host.querySelector('.cd-uni5pay-close'));
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(host.querySelector('.cd-payment-host').hidden).toBe(true);
+  expect(host.textContent).toContain('Uw betaalverzoek blijft actief');
+  await act(async () => host.querySelector('.cd-actions button').click());
+  expect(host.querySelector('.cd-payment-host').hidden).toBe(false);
+  expect(host.querySelector('[data-testid="uni5pay-qr"]').getAttribute('src')).toBe(qr);
+  expect(customerDisplayRequest).toHaveBeenCalledTimes(1);
 });
 
 test('long provider messages remain fully accessible without showing another payment code or making requests', async () => {

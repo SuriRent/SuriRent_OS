@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Banknote, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight,
-  Clock3, CreditCard, FileText, House, Info, QrCode, ShieldCheck, Smartphone, Wallet,
+  Clock3, CreditCard, FileText, House, Info, QrCode, ShieldCheck, Smartphone, Wallet, X,
 } from 'lucide-react';
 import { fmtMoney } from '../../lib/api';
 import { CUSTOMER_METHOD_LABELS, customerDisplayRequest } from '../../lib/customer-display';
 import CustomerDisplaySetup from '../../components/CustomerDisplaySetup';
 import { StripePayElements } from '../../components/StripePayElements';
+import Uni5PayQrCard from '../../components/Uni5PayQrCard';
 import './CustomerDisplay.css';
 
 const DATE_FORMAT = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -19,6 +20,10 @@ const LINE_STATUS = {
 const METHOD_ICONS = {
   contant: Banknote, creditcard: CreditCard, ideal: CreditCard, mope: Smartphone,
   uni5pay_qr: QrCode, uni5pay_link: Smartphone,
+};
+const METHOD_DESCRIPTIONS = {
+  contant: 'Bij de medewerker', creditcard: 'Betaal met uw kaart', ideal: 'Via uw bank',
+  mope: 'Betaal met Mopé', uni5pay_qr: 'Scan met Uni5Pay+', uni5pay_link: 'Via de betaalpagina',
 };
 const ACTIVE_DISPLAY_KEY = 'customer_display_active_id';
 
@@ -116,7 +121,52 @@ function PaymentError({ message }) {
   </div>;
 }
 
-function DisplayPayment({ payment, amount, currency }) {
+function CustomerUni5PayQr({ payment, amount, currency, onClose }) {
+  const dialog = useRef(null);
+  const close = useRef(null);
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    close.current?.focus();
+    const keydown = (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (event.key !== 'Tab') return;
+      const controls = [...dialog.current.querySelectorAll('button:not(:disabled), a[href]')];
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener('keydown', keydown);
+    return () => {
+      document.removeEventListener('keydown', keydown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [onClose]);
+  return <section className="cd-uni5pay-overlay">
+      <div className="cd-uni5pay-dialog" ref={dialog} role="dialog" aria-modal="true" aria-label="Uni5Pay+ QR-code">
+        <button type="button" className="cd-uni5pay-close" aria-label="Betaalvenster sluiten en facturen bekijken"
+          ref={close} onClick={onClose}><X size={22} aria-hidden="true" /></button>
+        <Uni5PayQrCard qrImage={payment.qr_image} mode={payment.mode} compact fullscreenMobile loading={payment.kind === 'loading'}>
+          <div className="cd-uni5pay-caption">
+            <p className="cd-uni5pay-amount">Betaal {fmtMoney(amount, currency)}</p>
+            <p>{payment.kind === 'loading' ? 'QR-code wordt opgehaald.' : 'Scan met de Uni5Pay-app.'}</p>
+            {payment.message && <p>{payment.message}</p>}
+            {(payment.deep_link || payment.url) && <div className="cd-uni5pay-links">
+              {payment.deep_link && <a href={payment.deep_link}>Open in Uni5Pay+</a>}
+              {payment.url && <a href={payment.url} target="_blank" rel="noopener noreferrer">Betaalpagina openen</a>}
+            </div>}
+          </div>
+        </Uni5PayQrCard>
+      </div>
+    </section>;
+}
+
+function DisplayPayment({ payment, amount, currency, onShowInvoices, active }) {
+  if (payment.method === 'uni5pay_qr' && (payment.kind === 'loading' || (payment.kind === 'qr' && payment.qr_image))) {
+    return active ? <CustomerUni5PayQr payment={payment} amount={amount} currency={currency} onClose={onShowInvoices} /> : null;
+  }
   const qr = payment.kind === 'qr' ? payment.qr_image : payment.kind === 'link' ? payment.url : null;
   const unavailable = (['qr', 'link'].includes(payment.kind) && !qr)
     || (payment.kind === 'card' && (!payment.publishable_key || !payment.client_secret));
@@ -177,6 +227,7 @@ export default function CustomerDisplay() {
   const [busy, setBusy] = useState(false);
   const [chosenRevision, setChosenRevision] = useState(null);
   const [showInvoices, setShowInvoices] = useState(false);
+  const showInvoiceDetails = useCallback(() => setShowInvoices(true), []);
   useEffect(() => { window.__hidePwaSplash?.(); }, []);
   useEffect(() => {
     if (!access.pair) return undefined;
@@ -226,13 +277,14 @@ export default function CustomerDisplay() {
   const invoiceView = !idle && !paid && (showInvoices || (!payment && state.stage !== 'method'));
   const canToggleInvoices = !idle && !paid && (Boolean(payment) || state.stage === 'method');
   const cardView = payment?.kind === 'card' && !showInvoices;
+  const methodView = state?.stage === 'method' && !payment && !showInvoices;
   if (!access.pair && window.location.pathname.replace(/\/+$/, '') === '/klantenscherm') {
     return <CustomerDisplaySetup initialError={access.error} onPaired={(pair) => {
       setError('');
       setAccess({ pair });
     }} />;
   }
-  return <main className={`customer-display ${cardView ? 'is-card-payment' : ''} ${payment?.kind === 'error' && !showInvoices ? 'is-error-payment' : ''}`} data-testid="customer-display">
+  return <main className={`customer-display ${cardView ? 'is-card-payment' : ''} ${methodView ? 'is-method-selection' : ''} ${payment?.kind === 'error' && !showInvoices ? 'is-error-payment' : ''}`} data-testid="customer-display">
     <header className="cd-header">
       <div className="cd-brand"><span className="cd-brand-mark"><House className="cd-brand-icon" size={26} strokeWidth={2.4} aria-hidden="true" /></span>
         <div><span className="cd-brand-label">Klantenscherm</span><h1>{company}</h1></div>
@@ -240,7 +292,9 @@ export default function CustomerDisplay() {
       <DisplayClock />
     </header>
     <section className="cd-content" aria-label="Klantenscherm">
-      {!idle && <div className="cd-tenant-heading"><div><strong>{state.tenant_name}</strong><span>Appt. {state.apartment}</span></div>
+      {!idle && <div className="cd-tenant-heading"><div className="cd-tenant-identity">
+        <div><strong>{state.tenant_name}</strong><span>Appt. {state.apartment}</span></div>
+      </div>
         <b className="cd-card-amount">{fmtMoney(state.total, state.currency)}</b>
       </div>}
       {idle ? <div className="cd-welcome">
@@ -272,24 +326,30 @@ export default function CustomerDisplay() {
           </div>
         </div> : <>
           {invoiceView && <InvoicePages key={`${state.tenant_name}:${state.apartment}`} lines={lines} currency={state.currency} total={state.total} overview={state.stage === 'overview'} />}
-          {state.stage === 'method' && !payment && !showInvoices && <section className="cd-methods" aria-labelledby="cd-methods-title">
-            <h2 id="cd-methods-title">Hoe wilt u betalen?</h2><p>Kies hieronder uw betaalmethode.</p>
+          {methodView && <section className="cd-methods" aria-labelledby="cd-methods-title">
+            <div className="cd-method-heading">
+              <h2 id="cd-methods-title">Hoe wilt u betalen?</h2>
+              <span className="cd-method-amount" aria-label="Te betalen bedrag">{fmtMoney(state.total, state.currency)}</span>
+            </div>
             <div className="cd-method-grid">{state.methods.map((method) => {
               const MethodIcon = METHOD_ICONS[method] || CreditCard;
               return <button key={method} type="button" onClick={() => choose(method)}
                 disabled={busy || data.choosing || chosenRevision === state.revision} data-testid={`customer-method-${method}`}>
-                <MethodIcon size={31} aria-hidden="true" /><span>{CUSTOMER_METHOD_LABELS[method]}</span><ChevronRight size={20} aria-hidden="true" />
+                <span className="cd-method-icon"><MethodIcon size={23} aria-hidden="true" /></span>
+                <span className="cd-method-label"><strong>{CUSTOMER_METHOD_LABELS[method]}</strong><small>{METHOD_DESCRIPTIONS[method]}</small></span>
+                <ChevronRight className="cd-method-arrow" size={18} aria-hidden="true" />
               </button>;
             })}</div>
             {(busy || data.choosing || chosenRevision === state.revision) && <p role="status">Uw keuze wordt naar de kassa gestuurd...</p>}
           </section>}
-          {payment && <div className="cd-payment-host" hidden={showInvoices}><DisplayPayment payment={payment} amount={state.total} currency={state.currency} /></div>}
+          {payment && <div className="cd-payment-host" hidden={showInvoices}><DisplayPayment payment={payment} amount={state.total} currency={state.currency} onShowInvoices={showInvoiceDetails} active={!showInvoices} /></div>}
         </>}
         </div>
         </div>
         </div>}
           {!idle && !paid && <div role="status" className="cd-notice"><span className="cd-notice-icon"><Info size={20} aria-hidden="true" /></span>
-            <div><strong>{state.stage === 'confirm' ? 'Wacht op de bevestiging van de kassamedewerker.'
+            <div><strong>{showInvoices && payment ? 'Betaalvenster verborgen. Uw betaalverzoek blijft actief.'
+              : state.stage === 'confirm' ? 'Wacht op de bevestiging van de kassamedewerker.'
               : state.stage === 'pay' ? 'U ziet live welke facturen en welk bedrag de medewerker selecteert.'
                 : payment ? 'Volg de betaalinstructies op dit scherm.' : state.stage === 'method' ? 'Kies uw betaalmethode op dit scherm.'
                   : 'De kassamedewerker helpt u zo verder.'}</strong><p>Dit is nog geen betaalbewijs.</p></div>
