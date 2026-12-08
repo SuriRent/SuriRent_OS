@@ -6,6 +6,7 @@ import {
   CreditCard, FileText, Landmark, Loader2, LockKeyhole, QrCode, ShieldCheck, Wallet, X, Zap,
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { REGISTRATION_PAYMENT_OPTIONS, billingInvoiceBalance, registrationPaymentEnabled } from '../lib/registration-payment';
 import { kioskCheckoutPaymentPath, kioskCheckoutReturnPath, kioskCheckoutSavedPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
@@ -241,7 +242,32 @@ function SubscriptionSummary({ billing, invoice }) {
   );
 }
 
+function RegistrationAccountNotice({ customer }) {
+  const details = [
+    ['Bedrijf', customer?.company_name],
+    ['Contactpersoon', customer?.name],
+    ['E-mailadres', customer?.email],
+    ['Telefoon', customer?.phone],
+    ['Adres', customer?.address],
+  ].filter(([, value]) => value);
+  return (
+    <section className="registration-created-notice rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 sm:px-4" data-testid="registration-created-notice">
+      <div className="flex items-start gap-2">
+        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#FF5C00]" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="text-sm font-extrabold text-slate-900">Je account is aangemaakt.</p>
+          <p className="text-xs leading-relaxed text-slate-700">Betaal de eerste factuur om je abonnement te activeren. Bij bankoverschrijving gebeurt dit na bevestiging van de betaling.</p>
+        </div>
+      </div>
+      {details.length > 0 && <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-700" data-testid="registration-customer-details">
+        {details.map(([label, value]) => <div key={label} className="min-w-0 break-words"><dt className="inline font-bold">{label}: </dt><dd className="inline">{value}</dd></div>)}
+      </dl>}
+    </section>
+  );
+}
+
 export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, onBack, embedded = false, onReset }) {
+  const { user } = useAuth();
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const navigate = useNavigate();
@@ -458,16 +484,13 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
             </div>
           ) : !error && (
             <div className={`registration-payment-layout grid gap-4 sm:gap-5 lg:flex-1 lg:gap-4 ${embedded ? 'grid-cols-1' : 'lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)]'}`}>
+              {!embedded && !paid && billing?.status === 'pending_payment' && billing?.pending_invoice?.id === invoiceId
+                && <RegistrationAccountNotice customer={billing.registration_customer || {
+                  company_name: billing.company_name, name: user?.name, email: user?.email,
+                }} />}
               {!embedded && <aside className="sm:space-y-4 sm:rounded-2xl sm:bg-[#FFF9F5] sm:p-5 lg:space-y-3 lg:p-4 2xl:[@media(min-height:1080px)]:space-y-5 2xl:[@media(min-height:1080px)]:p-6" data-testid="registration-payment-subscription">
                 <h1 className="hidden text-lg font-black text-slate-900 sm:block sm:text-xl">Jouw abonnement</h1>
                 <SubscriptionSummary billing={billing} invoice={invoice} />
-                <div className="registration-account-notice hidden rounded-2xl border border-orange-100 bg-orange-50 p-4 sm:flex sm:items-start sm:gap-3 lg:p-3">
-                  <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#FF5C00]" />
-                  <div>
-                    <p className="text-sm font-extrabold text-[#D94B00]">Je account is aangemaakt!</p>
-                    <p className="mt-1 text-xs leading-relaxed text-orange-900">Rond de betaling af om je abonnement te activeren.</p>
-                  </div>
-                </div>
               </aside>}
 
               <section className={embedded ? 'registration-payment-methods kiosk-payment-methods min-w-0' : 'registration-payment-methods min-w-0 sm:rounded-2xl sm:border sm:border-slate-100 sm:bg-white sm:p-5 lg:flex lg:flex-col lg:p-4 2xl:[@media(min-height:1080px)]:p-6'} data-testid="registration-payment">

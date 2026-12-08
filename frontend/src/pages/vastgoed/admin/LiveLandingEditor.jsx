@@ -32,6 +32,7 @@ const MARKETING_PAGES = [
   { path: '/contact', label: 'Contact' },
   { path: '/over-ons', label: 'Over ons' },
   { path: '/handleiding', label: 'Handleiding' },
+  { path: '/app/download', label: 'Download' },
   { path: '/algemene-voorwaarden', label: 'Voorwaarden' },
   { path: '/privacy', label: 'Privacy' },
   { path: '/over-surirent', label: 'Over SuriRent' },

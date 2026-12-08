@@ -4,6 +4,7 @@ import { useRegisterWizard } from './MobileAuthShell';
 import DesktopRegisterWizard from './DesktopRegisterWizard';
 
 jest.mock('./MobileAuthShell', () => ({ useRegisterWizard: jest.fn() }));
+jest.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: '/', search: '', hash: '' }) }));
 
 test('renders country and plan choices on desktop registration step 4', async () => {
   useRegisterWizard.mockReturnValue({

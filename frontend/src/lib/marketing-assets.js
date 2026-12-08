@@ -1,0 +1,1 @@
+export const MARKETING_HERO_BACKGROUND = 'https://static.prod-images.emergentagent.com/jobs/112f335e-34a5-41f6-964a-ace72b419b81/images/1fa6bb1bb7a7e25e40033b14ab2a139b4e1bd6c79ca079680347d5553f2f07f4.jpeg';

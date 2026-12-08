@@ -329,6 +329,7 @@ function MarketingRoutes() {
       <Route path="/contact" element={<MarketingLanding />} />
       <Route path="/over-ons" element={<MarketingLanding />} />
       <Route path="/handleiding" element={<MarketingLanding />} />
+      <Route path="/app/download" element={<MarketingLanding />} />
       <Route path="/algemene-voorwaarden" element={<MarketingLanding />} />
       <Route path="/privacy" element={<MarketingLanding />} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
@@ -417,6 +418,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<LoginPage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/app/download" element={<MarketingLanding />} />
       <Route path="/superadmin" element={<Navigate to="/superadmin/login" replace />} />
       <Route path="/superadmin/login" element={<SuperadminLogin />} />
       <Route path="/landing-preview" element={<TenantPublicLanding />} />
@@ -472,6 +474,7 @@ function HybridRoutes() {
       <Route path="/contact" element={<MarketingLanding />} />
       <Route path="/over-ons" element={<MarketingLanding />} />
       <Route path="/handleiding" element={<MarketingLanding />} />
+      <Route path="/app/download" element={<MarketingLanding />} />
       <Route path="/algemene-voorwaarden" element={<MarketingLanding />} />
       <Route path="/privacy" element={<MarketingLanding />} />
       <Route path="/login" element={<LoginPage />} />

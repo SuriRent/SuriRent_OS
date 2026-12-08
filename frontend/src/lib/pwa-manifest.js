@@ -33,7 +33,7 @@ const ROLE_CONFIG = {
 const RESERVED_SLUGS = new Set([
   'admin', 'kiosk', 'login', 'demo', 'huurder', 'klant',
   'onderteken', 'qr-link', 'c', 'api', 'assets', 'static',
-  'vastgoed',
+  'vastgoed', 'app',
 ]);
 
 // Per-rol default in-slug route die als start_url gebruikt wordt wanneer
