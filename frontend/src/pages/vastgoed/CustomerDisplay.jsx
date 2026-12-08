@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { fmtMoney } from '../../lib/api';
 import { CUSTOMER_METHOD_LABELS, customerDisplayRequest } from '../../lib/customer-display';
+import CustomerDisplaySetup from '../../components/CustomerDisplaySetup';
 import { StripePayElements } from '../../components/StripePayElements';
 import './CustomerDisplay.css';
 
@@ -19,6 +20,7 @@ const METHOD_ICONS = {
   contant: Banknote, creditcard: CreditCard, ideal: CreditCard, mope: Smartphone,
   uni5pay_qr: QrCode, uni5pay_link: Smartphone,
 };
+const ACTIVE_DISPLAY_KEY = 'customer_display_active_id';
 
 function DisplayClock() {
   const [now, setNow] = useState(() => new Date());
@@ -143,11 +145,12 @@ function DisplayPayment({ payment, amount, currency }) {
 
 function credentials() {
   const url = new URL(window.location.href);
-  const id = url.searchParams.get('display') || '';
-  if (!/^[a-f0-9]{32}$/.test(id)) return null;
-  const supplied = new URLSearchParams(url.hash.slice(1)).get('token');
-  const key = `customer_display_token_${id}`;
+  const isFixedAddress = url.pathname.replace(/\/+$/, '') === '/klantenscherm';
   try {
+    const id = url.searchParams.get('display') || (isFixedAddress ? localStorage.getItem(ACTIVE_DISPLAY_KEY) : '') || '';
+    if (!/^[a-f0-9]{32}$/.test(id)) return null;
+    const supplied = new URLSearchParams(url.hash.slice(1)).get('token');
+    const key = `customer_display_token_${id}`;
     if (supplied) {
       localStorage.setItem(key, supplied);
       url.hash = '';
@@ -166,7 +169,7 @@ function credentials() {
 }
 
 export default function CustomerDisplay() {
-  const [access] = useState(() => {
+  const [access, setAccess] = useState(() => {
     try { return { pair: credentials() }; } catch (error) { return { error: error.message }; }
   });
   const [data, setData] = useState(null);
@@ -174,6 +177,7 @@ export default function CustomerDisplay() {
   const [busy, setBusy] = useState(false);
   const [chosenRevision, setChosenRevision] = useState(null);
   const [showInvoices, setShowInvoices] = useState(false);
+  useEffect(() => { window.__hidePwaSplash?.(); }, []);
   useEffect(() => {
     if (!access.pair) return undefined;
     let active = true;
@@ -222,10 +226,16 @@ export default function CustomerDisplay() {
   const invoiceView = !idle && !paid && (showInvoices || (!payment && state.stage !== 'method'));
   const canToggleInvoices = !idle && !paid && (Boolean(payment) || state.stage === 'method');
   const cardView = payment?.kind === 'card' && !showInvoices;
+  if (!access.pair && window.location.pathname.replace(/\/+$/, '') === '/klantenscherm') {
+    return <CustomerDisplaySetup initialError={access.error} onPaired={(pair) => {
+      setError('');
+      setAccess({ pair });
+    }} />;
+  }
   return <main className={`customer-display ${cardView ? 'is-card-payment' : ''} ${payment?.kind === 'error' && !showInvoices ? 'is-error-payment' : ''}`} data-testid="customer-display">
     <header className="cd-header">
-      <div className="cd-brand"><House className="cd-brand-icon" size={51} strokeWidth={2.8} aria-hidden="true" />
-        <h1>{company}</h1>
+      <div className="cd-brand"><span className="cd-brand-mark"><House className="cd-brand-icon" size={26} strokeWidth={2.4} aria-hidden="true" /></span>
+        <div><span className="cd-brand-label">Klantenscherm</span><h1>{company}</h1></div>
       </div>
       <DisplayClock />
     </header>
@@ -287,6 +297,14 @@ export default function CustomerDisplay() {
           </div>
           }
       {error && <p role="alert" className="cd-error">{error}</p>}
+      {error && access.pair && window.location.pathname.replace(/\/+$/, '') === '/klantenscherm' &&
+        <button type="button" className="cd-repair" onClick={() => {
+          localStorage.removeItem(ACTIVE_DISPLAY_KEY);
+          localStorage.removeItem(`customer_display_token_${access.pair.id}`);
+          setData(null);
+          setError('');
+          setAccess({ pair: null });
+        }}>Klantenscherm opnieuw koppelen</button>}
     </section>
     <footer className="cd-footer"><div className="cd-connection"><span className={`cd-connection-dot ${data?.connected ? 'is-connected' : ''}`} aria-hidden="true" />
         <span><strong>{data?.name || 'Klantenscherm'}</strong> · {data?.connected ? 'Verbonden' : 'Wachten op kassa'}</span></div>
