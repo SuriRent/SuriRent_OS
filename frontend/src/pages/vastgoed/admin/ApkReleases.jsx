@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Smartphone, Upload, Loader2, Trash2, Download, AlertCircle } from 'lucide-react';
+import { Smartphone, Monitor, Upload, Loader2, Trash2, Download, AlertCircle } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 
 export const fmtSize = (b) => `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
@@ -50,7 +50,7 @@ export async function uploadApkChunks(file, chunkSize, sendChunk, onProgress) {
   if (failed) throw failure;
 }
 
-function UploadForm({ onDone }) {
+function UploadForm({ onDone, type }) {
   const [file, setFile] = useState(null);
   const [version, setVersion] = useState('');
   const [notes, setNotes] = useState('');
@@ -62,16 +62,18 @@ function UploadForm({ onDone }) {
   const upload = async () => {
     setErr(''); setProgress(0);
     try {
-      const { data: init } = await api.post('/superadmin/apk/upload/init', { filename: file.name, size: file.size, version, notes });
+      if (!file.name.toLowerCase().endsWith(`.${type}`)) throw new Error(`Kies een .${type} bestand`);
+      if (file.size <= 0 || file.size > 300 * 1024 * 1024) throw new Error('Ongeldige bestandsgrootte (max 300 MB)');
+      const { data: init } = await api.post(`/superadmin/${type}/upload/init`, { filename: file.name, size: file.size, version, notes });
       const cs = init.chunk_size;
       await uploadApkChunks(file, cs,
-        (index, blob) => putChunk(`/superadmin/apk/upload/${init.upload_id}/chunk/${index}`, blob),
+        (index, blob) => putChunk(`/superadmin/${type}/upload/${init.upload_id}/chunk/${index}`, blob),
         (completed, total) => setProgress(Math.round((completed / total) * 90)));
       setStage('Opslaan…');
-      await api.post(`/superadmin/apk/upload/${init.upload_id}/complete`);
+      await api.post(`/superadmin/${type}/upload/${init.upload_id}/complete`);
       for (;;) {
         await sleep(2000);
-        const { data: st } = await api.get(`/superadmin/apk/upload/${init.upload_id}/status`);
+        const { data: st } = await api.get(`/superadmin/${type}/upload/${init.upload_id}/status`);
         if (st.state === 'done') break;
         if (st.state === 'error') throw new Error(st.error || 'Opslaan mislukt');
       }
@@ -86,40 +88,40 @@ function UploadForm({ onDone }) {
   const busy = progress !== null;
   return (
     <div className="space-y-3">
-      <input ref={inputRef} type="file" accept=".apk,application/vnd.android.package-archive" disabled={busy}
-        onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="apk-file-input"
+      <input ref={inputRef} type="file" accept={type === 'exe' ? '.exe' : '.apk,application/vnd.android.package-archive'} disabled={busy}
+        onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid={`${type}-file-input`}
         className="block w-full text-sm text-slate-600 file:mr-3 file:h-10 file:px-4 file:rounded-xl file:border-0 file:bg-orange-50 file:text-orange-700 file:font-bold" />
       <div className="grid sm:grid-cols-3 gap-3">
         <input value={version} onChange={(e) => setVersion(e.target.value)} placeholder="Versie, bijv. 1.2.0" disabled={busy}
-          data-testid="apk-version-input" className="h-11 px-3 rounded-xl border border-slate-200 text-sm focus:border-orange-400 outline-none" />
+          data-testid={`${type}-version-input`} className="h-11 px-3 rounded-xl border border-slate-200 text-sm focus:border-orange-400 outline-none" />
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notities (optioneel)" disabled={busy}
-          data-testid="apk-notes-input" className="sm:col-span-2 h-11 px-3 rounded-xl border border-slate-200 text-sm focus:border-orange-400 outline-none" />
+          data-testid={`${type}-notes-input`} className="sm:col-span-2 h-11 px-3 rounded-xl border border-slate-200 text-sm focus:border-orange-400 outline-none" />
       </div>
       {busy && (
-        <div className="h-2 rounded-full bg-slate-100 overflow-hidden" data-testid="apk-upload-progress">
+        <div className="h-2 rounded-full bg-slate-100 overflow-hidden" data-testid={`${type}-upload-progress`}>
           <div className="h-full bg-[#FF5C00] transition-[width] duration-300" style={{ width: `${progress}%` }} />
         </div>
       )}
-      {err && <p className="text-sm text-red-600 flex items-center gap-1.5" data-testid="apk-upload-error"><AlertCircle className="w-4 h-4" />{err}</p>}
-      <button type="button" onClick={upload} disabled={!file || !version.trim() || busy} data-testid="apk-upload-btn"
+      {err && <p className="text-sm text-red-600 flex items-center gap-1.5" data-testid={`${type}-upload-error`}><AlertCircle className="w-4 h-4" />{err}</p>}
+      <button type="button" onClick={upload} disabled={!file || !version.trim() || busy} data-testid={`${type}-upload-btn`}
         className="w-full h-11 rounded-xl bg-[#FF5C00] hover:bg-[#e65300] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors">
         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-        {busy ? (stage || `Uploaden… ${progress}%`) : file ? `Upload ${file.name} (${fmtSize(file.size)})` : 'Kies eerst een .apk bestand'}
+        {busy ? (stage || `Uploaden… ${progress}%`) : file ? `Upload ${file.name} (${fmtSize(file.size)})` : `Kies eerst een .${type} bestand`}
       </button>
     </div>
   );
 }
 
-function ReleaseRow({ r, active, onDelete }) {
+function ReleaseRow({ r, active, onDelete, type }) {
   return (
-    <li className="flex items-center gap-3 py-3" data-testid={`apk-release-${r.id}`}>
+    <li className="flex items-center gap-3 py-3" data-testid={`${type}-release-${r.id}`}>
       <div className="flex-1 min-w-0">
         <p className="font-bold text-slate-900 text-sm">
           v{r.version} {active && <span className="ml-1 text-[10px] font-black uppercase tracking-wider text-emerald-600 bg-emerald-50 rounded px-1.5 py-0.5">Actief</span>}
         </p>
         <p className="text-xs text-slate-500 truncate">{fmtSize(r.size)} · {fmtDate(r.created_at)} · {r.downloads || 0} downloads{r.notes ? ` · ${r.notes}` : ''}</p>
       </div>
-      <button type="button" onClick={() => onDelete(r)} data-testid={`apk-delete-${r.id}`} title="Verwijderen"
+      <button type="button" onClick={() => onDelete(r)} data-testid={`${type}-delete-${r.id}`} title="Verwijderen"
         className="h-9 w-9 rounded-lg border border-slate-200 text-red-500 hover:bg-red-50 flex items-center justify-center transition-colors">
         <Trash2 className="w-4 h-4" />
       </button>
@@ -127,35 +129,40 @@ function ReleaseRow({ r, active, onDelete }) {
   );
 }
 
-export default function ApkReleases() {
+export default function ApkReleases({ type = 'apk' }) {
   const [list, setList] = useState(null);
-  const load = useCallback(() => api.get('/superadmin/apk').then(({ data }) => setList(data)).catch(() => setList([])), []);
+  const [error, setError] = useState('');
+  const load = useCallback(() => api.get(`/superadmin/${type}`).then(({ data }) => {
+    setList(data);
+    setError('');
+  }).catch((err) => setError(formatError(err))), [type]);
   useEffect(() => { load(); }, [load]);
 
   const onDelete = async (r) => {
     if (!window.confirm(`Versie ${r.version} verwijderen? Deze is daarna niet meer te downloaden.`)) return;
-    try { await api.delete(`/superadmin/apk/${r.id}`); load(); } catch (e) { window.alert(formatError(e)); }
+    try { await api.delete(`/superadmin/${type}/${r.id}`); load(); } catch (e) { window.alert(formatError(e)); }
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden lg:col-span-2" data-testid="apk-releases-section">
+    <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden lg:col-span-2" data-testid={`${type}-releases-section`}>
       <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-100 text-emerald-600"><Smartphone className="w-5 h-5" /></div>
+        <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-100 text-emerald-600">{type === 'exe' ? <Monitor className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}</div>
         <div className="flex-1">
-          <h3 className="text-base font-extrabold text-slate-900">Android-app (APK)</h3>
+          <h3 className="text-base font-extrabold text-slate-900">{type === 'exe' ? 'Windows-app (EXE)' : 'Android-app (APK)'}</h3>
           <p className="text-xs text-slate-500">De nieuwste versie is te downloaden via de knop op de landingspagina.</p>
         </div>
         {list?.length > 0 && (
-          <a href={`${process.env.REACT_APP_BACKEND_URL}/api/public/apk/download`} data-testid="apk-download-link"
+          <a href={`${process.env.REACT_APP_BACKEND_URL || ''}/api/public/${type}/download`} data-testid={`${type}-download-link`}
             className="hidden sm:inline-flex items-center gap-1.5 text-sm font-bold text-emerald-700 hover:underline"><Download className="w-4 h-4" /> Download</a>
         )}
       </div>
       <div className="p-5 space-y-4">
-        <UploadForm onDone={load} />
-        {list === null ? <Loader2 className="w-4 h-4 animate-spin text-slate-400" /> : list.length === 0 ? (
-          <p className="text-sm text-slate-400" data-testid="apk-empty">Nog geen APK geüpload — de downloadknop is verborgen.</p>
+        <UploadForm onDone={load} type={type} />
+        {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+        {list === null ? !error && <Loader2 className="w-4 h-4 animate-spin text-slate-400" /> : list.length === 0 ? (
+          <p className="text-sm text-slate-400" data-testid={`${type}-empty`}>Nog geen {type.toUpperCase()} geüpload — de downloadknop is verborgen.</p>
         ) : (
-          <ul className="divide-y divide-slate-100">{list.map((r, i) => <ReleaseRow key={r.id} r={r} active={i === 0} onDelete={onDelete} />)}</ul>
+          <ul className="divide-y divide-slate-100">{list.map((r, i) => <ReleaseRow key={r.id} r={r} active={i === 0} onDelete={onDelete} type={type} />)}</ul>
         )}
       </div>
     </div>
