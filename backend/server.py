@@ -66,6 +66,7 @@ DB_NAME = os.environ["DB_NAME"]
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
 landing_video_bucket = AsyncIOMotorGridFSBucket(db, bucket_name="landing_video_blobs")
+apk_release_bucket = AsyncIOMotorGridFSBucket(db, bucket_name="apk_release_blobs")
 
 # Pure auth-helpers zijn verplaatst naar auth_utils.py. We re-exporten
 # ze hier zodat bestaande route-code (en externe imports) blijven werken
@@ -6990,7 +6991,15 @@ async def apk_upload_complete(upload_id: str, user=Depends(require_role("superad
     parts = await db.apk_chunks.find({"upload_id": upload_id}, {"_id": 0, "index": 1}).sort("index", 1).to_list(None)
     if [p["index"] for p in parts] != list(range(len(parts))):
         raise HTTPException(status_code=400, detail="Upload onvolledig — probeer opnieuw")
-    await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "processing"}})
+    claimed = await db.apk_uploads.find_one_and_update(
+        {"id": upload_id, "state": {"$nin": ["processing", "done"]}},
+        {"$set": {"state": "processing", "error": None}},
+    )
+    if not claimed:
+        current = await db.apk_uploads.find_one({"id": upload_id}, {"_id": 0, "state": 1})
+        if not current:
+            raise HTTPException(status_code=404, detail="Upload niet gevonden")
+        return {"state": current.get("state") or "uploading"}
     asyncio.create_task(_apk_finalize(upload_id, up, user["id"]))
     return {"state": "processing"}
 
@@ -6998,26 +7007,56 @@ async def apk_upload_complete(upload_id: str, user=Depends(require_role("superad
 async def _apk_finalize(upload_id: str, up: dict, user_id: str):
     async def fail(msg):
         await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "error", "error": msg}})
+    grid_in = None
     try:
-        blob = bytearray()
+        rid = upload_id
+        existing = await db.app_releases.find_one({"id": rid}, {"_id": 0, "id": 1})
+        if existing:
+            await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "done", "release_id": rid}})
+            try:
+                await db.apk_chunks.delete_many({"upload_id": upload_id})
+            except Exception:  # noqa: BLE001
+                _logging.getLogger(__name__).exception("[apk] chunk cleanup failed for upload %s", upload_id)
+            return
+        grid_in = apk_release_bucket.open_upload_stream(
+            f"{rid}.apk", metadata={"upload_id": upload_id, "content_type": "application/vnd.android.package-archive"},
+        )
+        size = 0
+        header = bytearray()
         async for p in db.apk_chunks.find({"upload_id": upload_id}, {"_id": 0, "data": 1}).sort("index", 1):
-            blob += bytes(p["data"])
-        if len(blob) != up["size"]:
+            chunk = bytes(p["data"])
+            size += len(chunk)
+            if size > up["size"]:
+                await grid_in.abort()
+                return await fail("Upload onvolledig — probeer opnieuw")
+            if len(header) < 2:
+                header.extend(chunk[:2 - len(header)])
+            await grid_in.write(chunk)
+        if size != up["size"]:
+            await grid_in.abort()
             return await fail("Upload onvolledig — probeer opnieuw")
-        if blob[:2] != b"PK":
+        if header != b"PK":
+            await grid_in.abort()
             return await fail("Dit is geen geldig APK-bestand")
-        rid = str(uuid.uuid4())
-        res = await asyncio.to_thread(_objstore.put_object, f"{_objstore.APP_NAME}/apk/{rid}.apk",
-                                      io.BytesIO(blob), "application/vnd.android.package-archive")
+        await grid_in.close()
         rel = {"id": rid, "version": up["version"], "notes": up["notes"], "filename": up["filename"],
-               "size": res.get("size") or len(blob), "storage_path": res["path"], "is_deleted": False,
+               "size": size, "gridfs_id": grid_in._id, "is_deleted": False,
                "downloads": 0, "created_by": user_id, "created_at": iso(now_utc())}
         await db.app_releases.insert_one(rel)
-        await db.apk_chunks.delete_many({"upload_id": upload_id})
         await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "done", "release_id": rid}})
-    except Exception as e:  # noqa: BLE001
-        print(f"[apk] finalize failed: {e}")
-        await fail(f"Opslaan mislukt: {e}")
+    except Exception:  # noqa: BLE001
+        if grid_in is not None and not grid_in.closed:
+            try:
+                await grid_in.abort()
+            except Exception:  # noqa: BLE001
+                _logging.getLogger(__name__).exception("[apk] upload cleanup failed for %s", upload_id)
+        _logging.getLogger(__name__).exception("[apk] finalize failed for upload %s", upload_id)
+        await fail("Opslaan kon niet worden bevestigd. Controleer of de versie zichtbaar is voordat je opnieuw uploadt.")
+        return
+    try:
+        await db.apk_chunks.delete_many({"upload_id": upload_id})
+    except Exception:  # noqa: BLE001
+        _logging.getLogger(__name__).exception("[apk] chunk cleanup failed for upload %s", upload_id)
 
 
 @api.get("/superadmin/apk/upload/{upload_id}/status")
@@ -7058,19 +7097,36 @@ async def apk_download_public():
     r = await _latest_apk()
     if not r:
         raise HTTPException(status_code=404, detail="Nog geen app beschikbaar")
-    try:
-        resp = await asyncio.to_thread(_objstore.open_object_stream, r["storage_path"])
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"Download mislukt: {e}")
-    await db.app_releases.update_one({"id": r["id"]}, {"$inc": {"downloads": 1}})
     safe_ver = re.sub(r"[^0-9A-Za-z._-]", "", r["version"]) or "latest"
-
-    def gen():
+    if r.get("gridfs_id") is not None:
         try:
-            yield from resp.iter_content(chunk_size=256 * 1024)
-        finally:
-            resp.close()
+            grid_out = await apk_release_bucket.open_download_stream(r["gridfs_id"])
+        except NoFile as exc:
+            raise HTTPException(status_code=502, detail="Het APK-bestand is niet beschikbaar.") from exc
 
+        async def gen():
+            try:
+                while True:
+                    chunk = await grid_out.read(256 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                grid_out.close()
+    else:
+        try:
+            resp = await asyncio.to_thread(_objstore.open_object_stream, r["storage_path"])
+        except Exception as exc:  # noqa: BLE001
+            _logging.getLogger(__name__).exception("[apk] legacy download failed")
+            raise HTTPException(status_code=502, detail="Het APK-bestand is niet beschikbaar.") from exc
+
+        def gen():
+            try:
+                yield from resp.iter_content(chunk_size=256 * 1024)
+            finally:
+                resp.close()
+
+    await db.app_releases.update_one({"id": r["id"]}, {"$inc": {"downloads": 1}})
     return StreamingResponse(gen(), media_type="application/vnd.android.package-archive", headers={
         "Content-Disposition": f'attachment; filename="SuriRent-{safe_ver}.apk"',
         "Content-Length": str(r["size"]),
