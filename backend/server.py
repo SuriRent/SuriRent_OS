@@ -827,6 +827,9 @@ async def lifespan(app: FastAPI):
         _l.getLogger("uvicorn.error").warning(f"event_bus startup: {_exc}")
 
     asyncio.create_task(_auto_approve_pending_kiosk_payments())
+    await db.windows_chunks.create_index([("upload_id", 1), ("index", 1)], unique=True)
+    await db.windows_uploads.create_index("id", unique=True)
+    await db.windows_releases.create_index("id", unique=True)
     # FCM-tokens: één document per token (dubbele van gelijktijdige registraties opruimen).
     try:
         seen = set()
@@ -23759,6 +23762,8 @@ async def _kiosk_search_identity(request: Request) -> dict:
     return await _search_kiosk_identity(request, get_kiosk_session)
 
 
+from windows_releases import make_windows_releases_router
+api.include_router(make_windows_releases_router(db, require_role("superadmin")))
 api.include_router(_make_kiosk_search_router(db, get_current_user, _kiosk_search_identity, _company_has_plan_feature))
 app.include_router(api)
 
