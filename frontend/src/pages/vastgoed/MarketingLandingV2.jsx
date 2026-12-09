@@ -25,7 +25,7 @@ import Handleiding from '../marketing/Handleiding';
 
 const APK_URL = `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/apk/download`;
 
-// Nieuwste APK-release (superadmin upload); null = geen knop tonen.
+// Nieuwste app-release (superadmin upload); null = geen knop tonen.
 function useLatestRelease(type) {
   const [rel, setRel] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -47,20 +47,23 @@ function useLatestRelease(type) {
 
 function ApkDownloadButton({ rel, variant, testid, type = 'apk' }) {
   if (!rel) return null;
-  const mb = `${(rel.size / 1024 / 1024).toFixed(0)} MB`;
-  const cls = variant === 'footer'
-    ? 'inline-flex items-center gap-2 text-[#FF8A3D] hover:text-orange-300 font-bold'
-    : variant === 'page'
+  const size = rel.size < 1024 * 1024 ? `${Math.ceil(rel.size / 1024)} KB` : `${(rel.size / 1024 / 1024).toFixed(0)} MB`;
+  const cls = variant === 'page'
       ? 'inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-5 py-3 text-sm font-bold text-white hover:bg-[#E65300] transition-colors'
     : 'inline-flex items-center justify-center gap-2 h-12 lg:h-13 px-6 rounded-md bg-white hover:bg-orange-50 text-[#0B1B3F] text-sm lg:text-base font-black transition-colors';
-  const windows = type === 'exe';
-  const downloadPath = windows ? 'marketing.exe_download' : 'marketing.download';
-  const href = windows ? `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/exe/download` : APK_URL;
+  const tenantAndroid = type === 'huurder-apk';
+  const tenant = tenantAndroid || type === 'huurder-exe';
+  const customerAndroid = type === 'klantenscherm-apk';
+  const customerDisplay = customerAndroid || type === 'klantenscherm-exe';
+  const windows = type === 'klantenscherm-exe' || type === 'exe' || type === 'huurder-exe';
+  const downloadPath = customerAndroid ? 'marketing.klantenscherm_apk_download' : customerDisplay ? 'marketing.klantenscherm_exe_download' : tenantAndroid ? 'marketing.huurder_apk_download' : tenant ? 'marketing.huurder_exe_download' : windows ? 'marketing.exe_download' : 'marketing.download';
+  const href = customerDisplay || tenant || windows ? `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/${type}/download` : APK_URL;
+  const label = customerAndroid ? 'Marketing · Klantenscherm APK-download' : customerDisplay ? 'Marketing · Klantenschermdownload' : tenantAndroid ? 'Marketing · Huurderskiosk APK-download' : tenant ? 'Marketing · Huurderskioskdownload' : windows ? 'Marketing · Windowsdownload' : 'Marketing · Androiddownload';
   return (
-    <EditableLink path={`${downloadPath}.${variant || 'primary'}.href`} href={href} download label={windows ? 'Marketing · Windowsdownloadlink' : 'Marketing · Androiddownloadlink'} data-testid={testid} className={cls}>
+    <EditableLink path={`${downloadPath}.${variant || 'primary'}.href`} href={href} download label={`${label}link`} data-testid={testid} className={cls}>
       <Download className="w-5 h-5" />
-      <EditableText path={`${downloadPath}.${variant || 'primary'}.label`} fallback={windows ? 'Download de Windows-app' : 'Download de Android-app'} as="span" label={windows ? 'Marketing · Windowsdownload knop' : 'Marketing · Androiddownload knop'} />
-      <span className={`text-xs font-bold ${variant === 'footer' || variant === 'page' ? 'text-white/70' : 'text-slate-500'}`}>v{rel.version} · {mb}</span>
+      <EditableText path={`${downloadPath}.${variant || 'primary'}.label`} fallback={customerAndroid ? 'Download het klantenscherm (Android APK)' : customerDisplay ? 'Download het klantenscherm (Windows)' : tenantAndroid ? 'Download de huurderskiosk (Android APK)' : tenant ? 'Download de huurderskiosk (Windows)' : windows ? 'Download de Windows-app' : 'Download de Android-app'} as="span" label={`${label} knop`} />
+      <span className={`text-xs font-bold ${variant === 'page' ? 'text-white/70' : 'text-slate-500'}`}>v{rel.version} · {size}</span>
     </EditableLink>
   );
 }
@@ -1363,7 +1366,7 @@ function InstallPwaSection({ install, installed, platform, showIosModal, setShow
   );
 }
 
-export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeError, pwaInstall, editMode }) {
+export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeError, tenantExe, tenantExeLoading, tenantExeError, tenantApk, tenantApkLoading, tenantApkError, customerExe, customerExeLoading, customerExeError, customerApk, customerApkLoading, customerApkError, pwaInstall, editMode }) {
   const { platform, installed, install, showIosModal, setShowIosModal } = pwaInstall;
   return (
     <main data-testid="marketing-download-page">
@@ -1467,6 +1470,68 @@ export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeEr
                 </div>
               </div>
             </article>
+            <article className="md:col-span-3 overflow-hidden rounded-3xl border border-orange-100 bg-white shadow-[0_12px_36px_-24px_rgba(11,27,63,0.3)]" data-testid="download-page-tenant-kiosk">
+              <div className="flex flex-col items-start gap-5 bg-[#FFF1E7] px-6 py-5 sm:flex-row sm:items-center">
+                <img src="/kiosk-icons/huurder-app-512.png" alt="SuriRent Huurder" className="h-20 w-20 shrink-0 rounded-2xl" loading="lazy" />
+                <div className="min-w-0 flex-1">
+                  <EditableText path="marketing.download_page.tenant.title" fallback="Huurderskiosk" as="h2" label="Download · Huurderskiosk titel" className="text-2xl font-black text-[#0B1B3F]" />
+                  <EditableText path="marketing.download_page.tenant.description" fallback="Een aparte app voor huurders om in te loggen, facturen te bekijken en huur te betalen. Kies de Android-APK voor een tablet of de Windows-EXE voor een kioskcomputer." as="p" multiline label="Download · Huurderskiosk toelichting" className="mt-2 text-sm leading-relaxed text-slate-600" />
+                </div>
+              </div>
+              <div className="grid gap-6 p-6 md:grid-cols-2">
+                <div className="space-y-3" data-testid="download-page-tenant-apk-section">
+                  <h3 className="font-black text-[#0B1B3F]">Huurderskiosk voor Android</h3>
+                  {tenantApkLoading ? <p className="text-sm text-slate-500">Huurderskiosk APK-download controleren…</p>
+                    : tenantApkError ? <p className="text-sm text-slate-600">De huurderskiosk APK-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
+                      : tenantApk ? <>
+                        <ApkDownloadButton rel={tenantApk} type="huurder-apk" variant="page" testid="download-page-tenant-apk" />
+                        <p className="text-xs text-slate-500">Android 7.0 en hoger. Opent de huurderskiosk beeldvullend met het huurder-icoon. Gebruik Scherm vastzetten of apparaatbeheer voor Android-vergrendeling.</p>
+                        <p className="text-xs text-slate-500">Sta installatie uit deze bron toe wanneer Android daarom vraagt.</p>
+                      </> : <p className="text-xs text-slate-500">Een huurderskiosk APK is momenteel niet beschikbaar.</p>}
+                </div>
+                <div className="space-y-3" data-testid="download-page-tenant-section">
+                  <h3 className="font-black text-[#0B1B3F]">Huurderskiosk voor Windows</h3>
+                  {tenantExeLoading ? <p className="text-sm text-slate-500">Huurderskiosk-download controleren…</p>
+                    : tenantExeError ? <p className="text-sm text-slate-600">De huurderskiosk-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
+                      : tenantExe ? <>
+                        <ApkDownloadButton rel={tenantExe} type="huurder-exe" variant="page" testid="download-page-tenant-exe" />
+                        <p className="text-xs text-slate-500">Opent de huurderskiosk beeldvullend, met een eigen huurder-icoon. Vier keer Esc binnen drie seconden verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is app-vergrendeling, geen volledige Windows-vergrendeling.</p>
+                        <p className="text-xs text-slate-500">Windows 10/11 (64-bit). Windows kan waarschuwen bij een niet-ondertekende installer.</p>
+                      </> : <p className="text-xs text-slate-500">Een huurderskiosk EXE is momenteel niet beschikbaar.</p>}
+                </div>
+              </div>
+            </article>
+            <article className="md:col-span-3 overflow-hidden rounded-3xl border border-orange-100 bg-white shadow-[0_12px_36px_-24px_rgba(11,27,63,0.3)]" data-testid="download-page-customer-display">
+              <div className="flex flex-col items-start gap-5 bg-[#FFF1E7] px-6 py-5 sm:flex-row sm:items-center">
+                <img src="/kiosk-icons/klantenscherm-app-512.png" alt="SuriRent Klantenscherm" className="h-20 w-20 shrink-0 rounded-2xl" loading="lazy" />
+                <div className="min-w-0 flex-1">
+                  <EditableText path="marketing.download_page.customer_display.title" fallback="Klantenscherm" as="h2" label="Download · Klantenscherm titel" className="text-2xl font-black text-[#0B1B3F]" />
+                  <EditableText path="marketing.download_page.customer_display.description" fallback="Een aparte app voor het klantenscherm bij de kassa. Laat klanten de facturen, betaalstappen en betaalbewijzen volgen. Koppel het scherm met de QR-code van de kassa." as="p" multiline label="Download · Klantenscherm toelichting" className="mt-2 text-sm leading-relaxed text-slate-600" />
+                </div>
+              </div>
+              <div className="grid gap-6 p-6 md:grid-cols-2">
+                <div className="space-y-3" data-testid="download-page-customer-apk-section">
+                  <h3 className="font-black text-[#0B1B3F]">Klantenscherm voor Android</h3>
+                  {customerApkLoading ? <p className="text-sm text-slate-500">Klantenscherm APK-download controleren…</p>
+                    : customerApkError ? <p className="text-sm text-slate-600">De klantenscherm APK-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
+                      : customerApk ? <>
+                        <ApkDownloadButton rel={customerApk} type="klantenscherm-apk" variant="page" testid="download-page-customer-apk" />
+                        <p className="text-xs text-slate-500">Android 7.0 en hoger. Opent het klantenscherm beeldvullend met het klantenscherm-icoon. Koppel via de QR-code van de kassa en geef cameratoegang. Gebruik Scherm vastzetten of apparaatbeheer voor Android-vergrendeling.</p>
+                        <p className="text-xs text-slate-500">Sta installatie uit deze bron toe wanneer Android daarom vraagt.</p>
+                      </> : <p className="text-xs text-slate-500">Een klantenscherm APK is momenteel niet beschikbaar.</p>}
+                </div>
+                <div className="space-y-3" data-testid="download-page-customer-exe-section">
+                  <h3 className="font-black text-[#0B1B3F]">Klantenscherm voor Windows</h3>
+                  {customerExeLoading ? <p className="text-sm text-slate-500">Klantenscherm-download controleren…</p>
+                    : customerExeError ? <p className="text-sm text-slate-600">De klantenscherm-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
+                      : customerExe ? <>
+                        <ApkDownloadButton rel={customerExe} type="klantenscherm-exe" variant="page" testid="download-page-customer-exe" />
+                        <p className="text-xs text-slate-500">Opent het klantenscherm beeldvullend met een eigen klantenscherm-icoon. Vier keer Esc binnen drie seconden verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is app-vergrendeling, geen volledige Windows-vergrendeling.</p>
+                        <p className="text-xs text-slate-500">Windows 10/11 (64-bit). Windows kan waarschuwen bij een niet-ondertekende installer.</p>
+                      </> : <p className="text-xs text-slate-500">Een klantenscherm EXE is momenteel niet beschikbaar.</p>}
+                </div>
+              </div>
+            </article>
           </div>
         </div>
       </section>
@@ -1479,7 +1544,7 @@ export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeEr
 // =============================================================================
 // Footer
 // =============================================================================
-function Footer({ onLogin, apk, exe }) {
+export function Footer({ onLogin }) {
   return (
     <footer className="bg-[#0B1B3F] text-white/60">
       <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px] py-12 lg:py-16">
@@ -1549,8 +1614,6 @@ function Footer({ onLogin, apk, exe }) {
                   <EditableText path="marketing.footer.login_button" fallback="Beheerder inloggen →" as="span" label="Footer · Beheerder inloggen" />
                 </button>
               </li>
-              {apk && <li className="pt-1"><ApkDownloadButton rel={apk} variant="footer" testid="footer-apk-download" /></li>}
-              {exe && <li className="pt-1"><ApkDownloadButton rel={exe} type="exe" variant="footer" testid="footer-exe-download" /></li>}
             </ul>
           </div>
         </div>
@@ -1674,6 +1737,10 @@ export default function MarketingLandingV2() {
   const pwaInstall = usePwaInstall();
   const { rel: apk, loading: apkLoading, error: apkError } = useLatestRelease('apk');
   const { rel: exe, loading: exeLoading, error: exeError } = useLatestRelease('exe');
+  const { rel: tenantExe, loading: tenantExeLoading, error: tenantExeError } = useLatestRelease('huurder-exe');
+  const { rel: tenantApk, loading: tenantApkLoading, error: tenantApkError } = useLatestRelease('huurder-apk');
+  const { rel: customerExe, loading: customerExeLoading, error: customerExeError } = useLatestRelease('klantenscherm-exe');
+  const { rel: customerApk, loading: customerApkLoading, error: customerApkError } = useLatestRelease('klantenscherm-apk');
 
   // Edit mode wordt geactiveerd via ?edit=1 (alleen wanneer pagina in iframe
   // staat van de LiveLandingEditor superadmin tool).
@@ -1831,33 +1898,33 @@ export default function MarketingLandingV2() {
         <LandingHeader onLogin={onLogin} onRegister={onRegister} />
         {showDownloadPage ? (
           <>
-            <DownloadPage apk={apk} apkLoading={apkLoading} apkError={apkError} exe={exe} exeLoading={exeLoading} exeError={exeError} pwaInstall={pwaInstall} editMode={editMode} />
-            <Footer onLogin={onLogin} apk={apk} exe={exe} />
+            <DownloadPage apk={apk} apkLoading={apkLoading} apkError={apkError} exe={exe} exeLoading={exeLoading} exeError={exeError} tenantExe={tenantExe} tenantExeLoading={tenantExeLoading} tenantExeError={tenantExeError} tenantApk={tenantApk} tenantApkLoading={tenantApkLoading} tenantApkError={tenantApkError} customerExe={customerExe} customerExeLoading={customerExeLoading} customerExeError={customerExeError} customerApk={customerApk} customerApkLoading={customerApkLoading} customerApkError={customerApkError} pwaInstall={pwaInstall} editMode={editMode} />
+            <Footer onLogin={onLogin} />
           </>
         ) : showManualPage ? (
           <>
             <Handleiding onDemo={onDemo} />
-            <Footer onLogin={onLogin} apk={apk} exe={exe} />
+            <Footer onLogin={onLogin} />
           </>
         ) : showAboutPage ? (
           <>
             <AboutPage onDemo={onDemo} onRegister={() => onRegister()} />
-            <Footer onLogin={onLogin} apk={apk} exe={exe} />
+            <Footer onLogin={onLogin} />
           </>
         ) : showLegalPage ? (
           <>
             <LegalPage pathname={location.pathname} />
-            <Footer onLogin={onLogin} apk={apk} exe={exe} />
+            <Footer onLogin={onLogin} />
           </>
         ) : showContactPage ? (
           <>
             <ContactPage editMode={editMode} />
-            <Footer onLogin={onLogin} apk={apk} exe={exe} />
+            <Footer onLogin={onLogin} />
           </>
         ) : showFeatureDetails ? (
           <>
             <FeatureDetailsPage onDemo={onDemo} onRegister={() => onRegister()} />
-            <Footer onLogin={onLogin} apk={apk} exe={exe} />
+            <Footer onLogin={onLogin} />
           </>
         ) : (
           <>
@@ -1873,7 +1940,7 @@ export default function MarketingLandingV2() {
               showIosModal={pwaInstall.showIosModal}
               setShowIosModal={pwaInstall.setShowIosModal}
               editMode={editMode} />
-            <Footer onLogin={onLogin} apk={apk} exe={exe} />
+            <Footer onLogin={onLogin} />
           </>
         )}
       </div>

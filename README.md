@@ -206,9 +206,11 @@ Het abonnementsoverzicht toont per factuur het factuurbedrag, betaald en opensta
 
 Messente-SMS'jes zijn beperkt tot één segment: maximaal 160 GSM-septetten (sommige tekens tellen dubbel) of 70 UTF-16-code-eenheden. Betaalbewijzen gebruiken een korte link die 30 dagen geldig is; hiervoor moet `APP_PUBLIC_URL` een publiek bereikbare HTTPS-origin zijn. Te lange berichten worden niet verzonden.
 
-Bij automatisch aangemaakte huurfacturen probeert de app direct een SMS met een 30 dagen geldige factuurlink te sturen, ook als WhatsApp is ingesteld. Dit vereist een telefoonnummer en ingeschakelde bedrijfsinstellingen voor Messente SMS. Fouten worden gelogd en blokkeren de factuur of betaling niet; verzending wordt niet automatisch opnieuw geprobeerd.
+Alle automatische telefoonberichten gebruiken **SMS eerst, WhatsApp daarna**: huurfacturen, herinneringen, kioskbonnen, regelingtermijnen, stroommeldingen, salarisbonnen, utility-betaalopdrachten en herstelcodes. Bij automatisch aangemaakte huurfacturen bevat de SMS een 30 dagen geldige factuurlink. Hiervoor zijn een telefoonnummer en ingeschakelde Messente-instellingen nodig. Handmatige kanaalkeuzes en afzonderlijke e-mail- en pushmeldingen blijven behouden.
 
-Als factuurherinneringen zijn ingeschakeld (`reminder_days_before` groter dan 0), probeert de dagelijkse herinneringsloop tussen 09:00 en 10:00 Surinaamse tijd eenmalig een dringende SMS te sturen op de dag na de vervaldatum als de factuur nog openstaat. Dit vereist ingeschakeld Messente en een telefoonnummer, ook als WhatsApp is ingesteld. Een mislukte of onderbroken verzendpoging wordt gelogd en niet automatisch opnieuw geprobeerd; bij langdurige uitval wordt de dag niet ingehaald.
+WhatsApp wordt alleen geprobeerd na een duidelijke SMS-afwijzing of een ondertekend afleverrapport met een mislukte status. **Aangenomen is niet afgeleverd**; bij timeouts, ontbrekende afleverrapporten en onbekende statussen wordt niet blind opnieuw verzonden. Stel `APP_PUBLIC_URL` in op een publiek bereikbare HTTPS-origin zodat Messente afleverrapporten kan terugsturen. De WhatsApp-afzender en toepasselijke goedgekeurde templates moeten zijn ingesteld; zonder template kan WhatsApp buiten het 24-uursvenster weigeren. Fallbackgegevens worden versleuteld opgeslagen en na een herstart bij bevestigde SMS-mislukking verwerkt, maximaal 24 uur na verzending (herstelcodes: 15 minuten). Een mislukte of onzekere WhatsApp-poging wordt niet automatisch herhaald. De SMS-geschiedenis toont de afzonderlijke WhatsApp-verzendstatus; provideracceptatie bevestigt ook daar geen aflevering.
+
+Als factuurherinneringen zijn ingeschakeld (`reminder_days_before` groter dan 0), verstuurt de dagelijkse herinneringsloop tussen 09:00 en 10:00 Surinaamse tijd herinneringen vooraf en eenmalig een dringende SMS op de dag na de vervaldatum als de factuur nog openstaat. Dezelfde SMS-poging wordt niet automatisch herhaald; de opgeslagen WhatsApp-terugval geldt ook hier. Bij langdurige uitval wordt een gemiste herinneringsdag niet ingehaald.
 
 In de ontgrendelde bedrijfskiosk staat bij een geselecteerd appartement de knop **SMS**. Daarmee kan een medewerker een eigen bericht, factuur, betaalbewijs, herinnering of handtekeningverzoek sturen naar de gekoppelde huurder.
 
@@ -344,16 +346,73 @@ Bij een verbroken of ingetrokken koppeling kan op het scherm opnieuw gekoppeld
 worden; een netwerkstoring verwijdert de bestaande koppeling niet automatisch.
 De APK of WebView moet browseropslag behouden en cameratoegang ondersteunen.
 
+De aparte Android-variant `customerDisplay` in `android` bouwt
+`SuriRent-Klantenscherm-Kiosk-1.0.0.apk`, met het klantenscherm-icoon en package
+`sr.surirent.customerdisplay`. Deze kan naast de huurders-APK worden
+geinstalleerd. Beide apps openen beeldvullend; gebruik Android-scherm vastzetten
+of apparaatbeheer voor echte apparaatvergrendeling. Zie `android/README.md`
+voor de buildinstructies.
+
 ### Windows-installer publiceren
 
 In **Superadmin → Instellingen → Windows-app (EXE)** kun je een Windows-installer
 van maximaal 300 MB uploaden, met versienummer en optionele releasenotities.
 De upload gebeurt in stukken van 1 MB; de bestanden worden in MongoDB GridFS
 opgeslagen, apart van de Android-APK's. Na succesvolle verwerking verschijnt de
-nieuwste actieve versie op `/app/download` en in de footer van de marketingwebsite.
+nieuwste actieve versie op `/app/download`, niet in de footer van de marketingwebsite.
 Verwijderen van die versie haalt haar uit de downloadlijst; een eventuele oudere
 actieve versie wordt dan weer aangeboden. Alleen superadmins kunnen publiceren
 of verwijderen. De publieke download vereist geen account.
+
+De aparte kaart **Huurderskiosk voor Windows (EXE)** publiceert de
+`SuriRent-Huurder-Setup`-installer. Deze heeft een eigen versielijst, downloadknop
+op `/app/download`, onafhankelijk van de beheerders-EXE en APK. De footer bevat
+geen APK- of EXE-downloadknoppen.
+De publieke routes zijn `/api/public/huurder-exe/latest` en
+`/api/public/huurder-exe/download`. Bestaande beheerdersreleases blijven beschikbaar.
+De huurdersapp opent `https://app.surirent.sr/kiosk/huurder` in app-kioskmodus.
+Vier keer Esc binnen drie seconden verlaat het volledige scherm; nogmaals vier
+keer sluit de app. Dit is geen volledige Windows-vergrendeling.
+
+De aparte kaart **Klantenscherm voor Windows (EXE)** publiceert
+`SuriRent-Klantenscherm-Setup-1.0.0-x64.exe` met versienummer `1.0.0`.
+Deze heeft een eigen versielijst en een zelfstandig **Klantenscherm**-blok op
+`/app/download`, met het klantenscherm-icoon en de Windows-downloadknop.
+De publieke routes zijn `/api/public/klantenscherm-exe/latest` en
+`/api/public/klantenscherm-exe/download`. De beheer- en huurdersdownloads blijven
+gescheiden; er komen geen downloads in de footer. De app opent
+`https://app.surirent.sr/klantenscherm` en heeft dezelfde vier-Esc-bediening.
+Rol de backend en frontend uit voordat je de EXE via de nieuwe kaart uploadt.
+
+### Klantenscherm-APK publiceren
+
+In **Superadmin → Instellingen → Klantenscherm voor Android (APK)** kun je
+`SuriRent-Klantenscherm-Kiosk-1.0.0.apk` uploaden met versienummer `1.0.0` en
+optionele notities. Na succesvolle verwerking verschijnt de Android-download
+naast de Windows-EXE in het aparte **Klantenscherm**-blok op `/app/download`.
+De APK heeft eigen MongoDB-collecties en een GridFS-bucket; beheer- en
+huurdersdownloads blijven gescheiden. De footer bevat geen downloadknoppen.
+De publieke routes zijn `/api/public/klantenscherm-apk/latest` en
+`/api/public/klantenscherm-apk/download`. Alleen superadmins kunnen uploaden
+of verwijderen. Rol eerst de backend en frontend uit en upload daarna de APK.
+
+### Huurderskiosk voor Android bouwen
+
+In **Superadmin → Instellingen → Huurderskiosk voor Android (APK)** kun je
+`SuriRent-Huurder-Kiosk-1.0.0.apk` uploaden met versienummer `1.0.0` en optionele
+notities. Na succesvolle verwerking verschijnt de nieuwste actieve huurders-APK
+in het aparte **Huurderskiosk**-blok op `/app/download`, naast de huurders-EXE.
+De beheerders-APK en Windows-releases blijven ongewijzigd; de footer bevat geen
+downloadknoppen. Huurders-APK's hebben eigen MongoDB-collecties en een GridFS-bucket.
+De publieke routes zijn `/api/public/huurder-apk/latest` en
+`/api/public/huurder-apk/download`. Alleen superadmins kunnen uploaden of verwijderen.
+
+De aparte Android-app in [`android`](android/README.md) opent dezelfde huurderskiosk
+met het huurder-icoon, eigen appopslag en een beeldvullend scherm. NFC, QR-camera's,
+bestanden kiezen en HTTPS-betaalvensters worden ondersteund. Android-scherm
+vastzetten of apparaatbeheer blijft nodig voor vergrendeling van het apparaat.
+Zie de Android-handleiding voor het bouwen van de ondertekende APK en het bewaren
+van de signeersleutel voor toekomstige updates.
 
 Bestaande, tabbladgebonden koppelingen worden eenmalig aan het account gekoppeld
 wanneer de oorspronkelijke kiosk met de update wordt geopend. De bestaande

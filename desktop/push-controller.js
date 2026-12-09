@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { PushReceiver } = require('@eneris/push-receiver');
+const { changesIdentity } = require('./navigation');
 
 const RETRY_MS = 60_000;
 
@@ -53,6 +54,7 @@ class PushController {
     this.receiver = null;
     this.generation = 0;
     this.starting = null;
+    this.resuming = null;
     this.retry = null;
   }
 
@@ -104,15 +106,19 @@ class PushController {
     this.state = value;
   }
 
-  async validRegistration() {
+  async registrationStatus() {
+    const state = this.state;
+    if (!state) return 'changed';
     const identity = await this.identity();
-    if (!this.matches(identity)) return false;
-    const result = await this.request('/push/fcm/windows/status', { token: this.state.credentials.fcm.token });
+    if (this.state !== state) return 'changed';
+    if (!this.matches(identity)) return 'different-user';
+    const result = await this.request('/push/fcm/windows/status', { token: state.credentials.fcm.token });
+    if (this.state !== state) return 'changed';
     if (!result.configured) throw new Error('Firebase is niet ingesteld op de server.');
-    return result.registered === true;
+    return result.registered === true ? 'registered' : 'unregistered';
   }
 
-  async connect(generation, credentials, persistentIds) {
+  async connect(generation, credentials, persistentIds, identity) {
     const config = readFirebaseConfig(this.configPath);
     const receiver = this.receiverFactory({ ...config, credentials, persistentIds: [...persistentIds] });
     this.receiver = receiver;
@@ -120,7 +126,7 @@ class PushController {
     let updatedCredentials = credentials;
     receiver.onCredentialsChanged(({ newCredentials }) => {
       updatedCredentials = newCredentials;
-      if (this.state && generation === this.generation) {
+      if (identity && this.matches(identity) && generation === this.generation) {
         this.state.credentials = newCredentials;
         try { this.write(); } catch (error) { console.error('Meldingsgegevens opslaan mislukt:', error.message); }
       }
@@ -149,9 +155,13 @@ class PushController {
   async receive(message, receiver, generation) {
     const content = notificationContent(message);
     if (!content || generation !== this.generation || this.receiver !== receiver || !this.state) return;
-    const valid = await this.validRegistration();
+    const status = await this.registrationStatus();
     if (generation !== this.generation || this.receiver !== receiver || !this.state) return;
-    if (!valid) {
+    if (status === 'different-user') {
+      this.suspend();
+      return;
+    }
+    if (status !== 'registered') {
       await this.disable();
       return;
     }
@@ -162,33 +172,42 @@ class PushController {
 
   async enable() {
     if (this.starting) throw new Error('Meldingen worden al gestart.');
+    if (this.resuming) this.suspend();
     const generation = ++this.generation;
     const operation = (async () => {
       const identity = await this.identity();
       if (generation !== this.generation) throw new Error('Aanmelden is onderbroken.');
-      if (this.state && !this.matches(identity)) await this.disable();
-      if (generation !== this.generation) throw new Error('Log opnieuw in en activeer meldingen opnieuw.');
-      if (this.receiver && this.state && await this.validRegistration()) return { enabled: true };
+      const previousState = this.state;
+      const sameUser = this.matches(identity);
+      if (this.receiver && sameUser) {
+        const status = await this.registrationStatus();
+        if (generation !== this.generation) throw new Error('Aanmelden is onderbroken.');
+        if (status === 'registered') return { enabled: true };
+      }
+      if (generation !== this.generation) throw new Error('Aanmelden is onderbroken.');
       this.stopReceiver();
-      const existing = this.state?.credentials;
-      const { credentials } = await this.connect(generation, existing, this.state?.persistentIds || []);
+      const existing = sameUser ? previousState.credentials : undefined;
+      const { credentials } = await this.connect(generation, existing, sameUser ? previousState.persistentIds : [], identity);
       let registered = false;
+      let nextState;
       try {
         const availability = await this.request('/push/fcm/windows/status', { token: credentials.fcm.token });
         if (!availability.configured) throw new Error('Firebase is niet ingesteld op de server.');
+        if (generation !== this.generation) throw new Error('Aanmelden is onderbroken.');
         const result = await this.request('/push/fcm/register', {
           token: credentials.fcm.token, device_name: 'Windows · SuriRent', platform: 'windows',
         });
         registered = true;
         if (!result.configured) throw new Error('Firebase is niet ingesteld op de server.');
         if (generation !== this.generation) throw new Error('Aanmelden is onderbroken.');
-        this.state = { ...identity, credentials, persistentIds: [] };
-        if (!await this.validRegistration() || generation !== this.generation) throw new Error('Het Windows-apparaat kon niet worden gekoppeld.');
+        nextState = { ...identity, credentials, persistentIds: sameUser ? previousState.persistentIds : [] };
+        this.state = nextState;
+        if (await this.registrationStatus() !== 'registered' || generation !== this.generation) throw new Error('Het Windows-apparaat kon niet worden gekoppeld.');
         this.write();
         return { enabled: true };
       } catch (error) {
         this.stopReceiver();
-        this.state = null;
+        if (this.state === nextState) this.state = previousState;
         if (registered) {
           try { await this.request('/push/fcm/unregister', { token: credentials.fcm.token }); }
           catch (cleanupError) { console.error('Meldingsregistratie opruimen mislukt:', cleanupError.message); }
@@ -207,40 +226,62 @@ class PushController {
     }
   }
 
-  async disable() {
+  suspend() {
     ++this.generation;
     clearTimeout(this.retry);
     this.retry = null;
+    this.stopReceiver();
+  }
+
+  async disable() {
+    this.suspend();
     const token = this.state?.credentials?.fcm?.token;
     this.state = null;
-    this.stopReceiver();
     if (fs.existsSync(this.file)) fs.unlinkSync(this.file);
     if (token) await this.request('/push/fcm/unregister', { token });
   }
 
   async resume() {
-    if (!this.state || this.receiver || this.starting) return;
+    if (!this.state || this.receiver) return;
+    if (this.starting || this.resuming) {
+      const pending = this.starting || this.resuming;
+      try { await pending; } catch (error) { console.error('Meldingen starten mislukt:', error.message); }
+      if (this.starting === pending || this.resuming === pending) await new Promise((resolve) => setTimeout(resolve, 0));
+      if (this.state && !this.receiver) return this.resume();
+      return;
+    }
     const generation = this.generation;
-    try {
-      if (!await this.validRegistration()) {
-        await this.disable();
-        return;
+    const operation = (async () => {
+      try {
+        const status = await this.registrationStatus();
+        if (generation !== this.generation || !this.state) return;
+        if (status === 'different-user' || status === 'changed') return;
+        if (status === 'unregistered') {
+          await this.disable();
+          return;
+        }
+        const { userId, companyId, credentials, persistentIds } = this.state;
+        await this.connect(generation, credentials, persistentIds, { userId, companyId });
+      } catch (error) {
+        if (generation !== this.generation || !this.state) return;
+        if (error.status === 401 || error.status === 403) return;
+        console.error('Meldingsverbinding herstellen mislukt:', error.message);
+        this.retry = setTimeout(() => this.resume(), RETRY_MS);
       }
-      if (generation !== this.generation || !this.state) return;
-      await this.connect(generation, this.state.credentials, this.state.persistentIds);
-    } catch (error) {
-      if (error.status === 401 || error.status === 403) {
-        await this.disable().catch((err) => console.error('Meldingen ontkoppelen mislukt:', err.message));
-        return;
-      }
-      console.error('Meldingsverbinding herstellen mislukt:', error.message);
-      if (generation === this.generation && this.state) this.retry = setTimeout(() => this.resume(), RETRY_MS);
+    })();
+    this.resuming = operation;
+    try { await operation; } finally {
+      if (this.resuming === operation) this.resuming = null;
     }
   }
 
   async status() {
     if (!this.state) return { enabled: false };
-    if (!await this.validRegistration()) {
+    const generation = this.generation;
+    const status = await this.registrationStatus();
+    if (generation !== this.generation) return { enabled: false };
+    if (status === 'different-user' || status === 'changed') return { enabled: false };
+    if (status === 'unregistered') {
       await this.disable();
       return { enabled: false };
     }
@@ -248,9 +289,27 @@ class PushController {
   }
 
   async test() {
-    if (!this.state || !await this.validRegistration()) throw new Error('Activeer eerst meldingen op dit apparaat.');
+    if (!this.state || await this.registrationStatus() !== 'registered') throw new Error('Activeer eerst meldingen op dit apparaat.');
     return this.request('/push/fcm/windows/test', { token: this.state.credentials.fcm.token });
   }
 }
 
-module.exports = { PushController, notificationContent, readFirebaseConfig };
+function createIdentityMonitor(push) {
+  const pending = new Set();
+  return {
+    before(details) {
+      if ((!push.state && !push.starting) || !changesIdentity(details.method, new URL(details.url).pathname)) return;
+      pending.add(details.id);
+      push.suspend();
+    },
+    finished(details) {
+      if (!pending.delete(details.id)) return;
+      push.suspend();
+      if (!pending.size) {
+        push.resume().catch((error) => console.error('Meldingen na aanmelden herstellen mislukt:', error.message));
+      }
+    },
+  };
+}
+
+module.exports = { PushController, createIdentityMonitor, notificationContent, readFirebaseConfig };

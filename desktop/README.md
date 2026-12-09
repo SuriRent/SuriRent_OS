@@ -5,20 +5,38 @@ Internet en een SuriRent-account zijn nodig; de backend en database worden niet
 meegeïnstalleerd. Het afzonderlijke Edge-profiel uit versie 1.1.0 wordt niet
 overgenomen. De webomgeving wordt online bijgewerkt. Bouw en verspreid een
 nieuwe installer voor wijzigingen aan de Windows-app zelf.
+Publiceer de installer via **Superadmin → Instellingen → Windows-app (EXE)**.
+Vul het versienummer in en upload de `SuriRent-Setup-…-x64.exe`. Na verwerking
+verschijnt de nieuwste actieve versie op de marketingdownloadpagina, niet in de
+footer. De bestanden staan in MongoDB GridFS, los van de Android-releases.
+Verwijderen van een versie haalt die uit de publieke downloadlijst.
 
 Electron ontvangt meldingen via Firebase, niet via Chromium Web Push. De
 Windows-app vereist de bijbehorende Windows-meldingsroutes in de backend en
-de aangepaste meldingspagina in de webomgeving. Activeer meldingen opnieuw
-na uitloggen of een gebruikerswisseling. Registratiegegevens worden met
+de aangepaste meldingspagina in de webomgeving. Na opnieuw inloggen met
+hetzelfde account worden eerder geactiveerde meldingen automatisch hervat,
+zowel met wachtwoord als met persoonlijke PIN. Tijdens het uitloggen en bij
+een ander account worden geen meldingen van het vorige account getoond.
+Een ander account moet meldingen zelf activeren. Registratiegegevens worden met
 Windows-versleuteling in het gebruikersprofiel bewaard. Meldingen worden
 alleen getoond nadat de server de ingelogde gebruiker en apparaatregistratie
 opnieuw heeft bevestigd. Bij geen verbinding kunnen ze worden gemist.
+De Windows-app bewaart de beheeraanmelding maximaal een jaar op dit apparaat;
+uitloggen verwijdert de sessie, maar behoudt de versleutelde meldingsregistratie.
+Bij een tijdelijke netwerkfout of HTTP 502, 503 of 504 op een vertrouwde
+pagina probeert de app deze automatisch opnieuw te openen. Andere verzoeken,
+zoals betalingen en formulierverzendingen, worden niet automatisch herhaald.
 
-De app opent beeldvullend met de normale Windows-titelbalk. Terwijl dit venster
-actief is, staat de taakbalk erachter; Windows beheert de taakbalk weer normaal
+De app opent beeldvullend met de normale Windows-titelbalk. Bij het openen
+wordt de onzichtbare Windows-vensterrand buiten het scherm
+geplaatst, zodat langs de zijkanten en onderaan geen bureaublad zichtbaar blijft.
+Dit gebruikt de werkelijke schermpixels, ook bij Windows-beeldschaling.
+Terwijl het venster actief is, staat de taakbalk erachter; Windows beheert de taakbalk weer normaal
 bij het wisselen van app of het verkleinen van het venster. Het Windows-kruis
 en **Alt+F4** verbergen de app in het systeemvak. Via het systeemvakpictogram
 kun je SuriRent weer openen of volledig afsluiten.
+Als een oudere taakbalksnelkoppeling een tweede pictogram opent, maak die los
+en zet de bijgewerkte app opnieuw vast.
 Na volledig afsluiten ontvangt de app geen meldingen tot hij opnieuw wordt
 gestart. Windows moet meldingen voor de app toestaan en de verbinding met
 Firebase (`mtalk.google.com`, poort 5228) mag niet worden geblokkeerd.
@@ -46,3 +64,45 @@ geschikte testomgeving voordat je de app verspreidt.
 De Nederlandstalige installatiewizard gebruikt het SuriRent-logo en de
 huisstijlbestanden in `assets`. De installatie-instellingen en het verwijderen
 van de app blijven door de standaard NSIS-wizard afgehandeld.
+Om het transparante Windows-pictogram en de wizardafbeeldingen opnieuw te
+genereren, voer `python assets\create-installer-art.py` uit met Pillow.
+
+## Aparte huurders-EXE
+
+`npm run build:huurder` bouwt **SuriRent Huurder** als afzonderlijke Windows-app,
+met een huurder-icoon in dezelfde oranje stijl. De installer staat in
+`dist-huurder`. Deze app opent `https://app.surirent.sr/kiosk/huurder`, heeft
+een eigen installatie en gebruikersprofiel, en vervangt de beheerders-EXE niet.
+Lokaal starten kan met `npm run start:huurder` nadat de icoonbestanden zijn gebouwd.
+
+De huurders-app start in Electron-kioskmodus, zonder titelbalk of taakbalk.
+**Vier keer Esc binnen drie seconden** verlaat het volledige scherm; daarna
+**nogmaals vier keer Esc binnen drie seconden** sluit de app volledig.
+Een andere toets onderbreekt de reeks; Esc vasthouden telt maar eenmaal.
+Betaalvensters kunnen afzonderlijk worden gesloten zonder de kiosk te verlaten.
+
+Dit is **app-vergrendeling**, geen volledige Windows-vergrendeling. De
+Esc-uitgang heeft geen PIN en is dus toegankelijk voor iedereen die de
+toetsenreeks kent. Windows-systeemtoetsen en andere programma's worden niet
+door deze EXE geblokkeerd. De installer configureert geen Windows-kioskaccount
+en wijzigt geen Windows-beveiligingsbeleid. Volledige systeemvergrendeling
+vereist afzonderlijke Windows-inrichting en een passende Windows-editie.
+
+## Aparte klantenscherm-EXE
+
+`npm run build:klantenscherm` bouwt **SuriRent Klantenscherm** voor Windows x64
+naar `dist-klantenscherm`, met een eigen oranje monitor-/klanticoon. De app
+opent `https://app.surirent.sr/klantenscherm` en heeft een eigen installatie
+en gebruikersprofiel; de beheer- en huurdersapps worden niet vervangen.
+Lokaal starten kan met `npm run start:klantenscherm` nadat
+`python assets\create-installer-art.py --customer-display` is uitgevoerd.
+
+Klantenscherm en huurdersapp gebruiken dezelfde kioskvergrendeling:
+beeldvullend zonder menu of taakbalk, vier keer Esc binnen drie seconden
+om volledig scherm te verlaten en daarna vier nieuwe Esc om af te sluiten.
+De hierboven beschreven beperkingen van app-vergrendeling gelden ook hier.
+
+Publiceren kan via **Superadmin → Instellingen → Klantenscherm voor Windows (EXE)**.
+Upload de installer met versie `1.0.0`; na verwerking verschijnt hij in het
+aparte **Klantenscherm**-blok op de marketingdownloadpagina `/app/download`.
+De beheer- en huurdersdownloads blijven apart en de footer bevat geen downloads.

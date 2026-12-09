@@ -31,7 +31,7 @@ export function PayoutHistory({ period, onReverse }) {
         <td className="px-3 py-2">{payout.cash_enabled ? 'Ja' : 'Nee'}</td>
         <td className="px-3 py-2">{payout.reversed ? 'Teruggedraaid' : 'Uitbetaald'}
           {payout.delivery && <div className="mt-1 text-xs text-slate-500">
-            SMS: {payout.delivery.sms?.status === 'accepted' ? 'aangeboden' : payout.delivery.sms?.status === 'unavailable' ? 'niet beschikbaar' : payout.delivery.sms?.status === 'cancelled' ? 'geannuleerd' : 'controle nodig'}
+            Bericht: {payout.delivery.sms?.status === 'whatsapp_accepted' ? 'WhatsApp aangeboden na mislukte SMS' : payout.delivery.sms?.status === 'accepted' ? 'SMS aangeboden' : payout.delivery.sms?.status === 'unavailable' ? 'niet beschikbaar' : payout.delivery.sms?.status === 'cancelled' ? 'geannuleerd' : 'controle nodig'}
             {' · '}Printer: {payout.delivery.print?.status === 'queued' ? 'opdracht aangeboden' : payout.delivery.print?.status === 'unavailable' ? 'niet beschikbaar' : payout.delivery.print?.status === 'cancelled' ? 'geannuleerd' : 'controle nodig'}
           </div>}
         </td>
@@ -136,7 +136,8 @@ export default function EmployeePayout({ employee, period, month, year, cashEnab
         <p className="text-sm">Salaris {fmtMoney(salary, currency)} · Uitbetaald {fmtMoney(period?.paid ?? 0, currency)} · Open {fmtMoney(remaining, currency)}</p>
         {success ? <div className="space-y-3" data-testid="salary-payout-delivery">
           <p className="rounded-xl bg-slate-100 p-3 text-sm" role="status">
-            {success.sms?.status === 'accepted' ? 'SMS met bon aangeboden aan de SMS-dienst; aflevering is nog niet bevestigd.'
+            {success.sms?.status === 'whatsapp_accepted' ? 'SMS mislukt; WhatsApp met bon aangeboden aan Messente. Aflevering is nog niet bevestigd.'
+              : success.sms?.status === 'accepted' ? 'SMS met bon aangeboden aan de SMS-dienst; aflevering is nog niet bevestigd.'
               : success.sms?.status === 'unavailable' ? 'SMS niet verzonden: controleer het telefoonnummer en de SMS-instellingen.'
               : success.sms?.status === 'failed' ? 'SMS niet verzonden: controleer het telefoonnummer, de SMS-instellingen en de publieke link.'
               : 'SMS niet bevestigd of niet verzonden. Controleer de SMS-status voordat u opnieuw verstuurt.'}
