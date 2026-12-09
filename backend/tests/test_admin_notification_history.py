@@ -98,6 +98,7 @@ def routes():
         "_push_category": lambda data: {"payment": "payments", "overdue": "overdue"}.get((data or {}).get("kind")),
         "_deep_link": AsyncMock(return_value="/admin"), "_sse_broadcast": AsyncMock(),
         "_fcm_notify_company": AsyncMock(return_value=0),
+        "_fcm_notify_windows": AsyncMock(return_value=0),
         "_with_action_token": lambda data, *args: data,
         "send_push": Mock(return_value="sent"), "PushResult": SimpleNamespace(SENT="sent", EXPIRED="expired"),
     }
@@ -127,6 +128,7 @@ def test_notification_is_saved_once_per_eligible_user_not_per_device(routes):
     assert run(ns["push_history"](None, user("a")))["items"][0]["body"] == "Een betaling"
     assert run(ns["push_history"](None, user("b")))["items"] == []
     assert run(ns["push_history"](None, user("a", "two")))["items"] == []
+    assert ns["_fcm_notify_windows"].await_args.args[:2] == ("one", ["a"])
 
 
 def test_storage_failure_is_logged_without_blocking_push(routes, caplog):

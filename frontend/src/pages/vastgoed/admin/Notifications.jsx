@@ -21,6 +21,16 @@ function urlBase64ToUint8Array(base64String) {
   return output;
 }
 
+function waitForPushStep(promise, timeout, message) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeout);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function PushPreferences({ embedded = false }) {
   const [cats, setCats] = useState([]);
   const [saving, setSaving] = useState('');
@@ -121,11 +131,13 @@ export default function Notifications({ embedded = false, active = true }) {
 function AdminNotifications({ embedded = false, active = true }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const { clearBadge } = useBadge();
+  const desktopPush = window.surirentDesktop?.push;
   const [supported, setSupported] = useState(true);
   const [permission, setPermission] = useState('default');
   const [subscribed, setSubscribed] = useState(false);
   const [deviceCount, setDeviceCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [waitingForPermission, setWaitingForPermission] = useState(false);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [vapidKey, setVapidKey] = useState('');
@@ -143,17 +155,37 @@ function AdminNotifications({ embedded = false, active = true }) {
   useEffect(() => { clearBadge(); }, [clearBadge]);
 
   const refreshStatus = useCallback(async () => {
+    let desktopEnabled = false;
+    if (desktopPush) {
+      try {
+        const status = await desktopPush.status();
+        desktopEnabled = status.enabled;
+        setSubscribed(desktopEnabled);
+        setCurrentEndpoint(desktopEnabled ? 'desktop-current' : '');
+      } catch (e) {
+        console.warn('[Notifications] Windows push status:', e);
+        setError(formatError(e, 'Windows-meldingen controleren mislukt'));
+      }
+    }
     try {
       const { data } = await api.get('/push/status');
-      setDeviceCount(data.devices || 0);
+      setDeviceCount((data.devices || 0) + (desktopEnabled ? 1 : 0));
     } catch (e) { console.warn('[Notifications] push status:', e); }
     try {
       const { data } = await api.get('/push/devices');
-      setDevices(Array.isArray(data) ? data : []);
+      const browserDevices = Array.isArray(data) ? data : [];
+      setDevices(desktopEnabled
+        ? [{ id: 'desktop-current', endpoint: 'desktop-current', label: 'Windows · SuriRent', created_at: null }, ...browserDevices]
+        : browserDevices);
     } catch (e) { console.warn('[Notifications] push devices:', e); }
-  }, []);
+  }, [desktopPush]);
 
   useEffect(() => {
+    if (desktopPush) {
+      setPermission('granted');
+      refreshStatus();
+      return;
+    }
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
       setSupported(false);
       return;
@@ -166,7 +198,7 @@ function AdminNotifications({ embedded = false, active = true }) {
       setCurrentEndpoint(sub?.endpoint || '');
     }).catch(() => {});
     refreshStatus();
-  }, [refreshStatus]);
+  }, [desktopPush, refreshStatus]);
   // Live-sync: apparaten van andere admin sessies (nieuw gekoppeld of
   // verwijderd) refreshen automatisch zodra de SSE-broadcast binnenkomt.
   useAutoRefresh(refreshStatus);
@@ -174,29 +206,49 @@ function AdminNotifications({ embedded = false, active = true }) {
   // Doe de echte subscribe + opslaan naar backend. Wordt zowel gebruikt
   // voor "Activeer" als voor "Opnieuw registreren".
   const doSubscribe = async (force = false) => {
-    let reg = await navigator.serviceWorker.getRegistration();
-    if (!reg) reg = await navigator.serviceWorker.register('/sw.js');
-    // Wacht tot SW echt active is (ready) — anders mislukt subscribe op iOS soms
-    await navigator.serviceWorker.ready;
-
-    const perm = await Notification.requestPermission();
+    if (desktopPush) {
+      if (force) await desktopPush.disable();
+      await desktopPush.enable();
+      setCurrentEndpoint('desktop-current');
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      setWaitingForPermission(true);
+      try {
+        // Vraag toestemming direct vanuit de klik, voordat andere async stappen
+        // de gebruikersinteractie bij sommige browsers ongeldig maken.
+        perm = await waitForPushStep(Notification.requestPermission(), 60000,
+          'Geen antwoord op de toestemmingsvraag. Controleer of er een venster van de browser openstaat en probeer opnieuw.');
+      } finally {
+        setWaitingForPermission(false);
+      }
+    }
     setPermission(perm);
     if (perm !== 'granted') {
-      throw new Error('Toestemming geweigerd. Sta meldingen toe in browserinstellingen.');
+      throw new Error(perm === 'denied'
+        ? 'Toestemming geweigerd. Sta meldingen toe in browserinstellingen.'
+        : 'Toestemming niet gegeven. Kies Toestaan bij de vraag van de browser en probeer opnieuw.');
     }
 
-    let sub = await reg.pushManager.getSubscription();
+    const workerError = 'De meldingsservice start niet. Controleer uw internetverbinding en open de app opnieuw.';
+    const existing = await waitForPushStep(navigator.serviceWorker.getRegistration(), 20000, workerError);
+    if (!existing) await waitForPushStep(navigator.serviceWorker.register('/sw.js'), 20000, workerError);
+    const reg = await waitForPushStep(navigator.serviceWorker.ready, 20000, workerError);
+
+    const subscriptionError = 'Het aanmelden voor meldingen duurt te lang. Controleer uw verbinding en probeer opnieuw.';
+    let sub = await waitForPushStep(reg.pushManager.getSubscription(), 30000, subscriptionError);
     if (sub && force) {
       // Forceer een nieuwe subscription (handig bij "Opnieuw registreren")
-      try { await sub.unsubscribe(); } catch { /* noop */ }
+      await waitForPushStep(sub.unsubscribe(), 30000, subscriptionError);
       sub = null;
     }
     if (!sub) {
       if (!vapidKey) throw new Error('VAPID public key ontbreekt — kan niet abonneren');
-      sub = await reg.pushManager.subscribe({
+      sub = await waitForPushStep(reg.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(vapidKey),
-      });
+      }), 30000, subscriptionError);
     }
     const subJson = sub.toJSON();
     await api.post('/push/subscribe', {
@@ -205,7 +257,7 @@ function AdminNotifications({ embedded = false, active = true }) {
       // user_agent sturen we mee zodat we in /push/devices kunnen tonen
       // welk apparaat ("iPhone · Safari", "Windows · Chrome") gekoppeld is.
       user_agent: (typeof navigator !== 'undefined' && navigator.userAgent) || '',
-    });
+    }, { timeout: 20000 });
     setCurrentEndpoint(subJson.endpoint || '');
     return sub;
   };
@@ -216,9 +268,11 @@ function AdminNotifications({ embedded = false, active = true }) {
       await doSubscribe(false);
       setSubscribed(true);
       setMsg('Push notificaties ingeschakeld op dit apparaat');
-      await refreshStatus();
+      refreshStatus();
     } catch (e) {
-      setError(e.message || formatError(e, 'Push activeren mislukt'));
+      setError(e.code === 'ECONNABORTED'
+        ? 'Het opslaan van het apparaat duurt te lang. Controleer uw verbinding en probeer opnieuw.'
+        : formatError(e, 'Push activeren mislukt'));
     } finally { setLoading(false); }
   };
 
@@ -228,15 +282,25 @@ function AdminNotifications({ embedded = false, active = true }) {
       await doSubscribe(true);
       setSubscribed(true);
       setMsg('Apparaat opnieuw geregistreerd!');
-      await refreshStatus();
+      refreshStatus();
     } catch (e) {
-      setError(e.message || formatError(e));
+      setError(e.code === 'ECONNABORTED'
+        ? 'Het opslaan van het apparaat duurt te lang. Controleer uw verbinding en probeer opnieuw.'
+        : formatError(e, 'Push opnieuw registreren mislukt'));
     } finally { setLoading(false); }
   };
 
   const disable = async () => {
     setLoading(true); setError(''); setMsg('');
     try {
+      if (desktopPush) {
+        await desktopPush.disable();
+        setSubscribed(false);
+        setCurrentEndpoint('');
+        setMsg('Push notificaties uitgeschakeld');
+        await refreshStatus();
+        return;
+      }
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg) {
         const sub = await reg.pushManager.getSubscription();
@@ -255,10 +319,14 @@ function AdminNotifications({ embedded = false, active = true }) {
   const test = async () => {
     setLoading(true); setError(''); setMsg('');
     try {
-      const { data } = await api.post('/push/test', { title: 'SuriRent test', body: 'Werkt het? Mooi zo!' });
+      const { data } = desktopPush
+        ? { data: await desktopPush.test() }
+        : await api.post('/push/test', { title: 'SuriRent test', body: 'Werkt het? Mooi zo!' });
       window.dispatchEvent(new CustomEvent('surirent:live-change'));
       if (data.sent === 0) {
-        setError(`Verzonden naar 0 apparaten. ${data.failed > 0 ? `${data.failed} verlopen subscription(s) opgeschoond. ` : ''}Klik op "Opnieuw registreren" hieronder om dit apparaat opnieuw te koppelen.`);
+        setError(desktopPush
+          ? 'De testmelding kon niet worden verzonden naar dit Windows-apparaat.'
+          : `Verzonden naar 0 apparaten. ${data.failed > 0 ? `${data.failed} verlopen subscription(s) opgeschoond. ` : ''}Klik op "Opnieuw registreren" hieronder om dit apparaat opnieuw te koppelen.`);
         await refreshStatus();
       } else {
         setMsg(`Test verzonden naar ${data.sent} apparaat${data.sent !== 1 ? 'en' : ''}!`);
@@ -287,6 +355,14 @@ function AdminNotifications({ embedded = false, active = true }) {
     if (!(await askConfirm(`Apparaat "${dev.label}" verwijderen? Het ontvangt geen meldingen meer.`))) return;
     setLoading(true); setError(''); setMsg('');
     try {
+      if (desktopPush && dev.id === 'desktop-current') {
+        await desktopPush.disable();
+        setSubscribed(false);
+        setCurrentEndpoint('');
+        setMsg(`"${dev.label}" verwijderd.`);
+        await refreshStatus();
+        return;
+      }
       await api.delete(`/push/devices/${dev.id}`);
       // Is dit het huidige apparaat? Dan ook lokaal unsubscriben.
       if (dev.endpoint && dev.endpoint === currentEndpoint) {
@@ -352,7 +428,7 @@ function AdminNotifications({ embedded = false, active = true }) {
               <p className="font-black text-slate-900">{subscribed ? 'Ingeschakeld' : 'Uitgeschakeld'}</p>
             </div>
           </div>
-          <p className="text-xs text-slate-500">Status van de browser/PWA op dit toestel.</p>
+          <p className="text-xs text-slate-500">{desktopPush ? 'Status van de Windows-app op dit toestel.' : 'Status van de browser/PWA op dit toestel.'}</p>
         </div>
 
         <div className="bg-white border border-orange-100 rounded-2xl p-5">
@@ -365,7 +441,7 @@ function AdminNotifications({ embedded = false, active = true }) {
               <p className="font-black text-slate-900" data-testid={embedded ? undefined : 'device-count'}>{deviceCount}</p>
             </div>
           </div>
-          <p className="text-xs text-slate-500">Totaal aantal apparaten geregistreerd op dit account.</p>
+          <p className="text-xs text-slate-500">{desktopPush ? 'Deze Windows-app en gekoppelde browserapparaten.' : 'Totaal aantal apparaten geregistreerd op dit account.'}</p>
         </div>
 
       </div>
@@ -389,9 +465,14 @@ function AdminNotifications({ embedded = false, active = true }) {
               Schakel meldingen in om herinneringen te ontvangen voor openstaande huur en belangrijke updates.
               Klik op een melding om direct naar de juiste pagina te springen.
             </p>
+            {waitingForPermission && (
+              <p className="mb-3 text-sm font-semibold text-slate-600" role="status">
+                Kies Toestaan in de toestemmingsvraag van uw browser. Controleer ook of deze achter een ander venster staat.
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {!subscribed ? (
-                <button onClick={enable} disabled={loading || !vapidKey} data-testid="push-enable"
+                <button onClick={enable} disabled={loading || (!desktopPush && !vapidKey)} data-testid="push-enable"
                   className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold rounded-xl shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] disabled:opacity-50">
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />}
                   Activeer notificaties
@@ -403,11 +484,11 @@ function AdminNotifications({ embedded = false, active = true }) {
                     {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                     Test push
                   </button>
-                  <button onClick={notifyOverdue} disabled={loading} data-testid="push-overdue"
+                  {!desktopPush && <button onClick={notifyOverdue} disabled={loading} data-testid="push-overdue"
                     className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl disabled:opacity-50">
                     <AlertTriangle className="w-4 h-4" />
                     Overdue overzicht
-                  </button>
+                  </button>}
                   <button onClick={() => playPendingApprovalDing()} data-testid="ding-test"
                     className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-50 hover:bg-emerald-100 border-2 border-emerald-200 text-emerald-700 font-bold rounded-xl">
                     <Volume2 className="w-4 h-4" />
@@ -525,7 +606,7 @@ function AdminNotifications({ embedded = false, active = true }) {
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <Smartphone className="w-5 h-5 text-[#FF5C00]" />
-                <h3 className="font-black text-slate-900">Gekoppelde apparaten</h3>
+                <h3 className="font-black text-slate-900">{desktopPush ? 'Deze Windows-app en browsers' : 'Gekoppelde apparaten'}</h3>
               </div>
               <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full" data-testid="devices-list-count">
                 {devices.length}

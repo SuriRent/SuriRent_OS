@@ -21179,6 +21179,7 @@ async def _notify_company_admins(company_id: str, title: str, body: str, data: d
     except Exception as e:  # noqa: BLE001
         print(f"[sse] broadcast failed: {e}")
     asyncio.create_task(_fcm_notify_company(company_id, title, body, data or {}))
+    asyncio.create_task(_fcm_notify_windows(company_id, history_ids, title, body, data or {}))
 
     if not admin_ids:
         return 0
@@ -21399,8 +21400,11 @@ async def _fcm_prefs(cid: str) -> dict:
     return {**_empty_section("fcm_prefs"), **((cs or {}).get("fcm_prefs") or {})}
 
 
-async def _fcm_send_and_clean(tokens: list, title: str, body: str, data: dict, data_only: bool = False) -> int:
-    res = await send_fcm(tokens, title, body, data, data_only=data_only)
+async def _fcm_send_and_clean(tokens: list, title: str, body: str, data: dict, data_only: bool = False, platform: str = "android") -> int:
+    if platform == "windows":
+        res = await send_fcm(tokens, title, body, data, platform=platform)
+    else:
+        res = await send_fcm(tokens, title, body, data, data_only=data_only)
     if res["unregistered"]:
         await db.fcm_tokens.delete_many({"token": {"$in": res["unregistered"]}})
     return res["sent"]
@@ -21414,7 +21418,7 @@ async def _fcm_notify_company(cid: str, title: str, body: str, data: dict) -> in
     try:
         if not (await _fcm_prefs(cid)).get(pref, True):
             return 0
-        docs = await db.fcm_tokens.find({"company_id": cid}, {"_id": 0, "token": 1, "user_id": 1, "capabilities": 1}).to_list(500)
+        docs = await db.fcm_tokens.find({"company_id": cid, "platform": {"$ne": "windows"}}, {"_id": 0, "token": 1, "user_id": 1, "capabilities": 1}).to_list(500)
         sent = await asyncio.gather(*[
             _fcm_send_and_clean([d["token"]], title, body, _with_action_token(data, d.get("user_id"), cid),
                                 data_only="actions" in (d.get("capabilities") or []))
@@ -21426,10 +21430,25 @@ async def _fcm_notify_company(cid: str, title: str, body: str, data: dict) -> in
         return 0
 
 
+async def _fcm_notify_windows(cid: str, user_ids: list, title: str, body: str, data: dict) -> int:
+    if not cid or not user_ids or not fcm_configured():
+        return 0
+    try:
+        docs = await db.fcm_tokens.find(
+            {"company_id": cid, "user_id": {"$in": user_ids}, "platform": "windows"},
+            {"_id": 0, "token": 1},
+        ).to_list(500)
+        return await _fcm_send_and_clean([d["token"] for d in docs], title, body, data, platform="windows")
+    except Exception as e:  # noqa: BLE001
+        print(f"[fcm] Windows notify failed: {e}")
+        return 0
+
+
 class FcmRegisterIn(BaseModel):
     token: str = Field(min_length=20, max_length=4096)
     device_name: Optional[str] = Field(default=None, max_length=80)
     capabilities: Optional[List[str]] = Field(default=None, max_length=10)
+    platform: Literal["android", "windows"] = "android"
 
 
 def _fcm_admin(user) -> str:
@@ -21441,9 +21460,15 @@ def _fcm_admin(user) -> str:
     return cid
 
 
+def _fcm_windows_admin(user) -> str:
+    if user.get("staff") or user.get("original_user_id"):
+        raise HTTPException(status_code=403, detail="Windows-meldingen zijn niet beschikbaar voor deze sessie")
+    return _fcm_admin(user)
+
+
 @api.post("/push/fcm/register")
 async def fcm_register(body: FcmRegisterIn, user=Depends(get_current_user)):
-    cid = _fcm_admin(user)
+    cid = _fcm_windows_admin(user) if body.platform == "windows" else _fcm_admin(user)
     now = iso(now_utc())
     try:
         await _fcm_upsert(body, cid, user, now)
@@ -21456,7 +21481,7 @@ async def _fcm_upsert(body, cid: str, user: dict, now: str):
     await db.fcm_tokens.update_one(
         {"token": body.token},
         {"$set": {"company_id": cid, "user_id": user["id"], "user_name": user.get("name") or user.get("email"),
-                  "device_name": (body.device_name or "Android-toestel").strip(), "platform": "android", "updated_at": now,
+                  "device_name": (body.device_name or ("Windows-toestel" if body.platform == "windows" else "Android-toestel")).strip(), "platform": body.platform, "updated_at": now,
                   "capabilities": [str(c)[:30] for c in (body.capabilities or [])]},
          "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now}},
         upsert=True,
@@ -21472,7 +21497,7 @@ async def fcm_unregister(body: FcmRegisterIn, user=Depends(get_current_user)):
 @api.get("/push/fcm/devices")
 async def fcm_devices(user=Depends(get_current_user)):
     cid = _fcm_admin(user)
-    docs = await db.fcm_tokens.find({"company_id": cid}, {"_id": 0, "token": 0, "capabilities": 0}).sort("updated_at", -1).to_list(200)
+    docs = await db.fcm_tokens.find({"company_id": cid, "platform": {"$ne": "windows"}}, {"_id": 0, "token": 0, "capabilities": 0}).sort("updated_at", -1).to_list(200)
     return {"configured": fcm_configured(), "devices": docs}
 
 
@@ -21490,9 +21515,30 @@ async def fcm_test(user=Depends(get_current_user)):
     cid = _fcm_admin(user)
     if not fcm_configured():
         raise HTTPException(status_code=503, detail="Firebase is niet ingesteld op de server")
-    tokens = await db.fcm_tokens.distinct("token", {"company_id": cid})
+    tokens = await db.fcm_tokens.distinct("token", {"company_id": cid, "platform": {"$ne": "windows"}})
     sent = await _fcm_send_and_clean(tokens, "SuriRent test", "Android-meldingen werken!", {"kind": "test", "url": "/admin/notifications"})
     return {"sent": sent, "devices": len(tokens)}
+
+
+@api.post("/push/fcm/windows/status")
+async def fcm_windows_status(body: FcmRegisterIn, user=Depends(get_current_user)):
+    cid = _fcm_windows_admin(user)
+    device = await db.fcm_tokens.find_one({
+        "token": body.token, "user_id": user["id"], "company_id": cid, "platform": "windows",
+    }, {"_id": 1})
+    return {"configured": fcm_configured(), "registered": bool(device)}
+
+
+@api.post("/push/fcm/windows/test")
+async def fcm_windows_test(body: FcmRegisterIn, user=Depends(get_current_user)):
+    status = await fcm_windows_status(body, user)
+    if not status["configured"]:
+        raise HTTPException(status_code=503, detail="Firebase is niet ingesteld op de server")
+    if not status["registered"]:
+        raise HTTPException(status_code=404, detail="Windows-apparaat is niet gekoppeld")
+    sent = await _fcm_send_and_clean([body.token], "SuriRent test", "Windows-meldingen werken!",
+                                     {"kind": "test", "url": "/admin/notifications"}, platform="windows")
+    return {"sent": sent}
 
 
 # =====================================================================

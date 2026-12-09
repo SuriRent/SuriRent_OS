@@ -1,0 +1,69 @@
+{
+  "name": "surirent-desktop",
+  "version": "1.1.2",
+  "private": true,
+  "description": "Windows-app voor SuriRent",
+  "author": "SuriRent",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SuriRent/SuriRent_OS.git"
+  },
+  "main": "main.js",
+  "scripts": {
+    "start": "node scripts/build-taskbar-helper.js && electron .",
+    "test": "node --test",
+    "build:windows": "node scripts/build-taskbar-helper.js && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "@eneris/push-receiver": "4.4.0"
+  },
+  "devDependencies": {
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "sr.surirent.desktop",
+    "productName": "SuriRent",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "push-controller.js",
+      "navigation.js",
+      "window-layout.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/taskbar-helper.exe",
+        "to": "taskbar-helper.exe"
+      },
+      {
+        "from": "assets/surirent.ico",
+        "to": "surirent.ico"
+      },
+      {
+        "from": "firebase.config.env",
+        "to": "firebase.config.env"
+      }
+    ],
+    "win": {
+      "icon": "assets/surirent.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerLanguages": ["nl_NL"],
+      "installerSidebar": "assets/installer-sidebar.bmp",
+      "installerHeader": "assets/installer-header.bmp",
+      "include": "installer.nsh",
+      "artifactName": "SuriRent-Setup-${version}-${arch}.${ext}"
+    }
+  }
+}
