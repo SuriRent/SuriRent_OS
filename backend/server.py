@@ -2199,6 +2199,8 @@ async def personal_pin_login(body: _PinLoginIn, request: Request, response: Resp
         "sub": u["id"], "email": u["email"], "type": "access",
         "company_id": u.get("company_id"), "role": u.get("role", "admin"),
     }, ACCESS_MIN)
+    await _invalidate_prior_sessions(request, response, keep="access_token")
+    _set_access_cookie(response, token)
     return {
         "access_token": token, "token_type": "bearer",
         "user": {
@@ -7605,6 +7607,7 @@ async def kiosk_pin(body: PinIn, request: Request, response: Response):
                 "sub": u["id"], "email": u["email"], "type": "access",
                 "company_id": u.get("company_id"), "role": u.get("role", "admin"),
             }, ACCESS_MIN)
+            await _invalidate_prior_sessions(request, response, keep="access_token")
             _set_access_cookie(response, atoken)
             c = await db.companies.find_one({"id": target_cid}, {"_id": 0, "id": 1, "slug": 1, "name": 1})
             return {
