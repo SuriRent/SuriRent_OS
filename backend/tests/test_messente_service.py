@@ -211,6 +211,22 @@ def test_network_timeout_is_not_retried(monkeypatch):
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     monkeypatch.setattr(messente_service.httpx, "AsyncClient", lambda **kwargs: client)
-    with pytest.raises(MessenteError, match="Controleer de verzendstatus"):
+    with pytest.raises(MessenteError, match="Controleer de verzendstatus") as error:
         asyncio.run(send_whatsapp(CONFIG, "+5971234567", "Tekst"))
+    assert error.value.delivery_uncertain is True
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("response,uncertain", [
+    (httpx.Response(400, json={"errors": [{"detail": "Template rejected"}]}), False),
+    (httpx.Response(200, json={"errors": [{"detail": "Template rejected"}]}), False),
+    (httpx.Response(502, json={"errors": [{"detail": "Gateway failed"}]}), True),
+    (httpx.Response(200, json={}), True),
+    (httpx.Response(400, json={"errors": [{"detail": "Partial response"}],
+                             "messages": [{"channel": "whatsapp", "message_id": "accepted"}]}), True),
+])
+def test_only_definite_rejections_allow_sms_fallback(monkeypatch, response, uncertain):
+    mock_api(monkeypatch, response)
+    with pytest.raises(MessenteError) as error:
+        asyncio.run(send_whatsapp(CONFIG, "+5971234567", "Herinnering"))
+    assert error.value.delivery_uncertain is uncertain

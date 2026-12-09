@@ -55,6 +55,7 @@ def test_overdue_invoice_sms_sends_once_next_day_even_with_whatsapp(monkeypatch)
         "enabled": True, "whatsapp_from": "+14155550100",
     }))
     monkeypatch.setattr(server, "_messente_send", send)
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="Bedrijf"))
     tenant_lookup = AsyncMock(return_value={"phone": "+5971234567"})
     monkeypatch.setattr(server, "db", SimpleNamespace(
         company_settings=SimpleNamespace(find=lambda *args: AsyncItems([
@@ -99,6 +100,7 @@ def test_overdue_invoice_sms_records_failure_without_retry(monkeypatch):
     monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 8, 11, 12, tzinfo=timezone.utc))
     monkeypatch.setattr(server, "get_company_section", AsyncMock(return_value={"enabled": True}))
     monkeypatch.setattr(server, "_messente_send", send)
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="Bedrijf"))
     monkeypatch.setattr(server, "db", SimpleNamespace(
         company_settings=SimpleNamespace(find=lambda *args: AsyncItems([
             {"company_id": "company-1", "invoicing": {"reminder_days_before": 4}},
@@ -358,11 +360,11 @@ def test_invalid_template_configuration_is_not_saved(monkeypatch, key, value):
     update.assert_not_awaited()
 
 
-def test_kiosk_receipt_uses_receipt_template(monkeypatch):
+def test_kiosk_receipt_prepares_receipt_template_for_sms_fallback(monkeypatch):
     import server
     import messente_service
 
-    send = AsyncMock()
+    send = AsyncMock(return_value={"channel": "sms"})
     payment = {"receipt_number": "BON-2", "currency": "USD", "amount": 25, "tenant_id": "tenant-1"}
     monkeypatch.setattr(server, "get_company_section", AsyncMock(return_value={
         "enabled": True, "whatsapp_from": "+14155550100", "receipt_template": "receipt",
@@ -372,14 +374,20 @@ def test_kiosk_receipt_uses_receipt_template(monkeypatch):
     monkeypatch.setattr(server, "db", SimpleNamespace(
         payments=SimpleNamespace(find_one=AsyncMock(return_value=payment)),
         tenants=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Huurder", "phone": "+5971234567"})),
+        sms_receipt_links=SimpleNamespace(insert_one=AsyncMock()),
     ))
-    monkeypatch.setattr(messente_service, "send_whatsapp", send)
+    whatsapp = AsyncMock()
+    monkeypatch.setattr(messente_service, "send_whatsapp", whatsapp)
+    monkeypatch.setattr(server, "_send_company_sms", send)
     monkeypatch.setenv("APP_PUBLIC_URL", "https://example.com")
     result = asyncio.run(server.kiosk_whatsapp_receipt("payment-2", _session={"company_id": "company-1"}))
     assert result["sent"] is True
-    assert send.await_args.kwargs["template_kind"] == "receipt"
-    assert send.await_args.kwargs["variables"]["3"] == "USD 25.00"
-    assert send.await_args.kwargs["variables"]["4"] == "BON-2"
+    assert result["channel"] == "sms"
+    payload = send.await_args.kwargs["whatsapp_fallback"]
+    assert payload["template_kind"] == "receipt"
+    assert payload["variables"]["3"] == "USD 25.00"
+    assert payload["variables"]["4"] == "BON-2"
+    whatsapp.assert_not_awaited()
 
 
 def test_overdue_reminder_uses_reminder_template(monkeypatch):
@@ -566,7 +574,7 @@ def test_payment_receipt_sms_contains_short_link(monkeypatch, route):
         cfg["whatsapp_from"] = "+14155550100"
     payment = {"id": "payment-1", "company_id": "company-1", "receipt_number": "BON-1",
                "currency": "SRD", "amount": 100, "tenant_id": "tenant-1"}
-    sms = AsyncMock()
+    sms = AsyncMock(return_value={"channel": "sms"})
     links = AsyncMock()
     monkeypatch.setenv("APP_PUBLIC_URL", "https://example.com")
     monkeypatch.setattr(server, "get_company_section", AsyncMock(return_value=cfg))
@@ -592,7 +600,7 @@ def test_payment_receipt_sms_contains_short_link(monkeypatch, route):
         assert result["sent"] and result["channel"] == "sms"
     text = sms.await_args.args[3]
     messente_service.validate_sms_body(text)
-    assert "Bekijk bon: https://example.com/api/r/" in text
+    assert "https://example.com/api/r/" in text
     assert "foto meegestuurd" not in text
     assert links.await_args.args[0]["company_id"] == "company-1"
 
@@ -652,6 +660,7 @@ def test_auto_invoice_sms_always_uses_sms_and_private_invoice_link(monkeypatch):
     }))
     monkeypatch.setattr(server, "_send_company_sms", send)
     monkeypatch.setattr(server, "_invoice_image_response", render)
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="Bedrijf"))
     monkeypatch.setattr(server, "db", SimpleNamespace(
         sms_receipt_links=SimpleNamespace(insert_one=insert, find_one=find_link),
         invoices=SimpleNamespace(find_one=find_invoice),
@@ -1138,18 +1147,24 @@ def test_receipt_routes_prefer_media_template(monkeypatch, route):
     monkeypatch.setattr(server, "db", SimpleNamespace(
         payments=SimpleNamespace(find_one=AsyncMock(return_value=payment)),
         tenants=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Huurder", "phone": "+5971234567"})),
+        sms_receipt_links=SimpleNamespace(insert_one=AsyncMock()),
     ))
     monkeypatch.setattr(messente_service, "send_whatsapp", send)
     if route == "kiosk":
+        sms = AsyncMock(return_value={"channel": "sms"})
+        monkeypatch.setattr(server, "_send_company_sms", sms)
         result = asyncio.run(server.kiosk_whatsapp_receipt("payment-1", _session={"company_id": "company-1"}))
         assert result["sent"]
+        send.assert_not_awaited()
+        options = sms.await_args.kwargs["whatsapp_fallback"]
     else:
         result = asyncio.run(server.message_payment_receipt(
             "payment-1", server.MessageSendIn(channel="whatsapp"), user={"id": "admin"}
         ))
         assert result["ok"]
-    assert send.await_args.kwargs["template_kind"] == "receipt_media"
-    image_url = send.await_args.kwargs["variables"]["5"]
+        options = send.await_args.kwargs
+    assert options["template_kind"] == "receipt_media"
+    image_url = options["variables"]["5"]
     assert image_url.startswith("https://example.com/api/public/whatsapp-receipts/")
     token = image_url.rsplit("/", 1)[-1].removesuffix(".jpg")
     assert server.jwt.decode(token, server.JWT_SECRET, algorithms=[server.JWT_ALG])["payment_id"] == "payment-1"
@@ -1204,7 +1219,10 @@ def test_password_reset_uses_company_messente_sms(monkeypatch):
     assert send.await_args.args[1]["sms_from"] == "Bedrijf"
     assert send.await_args.args[2] == "+5971234567"
     assert "123456" in send.await_args.args[3]
-    assert send.await_args.kwargs == {}
+    payload = send.await_args.kwargs["whatsapp_fallback"]
+    assert payload["template_kind"] == "authentication"
+    assert payload["variables"] == {"1": "123456"}
+    assert payload["valid_minutes"] == 15
 
 
 @pytest.mark.parametrize("company_id", [None, "company-1"])
@@ -1221,13 +1239,11 @@ def test_password_reset_uses_encrypted_platform_account_when_no_enabled_company_
     monkeypatch.setattr(server, "db", SimpleNamespace(
         saas_settings=SimpleNamespace(find_one=AsyncMock(return_value={"messente": platform})),
     ))
-    if company_id:
-        monkeypatch.setattr(server, "_send_company_sms", send)
-    else:
-        monkeypatch.setattr(messente_service, "send_sms", send)
+    monkeypatch.setattr(server, "_send_company_sms", send)
     asyncio.run(server._send_password_reset_sms("+5971234567", "Huurder", "123456", company_id))
-    cfg = send.await_args.args[1 if company_id else 0]
+    cfg = send.await_args.args[1]
     assert cfg["api_password"] == "platform-secret"
+    assert send.await_args.kwargs["whatsapp_fallback"]["platform_config"] is True
     assert cfg["api_username"] == "platform-user"
 
 
@@ -1341,7 +1357,7 @@ def test_paid_installment_notification_uses_messente_and_supports_sms_only(monke
     import server
     import messente_service
 
-    wa, sms = AsyncMock(), AsyncMock()
+    wa, sms = AsyncMock(), AsyncMock(return_value={"channel": "sms"})
     cfg = {"enabled": True, "sms_from": "SuriRent", "receipt_media_template": "receipt_jpg"}
     if channel == "whatsapp":
         cfg["whatsapp_from"] = "+14155550100"
@@ -1363,23 +1379,19 @@ def test_paid_installment_notification_uses_messente_and_supports_sms_only(monke
         sms_receipt_links=SimpleNamespace(insert_one=AsyncMock()),
     ))
     asyncio.run(server._notify_tenant_installment_paid("plan-1", 1))
-    if channel == "sms":
-        sms.assert_awaited_once()
-        assert "Bekijk bon: https://example.com/api/r/" in sms.await_args.args[3]
-        wa.assert_not_awaited()
-    else:
-        wa.assert_awaited_once()
-        assert wa.await_args.kwargs["template_kind"] == "receipt_media"
-        assert wa.await_args.kwargs["variables"]["5"].startswith("https://example.com/api/public/whatsapp-receipts/")
-        sms.assert_not_awaited()
+    sms.assert_awaited_once()
+    assert "https://example.com/api/r/" in sms.await_args.args[3]
+    wa.assert_not_awaited()
+    assert sms.await_args.kwargs["whatsapp_fallback"]["template_kind"] == "receipt_media"
+    assert sms.await_args.kwargs["whatsapp_fallback"]["variables"]["5"].startswith("https://example.com/api/public/whatsapp-receipts/")
 
 
-def test_tenant_pin_recovery_uses_authentication_template_and_sms_fallback(monkeypatch):
+def test_tenant_pin_recovery_uses_sms_with_authentication_template_fallback(monkeypatch):
     import server
     import messente_service
 
     wa = AsyncMock(side_effect=messente_service.MessenteError("Template geweigerd"))
-    sms = AsyncMock()
+    sms = AsyncMock(return_value={"channel": "sms"})
     monkeypatch.setattr(messente_service, "send_whatsapp", wa)
     monkeypatch.setattr(server, "_send_company_sms", sms)
     monkeypatch.setattr(server, "_client_ip", lambda request: "test-ip")
@@ -1401,5 +1413,8 @@ def test_tenant_pin_recovery_uses_authentication_template_and_sms_fallback(monke
         server.TenantForgotPinIn(company_id="company-1", identifier="+5971234567"), request=None,
     ))
     assert result["via"] == ["sms"]
-    assert wa.await_args.kwargs == {"template_kind": "authentication", "variables": {"1": "4321"}}
+    wa.assert_not_awaited()
+    payload = sms.await_args.kwargs["whatsapp_fallback"]
+    assert payload["template_kind"] == "authentication"
+    assert payload["variables"] == {"1": "4321"}
     sms.assert_awaited_once()

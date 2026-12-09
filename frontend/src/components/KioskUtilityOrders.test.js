@@ -17,7 +17,10 @@ const shell = ({ children, footer, footerClassName }) => <div><div data-testid="
   {footer && <div data-testid="shell-footer" className={footerClassName}>{footer}</div>}</div>;
 const clickText = (host, text) => [...host.querySelectorAll('button')].find((item) => item.textContent.trim() === text).click();
 
-test('retries an uncertain order using the same stored request and shows delivery status', async () => {
+test.each([
+  ['accepted', 'Aangeboden aan sms-provider'],
+  ['whatsapp_accepted', 'SMS mislukt; WhatsApp aangeboden aan Messente'],
+])('retries an uncertain order and shows actual channel: %s', async (status, statusLabel) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -30,7 +33,7 @@ test('retries an uncertain order using the same stored request and shows deliver
   URL.createObjectURL = jest.fn(() => 'blob:receipt');
   URL.revokeObjectURL = jest.fn();
   const order = { id: 'order-1', created_at: '2026-03-01', bills: overview.bills,
-    recipients: [{ employee_id: 'e1', name: 'Werknemer', sms: { status: 'accepted' } }], printing: { status: 'unavailable' } };
+    recipients: [{ employee_id: 'e1', name: 'Werknemer', sms: { status } }], printing: { status: 'unavailable' } };
   const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({
     data: url.endsWith('/receipt') ? { lines: [{ text: 'BETAALOPDRACHT', bold: true, align: 'center' }] }
       : url.endsWith('/receipt-image') ? new Blob(['image']) : overview,
@@ -53,7 +56,7 @@ test('retries an uncertain order using the same stored request and shows deliver
     await act(async () => clickText(host, 'Opdracht opnieuw controleren'));
     expect(post.mock.calls[1][1]).toEqual(first);
     expect(localStorage.getItem('utility-order-pending:test-company')).toBeNull();
-    expect(host.textContent).toContain('Aangeboden aan sms-provider');
+    expect(host.textContent).toContain(statusLabel);
     expect(host.textContent).toContain('Niet beschikbaar');
     expect(host.textContent).toContain('BETAALOPDRACHT');
     expect(host.querySelector('img[alt^="Betaalopdracht"]').getAttribute('src')).toBe('blob:receipt');

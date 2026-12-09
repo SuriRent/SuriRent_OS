@@ -57,7 +57,7 @@ def setup_delivery(monkeypatch, period=None):
         employees=SimpleNamespace(find_one=AsyncMock(return_value={"phone": "+5971234567"})),
     ))
     monkeypatch.setattr(server, "get_company_section", AsyncMock(return_value={"enabled": True, "sms_from": "SuriRent"}))
-    sms = AsyncMock()
+    sms = AsyncMock(return_value={"channel": "sms"})
     message = AsyncMock(return_value="Bon https://example.com/api/r/token")
     printers = AsyncMock(return_value=[{"id": "printer-1"}])
     receipt = AsyncMock(return_value={"template": "lines", "receipt_type": "salary", "lines": []})
@@ -104,6 +104,14 @@ def test_unconfirmed_sms_is_not_retried_and_missing_printer_is_reported(monkeypa
     assert result["payouts"][0]["delivery"]["print"]["status"] == "unavailable"
     sms.assert_awaited_once()
     printer.assert_not_awaited()
+
+
+def test_whatsapp_fallback_is_not_reported_as_sms_acceptance(monkeypatch):
+    server, periods, sms, _message, _printer = setup_delivery(monkeypatch)
+    sms.return_value = {"channel": "whatsapp"}
+    result = asyncio.run(server._process_salary_delivery(copy.deepcopy(periods.period), "payout-1"))
+    assert result["payouts"][0]["delivery"]["sms"]["status"] == "whatsapp_accepted"
+    assert sms.await_args.kwargs["whatsapp_fallback"]["body"] == "Bon https://example.com/api/r/token"
 
 
 def test_remote_print_is_company_scoped_and_bus_failure_is_visible(monkeypatch):

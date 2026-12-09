@@ -654,6 +654,10 @@ export default function SaasSettings() {
 
         <ApkReleases />
         <ApkReleases type="exe" />
+        <ApkReleases type="huurder-exe" />
+        <ApkReleases type="huurder-apk" />
+        <ApkReleases type="klantenscherm-exe" />
+        <ApkReleases type="klantenscherm-apk" />
       </div>
     </div>
   );

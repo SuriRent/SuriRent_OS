@@ -1,6 +1,6 @@
 {
   "name": "surirent-desktop",
-  "version": "1.1.2",
+  "version": "1.1.8",
   "private": true,
   "description": "Windows-app voor SuriRent",
   "author": "SuriRent",
@@ -12,7 +12,11 @@
   "scripts": {
     "start": "node scripts/build-taskbar-helper.js && electron .",
     "test": "node --test",
-    "build:windows": "node scripts/build-taskbar-helper.js && electron-builder --win nsis --x64 --publish never"
+    "build:windows": "node scripts/build-taskbar-helper.js && electron-builder --win nsis --x64 --publish never",
+    "start:huurder": "electron tenant-main.js",
+    "build:huurder": "python assets/create-installer-art.py --tenant && electron-builder --config electron-builder.huurder.cjs --win nsis --x64 --publish never",
+    "start:klantenscherm": "electron customer-display-main.js",
+    "build:klantenscherm": "python assets/create-installer-art.py --customer-display && electron-builder --config electron-builder.klantenscherm.cjs --win nsis --x64 --publish never"
   },
   "dependencies": {
     "@eneris/push-receiver": "4.4.0"
@@ -32,6 +36,7 @@
       "preload.js",
       "push-controller.js",
       "navigation.js",
+      "navigation-recovery.js",
       "window-layout.js",
       "package.json"
     ],
@@ -59,7 +64,9 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "installerLanguages": ["nl_NL"],
+      "installerLanguages": [
+        "nl_NL"
+      ],
       "installerSidebar": "assets/installer-sidebar.bmp",
       "installerHeader": "assets/installer-header.bmp",
       "include": "installer.nsh",

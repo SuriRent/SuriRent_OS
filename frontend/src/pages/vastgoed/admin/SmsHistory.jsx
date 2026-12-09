@@ -9,6 +9,7 @@ const LABELS = {
   accepted: 'Aangenomen door Messente',
   status_unavailable: 'Afleverstatus niet beschikbaar',
   unconfirmed: 'Verzending niet bevestigd',
+  rejected: 'SMS geweigerd',
   ACK: 'Onderweg',
   ACCEPTD: 'Onderweg',
   DELIVRD: 'Afgeleverd',
@@ -21,9 +22,19 @@ const LABELS = {
   UNKNOWN: 'Status onbekend',
 };
 
-const FAILED_STATUSES = new Set(['UNDELIV', 'FAILED', 'REJECTD', 'EXPIRED', 'NACK']);
+const FAILED_STATUSES = new Set(['rejected', 'UNDELIV', 'FAILED', 'REJECTD', 'EXPIRED', 'NACK']);
 const DELIVERED_STATUSES = new Set(['DELIVRD', 'SEEN']);
 const SENDING_STATUSES = new Set(['sending', 'accepted', 'ACK', 'ACCEPTD']);
+const FALLBACK_LABELS = {
+  pending: 'WhatsApp na mislukte SMS',
+  sending: 'WhatsApp wordt verzonden',
+  accepted: 'WhatsApp aangenomen door Messente',
+  failed: 'WhatsApp mislukt',
+  unconfirmed: 'WhatsApp-verzending niet bevestigd',
+  expired: 'WhatsApp-terugval verlopen',
+};
+const fallbackLabel = (item) => item.fallback_status === 'pending' && !FAILED_STATUSES.has(item.status)
+  ? '' : FALLBACK_LABELS[item.fallback_status] || '';
 const statusGroup = (status) => (
   DELIVERED_STATUSES.has(status) ? 'delivered'
     : FAILED_STATUSES.has(status) ? 'issues'
@@ -63,7 +74,10 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
       : group === 'issues' ? 'bg-red-50 text-red-700'
         : group === 'sending' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-700';
   };
-  const statusBadge = (item) => <span className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${statusClass(item.status)}`}>{LABELS[item.status] || 'Status onbekend'}</span>;
+  const statusBadge = (item) => <div>
+    <span className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${statusClass(item.status)}`}>{LABELS[item.status] || 'Status onbekend'}</span>
+    {fallbackLabel(item) && <p className="mt-1 text-xs text-slate-600">{fallbackLabel(item)}</p>}
+  </div>;
   return <section className="space-y-4 pb-2" data-testid={messages ? 'kiosk-sms-detail' : 'kiosk-sms-list'}>
     {messages ? <div className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
       <div className="min-w-0 flex-1">
@@ -246,7 +260,7 @@ export default function SmsHistory({ embedded = false, onDetailNavigationChange 
                     title={item.purpose || 'SMS-bericht'}
                     sub={item.to || 'Ontvanger onbekend'}
                     meta={item.created_at ? new Date(item.created_at).toLocaleString('nl-NL') : undefined}
-                    status={LABELS[item.status] || 'Status onbekend'} tone={tone} />
+                    status={[LABELS[item.status] || 'Status onbekend', fallbackLabel(item)].filter(Boolean).join(' · ')} tone={tone} />
                 );
               })}
             </div>
@@ -271,6 +285,7 @@ export default function SmsHistory({ embedded = false, onDetailNavigationChange 
             <div className="flex flex-wrap justify-between gap-2">
               <span className="font-bold text-slate-900">{item.purpose}</span>
               <span className="font-bold text-slate-700">{LABELS[item.status] || 'Status onbekend'}</span>
+              {fallbackLabel(item) && <span className="text-xs text-slate-600">{fallbackLabel(item)}</span>}
             </div>
             <p className="mt-1 text-sm text-slate-600">{item.to} · {new Date(item.created_at).toLocaleString('nl-NL')}</p>
           </div>

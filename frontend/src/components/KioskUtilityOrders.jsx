@@ -13,6 +13,7 @@ const labels = { ebs: 'EBS', swm: 'SWM', telesur: 'Telesur' };
 const statusText = {
   pending: 'Wacht op verwerking', sending: 'Bezig of onbevestigd na onderbreking',
   accepted: 'Aangeboden aan sms-provider', unavailable: 'Niet beschikbaar: controleer telefoonnummer, sms-instellingen of printer',
+  whatsapp_accepted: 'SMS mislukt; WhatsApp aangeboden aan Messente, aflevering niet bevestigd',
   failed: 'Mislukt; controleer de instellingen', unconfirmed: 'Onbevestigd; controleer voordat u opnieuw verzendt',
   queued: 'Aangeboden aan printer, afdruk niet bevestigd', partial: 'Deels aangeboden; controleer de printers',
 };

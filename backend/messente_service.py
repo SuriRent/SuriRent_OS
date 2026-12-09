@@ -6,7 +6,9 @@ import httpx
 
 
 class MessenteError(Exception):
-    pass
+    def __init__(self, message: str, *, delivery_uncertain: bool = False):
+        super().__init__(message)
+        self.delivery_uncertain = delivery_uncertain
 
 
 MESSENTE_API = "https://api.messente.com/v1/omnimessage"
@@ -130,26 +132,33 @@ async def _send(cfg: dict, channel: str, to: str, message: dict, *, dlr_url: str
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.post(MESSENTE_API, json=payload, auth=(username, password))
     except (httpx.HTTPError, OSError) as exc:
-        raise MessenteError("Messente netwerkfout; het bericht is niet bevestigd. Controleer de verzendstatus voordat u opnieuw probeert.") from exc
+        raise MessenteError("Messente netwerkfout; het bericht is niet bevestigd. Controleer de verzendstatus voordat u opnieuw probeert.",
+                            delivery_uncertain=True) from exc
     try:
         result = response.json()
     except ValueError as exc:
-        raise MessenteError(f"Messente gaf een ongeldig antwoord (HTTP {response.status_code}).") from exc
+        raise MessenteError(f"Messente gaf een ongeldig antwoord (HTTP {response.status_code}).",
+                            delivery_uncertain=True) from exc
     if not isinstance(result, dict):
-        raise MessenteError("Messente gaf een ongeldig antwoord.")
+        raise MessenteError("Messente gaf een ongeldig antwoord.", delivery_uncertain=True)
     if response.status_code >= 400 or result.get("errors"):
         errors = result.get("errors")
         details = "; ".join(
             f"{error.get('code', response.status_code)}: {error.get('detail') or error.get('title') or 'Onbekende fout'}"
             for error in errors if isinstance(error, dict)
         ) if isinstance(errors, list) else ""
-        raise MessenteError(f"Messente fout ({response.status_code}): {details or 'Verzoek geweigerd'}")
+        messages = result.get("messages")
+        accepted = isinstance(messages, list) and any(
+            isinstance(item, dict) and item.get("message_id") for item in messages
+        )
+        raise MessenteError(f"Messente fout ({response.status_code}): {details or 'Verzoek geweigerd'}",
+                            delivery_uncertain=accepted or response.status_code >= 500 or response.status_code == 408)
     messages = result.get("messages")
     if not isinstance(result.get("omnimessage_id"), str) or not result["omnimessage_id"] or not isinstance(messages, list) or not any(
         isinstance(item, dict) and isinstance(item.get("message_id"), str) and item["message_id"]
         and item.get("channel") == channel for item in messages
     ):
-        raise MessenteError("Messente heeft de verzending niet bevestigd.")
+        raise MessenteError("Messente heeft de verzending niet bevestigd.", delivery_uncertain=True)
     return result
 
 
