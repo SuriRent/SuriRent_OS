@@ -26,13 +26,13 @@ import Handleiding from '../marketing/Handleiding';
 const APK_URL = `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/apk/download`;
 
 // Nieuwste APK-release (superadmin upload); null = geen knop tonen.
-function useLatestApk() {
+function useLatestRelease(type) {
   const [rel, setRel] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
-    fetch(`${process.env.REACT_APP_BACKEND_URL || ''}/api/public/apk/latest`)
+    fetch(`${process.env.REACT_APP_BACKEND_URL || ''}/api/public/${type}/latest`, { cache: 'no-store' })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -41,11 +41,11 @@ function useLatestApk() {
       .catch(() => { if (active) setError(true); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [type]);
   return { rel, loading, error };
 }
 
-function ApkDownloadButton({ rel, variant, testid }) {
+function ApkDownloadButton({ rel, variant, testid, type = 'apk' }) {
   if (!rel) return null;
   const mb = `${(rel.size / 1024 / 1024).toFixed(0)} MB`;
   const cls = variant === 'footer'
@@ -53,10 +53,13 @@ function ApkDownloadButton({ rel, variant, testid }) {
     : variant === 'page'
       ? 'inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-5 py-3 text-sm font-bold text-white hover:bg-[#E65300] transition-colors'
     : 'inline-flex items-center justify-center gap-2 h-12 lg:h-13 px-6 rounded-md bg-white hover:bg-orange-50 text-[#0B1B3F] text-sm lg:text-base font-black transition-colors';
+  const windows = type === 'exe';
+  const downloadPath = windows ? 'marketing.exe_download' : 'marketing.download';
+  const href = windows ? `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/exe/download` : APK_URL;
   return (
-    <EditableLink path={`marketing.download.${variant || 'primary'}.href`} href={APK_URL} download label="Marketing · Androiddownloadlink" data-testid={testid} className={cls}>
+    <EditableLink path={`${downloadPath}.${variant || 'primary'}.href`} href={href} download label={windows ? 'Marketing · Windowsdownloadlink' : 'Marketing · Androiddownloadlink'} data-testid={testid} className={cls}>
       <Download className="w-5 h-5" />
-      <EditableText path={`marketing.download.${variant || 'primary'}.label`} fallback="Download de Android-app" as="span" label="Marketing · Androiddownload knop" />
+      <EditableText path={`${downloadPath}.${variant || 'primary'}.label`} fallback={windows ? 'Download de Windows-app' : 'Download de Android-app'} as="span" label={windows ? 'Marketing · Windowsdownload knop' : 'Marketing · Androiddownload knop'} />
       <span className={`text-xs font-bold ${variant === 'footer' || variant === 'page' ? 'text-white/70' : 'text-slate-500'}`}>v{rel.version} · {mb}</span>
     </EditableLink>
   );
@@ -1360,7 +1363,7 @@ function InstallPwaSection({ install, installed, platform, showIosModal, setShow
   );
 }
 
-export function DownloadPage({ apk, apkLoading, apkError, pwaInstall, editMode }) {
+export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeError, pwaInstall, editMode }) {
   const { platform, installed, install, showIosModal, setShowIosModal } = pwaInstall;
   return (
     <main data-testid="marketing-download-page">
@@ -1442,20 +1445,25 @@ export function DownloadPage({ apk, apkLoading, apkError, pwaInstall, editMode }
                 <div className="w-[165px] translate-y-5 overflow-hidden rounded-t-lg border-[5px] border-[#263044] bg-white shadow-xl">
                   <img src="/marketing/device-laptop-screen.png" alt="" className="w-full" loading="lazy" />
                 </div>
-                <span className="absolute left-5 top-5 rounded-full bg-white px-3 py-1 text-[11px] font-black uppercase tracking-wider text-[#0B1B3F]">Windows · PWA</span>
+                <span className="absolute left-5 top-5 rounded-full bg-white px-3 py-1 text-[11px] font-black uppercase tracking-wider text-[#0B1B3F]">Windows · EXE / PWA</span>
               </div>
               <div className="flex flex-1 flex-col p-6">
                 <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]"><Monitor className="h-5 w-5" /></span>
                 <EditableText path="marketing.download_page.desktop.title" fallback="Windows en desktop" as="h2" label="Download · Desktop titel" className="mt-5 text-xl font-black" />
-                <EditableText path="marketing.download_page.desktop.description" fallback="Installeer SuriRent als desktopapp via Chrome of Edge." as="p" multiline label="Download · Desktop toelichting" className="mt-2 text-sm leading-relaxed text-slate-500" />
-                <div className="mt-6">
+                <EditableText path="marketing.download_page.desktop.description" fallback="Download de Windows-installer of installeer de webapp via Chrome of Edge." as="p" multiline label="Download · Desktop toelichting" className="mt-2 text-sm leading-relaxed text-slate-500" />
+                <div className="mt-6 space-y-3">
+                  {exeLoading ? <p className="text-sm text-slate-500">Windows-download controleren…</p>
+                    : exeError ? <p className="text-sm text-slate-600">De Windows-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
+                      : exe ? <>
+                        <ApkDownloadButton rel={exe} type="exe" variant="page" testid="download-page-exe" />
+                        <p className="text-xs text-slate-500">Windows 10/11 (64-bit). Windows kan een waarschuwing tonen bij een niet-ondertekende installer.</p>
+                      </> : <p className="text-xs text-slate-500">Een Windows EXE is momenteel niet beschikbaar.</p>}
                   {platform === 'desktop' ? (
                     <button type="button" onClick={install} disabled={installed} data-testid="download-page-desktop-install"
                       className="inline-flex items-center gap-2 rounded-xl bg-[#0B1B3F] px-5 py-3 text-sm font-bold text-white hover:bg-[#13254D] disabled:opacity-60">
                       <Download className="h-4 w-4" /> {installed ? 'App is geïnstalleerd' : 'Installeer de webapp'}
                     </button>
                   ) : <p className="text-sm font-semibold leading-relaxed text-[#0B1B3F]">Open deze pagina op je computer en kies ‘App installeren’ in Chrome of Edge.</p>}
-                  <p className="mt-3 text-xs text-slate-500">Een Windows EXE is momenteel niet beschikbaar.</p>
                 </div>
               </div>
             </article>
@@ -1471,7 +1479,7 @@ export function DownloadPage({ apk, apkLoading, apkError, pwaInstall, editMode }
 // =============================================================================
 // Footer
 // =============================================================================
-function Footer({ onLogin, apk }) {
+function Footer({ onLogin, apk, exe }) {
   return (
     <footer className="bg-[#0B1B3F] text-white/60">
       <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px] py-12 lg:py-16">
@@ -1542,6 +1550,7 @@ function Footer({ onLogin, apk }) {
                 </button>
               </li>
               {apk && <li className="pt-1"><ApkDownloadButton rel={apk} variant="footer" testid="footer-apk-download" /></li>}
+              {exe && <li className="pt-1"><ApkDownloadButton rel={exe} type="exe" variant="footer" testid="footer-exe-download" /></li>}
             </ul>
           </div>
         </div>
@@ -1663,7 +1672,8 @@ export default function MarketingLandingV2() {
   const navigate = useNavigate();
   const location = useLocation();
   const pwaInstall = usePwaInstall();
-  const { rel: apk, loading: apkLoading, error: apkError } = useLatestApk();
+  const { rel: apk, loading: apkLoading, error: apkError } = useLatestRelease('apk');
+  const { rel: exe, loading: exeLoading, error: exeError } = useLatestRelease('exe');
 
   // Edit mode wordt geactiveerd via ?edit=1 (alleen wanneer pagina in iframe
   // staat van de LiveLandingEditor superadmin tool).
@@ -1821,33 +1831,33 @@ export default function MarketingLandingV2() {
         <LandingHeader onLogin={onLogin} onRegister={onRegister} />
         {showDownloadPage ? (
           <>
-            <DownloadPage apk={apk} apkLoading={apkLoading} apkError={apkError} pwaInstall={pwaInstall} editMode={editMode} />
-            <Footer onLogin={onLogin} apk={apk} />
+            <DownloadPage apk={apk} apkLoading={apkLoading} apkError={apkError} exe={exe} exeLoading={exeLoading} exeError={exeError} pwaInstall={pwaInstall} editMode={editMode} />
+            <Footer onLogin={onLogin} apk={apk} exe={exe} />
           </>
         ) : showManualPage ? (
           <>
             <Handleiding onDemo={onDemo} />
-            <Footer onLogin={onLogin} apk={apk} />
+            <Footer onLogin={onLogin} apk={apk} exe={exe} />
           </>
         ) : showAboutPage ? (
           <>
             <AboutPage onDemo={onDemo} onRegister={() => onRegister()} />
-            <Footer onLogin={onLogin} apk={apk} />
+            <Footer onLogin={onLogin} apk={apk} exe={exe} />
           </>
         ) : showLegalPage ? (
           <>
             <LegalPage pathname={location.pathname} />
-            <Footer onLogin={onLogin} apk={apk} />
+            <Footer onLogin={onLogin} apk={apk} exe={exe} />
           </>
         ) : showContactPage ? (
           <>
             <ContactPage editMode={editMode} />
-            <Footer onLogin={onLogin} apk={apk} />
+            <Footer onLogin={onLogin} apk={apk} exe={exe} />
           </>
         ) : showFeatureDetails ? (
           <>
             <FeatureDetailsPage onDemo={onDemo} onRegister={() => onRegister()} />
-            <Footer onLogin={onLogin} apk={apk} />
+            <Footer onLogin={onLogin} apk={apk} exe={exe} />
           </>
         ) : (
           <>
@@ -1863,7 +1873,7 @@ export default function MarketingLandingV2() {
               showIosModal={pwaInstall.showIosModal}
               setShowIosModal={pwaInstall.setShowIosModal}
               editMode={editMode} />
-            <Footer onLogin={onLogin} apk={apk} />
+            <Footer onLogin={onLogin} apk={apk} exe={exe} />
           </>
         )}
       </div>

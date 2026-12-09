@@ -653,6 +653,7 @@ export default function SaasSettings() {
         </Section>
 
         <ApkReleases />
+        <ApkReleases type="exe" />
       </div>
     </div>
   );

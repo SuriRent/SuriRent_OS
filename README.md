@@ -344,6 +344,17 @@ Bij een verbroken of ingetrokken koppeling kan op het scherm opnieuw gekoppeld
 worden; een netwerkstoring verwijdert de bestaande koppeling niet automatisch.
 De APK of WebView moet browseropslag behouden en cameratoegang ondersteunen.
 
+### Windows-installer publiceren
+
+In **Superadmin → Instellingen → Windows-app (EXE)** kun je een Windows-installer
+van maximaal 300 MB uploaden, met versienummer en optionele releasenotities.
+De upload gebeurt in stukken van 1 MB; de bestanden worden in MongoDB GridFS
+opgeslagen, apart van de Android-APK's. Na succesvolle verwerking verschijnt de
+nieuwste actieve versie op `/app/download` en in de footer van de marketingwebsite.
+Verwijderen van die versie haalt haar uit de downloadlijst; een eventuele oudere
+actieve versie wordt dan weer aangeboden. Alleen superadmins kunnen publiceren
+of verwijderen. De publieke download vereist geen account.
+
 Bestaande, tabbladgebonden koppelingen worden eenmalig aan het account gekoppeld
 wanneer de oorspronkelijke kiosk met de update wordt geopend. De bestaande
 klanttabletlink blijft daarbij ongewijzigd. Een oude medewerkersessie zonder
