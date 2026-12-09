@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import logging
 import os
 
 import httpx
@@ -16,6 +17,7 @@ _credentials = None
 _lock = asyncio.Lock()
 _limit = asyncio.Semaphore(20)
 _client: httpx.AsyncClient | None = None
+_logger = logging.getLogger("uvicorn.error")
 
 
 def fcm_configured() -> bool:
@@ -79,13 +81,13 @@ async def _send_one(token: str, title: str, body: str, data: dict, data_only: bo
             if (r.status_code == 429 or r.status_code >= 500) and attempt < 2:
                 await asyncio.sleep(2 ** attempt)
                 continue
-            print(f"[fcm] send failed {r.status_code}: {err.get('status')} {err.get('message')}")
+            _logger.error("[fcm] send failed: HTTP %s, status %s", r.status_code, err.get("status"))
             return "error"
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             if attempt < 2:
                 await asyncio.sleep(2 ** attempt)
                 continue
-            print(f"[fcm] network error: {type(exc).__name__}")
+            _logger.error("[fcm] network error: %s", type(exc).__name__)
             return "error"
     return "error"
 
@@ -95,6 +97,9 @@ async def send_fcm(tokens: list, title: str, body: str, data: dict | None = None
     if not fcm_configured() or not tokens:
         return {"sent": 0, "unregistered": []}
     results = await asyncio.gather(*[_send_one(t, title, body, data or {}, data_only, platform) for t in tokens], return_exceptions=True)
+    errors = sorted({type(result).__name__ for result in results if isinstance(result, Exception)})
+    if errors:
+        _logger.error("[fcm] send raised: %s", ", ".join(errors))
     return {
         "sent": sum(1 for r in results if r == "ok"),
         "unregistered": [t for t, r in zip(tokens, results) if r == "unregistered"],

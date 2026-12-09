@@ -1,6 +1,7 @@
 import ast
 import asyncio
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -40,6 +41,24 @@ def test_windows_fcm_payload_does_not_use_android_options():
     assert message["notification"] == {"title": "Titel", "body": "Tekst"}
     assert message["data"] == {"url": "/admin"}
     assert "android" not in message
+
+
+def test_fcm_reports_send_exceptions_without_logging_sensitive_data(caplog):
+    async def send(token, *args, **kwargs):
+        if token == "broken":
+            raise ValueError("private credentials")
+        return "ok"
+
+    ns = load_functions("fcm_service.py", {"send_fcm"}, {
+        "asyncio": asyncio, "fcm_configured": lambda: True,
+        "_send_one": send, "_logger": logging.getLogger("uvicorn.error"),
+    })
+    with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        result = run(ns["send_fcm"](["broken", "working"], "Titel", "Tekst"))
+    assert result == {"sent": 1, "unregistered": []}
+    assert "ValueError" in caplog.text
+    assert "private credentials" not in caplog.text
+    assert "broken" not in caplog.text
 
 
 def test_windows_dispatch_limits_recipients_to_eligible_users():
