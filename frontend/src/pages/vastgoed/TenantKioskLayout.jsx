@@ -73,12 +73,6 @@ function PinPad({ value, onDigit, onBack, busy }) {
   );
 }
 
-function TenantAvatar({ url, name, iconClass = 'w-10 h-10' }) {
-  const [broken, setBroken] = useState(false);
-  if (!url || broken) return <Building2 className={`${iconClass} text-[#FF5C00]`} />;
-  return <img src={resolveLogoUrl(url)} alt="" onError={() => setBroken(true)} className="w-full h-full object-cover" />;
-}
-
 function PinDots({ value, error }) {
   return (
     <div className="flex items-center gap-3 sm:gap-4" data-testid="tk-pin-dots">
@@ -420,7 +414,7 @@ function LoginView({ branding, onLoggedIn, prefill, mode = 'pin' }) {
                   data-testid={`tk-tenant-${t.id}`}
                   className="flex flex-col items-center gap-1 px-3 py-6 rounded-3xl bg-white shadow-lg active:scale-[0.98] transition">
                   <span className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-orange-50 border-4 border-white shadow flex items-center justify-center overflow-hidden mb-2">
-                    <TenantAvatar url={t.avatar_url} name={t.name} />
+                    <Building2 className="w-10 h-10 text-[#FF5C00]" />
                   </span>
                   <span className="font-black text-2xl sm:text-3xl text-slate-900 uppercase tracking-tight">{t.apartment || '—'}</span>
                 </button>
@@ -442,7 +436,7 @@ function LoginView({ branding, onLoggedIn, prefill, mode = 'pin' }) {
                   <X className="w-5 h-5" />
                 </button>
                 <span className="w-20 h-20 rounded-full bg-white border-4 border-white shadow flex items-center justify-center overflow-hidden">
-                  <TenantAvatar url={selected.avatar_url} name={selected.name} iconClass="w-9 h-9" />
+                  <Building2 className="w-9 h-9 text-[#FF5C00]" />
                 </span>
                 <div className="text-center text-white" data-testid="tk-selected-tenant">
                   <p className="font-black text-2xl uppercase leading-tight">{selected.apartment || '—'}</p>
@@ -669,35 +663,6 @@ function DashboardView({ overview, onAction, onHistory }) {
   // heeft "Automatische boetes" aangezet). Anders verbergen.
   const finesTotal = Number(overview?.fines_total || 0);
 
-  // Per-factuur breakdown — toont elke openstaande factuur met paid+remaining,
-  // én een "Via betalingsregeling"-label als de factuur in een actief plan zit.
-  const [invoices, setInvoices] = useState([]);
-  const [planInvoiceIds, setPlanInvoiceIds] = useState(new Set());
-  const loadInvoiceDetails = useCallback(async () => {
-      try {
-        const [invRes, planRes] = await Promise.all([
-          api.get('/tenant-portal/invoices'),
-          api.get('/tenant-portal/payment-plans').catch(() => ({ data: [] })),
-        ]);
-        setInvoices(invRes.data || []);
-        const ids = new Set();
-        for (const p of planRes.data || []) {
-          if (p.status === 'active') {
-            for (const iid of p.invoice_ids || []) ids.add(iid);
-          }
-        }
-        setPlanInvoiceIds(ids);
-      } catch { /* stilzwijgend */ }
-  }, []);
-  useEffect(() => { loadInvoiceDetails(); }, [loadInvoiceDetails]);
-  useEffect(() => {
-    window.addEventListener('surirent:tenant-live-change', loadInvoiceDetails);
-    return () => window.removeEventListener('surirent:tenant-live-change', loadInvoiceDetails);
-  }, [loadInvoiceDetails]);
-  const partialOrOpen = (invoices || []).filter(
-    (i) => (i.status || '').toLowerCase() !== 'paid' && Number(i.remaining_amount ?? i.amount) > 0,
-  ).sort((a, b) => (a.period_year - b.period_year) || (a.period_month - b.period_month));
-
   const items = [
     { key: 'rent', label: 'Maandhuur', value: apartment?.rent_amount || 0, icon: HomeIcon, muted: false },
     ...(openRent > 0 ? [{
@@ -767,43 +732,6 @@ function DashboardView({ overview, onAction, onHistory }) {
               {fmtMoney(totalDue, cur)}
             </p>
           </div>
-          {partialOrOpen.length > 0 && (
-            <div className="mt-3 pt-3 border-t border-slate-100" data-testid="tk-invoice-breakdown">
-              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1.5">
-                Per factuur
-              </p>
-              <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
-                {partialOrOpen.map((inv) => {
-                  const paid = Number(inv.paid_amount || 0);
-                  const rem = Number(inv.remaining_amount ?? inv.amount);
-                  const isPlan = planInvoiceIds.has(inv.id);
-                  return (
-                    <div key={inv.id} className="flex items-center justify-between gap-2 text-xs"
-                      data-testid={`tk-inv-${inv.id}`}>
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-slate-800 truncate capitalize">
-                          {MONTHS_NL[(inv.period_month || 1) - 1]} {inv.period_year}
-                          {isPlan && (
-                            <span className="ml-1.5 inline-block text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider bg-orange-100 text-orange-700">
-                              Via regeling
-                            </span>
-                          )}
-                        </p>
-                        {paid > 0 && (
-                          <p className="text-[10px] text-emerald-600 font-bold">
-                            {fmtMoney(paid, inv.currency || cur)} al betaald
-                          </p>
-                        )}
-                      </div>
-                      <p className="font-bold text-slate-900 whitespace-nowrap">
-                        nog {fmtMoney(rem, inv.currency || cur)}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
 
         {/* RIGHT — Te betalen + Volgende + Geschiedenis (kiosk-style) */}
@@ -856,98 +784,111 @@ function SecondaryTile({ icon: Icon, label, accent, onClick, testId }) {
 // =====================================================================
 // PAY SELECT — checklist + custom keypad (kiosk-stijl)
 // =====================================================================
-const PAY_ITEMS_TEMPLATE = [
-  { id: 'huur', label: 'Huur', icon: Banknote, desc: 'Openstaand huurbedrag' },
-  { id: 'servicekosten', label: 'Servicekosten', icon: Droplets, desc: 'Water, stroom en overige' },
-  { id: 'boete', label: 'Boetes', icon: AlertCircle, desc: 'Openstaande boetes' },
-];
-
-function TenantPaySelect({ overview, onBack, onConfirm }) {
+export function TenantPaySelect({ overview, onBack, onConfirm }) {
   const { tenant, apartment: apt, balance } = overview;
-  const cur = (balance.currency || apt?.currency || 'SRD').toUpperCase();
-  const fmt = (v) => fmtMoney(v, cur);
+  const defaultCurrency = (balance.currency || apt?.currency || 'SRD').toUpperCase();
   const openRent = Math.max(0, Number(overview?.total_due || 0));
   const totalDue = openRent;
-
-  const amounts = {
-    huur: openRent > 0 ? openRent : (apt?.rent_amount || 0),
-    servicekosten: 0,
-    boete: 0,
-  };
-
   const [selected, setSelected] = useState(new Set());
   const [custom, setCustom] = useState('');
   const [showMobileKeypad, setShowMobileKeypad] = useState(false);
-  // Actieve betalingsregeling-termijnen — opgehaald bij mount. Lijst van
-  // {planId, planCurrency, seq, due_date, amount, label}.
+  const [invoices, setInvoices] = useState([]);
   const [planInstallments, setPlanInstallments] = useState([]);
-
-  const loadPlans = useCallback(() => api.get('/tenant-portal/payment-plans')
-      .then((r) => {
+  const [loadingItems, setLoadingItems] = useState(true);
+  const [itemsError, setItemsError] = useState('');
+  const loadVersion = useRef(0);
+  const loadItems = useCallback(async () => {
+      const version = ++loadVersion.current;
+      setLoadingItems(true);
+      setSelected(new Set());
+      try {
+        const [invoiceResult, planResult] = await Promise.all([
+          api.get('/tenant-portal/invoices'), api.get('/tenant-portal/payment-plans'),
+        ]);
+        if (version !== loadVersion.current) return;
+        const open = (invoiceResult.data || [])
+          .filter((inv) => !inv.archived && !['paid', 'cancelled', 'archived', 'void'].includes((inv.status || '').toLowerCase())
+            && Number(inv.remaining_amount ?? inv.amount) > 0)
+          .sort((a, b) => (a.period_year - b.period_year) || (a.period_month - b.period_month));
         const out = [];
-        for (const p of r.data || []) {
+        for (const p of planResult.data || []) {
           for (const inst of p.installments || []) {
             if (inst.status !== 'pending') continue;
             out.push({
               planId: p.id,
-              planCurrency: p.currency || cur,
+              currency: (p.currency || defaultCurrency).toUpperCase(),
+              invoiceIds: p.invoice_ids || [],
               seq: inst.sequence,
               due_date: inst.due_date,
               amount: Number(inst.amount || 0),
             });
           }
         }
-        // Sorteer: vervaldatum oplopend
         out.sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
+        setInvoices(open);
         setPlanInstallments(out);
-      })
-      .catch(() => setPlanInstallments([])), [cur]);
-  useEffect(() => { loadPlans(); }, [loadPlans]);
+        setItemsError('');
+      } catch (e) {
+        if (version === loadVersion.current) setItemsError(formatError(e, 'Facturen konden niet worden geladen.'));
+      } finally {
+        if (version === loadVersion.current) setLoadingItems(false);
+      }
+  }, [defaultCurrency]);
+  useEffect(() => { loadItems(); }, [loadItems]);
   useEffect(() => {
-    window.addEventListener('surirent:tenant-live-change', loadPlans);
-    return () => window.removeEventListener('surirent:tenant-live-change', loadPlans);
-  }, [loadPlans]);
-
+    window.addEventListener('surirent:tenant-live-change', loadItems);
+    return () => window.removeEventListener('surirent:tenant-live-change', loadItems);
+  }, [loadItems]);
+  const invoiceKey = (inv) => `invoice:${inv.id}`;
   const planItemKey = (it) => `plan:${it.planId}:${it.seq}`;
-
-  const toggle = (id) => {
-    setSelected((cur2) => {
-      const next = new Set(cur2);
-      if (next.has(id)) next.delete(id); else next.add(id);
+  const invoiceItems = invoices.map((inv) => ({
+    key: invoiceKey(inv), invoice: inv, amount: Number(inv.remaining_amount ?? inv.amount),
+    currency: (inv.currency || defaultCurrency).toUpperCase(),
+  }));
+  const planItems = planInstallments.map((it) => ({ ...it, key: planItemKey(it) }));
+  const availableItems = [...invoiceItems, ...planItems];
+  const selectedItems = availableItems.filter((item) => selected.has(item.key));
+  const cur = selectedItems[0]?.currency
+    || (availableItems.some((item) => item.currency === defaultCurrency) ? defaultCurrency : availableItems[0]?.currency)
+    || defaultCurrency;
+  const fmt = (v) => fmtMoney(v, cur);
+  const toggle = (item) => {
+    setSelected((previous) => {
+      let next = new Set(previous);
+      if (next.has(item.key)) {
+        next.delete(item.key);
+        return next;
+      }
+      if (selectedItems.length && item.currency !== cur) next = new Set();
+      if (item.invoice) {
+        planItems.forEach((plan) => next.delete(plan.key));
+      } else {
+        next = new Set();
+      }
+      next.add(item.key);
       return next;
     });
     setCustom('');
   };
-
-  const isDisabled = (id) => (amounts[id] || 0) <= 0;
-  const enabled = PAY_ITEMS_TEMPLATE.filter((t) => !isDisabled(t.id));
-  const allSelectableKeys = [
-    ...enabled.map((t) => t.id),
-    ...planInstallments.map(planItemKey),
-  ];
-  const allSelected = allSelectableKeys.length > 0
-    && allSelectableKeys.every((k) => selected.has(k));
+  const selectableAllItems = invoiceItems.filter((item) => item.currency === cur);
+  const allSelected = selectableAllItems.length > 0
+    && selectableAllItems.every((item) => selected.has(item.key))
+    && selectedItems.length === selectableAllItems.length;
   const selectAll = () => {
     if (allSelected) setSelected(new Set());
-    else setSelected(new Set(allSelectableKeys));
+    else setSelected(new Set(selectableAllItems.map((item) => item.key)));
     setCustom('');
   };
-  const selectedPlanItems = [...selected].filter((k) => k.startsWith('plan:'))
-    .map((k) => planInstallments.find((x) => planItemKey(x) === k))
-    .filter(Boolean);
-  const selectedPlainItems = [...selected].filter((k) => !k.startsWith('plan:'));
-  const selectedPlanTotal = selectedPlanItems.reduce((s, x) => s + x.amount, 0);
-  const selectedPlainTotal = selectedPlainItems.reduce((s, id) => s + (amounts[id] || 0), 0);
-  const selectedTotal = selectedPlainTotal + selectedPlanTotal;
+  const selectedPlanItems = selectedItems.filter((item) => !item.invoice);
+  const selectedInvoices = selectedItems.filter((item) => item.invoice);
+  const selectedTotal = Math.round(selectedItems.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
   const hasCustom = custom && parseFloat(custom) > 0;
   const activeAmount = hasCustom ? parseFloat(custom) : selectedTotal;
-  const canProceed = activeAmount > 0;
+  const canProceed = activeAmount > 0 && !loadingItems && !itemsError;
 
   const buildDescription = () => {
     const labels = [];
-    if (selected.has('huur')) labels.push('Huur');
-    if (selected.has('servicekosten')) labels.push('Servicekosten');
-    if (selected.has('boete')) labels.push('Boetes');
+    if (selectedInvoices.length) labels.push(`${selectedInvoices.length} factuur${selectedInvoices.length === 1 ? '' : 'en'}`);
     if (selectedPlanItems.length > 0) {
       labels.push(`Regeling (${selectedPlanItems.length}× termijn)`);
     }
@@ -973,24 +914,20 @@ function TenantPaySelect({ overview, onBack, onConfirm }) {
       });
       return;
     }
-    const plainItems = selectedPlainItems.map((id) => ({
-      category: id,
-      amount: amounts[id] || 0,
-      period_month: id === 'huur' && balance.next_period ? balance.next_period.month : null,
-      period_year: id === 'huur' && balance.next_period ? balance.next_period.year : null,
-    }));
-    const planItems = selectedPlanItems.map((x) => ({
+    const plainItems = selectedInvoices.length ? [{
+      category: 'huur', amount: Math.round(selectedInvoices.reduce((sum, item) => sum + item.amount, 0) * 100) / 100,
+      invoice_ids: selectedInvoices.map((item) => item.invoice.id),
+    }] : [];
+    const chosenPlans = selectedPlanItems.map((x) => ({
       plan_id: x.planId, seq: x.seq, amount: x.amount, due_date: x.due_date,
     }));
     onConfirm({
       amount: selectedTotal, currency: cur,
       category: plainItems[0]?.category || 'betalingsregeling',
       method: 'contant',
-      period_month: plainItems[0]?.period_month || null,
-      period_year: plainItems[0]?.period_year || null,
       note: `Huurder Kiosk — ${buildDescription()}`,
       plain_items: plainItems,
-      plan_items: planItems,
+      plan_items: chosenPlans,
     });
   };
 
@@ -1007,7 +944,12 @@ function TenantPaySelect({ overview, onBack, onConfirm }) {
       <div className="flex-1 flex flex-col md:flex-row gap-3 sm:gap-4 min-h-0 pb-2">
         {/* LEFT — items checklist */}
         <div className="bg-white rounded-3xl shadow-lg flex-1 md:flex-[3] flex flex-col min-w-0 p-3 sm:p-5">
-          {(enabled.length > 1 || planInstallments.length > 0) && (
+          {loadingItems ? <p className="text-sm text-slate-500 p-3">Facturen laden…</p> : itemsError ? (
+            <div role="alert" className="p-3 text-sm text-red-600">
+              <p>{itemsError}</p>
+              <button onClick={loadItems} className="mt-2 font-bold underline">Opnieuw proberen</button>
+            </div>
+          ) : selectableAllItems.length > 0 && (
             <button onClick={selectAll} data-testid="tk-pay-select-all"
               className={`w-full flex items-center justify-between rounded-lg border-2 transition px-2.5 py-2 sm:px-3 sm:py-2.5 mb-1.5 ${
                 allSelected ? 'bg-orange-50 border-orange-400' : 'bg-white border-slate-200 hover:border-orange-300'
@@ -1019,22 +961,26 @@ function TenantPaySelect({ overview, onBack, onConfirm }) {
                 <span className="text-sm font-bold text-slate-900">Alles betalen</span>
               </div>
               <span className="text-sm sm:text-base font-semibold text-orange-600 whitespace-nowrap">
-                {fmt(enabled.reduce((s, t) => s + (amounts[t.id] || 0), 0)
-                  + planInstallments.reduce((s, p) => s + p.amount, 0))}
+                {fmt(selectableAllItems.reduce((sum, item) => sum + item.amount, 0))}
               </span>
             </button>
           )}
 
-          <div className="flex flex-col gap-1 sm:gap-1.5 flex-1">
-            {PAY_ITEMS_TEMPLATE.map((t) => {
-              const disabled = isDisabled(t.id);
-              const sel = selected.has(t.id);
-              const Icon = t.icon;
+          {new Set(availableItems.map((item) => item.currency)).size > 1 && (
+            <p className="text-xs text-slate-500 px-1 py-1">Kies één valuta per betaling. Alles betalen geldt voor {cur}.</p>
+          )}
+          <div className="flex flex-col gap-1 sm:gap-1.5 flex-1 min-h-0 overflow-y-auto">
+            {!loadingItems && !itemsError && invoiceItems.length === 0 && (
+              <p className="text-sm text-slate-500 px-1 py-2">Geen openstaande facturen.</p>
+            )}
+            {invoiceItems.map((item) => {
+              const inv = item.invoice;
+              const sel = selected.has(item.key);
               return (
-                <button key={t.id} disabled={disabled} onClick={() => toggle(t.id)}
-                  data-testid={`tk-pay-type-${t.id}`}
+                <button key={item.key} onClick={() => toggle(item)} disabled={loadingItems || !!itemsError}
+                  data-testid={`tk-pay-invoice-${inv.id}`}
+                  aria-pressed={sel}
                   className={`flex items-center justify-between w-full rounded-lg border-2 transition px-2.5 py-2 sm:px-3 sm:py-2.5 ${
-                    disabled ? 'bg-slate-50 border-slate-100 opacity-40 cursor-not-allowed' :
                     sel ? 'bg-orange-50 border-orange-400' : 'bg-white border-slate-200 hover:border-orange-300'
                   }`}>
                   <div className="flex items-center gap-2">
@@ -1042,12 +988,19 @@ function TenantPaySelect({ overview, onBack, onConfirm }) {
                       {sel && <Check className="text-white w-3.5 h-3.5" strokeWidth={3} />}
                     </div>
                     <div className={`rounded-lg flex items-center justify-center flex-shrink-0 w-8 h-8 sm:w-9 sm:h-9 ${sel ? 'bg-orange-100' : 'bg-slate-50'}`}>
-                      <Icon className={`w-4 h-4 sm:w-5 sm:h-5 ${sel ? 'text-orange-500' : 'text-slate-400'}`} />
+                      <FileText className={`w-4 h-4 sm:w-5 sm:h-5 ${sel ? 'text-orange-500' : 'text-slate-400'}`} />
                     </div>
-                    <span className="text-sm font-bold text-slate-900">{t.label}</span>
+                    <div className="text-left min-w-0">
+                      <p className="text-sm font-bold text-slate-900 capitalize">
+                        {inv.period_month && inv.period_year
+                          ? `${MONTHS_NL[inv.period_month - 1]} ${inv.period_year}`
+                          : inv.invoice_number || 'Factuur'}
+                      </p>
+                      {inv.invoice_number && <p className="text-[10px] text-slate-500">{inv.invoice_number}</p>}
+                    </div>
                   </div>
-                  <p className={`text-sm sm:text-base flex-shrink-0 ml-2 whitespace-nowrap font-semibold ${disabled ? 'text-slate-300' : sel ? 'text-orange-600' : 'text-slate-900'}`}>
-                    {fmt(amounts[t.id] || 0)}
+                  <p className={`text-sm sm:text-base flex-shrink-0 ml-2 whitespace-nowrap font-semibold ${sel ? 'text-orange-600' : 'text-slate-900'}`}>
+                    {fmtMoney(item.amount, item.currency)}
                   </p>
                 </button>
               );
@@ -1061,13 +1014,16 @@ function TenantPaySelect({ overview, onBack, onConfirm }) {
                 <div className="h-px flex-1 bg-slate-200" />
               </div>
             )}
-            {planInstallments.map((it) => {
+            {planInstallments.length > 0 && (
+              <p className="text-xs text-slate-500 px-1">Betaal een regelingstermijn apart van facturen en andere termijnen.</p>
+            )}
+            {planItems.map((it) => {
               const today = new Date().toISOString().slice(0, 10);
               const isOverdue = (it.due_date || '') < today;
               const key = planItemKey(it);
               const sel = selected.has(key);
               return (
-                <button key={key} onClick={() => toggle(key)}
+                <button key={key} onClick={() => toggle(it)} disabled={loadingItems || !!itemsError} aria-pressed={sel}
                   data-testid={`tk-pay-plan-${it.planId}-${it.seq}`}
                   className={`flex items-center justify-between w-full rounded-lg border-2 transition px-2.5 py-2 sm:px-3 sm:py-2.5 ${
                     sel ? 'bg-orange-50 border-orange-400' : 'bg-white border-slate-200 hover:border-orange-300'
@@ -1094,17 +1050,17 @@ function TenantPaySelect({ overview, onBack, onConfirm }) {
                   <p className={`text-sm sm:text-base font-semibold whitespace-nowrap ml-2 ${
                     sel ? 'text-orange-600' : 'text-slate-900'
                   }`}>
-                    {fmt(it.amount)}
+                    {fmtMoney(it.amount, it.currency)}
                   </p>
                 </button>
               );
             })}
           </div>
 
-          {selected.size > 0 && (
+          {selectedItems.length > 0 && (
             <div className="bg-slate-900 rounded-lg flex items-center justify-between px-3 py-2 sm:py-2.5 mt-1.5">
               <div className="min-w-0">
-                <p className="text-xs text-slate-400">{selected.size} item{selected.size > 1 ? 's' : ''}</p>
+                <p className="text-xs text-slate-400">{selectedItems.length} item{selectedItems.length > 1 ? 's' : ''}</p>
                 <p className="text-xs text-white truncate">{buildDescription()}</p>
               </div>
               <p className="text-base sm:text-lg font-bold text-white whitespace-nowrap ml-2">{fmt(selectedTotal)}</p>
@@ -1148,7 +1104,7 @@ function TenantPaySelect({ overview, onBack, onConfirm }) {
         {/* RIGHT — Desktop keypad */}
         <div className="bg-white rounded-3xl shadow-lg hidden md:flex flex-none md:flex-[2] flex-col min-w-0 p-4 sm:p-6">
           <h4 className="text-sm sm:text-base font-bold text-slate-900 mb-0.5">Bedrag invoeren</h4>
-          <p className="text-xs text-slate-400 mb-3">Totaal openstaand: {fmt(totalDue)}</p>
+          <p className="text-xs text-slate-400 mb-3">Totaal openstaand: {fmtMoney(totalDue, defaultCurrency)}</p>
           <div className={`border-2 rounded-lg transition px-3 py-3 mb-3 ${hasCustom ? 'bg-orange-50 border-orange-300' : 'bg-slate-50 border-slate-200'}`}>
             <p className="text-xs text-slate-400 mb-0.5">{cur}</p>
             <p className={`font-extrabold font-mono text-2xl sm:text-3xl ${hasCustom ? 'text-orange-600' : 'text-slate-900'}`} data-testid="tk-pay-amount-display">
@@ -1534,7 +1490,7 @@ function TenantPayBank({ payload, overview, branding, onBack, onConfirm }) {
 // =====================================================================
 // PAY CONFIRM — overzicht + Bevestig
 // =====================================================================
-function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
+export function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
   const { tenant, apartment: apt } = overview;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -1575,6 +1531,7 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
             currency: payload.currency,
             method: payload.method,
             category: it.category,
+            invoice_ids: it.invoice_ids,
             period_month: it.period_month || undefined,
             period_year: it.period_year || undefined,
             note: payload.note || '',
@@ -1603,7 +1560,9 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
       playSuccessPing();
       onPaid();
     } catch (e) {
-      setErr(formatError(e, 'Betaling mislukt'));
+      setErr(payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid
+        ? `Uw online betaling is ontvangen, maar kon niet worden verwerkt. Neem contact op met de beheerder en betaal niet opnieuw. ${formatError(e, '')}`
+        : formatError(e, 'Betaling mislukt'));
       playErrorBuzz();
     } finally { setBusy(false); }
   };
@@ -1681,7 +1640,7 @@ function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
             </div>
           )}
           {err && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3" data-testid="tk-confirm-error">{err}</p>}
-          <button onClick={submit} disabled={busy} data-testid="tk-confirm-submit"
+          <button onClick={submit} disabled={busy || (!!err && (payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid))} data-testid="tk-confirm-submit"
             className="w-full h-14 rounded-2xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] text-white font-black text-base shadow-lg active:scale-95 transition disabled:opacity-50 flex items-center justify-center gap-2">
             {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
             {payload.method === 'bank' ? 'Verstuur ter controle' : 'Bevestig betaling'}
