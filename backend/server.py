@@ -66,6 +66,7 @@ DB_NAME = os.environ["DB_NAME"]
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
 landing_video_bucket = AsyncIOMotorGridFSBucket(db, bucket_name="landing_video_blobs")
+apk_release_bucket = AsyncIOMotorGridFSBucket(db, bucket_name="apk_release_blobs")
 
 # Pure auth-helpers zijn verplaatst naar auth_utils.py. We re-exporten
 # ze hier zodat bestaande route-code (en externe imports) blijven werken
@@ -6990,7 +6991,15 @@ async def apk_upload_complete(upload_id: str, user=Depends(require_role("superad
     parts = await db.apk_chunks.find({"upload_id": upload_id}, {"_id": 0, "index": 1}).sort("index", 1).to_list(None)
     if [p["index"] for p in parts] != list(range(len(parts))):
         raise HTTPException(status_code=400, detail="Upload onvolledig — probeer opnieuw")
-    await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "processing"}})
+    claimed = await db.apk_uploads.find_one_and_update(
+        {"id": upload_id, "state": {"$nin": ["processing", "done"]}},
+        {"$set": {"state": "processing", "error": None}},
+    )
+    if not claimed:
+        current = await db.apk_uploads.find_one({"id": upload_id}, {"_id": 0, "state": 1})
+        if not current:
+            raise HTTPException(status_code=404, detail="Upload niet gevonden")
+        return {"state": current.get("state") or "uploading"}
     asyncio.create_task(_apk_finalize(upload_id, up, user["id"]))
     return {"state": "processing"}
 
@@ -6998,26 +7007,56 @@ async def apk_upload_complete(upload_id: str, user=Depends(require_role("superad
 async def _apk_finalize(upload_id: str, up: dict, user_id: str):
     async def fail(msg):
         await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "error", "error": msg}})
+    grid_in = None
     try:
-        blob = bytearray()
+        rid = upload_id
+        existing = await db.app_releases.find_one({"id": rid}, {"_id": 0, "id": 1})
+        if existing:
+            await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "done", "release_id": rid}})
+            try:
+                await db.apk_chunks.delete_many({"upload_id": upload_id})
+            except Exception:  # noqa: BLE001
+                _logging.getLogger(__name__).exception("[apk] chunk cleanup failed for upload %s", upload_id)
+            return
+        grid_in = apk_release_bucket.open_upload_stream(
+            f"{rid}.apk", metadata={"upload_id": upload_id, "content_type": "application/vnd.android.package-archive"},
+        )
+        size = 0
+        header = bytearray()
         async for p in db.apk_chunks.find({"upload_id": upload_id}, {"_id": 0, "data": 1}).sort("index", 1):
-            blob += bytes(p["data"])
-        if len(blob) != up["size"]:
+            chunk = bytes(p["data"])
+            size += len(chunk)
+            if size > up["size"]:
+                await grid_in.abort()
+                return await fail("Upload onvolledig — probeer opnieuw")
+            if len(header) < 2:
+                header.extend(chunk[:2 - len(header)])
+            await grid_in.write(chunk)
+        if size != up["size"]:
+            await grid_in.abort()
             return await fail("Upload onvolledig — probeer opnieuw")
-        if blob[:2] != b"PK":
+        if header != b"PK":
+            await grid_in.abort()
             return await fail("Dit is geen geldig APK-bestand")
-        rid = str(uuid.uuid4())
-        res = await asyncio.to_thread(_objstore.put_object, f"{_objstore.APP_NAME}/apk/{rid}.apk",
-                                      io.BytesIO(blob), "application/vnd.android.package-archive")
+        await grid_in.close()
         rel = {"id": rid, "version": up["version"], "notes": up["notes"], "filename": up["filename"],
-               "size": res.get("size") or len(blob), "storage_path": res["path"], "is_deleted": False,
+               "size": size, "gridfs_id": grid_in._id, "is_deleted": False,
                "downloads": 0, "created_by": user_id, "created_at": iso(now_utc())}
         await db.app_releases.insert_one(rel)
-        await db.apk_chunks.delete_many({"upload_id": upload_id})
         await db.apk_uploads.update_one({"id": upload_id}, {"$set": {"state": "done", "release_id": rid}})
-    except Exception as e:  # noqa: BLE001
-        print(f"[apk] finalize failed: {e}")
-        await fail(f"Opslaan mislukt: {e}")
+    except Exception:  # noqa: BLE001
+        if grid_in is not None and not grid_in.closed:
+            try:
+                await grid_in.abort()
+            except Exception:  # noqa: BLE001
+                _logging.getLogger(__name__).exception("[apk] upload cleanup failed for %s", upload_id)
+        _logging.getLogger(__name__).exception("[apk] finalize failed for upload %s", upload_id)
+        await fail("Opslaan kon niet worden bevestigd. Controleer of de versie zichtbaar is voordat je opnieuw uploadt.")
+        return
+    try:
+        await db.apk_chunks.delete_many({"upload_id": upload_id})
+    except Exception:  # noqa: BLE001
+        _logging.getLogger(__name__).exception("[apk] chunk cleanup failed for upload %s", upload_id)
 
 
 @api.get("/superadmin/apk/upload/{upload_id}/status")
@@ -7058,19 +7097,36 @@ async def apk_download_public():
     r = await _latest_apk()
     if not r:
         raise HTTPException(status_code=404, detail="Nog geen app beschikbaar")
-    try:
-        resp = await asyncio.to_thread(_objstore.open_object_stream, r["storage_path"])
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"Download mislukt: {e}")
-    await db.app_releases.update_one({"id": r["id"]}, {"$inc": {"downloads": 1}})
     safe_ver = re.sub(r"[^0-9A-Za-z._-]", "", r["version"]) or "latest"
-
-    def gen():
+    if r.get("gridfs_id") is not None:
         try:
-            yield from resp.iter_content(chunk_size=256 * 1024)
-        finally:
-            resp.close()
+            grid_out = await apk_release_bucket.open_download_stream(r["gridfs_id"])
+        except NoFile as exc:
+            raise HTTPException(status_code=502, detail="Het APK-bestand is niet beschikbaar.") from exc
 
+        async def gen():
+            try:
+                while True:
+                    chunk = await grid_out.read(256 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                grid_out.close()
+    else:
+        try:
+            resp = await asyncio.to_thread(_objstore.open_object_stream, r["storage_path"])
+        except Exception as exc:  # noqa: BLE001
+            _logging.getLogger(__name__).exception("[apk] legacy download failed")
+            raise HTTPException(status_code=502, detail="Het APK-bestand is niet beschikbaar.") from exc
+
+        def gen():
+            try:
+                yield from resp.iter_content(chunk_size=256 * 1024)
+            finally:
+                resp.close()
+
+    await db.app_releases.update_one({"id": r["id"]}, {"$inc": {"downloads": 1}})
     return StreamingResponse(gen(), media_type="application/vnd.android.package-archive", headers={
         "Content-Disposition": f'attachment; filename="SuriRent-{safe_ver}.apk"',
         "Content-Length": str(r["size"]),
@@ -7726,14 +7782,13 @@ async def tenant_portal_directory(company_id: Optional[str] = None, company_slug
         raise HTTPException(status_code=400, detail="Bedrijfscontext ontbreekt")
     tenants = await db.tenants.find(
         {"company_id": cid, "pin_hash": {"$exists": True, "$ne": None}, "status": {"$ne": "archived"}},
-        {"_id": 0, "id": 1,         "name": 1, "apartment_id": 1, "avatar_url": 1},
+        {"_id": 0, "id": 1, "name": 1, "apartment_id": 1},
     ).to_list(2000)
     aids = list({t["apartment_id"] for t in tenants if t.get("apartment_id")})
     apts = await db.apartments.find({"id": {"$in": aids}}, {"_id": 0, "id": 1, "number": 1}).to_list(None) if aids else []
     numbers = {a["id"]: a.get("number") or "" for a in apts}
     items = [
-        {"id": t["id"], "name": t.get("name") or "", "apartment": numbers.get(t.get("apartment_id"), ""),
-         "avatar_url": t.get("avatar_url") or ""}
+        {"id": t["id"], "name": t.get("name") or "", "apartment": numbers.get(t.get("apartment_id"), "")}
         for t in tenants
     ]
     items.sort(key=lambda i: (i["apartment"] == "", str(i["apartment"]).lower(), i["name"].lower()))
@@ -8551,6 +8606,17 @@ async def _ocr_and_auto_approve_payment(*, payment_id: str, statement_id: str,
     p = await db.payments.find_one({"id": payment_id}, {"_id": 0})
     if not p or p.get("status") != "pending_approval":
         return
+    if p.get("invoice_ids"):
+        try:
+            await _approve_payment_core(
+                {"id": payment_id}, None, "ocr", "OCR auto-approve", via="ocr",
+            )
+        except HTTPException as exc:
+            if exc.status_code == 400:
+                return
+            raise
+        await db.payments.update_one({"id": payment_id}, {"$set": {"auto_approved": True}})
+        return
     approved_at = iso(now_utc())
 
     matched_invoice = None
@@ -8653,6 +8719,7 @@ class TenantPaymentIn(BaseModel):
     period_year: Optional[int] = None
     note: Optional[str] = ""
     invoice_id: Optional[str] = None
+    invoice_ids: Optional[list[str]] = None
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
     uni5pay_transaction_id: Optional[str] = None
@@ -9049,8 +9116,23 @@ async def tenant_portal_invoices(tenant=Depends(get_tenant_session)):
     """Open + recent paid invoices voor de ingelogde huurder."""
     docs = await db.invoices.find(
         {"tenant_id": tenant["id"]}, {"_id": 0}
-    ).sort([("period_year", -1), ("period_month", -1)]).to_list(200)
-    return [await _enrich_invoice(d) for d in docs]
+    ).sort([("period_year", -1), ("period_month", -1)]).to_list(None)
+    return await _enrich_invoices_batch(docs)
+
+
+async def _validate_tenant_payment_invoices(invoice_ids: list, tenant: dict, currency: str, allow_unavailable: bool = False):
+    if not invoice_ids or len(set(invoice_ids)) != len(invoice_ids) or any(not iid for iid in invoice_ids):
+        raise HTTPException(status_code=400, detail="Ongeldige factuurselectie")
+    docs = await db.invoices.find(
+        {"id": {"$in": invoice_ids}, "tenant_id": tenant["id"], "company_id": tenant["company_id"]},
+        {"_id": 0, "id": 1, "currency": 1, "status": 1, "archived": 1},
+    ).to_list(len(invoice_ids))
+    if not allow_unavailable and len(docs) != len(invoice_ids):
+        raise HTTPException(status_code=404, detail="Een geselecteerde factuur is niet gevonden")
+    if not allow_unavailable and any((doc.get("currency") or "SRD") != currency for doc in docs):
+        raise HTTPException(status_code=400, detail="Selecteer facturen met dezelfde valuta")
+    if not allow_unavailable and any(doc.get("archived") or doc.get("status") in ("cancelled", "archived", "void") for doc in docs):
+        raise HTTPException(status_code=400, detail="Een geselecteerde factuur is niet meer beschikbaar")
 
 
 @api.post("/tenant-portal/payments", response_model=PaymentOut)
@@ -9063,6 +9145,13 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
       • bank_country: "SR" of "NL"
       • Factuur blijft open tot OCR auto-approve of admin manual approve
     """
+    if body.invoice_ids is not None:
+        if body.invoice_id or body.category != "huur":
+            raise HTTPException(status_code=400, detail="Ongeldige combinatie van factuurselectie en categorie")
+        await _validate_tenant_payment_invoices(
+            body.invoice_ids, tenant, body.currency,
+            allow_unavailable=body.method in ("creditcard", "mope", "uni5pay_link", "uni5pay_qr"),
+        )
     is_bank = body.method == "bank"
     needs_proof = is_bank
     proof_label = "Bankafschrift"
@@ -9126,6 +9215,7 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
         stripe_payment_intent_id=body.stripe_payment_intent_id,
         mope_payment_request_id=body.mope_payment_request_id,
         uni5pay_transaction_id=body.uni5pay_transaction_id,
+        invoice_ids=body.invoice_ids,
     )
     payment_status = "pending_approval" if (needs_proof or body.method == "pin") else "approved"
     doc = await _create_payment_doc(
@@ -11198,8 +11288,12 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         # selectie) → match alleen tegen die set zodat de allocatie binnen
         # de selectie blijft. Oudst-eerst binnen die selectie.
         if explicit_invoice_ids:
+            currency_query = ({"$or": [{"currency": "SRD"}, {"currency": None}, {"currency": ""}]}
+                              if body.currency == "SRD" else {"currency": body.currency})
             matched_invoice = await db.invoices.find_one(
-                {**inv_q, "id": {"$in": explicit_invoice_ids}},
+                {**inv_q, "id": {"$in": explicit_invoice_ids},
+                 **currency_query, "archived": {"$ne": True},
+                 "status": {"$nin": ["paid", "cancelled", "archived", "void"]}},
                 {"_id": 0}, sort=[("period_year", 1), ("period_month", 1)],
             )
         elif body.period_month and body.period_year:
@@ -11300,6 +11394,10 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         "approved_at": approved_at,
         "approved_by_user_id": approved_by_user_id,
     }
+    if explicit_invoice_ids:
+        doc["invoice_ids"] = explicit_invoice_ids
+        if status == "approved" and body.category in ("huur", "vooruitbetaling"):
+            doc["status"] = "allocation_review"
     # Vooruitbetaling zonder gekoppelde factuur: bewaar het bedrag als
     # beschikbaar krediet zodat de volgende factuur-generatie het automatisch
     # kan verrekenen (FIFO oudst eerst). MET gekoppelde factuur (frontend geeft
@@ -11308,21 +11406,37 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     # logica zet dan zelf `credit_remaining` als er nog iets overblijft.
     # Zijn expliciet geselecteerde huurfacturen intussen voldaan, dan blijft
     # ook die betaling krediet in plaats van een nieuwe factuur te maken.
-    if (status == "approved" and not matched_invoice
-            and (body.category == "vooruitbetaling" or (body.category == "huur" and explicit_invoice_ids))):
+    if status == "approved" and not matched_invoice and body.category == "vooruitbetaling" and not explicit_invoice_ids:
         doc["credit_remaining"] = float(body.amount or 0)
         doc["credit_applied_at"] = None
-        if body.category == "huur":
-            doc["credit_origin"] = "overflow"
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
     await db.payments.insert_one(doc)
     doc.pop("_id", None)
-    if status == "approved":
-        asyncio.create_task(_notify_tenant_payment(dict(doc)))
     # Factuur sluiten — alleen voor approved payments. Pending betalingen krijgen
     # bij goedkeuring alsnog de invoice-koppeling via /payments/{id}/approve.
-    if matched_invoice and status == "approved":
+    if explicit_invoice_ids and status == "approved" and body.category in ("huur", "vooruitbetaling"):
+        eligible = await db.invoices.find({
+            "id": {"$in": explicit_invoice_ids}, "tenant_id": body.tenant_id,
+            "company_id": company_id or tenant.get("company_id"),
+            **currency_query, "archived": {"$ne": True},
+            "status": {"$nin": ["paid", "cancelled", "archived", "void"]},
+        }, {"_id": 0, "id": 1}).to_list(None)
+        allocated = await _allocate_payment_to_invoices(
+            [inv["id"] for inv in eligible], float(body.amount or 0), payment_id=doc["id"],
+            paid_at=paid_at, method=body.method, receipt_number=receipt_no,
+        )
+        stored = await db.payments.find_one({"id": doc["id"]}, {"_id": 0, "allocations": 1}) or {}
+        tracked = sum(float(a.get("amount") or 0) for a in stored.get("allocations") or [])
+        if abs(tracked - allocated) >= 0.005:
+            raise HTTPException(status_code=502, detail="De ontvangen betaling vereist controle: factuurtoewijzing is onvolledig.")
+        credit = round(float(body.amount or 0) - allocated, 2)
+        allocation_update = {"status": "approved"}
+        if credit > 0:
+            allocation_update.update({"credit_remaining": credit, "credit_origin": "overflow"})
+        await db.payments.update_one({"id": doc["id"]}, {"$set": allocation_update})
+        doc.update(allocation_update)
+    elif matched_invoice and status == "approved":
         try:
             # Bereken hoeveel deze specifieke factuur nog open heeft. Als de
             # betaling MEER is dan het openstaande bedrag van deze factuur,
@@ -11395,6 +11509,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     if auto_invoice_created:
         asyncio.create_task(_notify_auto_invoice_sms(matched_invoice, tenant))
     if status == "approved":
+        asyncio.create_task(_notify_tenant_payment(dict(doc)))
         await _reconcile_power_after_payment(doc.get("company_id"))
     return doc
 
@@ -11709,7 +11824,8 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
     try:
         return await _approve_claimed(p, signature, uid, uname, via)
     except BaseException:
-        await db.payments.update_one({"id": p["id"], "status": "approving"}, {"$set": {"status": "pending_approval"}})
+        next_status = "allocation_review" if p.get("invoice_ids") else "pending_approval"
+        await db.payments.update_one({"id": p["id"], "status": "approving"}, {"$set": {"status": next_status}})
         raise
 
 
@@ -11718,7 +11834,8 @@ async def _approve_claimed(p: dict, signature: str | None, uid: str, uname: str,
     approved_at = iso(now_utc())
     # Probeer alsnog een openstaande factuur te matchen bij approval.
     matched_invoice = None
-    if p.get("category") == "huur":
+    selected_invoices = p.get("invoice_ids") if p.get("category") == "huur" else None
+    if p.get("category") == "huur" and not selected_invoices:
         cid = p.get("company_id")
         # PERIOD-STRICT: wanneer de payment een periode heeft → match ALLEEN
         # die periode's factuur, ongeacht status. Voorkomt dat een payment
@@ -11749,6 +11866,29 @@ async def _approve_claimed(p: dict, signature: str | None, uid: str, uname: str,
     }
     if via:
         update["approved_via"] = via
+    if selected_invoices:
+        query = {
+            "id": {"$in": selected_invoices}, "tenant_id": p["tenant_id"],
+            "company_id": p.get("company_id"), "archived": {"$ne": True},
+            "status": {"$nin": ["paid", "cancelled", "archived", "void"]},
+        }
+        invoices = await db.invoices.find(query, {"_id": 0, "id": 1, "currency": 1}).to_list(None)
+        ids = [inv["id"] for inv in invoices if (inv.get("currency") or "SRD") == (p.get("currency") or "SRD")]
+        current = await db.payments.find_one({"id": pid}, {"_id": 0, "allocations": 1}) or {}
+        already_allocated = sum(float(a.get("amount") or 0) for a in current.get("allocations") or [])
+        remaining = max(0.0, round(float(p.get("amount") or 0) - already_allocated, 2))
+        allocated_ids = {a.get("invoice_id") for a in current.get("allocations") or []}
+        allocated = await _allocate_payment_to_invoices(
+            [iid for iid in ids if iid not in allocated_ids], remaining, payment_id=pid, paid_at=approved_at,
+            method=p.get("method"), receipt_number=p.get("receipt_number"),
+        )
+        current = await db.payments.find_one({"id": pid}, {"_id": 0, "allocations": 1}) or {}
+        tracked = sum(float(a.get("amount") or 0) for a in current.get("allocations") or [])
+        if abs(tracked - already_allocated - allocated) >= 0.005:
+            raise HTTPException(status_code=502, detail="Factuurtoewijzing is onvolledig; controleer de betaling.")
+        credit = round(remaining - allocated, 2)
+        if credit > 0:
+            update.update({"credit_remaining": credit, "credit_origin": "overflow"})
     if matched_invoice:
         update["invoice_id"] = matched_invoice["id"]
         update["invoice_number"] = matched_invoice.get("invoice_number")
@@ -21039,6 +21179,7 @@ async def _notify_company_admins(company_id: str, title: str, body: str, data: d
     except Exception as e:  # noqa: BLE001
         print(f"[sse] broadcast failed: {e}")
     asyncio.create_task(_fcm_notify_company(company_id, title, body, data or {}))
+    asyncio.create_task(_fcm_notify_windows(company_id, history_ids, title, body, data or {}))
 
     if not admin_ids:
         return 0
@@ -21259,8 +21400,11 @@ async def _fcm_prefs(cid: str) -> dict:
     return {**_empty_section("fcm_prefs"), **((cs or {}).get("fcm_prefs") or {})}
 
 
-async def _fcm_send_and_clean(tokens: list, title: str, body: str, data: dict, data_only: bool = False) -> int:
-    res = await send_fcm(tokens, title, body, data, data_only=data_only)
+async def _fcm_send_and_clean(tokens: list, title: str, body: str, data: dict, data_only: bool = False, platform: str = "android") -> int:
+    if platform == "windows":
+        res = await send_fcm(tokens, title, body, data, platform=platform)
+    else:
+        res = await send_fcm(tokens, title, body, data, data_only=data_only)
     if res["unregistered"]:
         await db.fcm_tokens.delete_many({"token": {"$in": res["unregistered"]}})
     return res["sent"]
@@ -21274,7 +21418,7 @@ async def _fcm_notify_company(cid: str, title: str, body: str, data: dict) -> in
     try:
         if not (await _fcm_prefs(cid)).get(pref, True):
             return 0
-        docs = await db.fcm_tokens.find({"company_id": cid}, {"_id": 0, "token": 1, "user_id": 1, "capabilities": 1}).to_list(500)
+        docs = await db.fcm_tokens.find({"company_id": cid, "platform": {"$ne": "windows"}}, {"_id": 0, "token": 1, "user_id": 1, "capabilities": 1}).to_list(500)
         sent = await asyncio.gather(*[
             _fcm_send_and_clean([d["token"]], title, body, _with_action_token(data, d.get("user_id"), cid),
                                 data_only="actions" in (d.get("capabilities") or []))
@@ -21286,10 +21430,25 @@ async def _fcm_notify_company(cid: str, title: str, body: str, data: dict) -> in
         return 0
 
 
+async def _fcm_notify_windows(cid: str, user_ids: list, title: str, body: str, data: dict) -> int:
+    if not cid or not user_ids or not fcm_configured():
+        return 0
+    try:
+        docs = await db.fcm_tokens.find(
+            {"company_id": cid, "user_id": {"$in": user_ids}, "platform": "windows"},
+            {"_id": 0, "token": 1},
+        ).to_list(500)
+        return await _fcm_send_and_clean([d["token"] for d in docs], title, body, data, platform="windows")
+    except Exception as e:  # noqa: BLE001
+        print(f"[fcm] Windows notify failed: {e}")
+        return 0
+
+
 class FcmRegisterIn(BaseModel):
     token: str = Field(min_length=20, max_length=4096)
     device_name: Optional[str] = Field(default=None, max_length=80)
     capabilities: Optional[List[str]] = Field(default=None, max_length=10)
+    platform: Literal["android", "windows"] = "android"
 
 
 def _fcm_admin(user) -> str:
@@ -21301,9 +21460,15 @@ def _fcm_admin(user) -> str:
     return cid
 
 
+def _fcm_windows_admin(user) -> str:
+    if user.get("staff") or user.get("original_user_id"):
+        raise HTTPException(status_code=403, detail="Windows-meldingen zijn niet beschikbaar voor deze sessie")
+    return _fcm_admin(user)
+
+
 @api.post("/push/fcm/register")
 async def fcm_register(body: FcmRegisterIn, user=Depends(get_current_user)):
-    cid = _fcm_admin(user)
+    cid = _fcm_windows_admin(user) if body.platform == "windows" else _fcm_admin(user)
     now = iso(now_utc())
     try:
         await _fcm_upsert(body, cid, user, now)
@@ -21316,7 +21481,7 @@ async def _fcm_upsert(body, cid: str, user: dict, now: str):
     await db.fcm_tokens.update_one(
         {"token": body.token},
         {"$set": {"company_id": cid, "user_id": user["id"], "user_name": user.get("name") or user.get("email"),
-                  "device_name": (body.device_name or "Android-toestel").strip(), "platform": "android", "updated_at": now,
+                  "device_name": (body.device_name or ("Windows-toestel" if body.platform == "windows" else "Android-toestel")).strip(), "platform": body.platform, "updated_at": now,
                   "capabilities": [str(c)[:30] for c in (body.capabilities or [])]},
          "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now}},
         upsert=True,
@@ -21332,7 +21497,7 @@ async def fcm_unregister(body: FcmRegisterIn, user=Depends(get_current_user)):
 @api.get("/push/fcm/devices")
 async def fcm_devices(user=Depends(get_current_user)):
     cid = _fcm_admin(user)
-    docs = await db.fcm_tokens.find({"company_id": cid}, {"_id": 0, "token": 0, "capabilities": 0}).sort("updated_at", -1).to_list(200)
+    docs = await db.fcm_tokens.find({"company_id": cid, "platform": {"$ne": "windows"}}, {"_id": 0, "token": 0, "capabilities": 0}).sort("updated_at", -1).to_list(200)
     return {"configured": fcm_configured(), "devices": docs}
 
 
@@ -21350,9 +21515,30 @@ async def fcm_test(user=Depends(get_current_user)):
     cid = _fcm_admin(user)
     if not fcm_configured():
         raise HTTPException(status_code=503, detail="Firebase is niet ingesteld op de server")
-    tokens = await db.fcm_tokens.distinct("token", {"company_id": cid})
+    tokens = await db.fcm_tokens.distinct("token", {"company_id": cid, "platform": {"$ne": "windows"}})
     sent = await _fcm_send_and_clean(tokens, "SuriRent test", "Android-meldingen werken!", {"kind": "test", "url": "/admin/notifications"})
     return {"sent": sent, "devices": len(tokens)}
+
+
+@api.post("/push/fcm/windows/status")
+async def fcm_windows_status(body: FcmRegisterIn, user=Depends(get_current_user)):
+    cid = _fcm_windows_admin(user)
+    device = await db.fcm_tokens.find_one({
+        "token": body.token, "user_id": user["id"], "company_id": cid, "platform": "windows",
+    }, {"_id": 1})
+    return {"configured": fcm_configured(), "registered": bool(device)}
+
+
+@api.post("/push/fcm/windows/test")
+async def fcm_windows_test(body: FcmRegisterIn, user=Depends(get_current_user)):
+    status = await fcm_windows_status(body, user)
+    if not status["configured"]:
+        raise HTTPException(status_code=503, detail="Firebase is niet ingesteld op de server")
+    if not status["registered"]:
+        raise HTTPException(status_code=404, detail="Windows-apparaat is niet gekoppeld")
+    sent = await _fcm_send_and_clean([body.token], "SuriRent test", "Windows-meldingen werken!",
+                                     {"kind": "test", "url": "/admin/notifications"}, platform="windows")
+    return {"sent": sent}
 
 
 # =====================================================================
