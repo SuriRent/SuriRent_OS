@@ -3,6 +3,7 @@ import asyncio
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from http.cookies import SimpleCookie
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
@@ -106,6 +107,57 @@ def test_employee_email_pin_and_employee_kiosk_pin_keep_the_same_account_identit
         ]})
         assert asyncio.run(kiosk_auth.get_kiosk_session(authenticated))["account_id"] == "employee:employee-a"
     assert kiosk_auth._invalidate_prior_sessions.await_count == 2
+
+
+def test_admin_personal_pin_sets_cookie_and_clears_previous_account(kiosk_auth, monkeypatch):
+    source = Path(__file__).resolve().parents[1] / "server.py"
+    nodes = [node for node in ast.parse(source.read_text(encoding="utf-8")).body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and node.name in {"_set_access_cookie", "_invalidate_prior_sessions"}]
+    ns = kiosk_auth.personal_pin_login.__globals__
+    ns["os"] = os
+    ns["db"].user_sessions = SimpleNamespace(delete_one=AsyncMock())
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), ns)
+    owner = {"id": "owner-a", "email": "owner@example.test", "company_id": "company-a",
+             "role": "admin", "personal_pin_hash": "1234"}
+    kiosk_auth.db.users.find_one.side_effect = None
+    kiosk_auth.db.users.find_one.return_value = owner
+    monkeypatch.setenv("COOKIE_SECURE", "1")
+    request = Request({"type": "http", "headers": [
+        (b"cookie", b"session_token=old-session; access_token=old-access; kiosk_token=old-kiosk"),
+    ]})
+    response = Response()
+
+    result = asyncio.run(kiosk_auth.personal_pin_login(
+        SimpleNamespace(email=owner["email"], pin="1234"), request, response,
+    ))
+
+    cookies = SimpleCookie()
+    for header in response.headers.getlist("set-cookie"):
+        cookies.load(header)
+    assert cookies["access_token"].value == result["access_token"]
+    assert cookies["access_token"]["httponly"]
+    assert cookies["access_token"]["secure"]
+    assert cookies["access_token"]["samesite"].lower() == "lax"
+    assert cookies["session_token"]["max-age"] == "0"
+    assert cookies["kiosk_token"]["max-age"] == "0"
+    ns["db"].user_sessions.delete_one.assert_awaited_once_with({"session_token": "old-session"})
+    assert decode_token(cookies["access_token"].value)["sub"] == "owner-a"
+
+
+def test_admin_kiosk_pin_replaces_previous_account(kiosk_auth):
+    owner = {"id": "owner-a", "email": "owner@example.test", "company_id": "company-a",
+             "role": "admin", "personal_pin_hash": "4321"}
+    kiosk_auth.db.employees.find.return_value.to_list.return_value = []
+    kiosk_auth.db.users.find = Mock(return_value=SimpleNamespace(to_list=AsyncMock(return_value=[owner])))
+    request = Request({"type": "http", "headers": []})
+    response = Response()
+    result = asyncio.run(kiosk_auth.kiosk_pin(
+        SimpleNamespace(pin="4321", company_id="company-a", company_slug=None), request, response,
+    ))
+    kiosk_auth._invalidate_prior_sessions.assert_awaited_once_with(request, response, keep="access_token")
+    kiosk_auth._set_access_cookie.assert_called_once_with(response, result["admin_token"])
+    assert decode_token(result["admin_token"])["sub"] == "owner-a"
 
 
 def test_employee_kiosk_session_is_revoked_when_employee_is_inactive(kiosk_auth):
