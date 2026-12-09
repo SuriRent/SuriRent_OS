@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Smartphone, Monitor, Upload, Loader2, Trash2, Download, AlertCircle } from 'lucide-react';
+import { Smartphone, Monitor, User, Upload, Loader2, Trash2, Download, AlertCircle } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 
-export const fmtSize = (b) => `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+export const fmtSize = (b) => b < 1024 * 1024 ? `${Math.ceil(b / 1024)} KB` : `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
 const fmtDate = (s) => new Date(s).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,6 +51,7 @@ export async function uploadApkChunks(file, chunkSize, sendChunk, onProgress) {
 }
 
 function UploadForm({ onDone, type }) {
+  const extension = type === 'apk' || type.endsWith('-apk') ? 'apk' : 'exe';
   const [file, setFile] = useState(null);
   const [version, setVersion] = useState('');
   const [notes, setNotes] = useState('');
@@ -62,7 +63,7 @@ function UploadForm({ onDone, type }) {
   const upload = async () => {
     setErr(''); setProgress(0);
     try {
-      if (!file.name.toLowerCase().endsWith(`.${type}`)) throw new Error(`Kies een .${type} bestand`);
+      if (!file.name.toLowerCase().endsWith(`.${extension}`)) throw new Error(`Kies een .${extension} bestand`);
       if (file.size <= 0 || file.size > 300 * 1024 * 1024) throw new Error('Ongeldige bestandsgrootte (max 300 MB)');
       const { data: init } = await api.post(`/superadmin/${type}/upload/init`, { filename: file.name, size: file.size, version, notes });
       const cs = init.chunk_size;
@@ -88,7 +89,7 @@ function UploadForm({ onDone, type }) {
   const busy = progress !== null;
   return (
     <div className="space-y-3">
-      <input ref={inputRef} type="file" accept={type === 'exe' ? '.exe' : '.apk,application/vnd.android.package-archive'} disabled={busy}
+      <input ref={inputRef} type="file" accept={extension === 'exe' ? '.exe' : '.apk,application/vnd.android.package-archive'} disabled={busy}
         onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid={`${type}-file-input`}
         className="block w-full text-sm text-slate-600 file:mr-3 file:h-10 file:px-4 file:rounded-xl file:border-0 file:bg-orange-50 file:text-orange-700 file:font-bold" />
       <div className="grid sm:grid-cols-3 gap-3">
@@ -106,7 +107,7 @@ function UploadForm({ onDone, type }) {
       <button type="button" onClick={upload} disabled={!file || !version.trim() || busy} data-testid={`${type}-upload-btn`}
         className="w-full h-11 rounded-xl bg-[#FF5C00] hover:bg-[#e65300] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors">
         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-        {busy ? (stage || `Uploaden… ${progress}%`) : file ? `Upload ${file.name} (${fmtSize(file.size)})` : `Kies eerst een .${type} bestand`}
+        {busy ? (stage || `Uploaden… ${progress}%`) : file ? `Upload ${file.name} (${fmtSize(file.size)})` : `Kies eerst een .${extension} bestand`}
       </button>
     </div>
   );
@@ -130,6 +131,10 @@ function ReleaseRow({ r, active, onDelete, type }) {
 }
 
 export default function ApkReleases({ type = 'apk' }) {
+  const tenantAndroid = type === 'huurder-apk';
+  const tenant = tenantAndroid || type === 'huurder-exe';
+  const customerAndroid = type === 'klantenscherm-apk';
+  const customerDisplay = customerAndroid || type === 'klantenscherm-exe';
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
   const load = useCallback(() => api.get(`/superadmin/${type}`).then(({ data }) => {
@@ -146,10 +151,14 @@ export default function ApkReleases({ type = 'apk' }) {
   return (
     <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden lg:col-span-2" data-testid={`${type}-releases-section`}>
       <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-100 text-emerald-600">{type === 'exe' ? <Monitor className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}</div>
+        <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-100 text-emerald-600">{tenant ? <User className="w-5 h-5" /> : customerDisplay || type === 'exe' ? <Monitor className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}</div>
         <div className="flex-1">
-          <h3 className="text-base font-extrabold text-slate-900">{type === 'exe' ? 'Windows-app (EXE)' : 'Android-app (APK)'}</h3>
-          <p className="text-xs text-slate-500">De nieuwste versie is te downloaden via de knop op de landingspagina.</p>
+          <h3 className="text-base font-extrabold text-slate-900">{customerAndroid ? 'Klantenscherm voor Android (APK)' : customerDisplay ? 'Klantenscherm voor Windows (EXE)' : tenantAndroid ? 'Huurderskiosk voor Android (APK)' : tenant ? 'Huurderskiosk voor Windows (EXE)' : type === 'exe' ? 'Windows-app (EXE)' : 'Android-app (APK)'}</h3>
+          <p className="text-xs text-slate-500">De nieuwste versie is te downloaden via de knop op de downloadpagina.</p>
+          {customerAndroid ? <p className="mt-1 text-xs text-slate-500">Upload de SuriRent-Klantenscherm-Kiosk APK, bijvoorbeeld versie 1.0.0. Deze blijft apart van de beheer- en huurdersapps. Gebruik Android-scherm vastzetten voor apparaatvergrendeling.</p>
+            : customerDisplay && <p className="mt-1 text-xs text-slate-500">Upload de SuriRent-Klantenscherm-Setup EXE, bijvoorbeeld versie 1.0.0. Deze blijft apart van de beheer- en huurdersapps. Vier keer snel Esc verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is geen volledige Windows-vergrendeling.</p>}
+          {tenantAndroid ? <p className="mt-1 text-xs text-slate-500">Upload de SuriRent-Huurder-Kiosk APK, bijvoorbeeld versie 1.0.0. Deze blijft apart van de beheerders-APK. Gebruik Android-scherm vastzetten voor apparaatvergrendeling.</p>
+            : tenant && <p className="mt-1 text-xs text-slate-500">Upload de SuriRent-Huurder-Setup EXE. Vier keer snel Esc verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is geen volledige Windows-vergrendeling.</p>}
         </div>
         {list?.length > 0 && (
           <a href={`${process.env.REACT_APP_BACKEND_URL || ''}/api/public/${type}/download`} data-testid={`${type}-download-link`}
@@ -160,7 +169,7 @@ export default function ApkReleases({ type = 'apk' }) {
         <UploadForm onDone={load} type={type} />
         {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
         {list === null ? !error && <Loader2 className="w-4 h-4 animate-spin text-slate-400" /> : list.length === 0 ? (
-          <p className="text-sm text-slate-400" data-testid={`${type}-empty`}>Nog geen {type.toUpperCase()} geüpload — de downloadknop is verborgen.</p>
+          <p className="text-sm text-slate-400" data-testid={`${type}-empty`}>Nog geen {customerAndroid ? 'klantenscherm-APK' : customerDisplay ? 'klantenscherm-EXE' : tenantAndroid ? 'huurders-APK' : tenant ? 'huurders-EXE' : type.toUpperCase()} geüpload — de downloadknop is verborgen.</p>
         ) : (
           <ul className="divide-y divide-slate-100">{list.map((r, i) => <ReleaseRow key={r.id} r={r} active={i === 0} onDelete={onDelete} type={type} />)}</ul>
         )}

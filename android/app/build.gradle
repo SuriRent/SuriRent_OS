@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'sr.surirent.tenant'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'sr.surirent.tenant'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    flavorDimensions 'kiosk'
+    productFlavors {
+        tenant {
+            dimension 'kiosk'
+        }
+        customerDisplay {
+            dimension 'kiosk'
+            applicationId 'sr.surirent.customerdisplay'
+        }
+    }
+
+    signingConfigs {
+        release {
+            def keyPath = System.getenv('SURIRENT_ANDROID_KEYSTORE')
+            def releaseKeyPassword = System.getenv('SURIRENT_ANDROID_KEY_PASSWORD')
+            if (keyPath && releaseKeyPassword) {
+                storeFile file(keyPath)
+                storePassword releaseKeyPassword
+                keyAlias 'surirent-tenant'
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            debuggable false
+        }
+    }
+}
+
+tasks.register('verifyReleaseSigning') {
+    doLast {
+        if (!System.getenv('SURIRENT_ANDROID_KEYSTORE') || !System.getenv('SURIRENT_ANDROID_KEY_PASSWORD')) {
+            throw new GradleException('Configure SURIRENT_ANDROID_KEYSTORE and SURIRENT_ANDROID_KEY_PASSWORD for a signed release.')
+        }
+    }
+}
+tasks.configureEach {
+    if (name.startsWith('pre') && name.endsWith('ReleaseBuild')) dependsOn 'verifyReleaseSigning'
+}

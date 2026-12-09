@@ -1,14 +1,18 @@
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, Notification, safeStorage, screen, shell } = require('electron');
-const { APP_URL, changesIdentity, isAllowedPopup, isTrustedOrigin, isWebUrl } = require('./navigation');
+const { APP_URL, isAllowedPopup, isTrustedOrigin, isWebUrl, persistAdminSessionCookie } = require('./navigation');
 const { coversDisplay } = require('./window-layout');
-const { PushController } = require('./push-controller');
+const { PushController, createIdentityMonitor } = require('./push-controller');
+const { NavigationRecovery, observeNavigationRequests } = require('./navigation-recovery');
+
+if (process.platform === 'win32') app.setAppUserModelId('sr.surirent.desktop');
 
 let mainWindow;
 let tray;
 let quitting = false;
 let push;
+let recovery;
 
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -23,6 +27,10 @@ function showMainWindow() {
 function setWindowTitle(contents, title, url) {
   const window = BrowserWindow.fromWebContents(contents);
   if (!window) return;
+  if (window === mainWindow && recovery && recovery.timer !== null) {
+    window.setTitle('SuriRent — verbinding herstellen...');
+    return;
+  }
   let hostname = 'SuriRent';
   try {
     const parsed = new URL(url);
@@ -51,12 +59,24 @@ function createWindow() {
     },
   });
   mainWindow = window;
+  recovery = new NavigationRecovery({
+    isTrusted: isTrustedOrigin,
+    reload: (url) => {
+      if (!window.isDestroyed()) window.loadURL(url).catch(() => console.error('Pagina opnieuw laden mislukt.'));
+    },
+  });
+  window.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame) recovery.navigationStarted(details.url);
+  });
+  window.webContents.on('did-navigate', (_event, url, status) => {
+    if (recovery.navigated(url, status)) window.setTitle('SuriRent — verbinding herstellen...');
+  });
   window.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
     window.hide();
   });
-  window.on('closed', () => { mainWindow = null; });
+  window.on('closed', () => { recovery.reset(); mainWindow = null; });
   let desiredTaskbarState;
   let appliedTaskbarState;
   let taskbarUpdateInFlight = false;
@@ -93,8 +113,22 @@ function createWindow() {
     window.on(event, updateTaskbarState);
   }
   window.setBounds(bounds);
-  updateTaskbarState();
-  window.loadURL(APP_URL).catch((error) => {
+  execFile(helper, [handle, 'fit'], { windowsHide: true }, (error, _stdout, stderr) => {
+    if (window.isDestroyed()) return;
+    if (error) {
+      console.error('Windows-venster beeldvullend maken mislukt:', error, stderr);
+      dialog.showErrorBox('SuriRent', 'Het venster kon niet volledig beeldvullend worden gemaakt.');
+    }
+    updateTaskbarState();
+  });
+  window.loadURL('about:blank').then(async () => {
+    try {
+      await observeNavigationRequests(window.webContents, recovery);
+    } catch (error) {
+      console.error('Automatisch herstellen: navigatiebewaking kon niet starten:', error.message);
+    }
+    if (!window.isDestroyed()) await window.loadURL(APP_URL);
+  }).catch((error) => {
     console.error('SuriRent kon niet worden geopend:', error);
   });
 }
@@ -131,6 +165,10 @@ app.on('web-contents-created', (_event, contents) => {
     if (!isMainFrame || errorCode === -3) return;
     const window = BrowserWindow.fromWebContents(contents);
     if (!window) return;
+    if (window === mainWindow && recovery?.networkFailed(url, errorCode)) {
+      window.setTitle('SuriRent — verbinding herstellen...');
+      return;
+    }
     dialog.showMessageBox(window, {
       type: 'error',
       title: 'SuriRent niet bereikbaar',
@@ -198,15 +236,17 @@ if (hasInstanceLock) app.whenReady().then(() => {
     console.error('Meldingen laden mislukt:', error.message);
     dialog.showErrorBox('SuriRent meldingen', error.message);
   }
-  session.webRequest.onBeforeRequest({ urls: ['https://app.surirent.sr/api/*'] }, (details, callback) => {
-    const url = new URL(details.url);
-    if (!changesIdentity(details.method, url.pathname) || (!push.state && !push.starting)) {
-      callback({});
-      return;
-    }
-    push.disable().catch((error) => console.error('Meldingen bij afmelden ontkoppelen mislukt:', error.message));
+  session.webRequest.onHeadersReceived({ urls: ['https://app.surirent.sr/api/*'] }, (details, callback) => {
+    callback({ responseHeaders: persistAdminSessionCookie(details.url, details.responseHeaders || {}) });
+  });
+  const identityMonitor = createIdentityMonitor(push);
+  session.webRequest.onBeforeRequest({ urls: ['https://app.surirent.sr/*'] }, (details, callback) => {
+    if (mainWindow) recovery.requestStarted(details, mainWindow.webContents.id);
+    identityMonitor.before(details);
     callback({});
   });
+  session.webRequest.onCompleted({ urls: ['https://app.surirent.sr/api/*'] }, identityMonitor.finished);
+  session.webRequest.onErrorOccurred({ urls: ['https://app.surirent.sr/api/*'] }, identityMonitor.finished);
   for (const action of ['status', 'enable', 'disable', 'test']) {
     ipcMain.handle(`desktop-push:${action}`, async (event) => {
       const ensureTrusted = () => {

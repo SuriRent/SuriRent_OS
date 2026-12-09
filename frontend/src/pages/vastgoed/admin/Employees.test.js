@@ -4,6 +4,7 @@ import { api } from '../../../lib/api';
 import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
 import { ModalHostContext } from '../../../components/KeyboardSafeModal';
 import Employees from './Employees';
+import { PayoutHistory } from '../../../components/EmployeePayout';
 
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 let mockEmployees;
@@ -28,6 +29,25 @@ beforeEach(() => {
 
 afterEach(() => {
   window.matchMedia = originalMatchMedia;
+});
+
+test('salarisbon via WhatsApp wordt niet als aangeboden SMS getoond', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<PayoutHistory period={{ currency: 'SRD', payouts: [{
+      id: 'payout', amount: 100, created_at: '2026-03-01', delivery: {
+        sms: { status: 'whatsapp_accepted' }, print: { status: 'unavailable' },
+      },
+    }] }} onReverse={jest.fn()} />));
+    expect(host.textContent).toContain('WhatsApp aangeboden na mislukte SMS');
+    expect(host.textContent).not.toContain('SMS aangeboden');
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });
 
 test('uitbetaling opent als aparte popup boven de personeelslijst', async () => {

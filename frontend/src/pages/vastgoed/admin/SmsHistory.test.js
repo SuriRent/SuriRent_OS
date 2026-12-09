@@ -9,6 +9,31 @@ jest.mock('../../../lib/api', () => ({
   formatError: () => 'Ophalen mislukt',
 }));
 
+test.each([400, 1280])('toont afzonderlijke WhatsApp-status bij mislukte SMS op %ipx', async (width) => {
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  api.get.mockResolvedValue({ data: [
+    { purpose: 'Herinnering', to: '+5971111111', status: 'UNDELIV', fallback_status: 'accepted' },
+    { purpose: 'Herstelcode', to: '+5972222222', status: 'rejected', fallback_status: 'expired' },
+    { purpose: 'Factuur', to: '+5973333333', status: 'DELIVRD', fallback_status: 'pending' },
+  ] });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory embedded />));
+    expect(host.textContent).toContain('Niet afgeleverd');
+    expect(host.textContent).toContain('WhatsApp aangenomen door Messente');
+    expect(host.textContent).toContain('WhatsApp-terugval verlopen');
+    expect(host.textContent).not.toContain('WhatsApp na mislukte SMS');
+  } finally {
+    await act(async () => root.unmount());
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('toont afleverstatus en ververst het SMS-overzicht', async () => {
   api.get.mockResolvedValueOnce({ data: [{
     purpose: 'Betaalbewijs', to: '+5971234567', status: 'accepted', created_at: '2026-01-01T10:00:00Z',

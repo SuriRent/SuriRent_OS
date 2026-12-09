@@ -28,4 +28,20 @@ function changesIdentity(method, pathname) {
   return /^\/api\/(?:auth\/(?:logout|login|register|demo-login|kiosk-pin|admin-to-kiosk|stop-impersonating|superadmin\/pin-login|personal-pin\/login|qr\/claim\/[^/]+|google\/(?:callback|logout))|tenant-portal\/(?:login|logout|nfc-login|pin-login))\/?$/.test(pathname);
 }
 
-module.exports = { APP_ORIGIN, APP_URL, changesIdentity, isAllowedPopup, isTrustedOrigin, isWebUrl };
+function persistAdminSessionCookie(url, headers) {
+  if (!isTrustedOrigin(url) || !new URL(url).pathname.startsWith('/api/')) return headers;
+  const updated = { ...headers };
+  for (const [name, values] of Object.entries(updated)) {
+    if (name.toLowerCase() !== 'set-cookie' || !Array.isArray(values)) continue;
+    updated[name] = values.map((value) => {
+      if (!/^access_token=[^;\s]+(?:;|$)/.test(value)
+          || !/;\s*secure(?:\s*;|\s*$)/i.test(value)
+          || !/;\s*httponly(?:\s*;|\s*$)/i.test(value)
+          || /;\s*(?:max-age|expires)\s*=/i.test(value)) return value;
+      return `${value}; Max-Age=31536000`;
+    });
+  }
+  return updated;
+}
+
+module.exports = { APP_ORIGIN, APP_URL, changesIdentity, isAllowedPopup, isTrustedOrigin, isWebUrl, persistAdminSessionCookie };

@@ -569,7 +569,7 @@ export function InvoicingForm({ initial, onSaved, onDirty }) {
           type="number"
           value={d.reminder_days_before} onChange={(v) => s.onField('reminder_days_before', Math.max(0, Math.min(14, parseInt(v, 10) || 0)))}
           placeholder="3"
-          helper="Aantal dagen vóór vervaldatum waarop een herinnering (WhatsApp/SMS + email) wordt gestuurd. 0 = uit. Bericht wordt max. 1× per drempel verstuurd." />
+          helper="Aantal dagen vóór vervaldatum waarop een herinnering (eerst SMS, daarna eventueel WhatsApp, plus email) wordt gestuurd. 0 = uit. Bericht wordt max. 1× per drempel verstuurd." />
         <div>
           <FieldLabel>Laatst uitgevoerd</FieldLabel>
           <input type="text" value={d.last_auto_run || '—'} disabled
@@ -585,9 +585,12 @@ export function InvoicingForm({ initial, onSaved, onDirty }) {
           <div className="flex-1">
             <b className="text-purple-800">Automatische reminder actief:</b>{' '}
             huurders krijgen <b>{d.reminder_days_before}</b> dag{Number(d.reminder_days_before) === 1 ? '' : 'en'} vóór de vervaldatum
-            een WhatsApp/SMS-bericht + email (mits kanaal is ingeschakeld en huurder een telefoon/email heeft).
-            Als de factuur nog openstaat, volgt eenmalig een dringende SMS op de dag na de vervaldatum,
-            mits Messente is ingeschakeld en de huurder een telefoonnummer heeft.
+            eerst een SMS + email (mits kanaal is ingeschakeld en huurder een telefoon/email heeft).
+            Bij een geweigerde SMS wordt WhatsApp geprobeerd als een WhatsApp-afzender is ingesteld.
+            Bij een onzekere verzendstatus gebeurt dit niet, om dubbele berichten te voorkomen.
+            Ook bij een later afleverrapport ‘niet afgeleverd’ volgt WhatsApp.
+            Als de factuur nog openstaat, volgt eenmalig een dringende herinnering op de dag na de vervaldatum,
+            met dezelfde kanaalvolgorde, mits Messente is ingeschakeld en de huurder een telefoonnummer heeft.
             De loop draait tussen 09:00 en 10:00 (Suriname-tijd).
           </div>
           <button type="button"

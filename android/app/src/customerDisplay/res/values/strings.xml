@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SuriRent Klantenscherm</string>
+    <string name="start_url" translatable="false">https://app.surirent.sr/klantenscherm</string>
+    <string name="blocked_link">Deze link kan niet in het klantenscherm worden geopend.</string>
+    <string name="file_chooser_restricted">Bestanden kiezen is alleen beschikbaar in het klantenscherm.</string>
+    <string name="unreachable_title">Klantenscherm niet bereikbaar</string>
+    <string name="exit_title">Klantenscherm afsluiten?</string>
+</resources>

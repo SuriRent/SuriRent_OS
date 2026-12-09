@@ -11,3 +11,7 @@ node_modules/
 build/
 dist/
 coverage/
+android/.gradle/
+android/local.properties
+*.jks
+*.keystore
