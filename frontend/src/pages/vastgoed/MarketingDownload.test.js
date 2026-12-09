@@ -98,6 +98,44 @@ test('offers beheer downloads and a separate tenant kiosk card for Android and W
     expect(customerApkLink.textContent).toContain('Download het klantenscherm (Android APK)');
     expect(customerApkLink.textContent).toContain('34 KB');
     expect(customer.querySelector('[data-testid="download-page-customer-apk-section"]').textContent).toContain('Scherm vastzetten');
+    const beheer = host.querySelector('[data-testid="download-page-beheer"]');
+    const appNavigation = host.querySelector('nav[aria-label="Kies je SuriRent-app"]');
+    expect([...appNavigation.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([
+      '#download-beheer', '#download-huurder', '#download-klantenscherm', '#download-ios',
+    ]);
+    for (const link of appNavigation.querySelectorAll('a')) {
+      expect(host.querySelector(link.getAttribute('href'))).not.toBeNull();
+    }
+    expect([...host.querySelectorAll('#download-beheer, #download-huurder, #download-klantenscherm')].map(card => card.id)).toEqual(['download-beheer', 'download-huurder', 'download-klantenscherm']);
+    expect(beheer.querySelector('img[alt*="mobiel"]').getAttribute('src')).toBe('/marketing/download/beheer-mobile-screen.png');
+    expect(host.querySelector('img[src="/marketing/device-phone-screen.jpg"]')).toBeNull();
+    expect(host.querySelector('img[src="/marketing/overzicht.png"]')).toBeNull();
+    for (const [card, app] of [[beheer, 'beheer'], [kiosk, 'huurder'], [customer, 'klantenscherm']]) {
+      const preview = card.querySelector('figure a');
+      expect(preview.getAttribute('href')).toBe(`/marketing/download/${app === 'beheer' ? 'beheer-dashboard' : app}-screen.png`);
+      expect(preview.querySelector('img').getAttribute('src')).toBe(preview.getAttribute('href'));
+      expect(preview.querySelector('img').getAttribute('alt')).toContain('voorbeeldgegevens');
+      expect(preview.getAttribute('target')).toBe('_blank');
+    }
+    for (const app of ['beheer', 'huurder', 'klantenscherm']) {
+      for (const platform of ['windows', 'android']) {
+        const guide = host.querySelector(`[data-testid="download-guide-${app}-${platform}"]`);
+        expect(guide.querySelector('h4').textContent).toContain(platform === 'windows' ? 'Windows EXE' : 'Android APK');
+        expect(guide.closest('details')).toBeNull();
+        const images = [...guide.querySelectorAll('img')];
+        expect(images).toHaveLength(platform === 'windows' ? 2 : 3);
+        for (const image of images) {
+          const source = image.getAttribute('src');
+          expect(source.startsWith(`/marketing/download/${app}-`) || source === '/marketing/download/android-source.png').toBe(true);
+          expect(image.parentElement.getAttribute('href')).toBe(source);
+        }
+      }
+    }
+    expect(host.querySelectorAll('section[data-testid^="download-guide-"]')).toHaveLength(6);
+    const ios = host.querySelector('[data-testid="download-page-ios"]');
+    expect(ios.querySelectorAll('ol li')).toHaveLength(3);
+    expect(ios.textContent).toContain('Echte Safari-installatiebeelden worden nog toegevoegd');
+    expect(ios.querySelector('img')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;

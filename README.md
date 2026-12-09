@@ -364,6 +364,19 @@ Verwijderen van die versie haalt haar uit de downloadlijst; een eventuele oudere
 actieve versie wordt dan weer aangeboden. Alleen superadmins kunnen publiceren
 of verwijderen. De publieke download vereist geen account.
 
+De downloadpagina toont eerst Beheerder, daarna Huurderskiosk en Klantenscherm,
+met vergrootbare screenshots van de huidige interface met voorbeeldgegevens.
+De Windows-preview van Beheerder toont het startdashboard met appartementkaarten,
+niet het losse venster Overzicht.
+De pagina gebruikt dezelfde warme achtergrond, paginabreedte en kopstijl als de
+homepage, met bovenaan directe links naar de drie apps en iPhone/iPad.
+Bij alle drie Windows-EXE's en Android-APK's staat een direct zichtbare
+installatiehandleiding met echte schermbeelden
+in `frontend/public/marketing/download`. De Windowsbeelden tonen de welkomst- en
+mapkeuzepagina zonder installatie op de opnamecomputer; de Androidbeelden zijn
+gemaakt met de pakketinstaller in een Android 15-emulator. De iOS/PWA-instructies
+staan apart onder de apps; echte Safari-screenshots worden later toegevoegd.
+
 De aparte kaart **Huurderskiosk voor Windows (EXE)** publiceert de
 `SuriRent-Huurder-Setup`-installer. Deze heeft een eigen versielijst, downloadknop
 op `/app/download`, onafhankelijk van de beheerders-EXE en APK. De footer bevat
