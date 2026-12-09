@@ -19,6 +19,15 @@ The API starts with one worker because background jobs and PIN throttling are pr
 
 Optional third-party integrations (AI, Stripe, push notifications, SMTP) are disabled or unused until configured. Their corresponding variables are present as empty placeholders in `.env.example`; configure only the integrations you use.
 
+For Firebase notifications on Android and Windows, set `FCM_PROJECT_ID` to the
+Firebase project ID and `FCM_SERVICE_ACCOUNT_B64` to the base64-encoded
+service-account JSON in the Coolify resource's environment settings. The
+service account must be authorized to send Firebase Cloud Messaging messages
+for that project. Treat the JSON and its encoded value as secrets: do not
+commit them or share them in chat. Redeploy the resource after updating its
+configuration. The Windows app's Firebase client configuration is separate
+and does not replace these server credentials.
+
 ## Operations
 
 Use the Coolify resource to redeploy, inspect logs, and restart services. Back up MongoDB regularly; the named volume is persistent storage, not a backup. Before restoring or moving data, back up the `mongo_data` volume using `mongodump` with the configured MongoDB root credentials.
