@@ -73,7 +73,7 @@ test('offers beheer downloads and a separate tenant kiosk card for Android and W
     expect(host.textContent).toContain('Download de Windows-app');
     expect(host.textContent).toContain('v1.1.7');
     expect(host.querySelector('[data-testid="download-page-tenant-exe"]').getAttribute('href')).toBe('/api/public/huurder-exe/download');
-    expect(host.textContent).toContain('Download de huurderskiosk (Windows)');
+    expect(host.querySelector('[data-testid="download-page-tenant-exe"]').getAttribute('aria-label')).toBe('Download de huurderskiosk (Windows)');
     expect(host.textContent).toContain('Vier keer Esc');
     expect(host.textContent).toContain('geen volledige Windows-vergrendeling');
     expect(host.textContent).not.toContain('Windows EXE is momenteel niet beschikbaar');
@@ -81,13 +81,14 @@ test('offers beheer downloads and a separate tenant kiosk card for Android and W
     expect(kiosk.querySelector('[data-testid="download-page-tenant-apk"]').getAttribute('href')).toBe('/api/public/huurder-apk/download');
     expect(kiosk.querySelector('[data-testid="download-page-tenant-exe"]')).not.toBeNull();
     expect(kiosk.querySelector('[data-testid="download-page-apk"]')).toBeNull();
-    expect(kiosk.textContent).toContain('Download de huurderskiosk (Android APK)');
+    expect(kiosk.querySelector('[data-testid="download-page-tenant-apk"]').getAttribute('aria-label')).toBe('Download de huurderskiosk (Android APK)');
     expect(kiosk.querySelector('[data-testid="download-page-tenant-apk"]').textContent).toContain('33 KB');
     expect(kiosk.textContent).toContain('Scherm vastzetten');
     const customer = host.querySelector('[data-testid="download-page-customer-display"]');
     const customerLink = customer.querySelector('[data-testid="download-page-customer-exe"]');
     expect(customerLink.getAttribute('href')).toBe('/api/public/klantenscherm-exe/download');
-    expect(customerLink.textContent).toContain('Download het klantenscherm (Windows)');
+    expect(customerLink.textContent).toContain('Download EXE');
+    expect(customerLink.getAttribute('aria-label')).toBe('Download het klantenscherm (Windows)');
     expect(customerLink.textContent).toContain('v1.0.0');
     expect(customer.querySelector('img').getAttribute('src')).toBe('/kiosk-icons/klantenscherm-app-512.png');
     expect(customer.textContent).toContain('QR-code van de kassa');
@@ -95,7 +96,8 @@ test('offers beheer downloads and a separate tenant kiosk card for Android and W
     expect(customer.querySelector('[data-testid="download-page-tenant-exe"]')).toBeNull();
     const customerApkLink = customer.querySelector('[data-testid="download-page-customer-apk"]');
     expect(customerApkLink.getAttribute('href')).toBe('/api/public/klantenscherm-apk/download');
-    expect(customerApkLink.textContent).toContain('Download het klantenscherm (Android APK)');
+    expect(customerApkLink.textContent).toContain('Download APK');
+    expect(customerApkLink.getAttribute('aria-label')).toBe('Download het klantenscherm (Android APK)');
     expect(customerApkLink.textContent).toContain('34 KB');
     expect(customer.querySelector('[data-testid="download-page-customer-apk-section"]').textContent).toContain('Scherm vastzetten');
     const beheer = host.querySelector('[data-testid="download-page-beheer"]');
@@ -107,31 +109,51 @@ test('offers beheer downloads and a separate tenant kiosk card for Android and W
       expect(host.querySelector(link.getAttribute('href'))).not.toBeNull();
     }
     expect([...host.querySelectorAll('#download-beheer, #download-huurder, #download-klantenscherm')].map(card => card.id)).toEqual(['download-beheer', 'download-huurder', 'download-klantenscherm']);
-    expect(beheer.querySelector('img[alt*="mobiel"]').getAttribute('src')).toBe('/marketing/download/beheer-mobile-screen.png');
+    const installation = host.querySelector('[data-testid="download-page-beheer-installation"]');
+    const devices = host.querySelector('[data-testid="download-page-devices"]');
+    expect(devices.closest('#download-opties')).not.toBeNull();
+    expect([...devices.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([
+      '/marketing/download/beheer-dashboard-screen.png', '/marketing/download/beheer-mobile-screen.png',
+    ]);
+    for (const link of devices.querySelectorAll('a')) {
+      expect(link.querySelector('img').getAttribute('src')).toBe(link.getAttribute('href'));
+      expect(link.getAttribute('target')).toBe('_blank');
+    }
+    expect(installation.querySelector('img[alt*="mobiel"]').getAttribute('src')).toBe('/marketing/download/beheer-mobile-screen.png');
     expect(host.querySelector('img[src="/marketing/device-phone-screen.jpg"]')).toBeNull();
     expect(host.querySelector('img[src="/marketing/overzicht.png"]')).toBeNull();
-    for (const [card, app] of [[beheer, 'beheer'], [kiosk, 'huurder'], [customer, 'klantenscherm']]) {
-      const preview = card.querySelector('figure a');
-      expect(preview.getAttribute('href')).toBe(`/marketing/download/${app === 'beheer' ? 'beheer-dashboard' : app}-screen.png`);
-      expect(preview.querySelector('img').getAttribute('src')).toBe(preview.getAttribute('href'));
-      expect(preview.querySelector('img').getAttribute('alt')).toContain('voorbeeldgegevens');
-      expect(preview.getAttribute('target')).toBe('_blank');
+    const preview = installation.querySelector('figure a');
+    expect(preview.getAttribute('href')).toBe('/marketing/download/beheer-dashboard-screen.png');
+    expect(preview.querySelector('img').getAttribute('src')).toBe(preview.getAttribute('href'));
+    expect(preview.querySelector('img').getAttribute('alt')).toContain('voorbeeldgegevens');
+    expect(preview.getAttribute('target')).toBe('_blank');
+    for (const card of [kiosk, customer]) {
+      expect(card.parentElement.getAttribute('data-testid')).toBe('download-page-kiosk-apps');
+      expect(card.querySelector('figure')).toBeNull();
+      expect(card.querySelector('img[src^="/marketing/download/"]')).toBeNull();
+      expect(card.querySelector('[data-testid^="download-guide-"]')).toBeNull();
+      expect([...card.querySelectorAll('details')].every(detail => !detail.open)).toBe(true);
     }
-    for (const app of ['beheer', 'huurder', 'klantenscherm']) {
-      for (const platform of ['windows', 'android']) {
-        const guide = host.querySelector(`[data-testid="download-guide-${app}-${platform}"]`);
-        expect(guide.querySelector('h4').textContent).toContain(platform === 'windows' ? 'Windows EXE' : 'Android APK');
-        expect(guide.closest('details')).toBeNull();
-        const images = [...guide.querySelectorAll('img')];
-        expect(images).toHaveLength(platform === 'windows' ? 2 : 3);
-        for (const image of images) {
-          const source = image.getAttribute('src');
-          expect(source.startsWith(`/marketing/download/${app}-`) || source === '/marketing/download/android-source.png').toBe(true);
-          expect(image.parentElement.getAttribute('href')).toBe(source);
-        }
+    for (const platform of ['windows', 'android']) {
+      const guide = host.querySelector(`[data-testid="download-guide-beheer-${platform}"]`);
+      expect(guide.querySelector('h4').textContent).toContain(platform === 'windows' ? 'Windows EXE' : 'Android APK');
+      expect(guide.closest('details')).toBeNull();
+      const images = [...guide.querySelectorAll('img')];
+      expect(images).toHaveLength(platform === 'windows' ? 2 : 3);
+      for (const image of images) {
+        const source = image.getAttribute('src');
+        expect(source.startsWith('/marketing/download/beheer-') || source === '/marketing/download/android-source.png').toBe(true);
+        expect(image.parentElement.getAttribute('href')).toBe(source);
       }
     }
-    expect(host.querySelectorAll('section[data-testid^="download-guide-"]')).toHaveLength(6);
+    expect(host.querySelectorAll('section[data-testid^="download-guide-"]')).toHaveLength(2);
+    const downloads = [...host.querySelectorAll('a[download][data-testid]')];
+    expect(downloads).toHaveLength(6);
+    for (const download of downloads) {
+      expect(download.compareDocumentPosition(installation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(beheer.querySelector('img[src^="/marketing/download/"]')).toBeNull();
+    expect(installation.querySelector('details').open).toBe(false);
     const ios = host.querySelector('[data-testid="download-page-ios"]');
     expect(ios.querySelectorAll('ol li')).toHaveLength(3);
     expect(ios.textContent).toContain('Echte Safari-installatiebeelden worden nog toegevoegd');
