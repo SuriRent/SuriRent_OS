@@ -46,10 +46,12 @@ function useLatestRelease(type) {
   return { rel, loading, error };
 }
 
-function ApkDownloadButton({ rel, variant, testid, type = 'apk' }) {
+function ApkDownloadButton({ rel, variant, testid, type = 'apk', compact = false }) {
   if (!rel) return null;
   const size = rel.size < 1024 * 1024 ? `${Math.ceil(rel.size / 1024)} KB` : `${(rel.size / 1024 / 1024).toFixed(0)} MB`;
-  const cls = variant === 'page'
+  const cls = compact
+    ? 'inline-flex max-w-full shrink-0 items-center gap-2 rounded-xl bg-[#FF5C00] px-4 py-3 text-left text-sm font-bold text-white transition-colors hover:bg-[#E65300]'
+    : variant === 'page'
       ? 'inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-5 py-3 text-sm font-bold text-white hover:bg-[#E65300] transition-colors'
     : 'inline-flex items-center justify-center gap-2 h-12 lg:h-13 px-6 rounded-md bg-white hover:bg-orange-50 text-[#0B1B3F] text-sm lg:text-base font-black transition-colors';
   const tenantAndroid = type === 'huurder-apk';
@@ -60,11 +62,17 @@ function ApkDownloadButton({ rel, variant, testid, type = 'apk' }) {
   const downloadPath = customerAndroid ? 'marketing.klantenscherm_apk_download' : customerDisplay ? 'marketing.klantenscherm_exe_download' : tenantAndroid ? 'marketing.huurder_apk_download' : tenant ? 'marketing.huurder_exe_download' : windows ? 'marketing.exe_download' : 'marketing.download';
   const href = customerDisplay || tenant || windows ? `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/${type}/download` : APK_URL;
   const label = customerAndroid ? 'Marketing · Klantenscherm APK-download' : customerDisplay ? 'Marketing · Klantenschermdownload' : tenantAndroid ? 'Marketing · Huurderskiosk APK-download' : tenant ? 'Marketing · Huurderskioskdownload' : windows ? 'Marketing · Windowsdownload' : 'Marketing · Androiddownload';
+  const downloadLabel = customerAndroid ? 'Download het klantenscherm (Android APK)' : customerDisplay ? 'Download het klantenscherm (Windows)' : tenantAndroid ? 'Download de huurderskiosk (Android APK)' : tenant ? 'Download de huurderskiosk (Windows)' : windows ? 'Download de Windows-app' : 'Download de Android-app';
   return (
-    <EditableLink path={`${downloadPath}.${variant || 'primary'}.href`} href={href} download label={`${label}link`} data-testid={testid} className={cls}>
-      <Download className="w-5 h-5" />
-      <EditableText path={`${downloadPath}.${variant || 'primary'}.label`} fallback={customerAndroid ? 'Download het klantenscherm (Android APK)' : customerDisplay ? 'Download het klantenscherm (Windows)' : tenantAndroid ? 'Download de huurderskiosk (Android APK)' : tenant ? 'Download de huurderskiosk (Windows)' : windows ? 'Download de Windows-app' : 'Download de Android-app'} as="span" label={`${label} knop`} />
-      <span className={`text-xs font-bold ${variant === 'page' ? 'text-white/70' : 'text-slate-500'}`}>v{rel.version} · {size}</span>
+    <EditableLink path={`${downloadPath}.${variant || 'primary'}.href`} href={href} download label={`${label}link`} data-testid={testid} className={cls} aria-label={compact ? downloadLabel : undefined}>
+      <Download className="h-5 w-5 shrink-0" />
+      {compact ? <span className="min-w-0">
+        <EditableText path={`${downloadPath}.${variant || 'primary'}.short_label`} fallback={windows ? 'Download EXE' : 'Download APK'} as="span" label={`${label} korte knop`} />
+        <span className="mt-0.5 block text-[11px] font-medium text-white/80">v{rel.version} · {size}</span>
+      </span> : <>
+        <EditableText path={`${downloadPath}.${variant || 'primary'}.label`} fallback={downloadLabel} as="span" label={`${label} knop`} />
+        <span className={`text-xs font-bold ${variant === 'page' ? 'text-white/70' : 'text-slate-500'}`}>v{rel.version} · {size}</span>
+      </>}
     </EditableLink>
   );
 }
@@ -1438,15 +1446,7 @@ export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeEr
           <p className="mt-1 text-sm text-slate-500">Je administratie, huurders, facturen en betalingen op één plek.</p>
         </div>
       </div>
-      <div className="grid items-start gap-8 lg:grid-cols-[1.2fr,1fr] lg:gap-12">
-        <div className="grid min-w-0 gap-4">
-          <DownloadScreenshot app="beheer" title="Beheerdersdashboard op Windows" />
-          <a href="/marketing/download/beheer-mobile-screen.png" target="_blank" rel="noopener noreferrer" className="flex items-center gap-5 rounded-2xl bg-[#FBF8F5] p-4 transition-colors hover:bg-[#FFF2E9]">
-            <img src="/marketing/download/beheer-mobile-screen.png" alt="Huidige beheerder-app op mobiel met voorbeeldgegevens" loading="lazy" className="w-24 rounded-xl border border-slate-200" />
-            <span className="text-sm font-bold">Beheerder op Android<span className="mt-2 block text-xs font-normal text-slate-500">De actuele mobiele interface. Klik om te vergroten.</span></span>
-          </a>
-        </div>
-      <div className="grid min-w-0 gap-5">
+      <div className="grid min-w-0 gap-5 md:grid-cols-2">
         <article className="min-w-0 rounded-2xl bg-[#FBF8F5] p-6">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]"><Smartphone className="h-5 w-5" /></span>
           <EditableText path="marketing.download_page.android.title" fallback="Beheer op Android" as="h3" label="Download · Android titel" className="mt-5 text-xl font-black" />
@@ -1478,11 +1478,7 @@ export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeEr
           </div>
         </article>
       </div>
-      </div>
-      <div className="mt-8 grid items-start gap-5 rounded-[24px] border border-[#F2EBE5] bg-[#FBF8F5] p-3 sm:p-5 lg:grid-cols-2">
-        <DownloadInstallationGuide app="beheer" platform="windows" />
-        <DownloadInstallationGuide app="beheer" platform="android" />
-      </div>
+      <a href="#download-installatie" className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#E65300] hover:underline">Hulp nodig bij installeren? <ArrowRight className="h-4 w-4" /></a>
     </article>
   );
   return (
@@ -1535,91 +1531,128 @@ export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeEr
       </section>
       <section className="bg-white">
         <div className="mx-auto max-w-[1440px] px-5 py-14 lg:px-10 lg:py-20 xl:max-w-[1340px] 2xl:max-w-[1480px] 2xl:px-[70px]">
-          <div id="download-opties" className="scroll-mt-28 mb-10 border-b border-[#F2EBE5] pb-8">
-            <EditableText path="marketing.download_page.options.eyebrow" fallback="Download & installatie" as="p" label="Download · Opties label" className="text-xs font-black uppercase tracking-[0.14em] text-[#E65300]" />
-            <EditableText path="marketing.download_page.options.heading" fallback="Aan de slag met SuriRent." as="h2" label="Download · Opties titel" className="mt-3 text-3xl font-black tracking-[-0.035em] sm:text-4xl" />
-            <p className="mt-3 text-base text-slate-500">Kies Windows of Android en volg de installatiebeelden bij jouw app.</p>
+          <div id="download-opties" className="mb-10 grid scroll-mt-28 items-center gap-6 border-b border-[#F2EBE5] pb-8 lg:grid-cols-[minmax(0,1fr),360px] lg:gap-10">
+            <div className="min-w-0">
+              <EditableText path="marketing.download_page.options.eyebrow" fallback="Download & installatie" as="p" label="Download · Opties label" className="text-xs font-black uppercase tracking-[0.14em] text-[#E65300]" />
+              <EditableText path="marketing.download_page.options.heading" fallback="Aan de slag met SuriRent." as="h2" label="Download · Opties titel" className="mt-3 text-3xl font-black tracking-[-0.035em] sm:text-4xl" />
+              <p className="mt-3 text-base text-slate-500">Kies de app voor jouw toestel. Bij Beheerder helpen de installatiebeelden je op weg.</p>
+            </div>
+            <figure data-testid="download-page-devices" className="relative mx-auto h-[190px] w-full max-w-[310px] lg:h-[220px] lg:max-w-[360px]">
+              <div aria-hidden="true" className="absolute inset-x-7 bottom-2 h-8 rounded-full bg-[#0B1B3F]/10 blur-xl" />
+              <a href="/marketing/download/beheer-dashboard-screen.png" target="_blank" rel="noopener noreferrer" aria-label="Vergroot het beheerdersdashboard op de laptop" className="absolute left-0 right-11 top-1 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF5C00]">
+                <div className="overflow-hidden rounded-t-xl bg-gradient-to-b from-slate-700 to-[#0B1B3F] px-[5px] pb-2 pt-[5px] shadow-[0_16px_30px_-18px_rgba(11,27,63,0.5)]">
+                  <img src="/marketing/download/beheer-dashboard-screen.png" alt="Huidige Beheerder-app op een laptop met voorbeeldgegevens" loading="lazy" className="block aspect-[16/10] w-full rounded-md object-cover object-top" />
+                </div>
+                <div aria-hidden="true" className="relative h-2.5 rounded-b-xl border-t border-white bg-gradient-to-b from-slate-100 to-slate-300">
+                  <span className="absolute left-1/2 top-0 h-1 w-12 -translate-x-1/2 rounded-b bg-slate-400/50" />
+                </div>
+              </a>
+              <a href="/marketing/download/beheer-mobile-screen.png" target="_blank" rel="noopener noreferrer" aria-label="Vergroot de Beheerder-app op de telefoon" className="absolute bottom-1 right-1 w-[76px] rotate-[3deg] rounded-[17px] border-[3px] border-[#0B1B3F] bg-[#0B1B3F] p-[2px] shadow-[0_12px_24px_-10px_rgba(11,27,63,0.5)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF5C00] lg:w-[86px]">
+                <img src="/marketing/download/beheer-mobile-screen.png" alt="Huidige Beheerder-app op een telefoon met voorbeeldgegevens" loading="lazy" className="block h-auto w-full rounded-[11px]" />
+                <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1 h-1 w-5 -translate-x-1/2 rounded-full bg-[#0B1B3F]" />
+              </a>
+              <figcaption className="sr-only">De Beheerder-app op computer en telefoon, met voorbeeldgegevens.</figcaption>
+            </figure>
           </div>
           <div className="grid grid-cols-1 gap-14 lg:gap-20">
             {beheerDownloads}
-            <article id="download-huurder" className="min-w-0 scroll-mt-28 border-t border-[#F2EBE5] pt-12" data-testid="download-page-tenant-kiosk">
-              <div className="flex items-start gap-4 pb-7 sm:gap-5">
+            <div className="grid min-w-0 gap-6 lg:grid-cols-2" data-testid="download-page-kiosk-apps">
+            <article id="download-huurder" className="flex min-w-0 scroll-mt-28 flex-col rounded-[24px] border border-[#E8E2DC] bg-white p-5 sm:p-7" data-testid="download-page-tenant-kiosk">
+              <div className="flex items-center gap-4">
                 <img src="/kiosk-icons/huurder-app-512.png" alt="SuriRent Huurder" className="h-14 w-14 shrink-0 rounded-2xl" loading="lazy" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold uppercase tracking-widest text-[#E65300]">02 / Zelfservice voor huurders</p>
-                  <EditableText path="marketing.download_page.tenant.title" fallback="Huurderskiosk" as="h2" label="Download · Huurderskiosk titel" className="mt-1 text-3xl font-black tracking-[-0.035em] sm:text-4xl" />
-                  <EditableText path="marketing.download_page.tenant.description" fallback="Een aparte app voor huurders om in te loggen, facturen te bekijken en huur te betalen. Kies de Android-APK voor een tablet of de Windows-EXE voor een kioskcomputer." as="p" multiline label="Download · Huurderskiosk toelichting" className="mt-2 text-sm leading-relaxed text-slate-600" />
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-[#E65300]">02 / Voor huurders</p>
+                  <EditableText path="marketing.download_page.tenant.title" fallback="Huurderskiosk" as="h2" label="Download · Huurderskiosk titel" className="mt-1 text-2xl font-black tracking-tight" />
                 </div>
               </div>
-              <div className="grid items-start gap-8 lg:grid-cols-[1.2fr,1fr] lg:gap-12">
-                <DownloadScreenshot app="huurder" title="Huurderskiosk" />
-                <div className="grid min-w-0 gap-5">
-                <div className="space-y-3 rounded-2xl bg-[#FBF8F5] p-6" data-testid="download-page-tenant-apk-section">
-                  <h3 className="font-black text-[#0B1B3F]">Huurderskiosk voor Android</h3>
+              <EditableText path="marketing.download_page.tenant.description" fallback="Laat huurders eenvoudig inloggen, facturen bekijken en hun huur betalen. Op een tablet of kioskcomputer." as="p" multiline label="Download · Huurderskiosk toelichting" className="mt-4 text-sm leading-relaxed text-slate-500" />
+              <div className="mt-6 grid flex-1 content-start divide-y divide-[#E8E2DC] rounded-2xl bg-[#FBF8F5] px-4">
+                <div className="py-5" data-testid="download-page-tenant-apk-section">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="flex items-center gap-3 text-sm font-bold"><Smartphone className="h-5 w-5 shrink-0 text-[#FF5C00]" /><span>Android<span className="mt-0.5 block text-xs font-normal text-slate-500">APK · Android 7.0+</span></span></h3>
                   {tenantApkLoading ? <p className="text-sm text-slate-500">Huurderskiosk APK-download controleren…</p>
                     : tenantApkError ? <p className="text-sm text-slate-600">De huurderskiosk APK-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
-                      : tenantApk ? <>
-                        <ApkDownloadButton rel={tenantApk} type="huurder-apk" variant="page" testid="download-page-tenant-apk" />
-                        <p className="text-xs text-slate-500">Android 7.0 en hoger. Opent de huurderskiosk beeldvullend met het huurder-icoon. Gebruik Scherm vastzetten of apparaatbeheer voor Android-vergrendeling.</p>
-                        <p className="text-xs text-slate-500">Sta installatie uit deze bron toe wanneer Android daarom vraagt.</p>
-                      </> : <p className="text-xs text-slate-500">Een huurderskiosk APK is momenteel niet beschikbaar.</p>}
+                      : tenantApk ? <ApkDownloadButton rel={tenantApk} type="huurder-apk" variant="page" compact testid="download-page-tenant-apk" />
+                        : <p className="text-xs text-slate-500">Een huurderskiosk APK is momenteel niet beschikbaar.</p>}
+                  </div>
+                  {tenantApk && !tenantApkLoading && !tenantApkError && <details className="mt-3 text-xs text-slate-500">
+                    <summary className="w-fit cursor-pointer font-semibold hover:text-[#E65300]">Installatietip</summary>
+                    <p className="mt-2 leading-relaxed">Sta installatie uit deze bron toe als Android daarom vraagt en zet die toestemming daarna uit. Gebruik Scherm vastzetten of apparaatbeheer voor Android-vergrendeling.</p>
+                  </details>}
                 </div>
-                <div className="space-y-3 rounded-2xl bg-[#FBF8F5] p-6" data-testid="download-page-tenant-section">
-                  <h3 className="font-black text-[#0B1B3F]">Huurderskiosk voor Windows</h3>
+                <div className="py-5" data-testid="download-page-tenant-section">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="flex items-center gap-3 text-sm font-bold"><Monitor className="h-5 w-5 shrink-0 text-[#FF5C00]" /><span>Windows<span className="mt-0.5 block text-xs font-normal text-slate-500">EXE · Windows 10/11, 64-bit</span></span></h3>
                   {tenantExeLoading ? <p className="text-sm text-slate-500">Huurderskiosk-download controleren…</p>
                     : tenantExeError ? <p className="text-sm text-slate-600">De huurderskiosk-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
-                      : tenantExe ? <>
-                        <ApkDownloadButton rel={tenantExe} type="huurder-exe" variant="page" testid="download-page-tenant-exe" />
-                        <p className="text-xs text-slate-500">Opent de huurderskiosk beeldvullend, met een eigen huurder-icoon. Vier keer Esc binnen drie seconden verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is app-vergrendeling, geen volledige Windows-vergrendeling.</p>
-                        <p className="text-xs text-slate-500">Windows 10/11 (64-bit). Windows kan waarschuwen bij een niet-ondertekende installer.</p>
-                      </> : <p className="text-xs text-slate-500">Een huurderskiosk EXE is momenteel niet beschikbaar.</p>}
+                      : tenantExe ? <ApkDownloadButton rel={tenantExe} type="huurder-exe" variant="page" compact testid="download-page-tenant-exe" />
+                        : <p className="text-xs text-slate-500">Een huurderskiosk EXE is momenteel niet beschikbaar.</p>}
+                  </div>
+                  {tenantExe && !tenantExeLoading && !tenantExeError && <details className="mt-3 text-xs text-slate-500">
+                    <summary className="w-fit cursor-pointer font-semibold hover:text-[#E65300]">Goed om te weten</summary>
+                    <p className="mt-2 leading-relaxed">Vier keer Esc binnen drie seconden verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is app-vergrendeling, geen volledige Windows-vergrendeling. Windows kan waarschuwen bij een niet-ondertekende installer.</p>
+                  </details>}
                 </div>
-                </div>
-              </div>
-              <div className="mt-8 grid items-start gap-5 rounded-[24px] border border-[#F2EBE5] bg-[#FBF8F5] p-3 sm:p-5 lg:grid-cols-2">
-                <DownloadInstallationGuide app="huurder" platform="windows" />
-                <DownloadInstallationGuide app="huurder" platform="android" />
               </div>
             </article>
-            <article id="download-klantenscherm" className="min-w-0 scroll-mt-28 border-t border-[#F2EBE5] pt-12" data-testid="download-page-customer-display">
-              <div className="flex items-start gap-4 pb-7 sm:gap-5">
+            <article id="download-klantenscherm" className="flex min-w-0 scroll-mt-28 flex-col rounded-[24px] border border-[#E8E2DC] bg-white p-5 sm:p-7" data-testid="download-page-customer-display">
+              <div className="flex items-center gap-4">
                 <img src="/kiosk-icons/klantenscherm-app-512.png" alt="SuriRent Klantenscherm" className="h-14 w-14 shrink-0 rounded-2xl" loading="lazy" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold uppercase tracking-widest text-[#E65300]">03 / Meekijken aan de kassa</p>
-                  <EditableText path="marketing.download_page.customer_display.title" fallback="Klantenscherm" as="h2" label="Download · Klantenscherm titel" className="mt-1 text-3xl font-black tracking-[-0.035em] sm:text-4xl" />
-                  <EditableText path="marketing.download_page.customer_display.description" fallback="Een aparte app voor het klantenscherm bij de kassa. Laat klanten de facturen, betaalstappen en betaalbewijzen volgen. Koppel het scherm met de QR-code van de kassa." as="p" multiline label="Download · Klantenscherm toelichting" className="mt-2 text-sm leading-relaxed text-slate-600" />
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-[#E65300]">03 / Aan de kassa</p>
+                  <EditableText path="marketing.download_page.customer_display.title" fallback="Klantenscherm" as="h2" label="Download · Klantenscherm titel" className="mt-1 text-2xl font-black tracking-tight" />
                 </div>
               </div>
-              <div className="grid items-start gap-8 lg:grid-cols-[1.2fr,1fr] lg:gap-12">
-                <DownloadScreenshot app="klantenscherm" title="Klantenscherm" />
-                <div className="grid min-w-0 gap-5">
-                <div className="space-y-3 rounded-2xl bg-[#FBF8F5] p-6" data-testid="download-page-customer-apk-section">
-                  <h3 className="font-black text-[#0B1B3F]">Klantenscherm voor Android</h3>
+              <EditableText path="marketing.download_page.customer_display.description" fallback="Laat klanten meekijken bij facturen en betalingen. Koppel het scherm eenvoudig met de QR-code van de kassa." as="p" multiline label="Download · Klantenscherm toelichting" className="mt-4 text-sm leading-relaxed text-slate-500" />
+              <div className="mt-6 grid flex-1 content-start divide-y divide-[#E8E2DC] rounded-2xl bg-[#FBF8F5] px-4">
+                <div className="py-5" data-testid="download-page-customer-apk-section">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="flex items-center gap-3 text-sm font-bold"><Smartphone className="h-5 w-5 shrink-0 text-[#FF5C00]" /><span>Android<span className="mt-0.5 block text-xs font-normal text-slate-500">APK · Android 7.0+</span></span></h3>
                   {customerApkLoading ? <p className="text-sm text-slate-500">Klantenscherm APK-download controleren…</p>
                     : customerApkError ? <p className="text-sm text-slate-600">De klantenscherm APK-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
-                      : customerApk ? <>
-                        <ApkDownloadButton rel={customerApk} type="klantenscherm-apk" variant="page" testid="download-page-customer-apk" />
-                        <p className="text-xs text-slate-500">Android 7.0 en hoger. Opent het klantenscherm beeldvullend met het klantenscherm-icoon. Koppel via de QR-code van de kassa en geef cameratoegang. Gebruik Scherm vastzetten of apparaatbeheer voor Android-vergrendeling.</p>
-                        <p className="text-xs text-slate-500">Sta installatie uit deze bron toe wanneer Android daarom vraagt.</p>
-                      </> : <p className="text-xs text-slate-500">Een klantenscherm APK is momenteel niet beschikbaar.</p>}
+                      : customerApk ? <ApkDownloadButton rel={customerApk} type="klantenscherm-apk" variant="page" compact testid="download-page-customer-apk" />
+                        : <p className="text-xs text-slate-500">Een klantenscherm APK is momenteel niet beschikbaar.</p>}
+                  </div>
+                  {customerApk && !customerApkLoading && !customerApkError && <details className="mt-3 text-xs text-slate-500">
+                    <summary className="w-fit cursor-pointer font-semibold hover:text-[#E65300]">Installatietip</summary>
+                    <p className="mt-2 leading-relaxed">Geef cameratoegang om te koppelen met de kassa. Sta installatie uit deze bron tijdelijk toe als Android daarom vraagt. Gebruik Scherm vastzetten of apparaatbeheer voor Android-vergrendeling.</p>
+                  </details>}
                 </div>
-                <div className="space-y-3 rounded-2xl bg-[#FBF8F5] p-6" data-testid="download-page-customer-exe-section">
-                  <h3 className="font-black text-[#0B1B3F]">Klantenscherm voor Windows</h3>
+                <div className="py-5" data-testid="download-page-customer-exe-section">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="flex items-center gap-3 text-sm font-bold"><Monitor className="h-5 w-5 shrink-0 text-[#FF5C00]" /><span>Windows<span className="mt-0.5 block text-xs font-normal text-slate-500">EXE · Windows 10/11, 64-bit</span></span></h3>
                   {customerExeLoading ? <p className="text-sm text-slate-500">Klantenscherm-download controleren…</p>
                     : customerExeError ? <p className="text-sm text-slate-600">De klantenscherm-download kan nu niet worden gecontroleerd. Probeer later opnieuw.</p>
-                      : customerExe ? <>
-                        <ApkDownloadButton rel={customerExe} type="klantenscherm-exe" variant="page" testid="download-page-customer-exe" />
-                        <p className="text-xs text-slate-500">Opent het klantenscherm beeldvullend met een eigen klantenscherm-icoon. Vier keer Esc binnen drie seconden verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is app-vergrendeling, geen volledige Windows-vergrendeling.</p>
-                        <p className="text-xs text-slate-500">Windows 10/11 (64-bit). Windows kan waarschuwen bij een niet-ondertekende installer.</p>
-                      </> : <p className="text-xs text-slate-500">Een klantenscherm EXE is momenteel niet beschikbaar.</p>}
+                      : customerExe ? <ApkDownloadButton rel={customerExe} type="klantenscherm-exe" variant="page" compact testid="download-page-customer-exe" />
+                        : <p className="text-xs text-slate-500">Een klantenscherm EXE is momenteel niet beschikbaar.</p>}
+                  </div>
+                  {customerExe && !customerExeLoading && !customerExeError && <details className="mt-3 text-xs text-slate-500">
+                    <summary className="w-fit cursor-pointer font-semibold hover:text-[#E65300]">Goed om te weten</summary>
+                    <p className="mt-2 leading-relaxed">Vier keer Esc binnen drie seconden verlaat het volledige scherm; nogmaals vier keer sluit de app. Dit is app-vergrendeling, geen volledige Windows-vergrendeling. Windows kan waarschuwen bij een niet-ondertekende installer.</p>
+                  </details>}
                 </div>
-                </div>
-              </div>
-              <div className="mt-8 grid items-start gap-5 rounded-[24px] border border-[#F2EBE5] bg-[#FBF8F5] p-3 sm:p-5 lg:grid-cols-2">
-                <DownloadInstallationGuide app="klantenscherm" platform="windows" />
-                <DownloadInstallationGuide app="klantenscherm" platform="android" />
               </div>
             </article>
+            </div>
+            <section id="download-installatie" aria-labelledby="download-installatie-title" data-testid="download-page-beheer-installation" className="min-w-0 scroll-mt-28 border-t border-[#F2EBE5] pt-10">
+              <p className="text-xs font-black uppercase tracking-[0.14em] text-[#E65300]">Stap voor stap</p>
+              <h2 id="download-installatie-title" className="mt-3 text-2xl font-black tracking-tight sm:text-3xl">Beheerder installeren</h2>
+              <p className="mt-3 text-sm leading-relaxed text-slate-500">Al gedownload? Volg hieronder de stappen voor jouw computer of Android-toestel.</p>
+              <div className="mt-6 grid items-start gap-5 rounded-[24px] border border-[#F2EBE5] bg-[#FBF8F5] p-3 sm:p-5 lg:grid-cols-2">
+                <DownloadInstallationGuide app="beheer" platform="windows" />
+                <DownloadInstallationGuide app="beheer" platform="android" />
+              </div>
+              <details className="mt-6 rounded-2xl border border-[#E8E2DC] bg-white p-5">
+                <summary className="w-fit cursor-pointer text-sm font-bold hover:text-[#E65300]">Bekijk de Beheerder-app op Windows en Android</summary>
+                <div className="mt-5 grid items-start gap-5 md:grid-cols-[1.5fr,1fr]">
+                  <DownloadScreenshot app="beheer" title="Beheerdersdashboard op Windows" />
+                  <a href="/marketing/download/beheer-mobile-screen.png" target="_blank" rel="noopener noreferrer" className="flex items-center gap-5 rounded-2xl bg-[#FBF8F5] p-4 transition-colors hover:bg-[#FFF2E9]">
+                    <img src="/marketing/download/beheer-mobile-screen.png" alt="Huidige beheerder-app op mobiel met voorbeeldgegevens" loading="lazy" className="w-24 rounded-xl border border-slate-200" />
+                    <span className="text-sm font-bold">Beheerder op Android<span className="mt-2 block text-xs font-normal text-slate-500">De actuele mobiele interface. Klik om te vergroten.</span></span>
+                  </a>
+                </div>
+              </details>
+            </section>
             <section id="download-ios" data-testid="download-page-ios" className="scroll-mt-28 rounded-[24px] border border-[#F2EBE5] bg-[#FBF8F5] p-6 lg:p-10">
               <Apple className="mb-4 h-8 w-8 text-[#FF5C00]" />
               <EditableText path="marketing.download_page.ios.title" fallback="iPhone en iPad" as="h2" label="Download · iOS titel" className="text-3xl font-black tracking-[-0.035em] sm:text-4xl" />

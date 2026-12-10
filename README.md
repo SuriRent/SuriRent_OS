@@ -364,17 +364,23 @@ Verwijderen van die versie haalt haar uit de downloadlijst; een eventuele oudere
 actieve versie wordt dan weer aangeboden. Alleen superadmins kunnen publiceren
 of verwijderen. De publieke download vereist geen account.
 
-De downloadpagina toont eerst Beheerder, daarna Huurderskiosk en Klantenscherm,
-met vergrootbare screenshots van de huidige interface met voorbeeldgegevens.
+De downloadpagina toont eerst alle downloadknoppen: Beheerder, daarna
+Huurderskiosk en Klantenscherm als compacte downloadkaarten, zonder screenshots
+of installatiegalerijen. De installatiehulp voor Beheerder staat onder de downloads;
+de app-screenshots met voorbeeldgegevens zijn daar apart uitklapbaar.
 De Windows-preview van Beheerder toont het startdashboard met appartementkaarten,
 niet het losse venster Overzicht.
 De pagina gebruikt dezelfde warme achtergrond, paginabreedte en kopstijl als de
 homepage, met bovenaan directe links naar de drie apps en iPhone/iPad.
-Bij alle drie Windows-EXE's en Android-APK's staat een direct zichtbare
-installatiehandleiding met echte schermbeelden
+Naast de downloadintroductie staat een kleine laptop- en telefoonvisual met de
+huidige Beheerder-app en voorbeeldgegevens. Beide schermbeelden zijn vergrootbaar.
+Alleen bij Beheerder staan direct zichtbare installatiehandleidingen voor
+Windows EXE en Android APK met echte schermbeelden
 in `frontend/public/marketing/download`. De Windowsbeelden tonen de welkomst- en
 mapkeuzepagina zonder installatie op de opnamecomputer; de Androidbeelden zijn
-gemaakt met de pakketinstaller in een Android 15-emulator. De iOS/PWA-instructies
+gemaakt met de pakketinstaller in een Android 15-emulator. De kioskkaarten tonen
+korte downloadknoppen met versie en bestandsgrootte; extra bedienings- en
+installatietips zijn uitklapbaar. De iOS/PWA-instructies
 staan apart onder de apps; echte Safari-screenshots worden later toegevoegd.
 
 De aparte kaart **Huurderskiosk voor Windows (EXE)** publiceert de
