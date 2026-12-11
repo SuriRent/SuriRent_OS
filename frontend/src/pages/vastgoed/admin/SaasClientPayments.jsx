@@ -50,7 +50,7 @@ export default function SaasClientPayments() {
     : rows;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4">
+    <div className="w-full space-y-4">
       <SaasPageHeader title="Betaalstatus per klant" icon={CreditCard}
         description="Abonnement, laatste factuur en betaling per klant."
         badge={!loading && !err ? `${scopedRows.length} ${scopedRows.length === 1 ? 'klant' : 'klanten'}` : null} />

@@ -887,7 +887,7 @@ export default function Companies({
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input type="search" value={searchQuery} onChange={(e) => onSearchQueryChange(e.target.value)} placeholder="Zoek naam, e-mail, pakket of slug"
             aria-label="Bedrijven zoeken" data-testid="company-search"
-            className="w-full h-9 rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-xs sm:text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100" />
+            className="w-full h-9 rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-xs sm:text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" />
         </div>
         <select value={statusFilter} onChange={(e) => onStatusFilterChange(e.target.value)} aria-label="Filter bedrijven"
           className="h-9 w-full rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 sm:px-3 sm:text-sm xl:w-48">
@@ -925,16 +925,16 @@ export default function Companies({
             const billing = BILLING_STATUSES[c.billing_status] || BILLING_STATUSES.active;
             return (
               <div key={c.id} data-testid={`company-card-${c.slug}`}
-                className={`flex flex-col rounded-3xl border bg-white p-5 shadow-sm transition-all ${isActive ? 'border-emerald-400 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-emerald-200 hover:shadow-md'}`}>
+                className={`flex flex-col rounded-3xl border bg-white p-5 shadow-sm transition-all ${isActive ? 'border-orange-400 ring-2 ring-orange-100' : 'border-slate-200 hover:border-orange-200 hover:shadow-md'}`}>
                 <div className="flex items-start gap-3">
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-700">
                     <Building2 className="h-6 w-6" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="mb-1 flex flex-wrap items-center gap-1.5">
                       <h3 className="max-w-full truncate font-black text-slate-900">{c.name}</h3>
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ring-1 ring-inset ${billing.className}`}>{billing.label}</span>
-                      {isActive && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">Scope actief</span>}
+                      {isActive && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold text-orange-700">Scope actief</span>}
                       {c.active === false && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-500">Toegang uit</span>}
                     </div>
                     <p className="truncate text-xs font-semibold text-slate-600">{planMap[c.plan]?.name || c.plan} · {c.currency || 'SRD'} {Number(c.monthly_amount || 0).toLocaleString('nl-NL')}/{c.plan_interval || 'maand'}</p>
@@ -959,7 +959,7 @@ export default function Companies({
                 <div className="mt-4 flex gap-2">
                   <button type="button" onClick={() => setPaymentCompany(c)}
                     data-testid={`company-pay-${c.slug}`}
-                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 text-xs font-extrabold text-white hover:bg-emerald-800">
+                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-orange-500 px-3 text-xs font-extrabold text-white hover:bg-orange-600">
                     <CreditCard className="h-4 w-4" /> Betalen
                   </button>
                   <button type="button" onClick={() => setSelectedCompany(c)}

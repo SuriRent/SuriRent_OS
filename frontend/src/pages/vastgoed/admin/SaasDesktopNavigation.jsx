@@ -65,7 +65,7 @@ export function SaasDashboardTopbar({ user, onChange, onMenu, onSearch }) {
       </form>
       <div className="saas-dashboard-top-spacer" />
       <button type="button" className="saas-dashboard-top-icon" onClick={() => onChange('saas_notifications')} aria-label="Notificaties"><Bell size={23} /></button>
-      <button type="button" className="saas-dashboard-profile" onClick={() => onChange('saas_settings')} aria-label="Superadmin instellingen">
+      <button type="button" className="saas-dashboard-profile" onClick={() => onChange('saas_settings')} data-testid="saas-desktop-settings" aria-label="Superadmin instellingen">
         <span className="saas-dashboard-avatar">{initials}</span>
         <span><strong>{name}</strong><small>Superadmin</small></span><Settings size={17} />
       </button>

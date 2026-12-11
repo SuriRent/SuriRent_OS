@@ -1164,7 +1164,7 @@ function FilterPills({ value, onChange, options, testidPrefix, topbar = false })
         <button key={o.v} type="button" onClick={() => onChange(o.v)} aria-pressed={value === o.v}
           data-testid={`${testidPrefix}-${o.v}`}
           className={`inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-            value === o.v ? (topbar ? 'bg-emerald-600 text-white' : 'bg-[#FF5C00] text-white') : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            value === o.v ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
           }`}>
           {o.l}
           <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${
@@ -1180,7 +1180,7 @@ function InvoiceTopbar({ value, onChange, options, onCreate, mobile = false }) {
   return (
     <div className="flex min-w-0 items-center gap-2 overflow-x-auto">
       <button type="button" onClick={onCreate} data-testid={mobile ? 'new-invoice-mobile-btn' : 'new-invoice-btn'}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700">
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-orange-500 px-3 text-xs font-bold text-white hover:bg-orange-600">
         <Plus className="h-4 w-4" /> Nieuwe factuur
       </button>
       <FilterPills value={value} onChange={onChange} options={options}
@@ -1265,7 +1265,7 @@ function SaasInvoiceList({ invoices, onDeleted }) {
         const balanceDue = billingInvoiceBalance(inv);
         return (
           <div key={inv.id} data-testid={`sub-invoice-${inv.id}`}
-            className="flex w-full flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-200 sm:flex-nowrap">
+            className="flex w-full flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-orange-200 sm:flex-nowrap">
             <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
               paid ? 'bg-emerald-50 text-emerald-600'
                 : overdue ? 'bg-red-50 text-red-600'
@@ -1340,8 +1340,8 @@ function SaasPaymentList({ payments }) {
         const initials = (p.company_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
         return (
           <div key={p.id} data-testid={`sub-payment-${p.id}`}
-            className="flex w-full min-w-0 items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-200">
-            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 font-black text-sm">
+            className="flex w-full min-w-0 items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-orange-200">
+            <div className="w-11 h-11 rounded-xl bg-orange-50 text-orange-700 flex items-center justify-center shrink-0 font-black text-sm">
               {initials}
             </div>
             <div className="flex-1 min-w-0">

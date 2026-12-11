@@ -6,7 +6,7 @@ html[data-pwa-role="superadmin"] body {
 
 [data-testid="saas-console-mobile-menu-overlay"],
 [data-testid="saas-console-mobile-menu"] {
-  background-color: #e8f5ed;
+  background-color: #faf9f7;
 }
 
 [data-testid="saas-console-shell"],
@@ -32,13 +32,13 @@ html[data-pwa-role="superadmin"] body {
 }
 
 [data-testid="saas-console-shell"] {
-  background: #f4f7f6;
+  background: #faf9f7;
   color: #17213c;
   font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', system-ui, sans-serif;
 }
 
 [data-testid="saas-console-shell"] main {
-  background: #f4f7f6;
+  background: #faf9f7;
 }
 
 .saas-console-main {
@@ -47,13 +47,8 @@ html[data-pwa-role="superadmin"] body {
 
 [data-testid="saas-console-mobile-nav"],
 [data-testid="saas-console-header"] {
-  border: 1px solid #e4ece8;
-  box-shadow: 0 8px 24px -20px rgba(15, 50, 40, 0.3);
-}
-
-[data-testid="saas-console-mobile-menu-overlay"],
-[data-testid="saas-console-mobile-menu"] {
-  background-color: #f4f7f6;
+  border: 1px solid #e9e7e4;
+  box-shadow: 0 8px 24px -20px rgba(15, 23, 42, 0.3);
 }
 
 [data-testid="saas-console-mobile-menu-items"] button {
@@ -68,25 +63,25 @@ html[data-pwa-role="superadmin"] body {
 }
 
 [data-testid="saas-console-shell"] main :where([class*="rounded-2xl"], [class*="rounded-3xl"])[class*="bg-white"] {
-  box-shadow: 0 12px 28px -24px rgba(15, 50, 40, 0.35);
+  box-shadow: 0 12px 28px -24px rgba(15, 23, 42, 0.2);
 }
 
 [data-testid="saas-console-dock"] button[data-active="true"] {
-  background: #047857;
+  background: #ff8616;
   color: #fff;
 }
 
 [data-testid="saas-console-dock"] button:not([data-active="true"]) {
-  color: #52635f;
+  color: #5d6572;
 }
 
 [data-testid="saas-console-shell"] main :where(input, select, textarea):focus {
-  border-color: #059669;
-  outline-color: #059669;
+  border-color: #ff8616;
+  outline-color: #ff8616;
 }
 
 [data-testid="saas-console-shell"] main :where(button, input, select, textarea):focus-visible {
-  outline: 2px solid #059669;
+  outline: 2px solid #ff8616;
   outline-offset: 2px;
 }
 
@@ -99,32 +94,9 @@ html[data-pwa-role="superadmin"] body {
   letter-spacing: 0.04em;
 }
 
-[data-testid="saas-console-desktop-dock"],
 [data-testid="saas-console-dock"] {
-  border-color: #e4ece8;
-  box-shadow: 0 -12px 36px -24px rgba(15, 50, 40, 0.35);
-}
-
-html[data-pwa-role="superadmin"] .saas-console-shell .bg-\[\#FF5C00\],
-html[data-pwa-role="superadmin"] .saas-console-shell .bg-\[\#E05200\],
-html[data-pwa-role="superadmin"] .saas-console-shell .bg-\[\#FF8A3D\],
-html[data-pwa-role="superadmin"] .saas-console-shell .bg-orange-500 {
-  background-color: #ff5c00 !important;
-}
-
-html[data-pwa-role="superadmin"] .saas-console-shell .hover\:bg-\[\#E05200\]:hover,
-html[data-pwa-role="superadmin"] .saas-console-shell .hover\:bg-orange-600:hover,
-html[data-pwa-role="superadmin"] .saas-console-shell .bg-orange-600 {
-  background-color: #e05200 !important;
-}
-
-html[data-pwa-role="superadmin"] .saas-console-shell .text-\[\#FF5C00\],
-html[data-pwa-role="superadmin"] .saas-console-shell .text-\[\#C74600\],
-html[data-pwa-role="superadmin"] .saas-console-shell .text-\[\#FF8A3D\],
-html[data-pwa-role="superadmin"] .saas-console-shell .text-orange-500,
-html[data-pwa-role="superadmin"] .saas-console-shell .text-orange-600,
-html[data-pwa-role="superadmin"] .saas-console-shell .text-orange-700 {
-  color: #ff5c00 !important;
+  border-color: #e9e7e4;
+  box-shadow: 0 -12px 36px -24px rgba(15, 23, 42, 0.25);
 }
 
 .saas-console-dock {
@@ -138,85 +110,15 @@ html[data-pwa-role="superadmin"] .saas-console-shell .text-orange-700 {
   }
 
   [data-testid="saas-console-more"][data-active-mobile="true"] {
-    background: #047857;
+    background: #ff8616;
     color: #fff;
   }
 }
 
-html[data-pwa-role="superadmin"] .bg-\[\#FF5C00\],
-html[data-pwa-role="superadmin"] .bg-\[\#E05200\],
-html[data-pwa-role="superadmin"] .bg-\[\#FF8A3D\],
-html[data-pwa-role="superadmin"] .bg-orange-500 {
-  background-color: #047857 !important;
-}
-
-html[data-pwa-role="superadmin"] .hover\:bg-\[\#E05200\]:hover,
-html[data-pwa-role="superadmin"] .hover\:bg-orange-600:hover,
-html[data-pwa-role="superadmin"] .bg-orange-600 {
-  background-color: #065f46 !important;
-}
-
-html[data-pwa-role="superadmin"] .bg-orange-50 {
-  background-color: #f0fdf4 !important;
-}
-
-html[data-pwa-role="superadmin"] .bg-orange-100 {
-  background-color: #dcfce7 !important;
-}
-
-html[data-pwa-role="superadmin"] .bg-\[\#FFF7F1\],
-html[data-pwa-role="superadmin"] .bg-orange-50\/40,
-html[data-pwa-role="superadmin"] .hover\:bg-orange-50\/40:hover {
-  background-color: #f0fdf4 !important;
-}
-
-html[data-pwa-role="superadmin"] .border-orange-100\/80 {
-  border-color: #a7f3d0 !important;
-}
-
-html[data-pwa-role="superadmin"] .text-\[\#FF5C00\],
-html[data-pwa-role="superadmin"] .text-\[\#C74600\],
-html[data-pwa-role="superadmin"] .text-\[\#FF8A3D\],
-html[data-pwa-role="superadmin"] .text-orange-500,
-html[data-pwa-role="superadmin"] .text-orange-300,
-html[data-pwa-role="superadmin"] .text-orange-400,
-html[data-pwa-role="superadmin"] .text-orange-600,
-html[data-pwa-role="superadmin"] .text-orange-700,
-html[data-pwa-role="superadmin"] .text-orange-800 {
-  color: #047857 !important;
-}
-
-html[data-pwa-role="superadmin"] .border-orange-100,
-html[data-pwa-role="superadmin"] .border-orange-200,
-html[data-pwa-role="superadmin"] .border-orange-300,
-html[data-pwa-role="superadmin"] .border-orange-400,
-html[data-pwa-role="superadmin"] .border-orange-500,
-html[data-pwa-role="superadmin"] .hover\:border-orange-200:hover,
-html[data-pwa-role="superadmin"] .hover\:border-orange-300:hover,
-html[data-pwa-role="superadmin"] .hover\:border-orange-400:hover {
-  border-color: #a7f3d0 !important;
-}
-
-html[data-pwa-role="superadmin"] .focus\:border-orange-500:focus {
-  border-color: #047857 !important;
-}
-
-html[data-pwa-role="superadmin"] .ring-orange-100,
-html[data-pwa-role="superadmin"] .ring-orange-200,
-html[data-pwa-role="superadmin"] .ring-orange-300 {
-  --tw-ring-color: #d1fae5 !important;
-}
-
-html[data-pwa-role="superadmin"] .accent-orange-500 {
-  accent-color: #047857 !important;
-}
-
-html[data-pwa-role="superadmin"] .from-\[\#FF8A3D\].to-\[\#FF5C00\],
-html[data-pwa-role="superadmin"] .from-orange-400.to-orange-600 {
-  --tw-gradient-from: #10b981 var(--tw-gradient-from-position) !important;
-  --tw-gradient-to: #047857 var(--tw-gradient-to-position) !important;
-  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
-}
+.saas-page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; padding: .25rem 0; }
+.saas-page-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.saas-page-header-badge { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid #f5deca; border-radius: .6rem; background: #fff8f1; padding: .45rem .7rem; color: #a94e04; font-size: .75rem; font-weight: 700; }
+[data-testid="saas-console-shell"] main :where(div, section, article)[class*="rounded-3xl"][class*="bg-white"] { border-radius: .85rem; }
 
 .saas-dashboard-panels { color: #141a29; }
 .saas-dashboard-currency { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .6rem; font-size: .75rem; color: #64748b; }
@@ -306,6 +208,7 @@ html[data-pwa-role="superadmin"] .from-orange-400.to-orange-600 {
   .saas-dashboard-profile strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
   .saas-dashboard-profile small { color: #64748b; font-size: 11px; }
   .saas-dashboard-avatar { display: grid; width: 37px; height: 37px; place-items: center; border-radius: 50%; background: #ff8616; color: white; font-size: 12px; font-weight: 800; }
+  .saas-desktop-actions { min-height: 60px; align-items: center; justify-content: flex-end; gap: .75rem; border-bottom: 1px solid #e8e4de; background: #fff; padding: 8px 22px; }
   [data-testid="saas-console-shell"] main.saas-dashboard-main { background: #faf9f7; }
   .saas-dashboard-main { padding: 28px 22px 40px !important; }
   .saas-console-main { padding-bottom: 2rem !important; }

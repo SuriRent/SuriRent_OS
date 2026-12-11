@@ -93,9 +93,9 @@ function PlanCard({ plan, onSave, onDelete, isNew = false, onCancel }) {
   return (
     <div className={`min-w-0 overflow-hidden rounded-3xl border bg-white shadow-sm ${draft.active ? 'border-slate-200' : 'border-slate-200 opacity-70'}`}
       data-testid={`plan-card-${plan.id || 'new'}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50/60 px-5 py-4">
+      <div className="flex items-center justify-between gap-2 border-b border-orange-100 bg-orange-50/60 px-5 py-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-orange-500 text-white flex items-center justify-center">
             <Package className="w-4.5 h-4.5" />
           </div>
           <div className="min-w-0">

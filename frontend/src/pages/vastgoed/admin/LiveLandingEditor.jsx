@@ -341,8 +341,8 @@ export default function LiveLandingEditor() {
       {/* Toolbar */}
       <div className="flex max-h-[34dvh] shrink-0 flex-wrap items-center gap-2 overflow-y-auto border-b border-slate-200 bg-white px-4 py-4 lg:max-h-none lg:px-6">
         <div className="flex items-center gap-2 mr-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Paintbrush className="h-5 w-5" /></span>
-          <div><p className="text-[9px] font-black uppercase tracking-widest text-emerald-700">Website</p><h1 className="font-extrabold text-slate-900">Landing Editor</h1></div>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-orange-700"><Paintbrush className="h-5 w-5" /></span>
+          <div><p className="text-[9px] font-black uppercase tracking-widest text-orange-700">Website</p><h1 className="font-extrabold text-slate-900">Landing Editor</h1></div>
         </div>
 
         {/* Device switcher */}
@@ -373,7 +373,7 @@ export default function LiveLandingEditor() {
           data-testid="landing-content-toggle"
           aria-expanded={contentOpen}
           className={`h-9 px-3 rounded-lg border text-xs font-bold transition ${
-            contentOpen ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+            contentOpen ? 'border-orange-300 bg-orange-50 text-orange-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
           }`}>
           Inhoud ({editableFields.length})
         </button>
@@ -396,9 +396,9 @@ export default function LiveLandingEditor() {
         <button onClick={migrateWebP} disabled={migrating}
           data-testid="landing-migrate-webp"
           title="Converteer alle bestaande landing-afbeeldingen naar WebP"
-          className="h-9 px-3 rounded-lg border border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50 text-emerald-700 font-bold text-xs flex items-center gap-1.5 disabled:opacity-50">
+          className="h-9 px-3 rounded-lg border border-orange-200 hover:border-orange-400 hover:bg-orange-50 text-orange-700 font-bold text-xs flex items-center gap-1.5 disabled:opacity-50">
           {migrating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : (
-            <span className="text-[9px] font-black px-1 py-0.5 bg-emerald-100 rounded">WebP</span>
+            <span className="text-[9px] font-black px-1 py-0.5 bg-orange-100 rounded">WebP</span>
           )}
           Migreer
         </button>
@@ -423,7 +423,7 @@ export default function LiveLandingEditor() {
 
         <button onClick={publish} disabled={publishing || (!hasUnpublished && !dirty)}
           data-testid="landing-publish"
-          className="h-9 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-sm flex items-center gap-1.5 disabled:opacity-50 shadow-md shadow-emerald-500/25">
+          className="h-9 px-4 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-sm flex items-center gap-1.5 disabled:opacity-50 shadow-md shadow-orange-500/25">
           {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Eye className="w-4 h-4" />}
           Publiceer live
         </button>
@@ -432,12 +432,12 @@ export default function LiveLandingEditor() {
       <div className="grid grid-cols-2 gap-2 border-b border-slate-200 bg-white p-2 lg:hidden">
         <button type="button" onClick={() => setMobileView('preview')}
           aria-pressed={mobileView === 'preview'} data-testid="landing-mobile-preview"
-          className={`min-h-10 rounded-lg text-sm font-bold ${mobileView === 'preview' ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+          className={`min-h-10 rounded-lg text-sm font-bold ${mobileView === 'preview' ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-700'}`}>
           Voorbeeld
         </button>
         <button type="button" onClick={() => { setContentOpen(true); setMobileView('content'); }}
           aria-pressed={mobileView === 'content'} data-testid="landing-mobile-edit"
-          className={`min-h-10 rounded-lg text-sm font-bold ${mobileView === 'content' ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+          className={`min-h-10 rounded-lg text-sm font-bold ${mobileView === 'content' ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-700'}`}>
           Bewerken ({editableFields.length})
         </button>
       </div>
@@ -450,7 +450,7 @@ export default function LiveLandingEditor() {
       )}
 
       {/* Iframe preview and automatically discovered content fields */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F0F5F2] lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#FAF9F7] lg:flex-row">
         {loading ? (
           <div className="flex-1 flex items-center justify-center">
             <Loader2 className="w-8 h-8 text-orange-500 animate-spin" />
@@ -492,12 +492,12 @@ export default function LiveLandingEditor() {
                     const current = getPath(draft || {}, field.path);
                     const value = current == null ? field.value : String(current);
                     return (
-                      <label key={field.path} className="block rounded-xl border border-slate-200 p-3 hover:border-emerald-300">
+                      <label key={field.path} className="block rounded-xl border border-slate-200 p-3 hover:border-orange-300">
                         <span className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700">
                           <span className="truncate">{field.label}</span>
                           {field.kind !== 'media' && (
                             <button type="button" onClick={() => focusField(field.path)}
-                              className="shrink-0 text-[10px] font-bold text-emerald-700 hover:underline">
+                              className="shrink-0 text-[10px] font-bold text-orange-700 hover:underline">
                               Toon
                             </button>
                           )}
@@ -521,7 +521,7 @@ export default function LiveLandingEditor() {
                                   mediaType: getPath(draft || {}, field.typePath) || field.mediaType,
                                   allowVideo: true,
                                 })}
-                                className="min-h-9 flex-1 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800">
+                                className="min-h-9 flex-1 rounded-lg bg-orange-500 px-3 text-xs font-bold text-white hover:bg-orange-600">
                                 Foto of video kiezen
                               </button>
                               {value && (
@@ -541,11 +541,11 @@ export default function LiveLandingEditor() {
                           <textarea value={value} onChange={(event) => updateField(field.path, event.target.value)}
                             rows={Math.min(5, Math.max(2, value.split('\n').length))}
                             data-testid={`landing-field-${field.path.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
-                            className="mt-2 w-full resize-y rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none" />
+                            className="mt-2 w-full resize-y rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-800 focus:border-orange-500 focus:outline-none" />
                         ) : (
                           <input value={value} onChange={(event) => updateField(field.path, event.target.value)}
                             type="text" data-testid={`landing-field-${field.path.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
-                            className="mt-2 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none" />
+                            className="mt-2 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-800 focus:border-orange-500 focus:outline-none" />
                         )}
                         {field.kind === 'image' && value && (
                           <img loading="lazy" src={assetPreviewUrl(value)}

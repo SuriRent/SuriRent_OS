@@ -306,7 +306,7 @@ function SaasContractFilters({ filter, onFilterChange, counts, mobile = false })
           aria-pressed={filter === value}
           data-testid={`saas-contract-${mobile ? 'mobile-' : ''}filter-${value}`}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
-            filter === value ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            filter === value ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
           }`}>
           {label} <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${filter === value ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>{counts[value]}</span>
         </button>
@@ -384,7 +384,7 @@ function SaasContracts({ items, setItems, filter }) {
                 : '';
             return (
               <div key={c.id} data-testid={`saas-contract-${c.id}`}
-                className="flex w-full min-w-0 flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-200">
+                className="flex w-full min-w-0 flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-orange-200">
                 <div className={`w-11 h-11 rounded-xl ${classes.icon} flex items-center justify-center shrink-0`}>
                   <FileSignature className="w-5 h-5" />
                 </div>
@@ -465,7 +465,7 @@ function SaasEmployees() {
             return (
               <div key={u.id} data-testid={`saas-emp-${u.id}`}
                 className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 font-black text-sm">
+                <div className="w-12 h-12 rounded-2xl bg-orange-50 text-orange-700 flex items-center justify-center shrink-0 font-black text-sm">
                   {initials}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -5067,7 +5067,7 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
             data-testid={`tab-${id}`} data-active={selected ? 'true' : 'false'}
             aria-current={selected ? 'page' : undefined}
             className={`${SAAS_MOBILE_DOCK_IDS.includes(id) ? 'flex' : 'hidden md:flex'} min-w-[64px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-center text-[10px] font-bold transition sm:min-w-[76px] sm:text-xs ${
-              selected ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-emerald-50 hover:text-emerald-800'
+              selected ? 'bg-orange-500 text-white shadow-md' : 'text-slate-500 hover:bg-orange-50 hover:text-orange-700'
             }`}>
             <Icon className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" strokeWidth={selected ? 2.5 : 2} />
             <span className="w-full truncate">{item.label}</span>
@@ -5079,7 +5079,7 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
         data-active={!SAAS_DOCK_IDS.includes(tab) ? 'true' : 'false'}
         data-active-mobile={!SAAS_MOBILE_DOCK_IDS.includes(tab) ? 'true' : 'false'}
         className={`flex min-w-[64px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-center text-[10px] font-bold transition sm:min-w-[76px] sm:text-xs ${
-          !SAAS_DOCK_IDS.includes(tab) ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-emerald-50 hover:text-emerald-800'
+          !SAAS_DOCK_IDS.includes(tab) ? 'bg-orange-500 text-white shadow-md' : 'text-slate-500 hover:bg-orange-50 hover:text-orange-700'
         }`}>
         <MoreHorizontal className="h-5 w-5 sm:h-6 sm:w-6" />
         <span className="w-full truncate">Meer</span>
@@ -5153,7 +5153,7 @@ function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount,
       {tab === 'plans' && (
         <div className="border-t border-slate-100 px-3 py-2">
           <button type="button" onClick={onCreatePlan} data-testid="plan-add-mobile-btn"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700">
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-orange-500 px-3 text-xs font-bold text-white hover:bg-orange-600">
             <Plus className="h-4 w-4" /> Nieuw pakket
           </button>
         </div>
@@ -5232,37 +5232,12 @@ function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount,
 }
 
 function SaasConsoleDesktopTopbar({
-  user, tab, tabs, onChange, companySearchQuery, onCompanySearchChange, companyStatusFilter, onCompanyStatusChange,
+  tab, companySearchQuery, onCompanySearchChange, companyStatusFilter, onCompanyStatusChange,
   onCreateCompany, onRefreshCompanies, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan,
 }) {
-  const current = tabs.find((item) => item.id === tab);
-  const CurrentIcon = current?.icon || LayoutDashboard;
-  const group = groupTabs(tabs).find((item) => item.items.some((entry) => entry.id === tab));
+  if (!['companies', 'saas_contracts', 'saas_payments', 'saas_invoices', 'plans'].includes(tab)) return null;
   return (
-    <header className="hidden xl:flex mx-5 mt-5 min-h-[76px] shrink-0 items-center justify-between gap-4 rounded-2xl bg-white px-7 shadow-sm"
-      data-testid="saas-console-header">
-      <div className="flex min-w-0 items-center gap-5">
-        <div className="flex shrink-0 items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-50 p-2">
-            <img src="/superadmin-favicon.svg" alt="" className="h-full w-full object-contain" />
-          </div>
-          <div>
-            <p className="text-xl font-black tracking-tight text-[#1B2A5C]">SuriRent</p>
-            <p className="text-[9px] font-black uppercase tracking-[0.16em] text-[#FF5C00]">Superadmin</p>
-          </div>
-        </div>
-        <span className="h-10 w-px shrink-0 bg-slate-200" aria-hidden="true" />
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F1F3F9] text-[#FF5C00]">
-            <CurrentIcon className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{group?.label || 'Platform'}</p>
-            <h1 className="truncate text-lg font-black text-slate-900" data-testid="saas-console-page-title">{current?.label || 'Overzicht'}</h1>
-          </div>
-        </div>
-      </div>
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="saas-desktop-actions hidden xl:flex" data-testid="saas-console-page-actions">
         {tab === 'companies' && (
           <div className="flex min-w-0 items-center gap-2">
             <div className="relative min-w-[190px] w-[240px] max-w-[22vw]">
@@ -5270,7 +5245,7 @@ function SaasConsoleDesktopTopbar({
               <input type="text" value={companySearchQuery} onChange={(event) => onCompanySearchChange(event.target.value)}
                 placeholder="Zoek naam, e-mail, pakket of slug"
                 aria-label="Bedrijven zoeken" data-testid="company-topbar-search"
-                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-10 text-sm outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100" />
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-10 text-sm outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-100" />
               {companySearchQuery && (
                 <button type="button" onClick={() => onCompanySearchChange('')}
                   aria-label="Zoekopdracht wissen" data-testid="company-topbar-search-clear"
@@ -5281,7 +5256,7 @@ function SaasConsoleDesktopTopbar({
             </div>
             <select value={companyStatusFilter} onChange={(event) => onCompanyStatusChange(event.target.value)}
               aria-label="Filter bedrijven op status" data-testid="company-topbar-status"
-              className="h-10 w-[162px] shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-700 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100">
+              className="h-10 w-[162px] shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-700 outline-none transition focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-100">
               <option value="all">Alle status</option>
               <option value="active">Actief abonnement</option>
               <option value="trial">Proefperiode</option>
@@ -5310,25 +5285,11 @@ function SaasConsoleDesktopTopbar({
         )}
         {tab === 'plans' && (
           <button type="button" onClick={onCreatePlan} data-testid="plan-add-btn"
-            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white hover:bg-emerald-700">
+            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-orange-500 px-3 text-sm font-bold text-white hover:bg-orange-600">
             <Plus className="h-4 w-4" /> Nieuw pakket
           </button>
         )}
-        <div className={`${['saas_contracts', 'saas_invoices'].includes(tab) ? 'hidden 2xl:flex' : 'flex'} shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2`}>
-          <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]" />
-          <span className="text-xs font-bold text-slate-700">{user?.name || user?.email || 'Superadmin'}</span>
-        </div>
-        <button type="button" onClick={() => onChange('saas_settings')}
-          data-testid="saas-desktop-settings" aria-label="Instellingen" title="Instellingen"
-          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
-            tab === 'saas_settings'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-              : 'border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
-          }`}>
-          <SettingsIcon className="h-5 w-5" />
-        </button>
-      </div>
-    </header>
+    </div>
   );
 }
 
@@ -5614,10 +5575,10 @@ export default function AdminDashboard() {
             paymentTopbarRef={setPaymentMobileTopbar}
             invoiceTopbarRef={setInvoiceMobileTopbar}
             onCreatePlan={() => setPlansCreateRequest((request) => request + 1)}
-          />{tab === 'saas_overview' ? <SaasDashboardTopbar user={user} onChange={handleSetTab}
+          /><SaasDashboardTopbar user={user} onChange={handleSetTab}
             onMenu={() => setSaasSidebarCollapsed((value) => !value)}
-            onSearch={(query) => { setCompanySearchQuery(query); handleSetTab('companies'); }} /> : <SaasConsoleDesktopTopbar
-            user={user} tab={tab} tabs={tabs} onChange={handleSetTab} companySearchQuery={companySearchQuery}
+            onSearch={(query) => { setCompanySearchQuery(query); handleSetTab('companies'); }} /><SaasConsoleDesktopTopbar
+            tab={tab} companySearchQuery={companySearchQuery}
             companyStatusFilter={companyStatusFilter}
             onCompanySearchChange={setCompanySearchQuery}
             onCompanyStatusChange={setCompanyStatusFilter}
@@ -5627,7 +5588,7 @@ export default function AdminDashboard() {
             paymentTopbarRef={setPaymentTopbar}
             invoiceTopbarRef={setInvoiceTopbar}
             onCreatePlan={() => setPlansCreateRequest((request) => request + 1)}
-          />}</>
+          /></>
           : <><MobileTopLogo user={user} activeCompany={activeCompany} /><DesktopTopBar user={user} activeCompany={activeCompany} tab={tab} tabs={tabs} onManual={() => setManualOpen(true)} /></>}
         <ImpersonationBanner />
         <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F4F7F6] saas-console-main' : ''}${isSaasConsole && tab === 'saas_overview' ? ' saas-dashboard-main' : ''}`}>

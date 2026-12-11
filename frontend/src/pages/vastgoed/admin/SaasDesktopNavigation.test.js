@@ -50,3 +50,11 @@ test('dashboard search submits the entered company query', async () => {
   await act(async () => host.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect(onSearch).toHaveBeenCalledWith('Voorbeeld');
 });
+
+test('desktop topbar opens notifications and settings', async () => {
+  const onChange = jest.fn();
+  await act(async () => root.render(<SaasDashboardTopbar user={{ name: 'Voorbeeld Beheerder' }} onSearch={jest.fn()} onChange={onChange} onMenu={jest.fn()} />));
+  await act(async () => host.querySelector('[aria-label="Notificaties"]').click());
+  await act(async () => host.querySelector('[aria-label="Superadmin instellingen"]').click());
+  expect(onChange.mock.calls).toEqual([['saas_notifications'], ['saas_settings']]);
+});
