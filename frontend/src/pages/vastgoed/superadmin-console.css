@@ -75,10 +75,6 @@ html[data-pwa-role="superadmin"] body {
   color: #5d6572;
 }
 
-[data-testid="saas-console-dock"] button[data-testid="saas-dock-back"] {
-  color: #fff;
-}
-
 [data-testid="saas-console-shell"] main :where(input, select, textarea):focus {
   border-color: #ff8616;
   outline-color: #ff8616;
@@ -111,10 +107,6 @@ html[data-pwa-role="superadmin"] body {
   .saas-console-dock {
     min-height: 68px;
     border-radius: 20px 20px 0 0;
-  }
-
-  .saas-console-dock button {
-    min-width: 0;
   }
 
   [data-testid="saas-console-more"][data-active-mobile="true"] {
@@ -302,90 +294,4 @@ html[data-pwa-role="superadmin"] body {
     padding-bottom: max(env(safe-area-inset-bottom, 0px), 1rem);
     overscroll-behavior: contain;
   }
-}
-
-.company-kiosk-page { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
-.company-kiosk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.company-kiosk-card { display: flex; min-width: 0; min-height: 190px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 1px solid #e8ebef; border-radius: 18px; background: #fff; padding: 14px; text-align: center; box-shadow: 0 6px 20px #1e293b08; }
-.company-kiosk-card > * { flex-shrink: 0; }
-.company-kiosk-card:hover, .company-kiosk-card:focus-visible, .company-kiosk-card.is-scoped { border-color: #ff8616; }
-.company-kiosk-avatar { display: grid; width: 62px; height: 62px; flex: none; place-items: center; border: 4px solid #fff4ea; border-radius: 50%; background: #ffead9; color: #ff6812; }
-.company-kiosk-name { max-width: 100%; overflow: hidden; color: #14213d; font-size: 17px; font-weight: 850; text-overflow: ellipsis; white-space: nowrap; }
-.company-kiosk-plan, .company-kiosk-outstanding { max-width: 100%; overflow: hidden; color: #64748b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.company-kiosk-outstanding { font-weight: 700; }
-.company-kiosk-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
-.company-kiosk-pagination button { min-width: 36px; height: 36px; border: 1px solid #dfe5ec; border-radius: 10px; background: #fff; padding: 0 8px; font-size: 13px; font-weight: 700; }
-.company-kiosk-pagination button[aria-current="page"] { border-color: #ff791b; background: #ff791b; color: #fff; }
-.company-kiosk-pagination button:disabled { opacity: .4; }
-.company-kiosk-filters { display: flex; flex-wrap: wrap; gap: 8px; }
-.company-kiosk-filters button { min-height: 36px; border: 1px solid #dfe5ec; border-radius: 999px; background: #fff; padding: 0 14px; color: #17213c; font-size: 12px; font-weight: 750; }
-.company-kiosk-filters button[aria-pressed="true"] { border-color: #ff8616; color: #f36b0d; }
-.company-kiosk-filters button span { margin-left: 4px; border-radius: 999px; background: #f2f4f7; padding: 2px 6px; color: #718096; font-size: 10px; }
-.company-kiosk-panels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.company-kiosk-panels[hidden] { display: none; }
-.company-kiosk-detail, .company-kiosk-payment { display: flex; min-width: 0; min-height: 270px; flex-direction: column; border: 1px solid #e5e9ef; border-radius: 17px; background: #fff; padding: 20px; }
-.company-kiosk-payment { align-items: center; justify-content: center; text-align: center; }
-.company-kiosk-wallet { display: grid; width: 66px; height: 66px; place-items: center; border-radius: 16px; background: #ffead9; color: #ff7117; }
-.company-kiosk-amount { margin-top: 8px; color: #0f172a; font-size: clamp(24px, 3vw, 43px); font-weight: 900; }
-.company-kiosk-dock { position: fixed; right: 0; bottom: 0; left: 0; z-index: 1; display: flex; min-height: 70px; overflow-x: auto; border-radius: 20px 20px 0 0; background: #fff; padding: 5px 8px max(5px, env(safe-area-inset-bottom)); box-shadow: 0 -7px 25px #1e293b10; }
-.company-kiosk-dock button { display: flex; min-width: 80px; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-right: 1px solid #e4e9ef; color: #14213d; font-size: 11px; font-weight: 750; }
-.company-kiosk-dock button:first-child, .company-kiosk-dock button[data-active="true"] { border: 0; border-radius: 16px; background: #ff791b; color: #fff; }
-.company-payment-shell { display: flex; width: 100%; height: 100%; min-height: 0; flex-direction: column; }
-.company-payment-header { display: flex; min-height: 68px; flex: none; align-items: center; gap: 20px; border-radius: 0 0 20px 20px; background: #fff; padding: 8px 24px; box-shadow: 0 5px 22px #19274012; }
-.company-payment-brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; color: #17234a; font-size: 22px; }
-.company-payment-brand svg { color: #ff6812; }
-.company-payment-stage { border-left: 1px solid #dce3ec; padding-left: 20px; color: #17213c; font-size: 14px; font-weight: 700; }
-.company-payment-content { min-height: 0; flex: 1; overflow-y: auto; padding: 14px 22px; }
-.company-payment-content > :not(.company-payment-selection):not([role="alert"]) { max-width: 760px; margin-right: auto; margin-left: auto; }
-.company-payment-selection { display: grid; min-height: 100%; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
-.company-payment-list, .company-payment-summary { display: flex; min-width: 0; flex-direction: column; border: 1px solid #e5e9ef; border-radius: 17px; background: #fff; padding: 14px; }
-.company-payment-summary { justify-content: center; text-align: center; }
-.company-payment-method-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; padding: 20px 0; }
-.company-payment-method { display: flex; min-height: 180px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border: 2px solid #e2e8f0; border-radius: 20px; background: #fff; padding: 16px; text-align: center; }
-.company-payment-method.is-selected { border-color: #ff791b; box-shadow: 0 0 0 3px #fff3e8; }
-.company-payment-confirm { width: min(100%, 560px); padding-top: 20px; }
-.company-payment-dock { display: flex; min-height: 70px; flex: none; gap: 4px; border-radius: 20px 20px 0 0; background: #fff; padding: 5px 8px max(5px, env(safe-area-inset-bottom)); box-shadow: 0 -7px 25px #1e293b10; }
-.company-payment-dock button { display: flex; min-width: 0; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 14px; color: #17213c; font-size: 11px; font-weight: 750; }
-.company-payment-dock button:first-child, .company-payment-dock button.is-active { background: #ff791b; color: #fff; }
-.company-payment-dock button:disabled { opacity: .5; }
-@media (max-width: 767px) {
-  .company-payment-brand { font-size: 16px; }
-  .company-payment-header { gap: 8px; padding-inline: 12px; }
-  .company-payment-stage { padding-left: 8px; font-size: 11px; }
-  .company-payment-selection { grid-template-columns: minmax(0, 1fr); }
-  .company-payment-summary { min-height: 150px; }
-}
-@media (min-width: 768px) {
-  .company-kiosk-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .company-kiosk-panels { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-  .company-kiosk-detail, .company-kiosk-payment { min-height: min(62vh, 570px); }
-}
-@media (min-width: 1024px) {
-  .company-kiosk-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-}
-@media (min-width: 1280px) {
-  .saas-desktop-content { margin-left: 0; }
-  .saas-dashboard-topbar { border: 0; border-radius: 0 0 22px 22px; box-shadow: 0 5px 22px #19274012; }
-  .saas-kiosk-brand { display: flex; align-items: center; gap: 12px; white-space: nowrap; color: #17234a; font-size: 24px; font-weight: 850; }
-  .saas-kiosk-brand svg { color: #ff6812; }
-  .saas-kiosk-scope { display: flex; height: 36px; align-items: center; gap: 8px; border-left: 1px solid #dce3ec; padding-left: 20px; font-size: 14px; font-weight: 700; }
-  .saas-dashboard-search { width: min(330px, 30%); }
-  [data-testid="saas-console-shell"], [data-testid="saas-console-shell"] main { background: #f0f1f3; }
-  .saas-console-main { padding-bottom: 100px !important; }
-  .company-kiosk-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .company-kiosk-detail, .company-kiosk-payment { min-height: calc(100dvh - 76px - 70px - 40px); }
-}
-@media (min-width: 1280px) and (min-height: 760px) {
-  .saas-company-main { height: calc(100dvh - 76px); flex: none; padding: 14px 28px 90px !important; }
-  .saas-company-main > div, .saas-company-main > div > div { height: 100%; }
-  .company-kiosk-page { height: 100%; }
-  .company-kiosk-grid { min-height: 0; flex: 1; grid-template-rows: repeat(2, minmax(0, 1fr)); }
-  .company-kiosk-card { min-height: 0; }
-}
-@media (min-width: 1280px) and (min-height: 760px) and (max-height: 900px) {
-  .company-kiosk-card { gap: 3px; padding: 6px; }
-  .company-kiosk-card .company-kiosk-avatar { width: 42px; height: 42px; border-width: 3px; }
-  .company-kiosk-card .company-kiosk-avatar svg { width: 21px; height: 21px; }
-  .company-kiosk-name { font-size: 14px; }
-  .company-kiosk-card > span { font-size: 10px; }
 }

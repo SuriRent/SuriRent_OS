@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, ChevronDown, ChevronRight, Crown, Home, Menu, Search, Settings } from 'lucide-react';
+import { Bell, ChevronDown, ChevronRight, Crown, Menu, Search, Settings } from 'lucide-react';
 
 const primary = [
   'saas_overview', 'companies', 'saas_employees', 'plans', 'saas_invoices',
@@ -55,16 +55,15 @@ export function SaasDashboardTopbar({ user, onChange, onMenu, onSearch }) {
   const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   return (
     <header className="saas-dashboard-topbar" data-testid="saas-console-header">
-      <button className="saas-kiosk-brand" type="button" onClick={() => onChange('saas_overview')}><Home size={34} /><strong>SuriRent N.V.</strong></button>
-      <button className="saas-kiosk-scope" type="button" onClick={onMenu} aria-label="Navigatiemenu openen">Superadmin <ChevronDown size={16} /></button>
-      <div className="saas-dashboard-top-spacer" />
+      <button className="saas-dashboard-top-icon" type="button" onClick={onMenu} aria-label="Zijbalk in- of uitklappen"><Menu size={23} /></button>
       <form className="saas-dashboard-search" onSubmit={(event) => {
         event.preventDefault();
         onSearch(query.trim());
       }}>
         <Search size={20} />
-        <input aria-label="Zoek bedrijven" placeholder="Zoek bedrijven..." value={query} onChange={(event) => { setQuery(event.target.value); onSearch(event.target.value); }} />
+        <input aria-label="Zoek bedrijven" placeholder="Zoek bedrijven..." value={query} onChange={(event) => setQuery(event.target.value)} />
       </form>
+      <div className="saas-dashboard-top-spacer" />
       <button type="button" className="saas-dashboard-top-icon" onClick={() => onChange('saas_notifications')} aria-label="Notificaties"><Bell size={23} /></button>
       <button type="button" className="saas-dashboard-profile" onClick={() => onChange('saas_settings')} data-testid="saas-desktop-settings" aria-label="Superadmin instellingen">
         <span className="saas-dashboard-avatar">{initials}</span>
