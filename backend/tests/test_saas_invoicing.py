@@ -228,7 +228,7 @@ def _initialize_saas_payment_routes():
 
 
 def test_billing_returns_registration_customer_only_for_pending_registration():
-    from billing_access import billing_access_state
+    from billing_access import billing_access_state, company_billing_access
 
     source = ast.parse((Path(__file__).parents[1] / "server.py").read_text(encoding="utf-8-sig"))
     handler = next(node for node in source.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "billing_me")
@@ -248,6 +248,7 @@ def test_billing_returns_registration_customer_only_for_pending_registration():
         "apply_scheduled_plan_change": AsyncMock(side_effect=lambda database, company, now: company),
         "_plan_for_company": AsyncMock(return_value={"amount": 100, "currency": "SRD"}),
         "billing_access_state": billing_access_state,
+        "company_billing_access": company_billing_access,
         "now_utc": lambda: datetime.now(timezone.utc),
         "datetime": datetime,
     }
@@ -261,6 +262,69 @@ def test_billing_returns_registration_customer_only_for_pending_registration():
     db.companies.documents[0]["billing_status"] = "active"
     result = asyncio.run(namespace["billing_me"](user))
     assert result["registration_customer"] is None
+
+
+def test_overdue_access_tracks_oldest_unpaid_invoice_and_payment():
+    from billing_access import company_billing_access
+
+    async def scenario():
+        db = _Database()
+        db.subscription_invoices.documents.extend([
+            {"id": "old", "company_id": "company-a", "status": "open", "amount": 100, "due_date": "2026-12-10"},
+            {"id": "new", "company_id": "company-a", "status": "open", "amount": 100, "paid_amount": 40, "due_date": "2026-12-20"},
+            {"id": "settled", "company_id": "company-a", "status": "open", "amount": 100, "paid_amount": 100, "due_date": "2026-01-10"},
+            {"id": "merged", "company_id": "company-a", "status": "open", "amount": 100, "due_date": "2026-01-10", "merged_into_invoice_id": "old"},
+            {"id": "other", "company_id": "company-b", "status": "open", "amount": 100, "due_date": "2026-01-10"},
+        ])
+        now = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        db.companies.documents.append({"id": "company-a", "billing_status": "active", "subscription_started_at": "2026-01-01"})
+        company = db.companies.documents[0]
+        access = await company_billing_access(db, company, now)
+        assert access["overdue_at"] == "2026-12-11T03:00:00+00:00"
+        assert access["access_restricted"]
+        db.subscription_invoices.documents[0]["status"] = "paid"
+        access = await company_billing_access(db, company, now)
+        assert access["overdue_at"] == "2026-12-21T03:00:00+00:00"
+        assert access["access_restricted"]
+        db.subscription_invoices.documents[1]["status"] = "paid"
+        access = await company_billing_access(db, company, now)
+        assert access["status"] == "active"
+        assert not access["access_restricted"]
+        assert "billing_overdue_restricted_at" not in company
+
+    asyncio.run(scenario())
+
+
+def test_restricted_access_keeps_billing_export_and_kiosk_payments():
+    import re
+    from starlette.requests import Request
+
+    source = ast.parse((Path(__file__).parents[1] / "server.py").read_text(encoding="utf-8-sig"))
+    nodes = [node for node in source.body if isinstance(node, ast.FunctionDef)
+             and node.name in {"_billing_request_is_allowed", "_kiosk_billing_request_is_allowed"}]
+    namespace = {"Optional": __import__("typing").Optional, "Request": Request, "re": re}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "<billing access>", "exec"), namespace)
+
+    def request(method, path):
+        return Request({"type": "http", "method": method, "path": path, "headers": [], "query_string": b""})
+
+    allowed = namespace["_billing_request_is_allowed"]
+    for method, path in [
+        ("GET", "/api/billing/me/invoices"), ("GET", "/api/companies/me/backup"),
+        ("POST", "/api/saas-uni5pay/create-payment"), ("GET", "/api/saas-uni5pay/payment-status/123"),
+        ("POST", "/api/saas-stripe/create-intent"), ("POST", "/api/billing/me/bank-confirm"),
+        ("POST", "/api/auth/logout"), ("POST", "/api/auth/admin-to-kiosk"),
+    ]:
+        assert allowed(request(method, path), "past_due"), path
+    assert not allowed(request("GET", "/api/tenants"), "past_due")
+    kiosk = namespace["_kiosk_billing_request_is_allowed"]
+    for method, path in [
+        ("GET", "/api/kiosk/tenants/123"), ("POST", "/api/kiosk/payments"),
+        ("POST", "/api/kiosk/uni5pay/request"), ("POST", "/api/kiosk/mope/request"),
+        ("POST", "/api/kiosk/customer-displays/claim"), ("PUT", "/api/kiosk/customer-displays/123"),
+    ]:
+        assert kiosk(request(method, path)), path
+    assert not kiosk(request("POST", "/api/kiosk/tenants/123/notes"))
 
 
 class SaaSPlanChangeTests(unittest.TestCase):
@@ -1224,6 +1288,10 @@ class SaaSInvoicingTests(unittest.TestCase):
                 self.assertEqual([row["invoice_id"] for row in first], ["december"])
                 self.assertEqual(await superadmin.saas_auto_invoice_tick(), [])
                 clock[0] = datetime(2027, 1, 28, 12, tzinfo=timezone.utc)
+                db.companies.documents[0].update({
+                    "billing_status": "expired",
+                    "subscription_started_at": "2026-10-01",
+                })
                 second = await superadmin.saas_auto_invoice_tick()
                 self.assertEqual([row["invoice_id"] for row in second], ["january"])
                 self.assertEqual(await superadmin.saas_auto_invoice_tick(), [])

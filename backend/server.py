@@ -52,7 +52,7 @@ from landing_content import (
     LANDING_DEFAULTS, DRAFT_ID, PUBLISHED_ID, merge_with_defaults,
     ALLOWED_FEATURE_ICONS,
 )
-from billing_access import billing_access_state
+from billing_access import billing_access_state, company_billing_access
 from messente_service import whatsapp_variables
 from utility_receipt import render_utility_receipt_png, utility_receipt_lines
 import utility_cash
@@ -165,7 +165,7 @@ def _billing_restriction_detail(access: dict) -> dict:
     if access["status"] == "pending_payment":
         message = "Betaal de eerste factuur om uw abonnement en beheerfuncties te activeren."
     else:
-        message = "De proefperiode en respijtperiode zijn verlopen. Activeer een abonnement om beheerfuncties te hervatten."
+        message = "De toegang is beperkt. Betaal de achterstallige abonnementsfacturen om beheerfuncties te hervatten."
     return {
         "code": "billing_restricted",
         "status": access["status"],
@@ -208,7 +208,9 @@ def _billing_request_is_allowed(request: Request, status: Optional[str] = None) 
         }
     if path.startswith("/api/billing/"):
         return True
-    if path == "/api/auth/me" and method == "GET":
+    if path.startswith(("/api/saas-uni5pay/", "/api/saas-stripe/", "/api/saas-mope/")) and method in {"GET", "POST"}:
+        return True
+    if path in {"/api/auth/me", "/api/auth/logout", "/api/auth/admin-to-kiosk"} and method in {"GET", "POST"}:
         return True
     if path == "/api/companies/me/profile" and method in {"GET", "PUT"}:
         return True
@@ -222,15 +224,17 @@ def _billing_request_is_allowed(request: Request, status: Optional[str] = None) 
 async def _company_billing_access(company_id: str) -> dict:
     company = await db.companies.find_one(
         {"id": company_id},
-        {"_id": 0, "billing_status": 1, "trial_ends_at": 1, "expired_at": 1, "plan": 1},
+        {"_id": 0, "billing_status": 1, "trial_ends_at": 1, "expired_at": 1,
+         "subscription_started_at": 1, "billing_overdue_restricted_at": 1, "plan": 1},
     ) or {}
-    access = billing_access_state(company)
-    if access["access_restricted"] and company.get("plan"):
+    if company.get("plan"):
         plan = await _plan_for_company(company["plan"], company)
         if float(plan.get("amount") or 0) <= 0:
+            access = billing_access_state(company)
             access["status"] = "active"
             access["access_restricted"] = False
-    return access
+            return access
+    return await company_billing_access(db, {"id": company_id, **company}, now_utc())
 
 
 async def _enforce_user_billing_access(user: dict, request: Request) -> dict:
@@ -245,7 +249,8 @@ async def _enforce_user_billing_access(user: dict, request: Request) -> dict:
     user["_billing_access_restricted"] = access["access_restricted"]
     user["_billing_grace_days_left"] = access["grace_days_left"]
     user["_billing_restricted_at"] = access["restricted_at"]
-    if access["access_restricted"] and not _billing_request_is_allowed(request, access["status"]):
+    kiosk_allowed = user.get("staff") and _kiosk_billing_request_is_allowed(request)
+    if access["access_restricted"] and not kiosk_allowed and not _billing_request_is_allowed(request, access["status"]):
         raise HTTPException(status_code=402, detail=_billing_restriction_detail(access))
     return user
 
@@ -472,8 +477,13 @@ def _kiosk_billing_request_is_allowed(request: Request) -> bool:
         return True
     if path in {
         "/api/kiosk/payments", "/api/kiosk/stripe/intent", "/api/kiosk/uni5pay/request",
-        "/api/kiosk/bank-details/share",
+        "/api/kiosk/mope/request", "/api/kiosk/bank-details/share",
+        "/api/kiosk/customer-displays/claim", "/api/kiosk/customer-displays",
     }:
+        return True
+    if re.fullmatch(r"/api/kiosk/customer-displays/[^/]+", path) and request.method.upper() in {"PUT", "DELETE"}:
+        return True
+    if re.fullmatch(r"/api/kiosk/uni5pay/qr/[^/]+", path):
         return True
     if re.fullmatch(r"/api/kiosk/payment-plans/[^/]+/installments/[^/]+/pay", path):
         return True
@@ -3235,10 +3245,12 @@ async def billing_me(user=Depends(get_current_user)):
     c = await apply_scheduled_plan_change(db, c, now_utc())
     plan_id = c.get("plan", "starter")
     plan = await _plan_for_company(plan_id, c)
-    access = billing_access_state(c)
     if float(plan.get("amount") or 0) <= 0:
+        access = billing_access_state(c)
         access["status"] = "active"
         access["access_restricted"] = False
+    else:
+        access = await company_billing_access(db, {"id": cid, **c}, now_utc())
     status = access["status"]
     days_left = None
     trial_ends = c.get("trial_ends_at")
@@ -3275,6 +3287,7 @@ async def billing_me(user=Depends(get_current_user)):
         "grace_period_days": access["grace_period_days"],
         "grace_days_left": access["grace_days_left"],
         "restricted_at": access["restricted_at"],
+        "overdue_at": access["overdue_at"],
         "plan_id": plan_id,
         "plan": plan,
         "trial_started_at": c.get("trial_started_at"),

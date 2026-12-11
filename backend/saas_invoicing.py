@@ -193,7 +193,7 @@ async def activate_company_after_saas_payment(
         "billing_status": "expired" if overdue_dates else "active",
         "subscription_started_at": company.get("subscription_started_at") or now.isoformat(),
     }
-    unset = {} if overdue_dates else {"expired_at": ""}
+    unset = {} if overdue_dates else {"expired_at": "", "billing_overdue_restricted_at": ""}
     if overdue_dates:
         update["expired_at"] = company.get("expired_at") or min(overdue_dates).isoformat()
     if renews_at and not prorated_upgrade:

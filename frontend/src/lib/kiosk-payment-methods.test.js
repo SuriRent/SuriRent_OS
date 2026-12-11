@@ -23,3 +23,9 @@ test('an older backend cannot offer the legacy direct QR while the payment link 
     uni5pay: { enabled: true, methods: ['qr', 'link'] },
   }, 'SRD').map((method) => method.v)).toEqual(['contant', 'bank', 'uni5pay_link']);
 });
+
+test('keeps both Uni5Pay methods available to other payment flows', () => {
+  expect(kioskPaymentMethods({
+    uni5pay: { enabled: true, methods: ['qr', 'link'], hosted_qr_supported: true },
+  }, 'SRD').map((method) => method.v)).toEqual(['contant', 'bank', 'uni5pay_qr', 'uni5pay_link']);
+});

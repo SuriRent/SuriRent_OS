@@ -17,11 +17,11 @@ const STATUS_META = {
     explanation: 'Uw SuriRent abonnement is opgezegd. U heeft geen toegang meer tot de admin omgeving. Neem contact op met support om uw abonnement te heractiveren.',
   },
   expired: {
-    title: 'Proefperiode verlopen',
+    title: 'Abonnement verlopen',
     color: '#EA580C', // orange-600
     bgFrom: 'from-orange-500/25',
     icon: AlertTriangle,
-    explanation: 'Uw gratis proefperiode is afgelopen. Activeer een abonnement om weer toegang te krijgen tot uw vastgoedgegevens.',
+    explanation: 'Uw abonnement is verlopen. Betaal de achterstallige facturen om de beheerfuncties te herstellen.',
   },
   past_due: {
     title: 'Betaling open',

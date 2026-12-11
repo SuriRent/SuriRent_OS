@@ -11,11 +11,12 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Crown, Building2, CheckCircle, Clock, AlertCircle, ArrowLeft,
+  Monitor, Building2, CheckCircle, Clock, AlertCircle, ArrowLeft,
   RefreshCw, Loader2, Receipt, Banknote, Plus, X, Download, Mail,
 } from 'lucide-react';
 import { api, fmtMoney, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
+import SaasPageHeader from './SaasPageHeader';
 
 const STATUS_META = {
   overdue: { label: 'Achterstand', bg: 'bg-red-100', text: 'text-red-700', icon: AlertCircle, tone: 'from-red-500 to-red-700' },
@@ -92,29 +93,20 @@ export default function SaasKasregister() {
 
   return (
     <div className="w-full min-w-0 space-y-4 text-slate-900" data-testid="saas-kasregister">
-      <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button onClick={() => nav('/admin/companies')} data-testid="kasregister-back"
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-orange-200 hover:text-[#FF5C00]">
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]">
-              <Crown className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#FF5C00]">Financiën</p>
-              <h1 className="text-lg font-black tracking-tight text-slate-900 sm:text-xl">Kasregister per bedrijf</h1>
-            </div>
-          </div>
+      <SaasPageHeader title="Kasregister per bedrijf" icon={Monitor}
+        description="Controleer abonnementen, betalingen en openstaande bedragen."
+        action={<>
+          <button onClick={() => nav('/admin/companies')} data-testid="kasregister-back" aria-label="Terug naar bedrijven"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-orange-300 hover:text-orange-700">
+            <ArrowLeft className="h-4 w-4" />
+          </button>
           <button onClick={load} disabled={refreshing} data-testid="kasregister-refresh"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-orange-200 hover:text-[#FF5C00] disabled:opacity-50 sm:w-auto sm:gap-2 sm:px-4">
+            aria-label="Kasregister vernieuwen"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-orange-300 hover:text-orange-700 disabled:opacity-50 sm:w-auto sm:gap-2 sm:px-4">
             <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             <span className="hidden text-sm font-bold sm:inline">Vernieuwen</span>
           </button>
-        </div>
-        <p className="ml-[104px] mt-1 text-xs text-slate-500">Controleer abonnementen, betalingen en openstaande bedragen.</p>
-      </div>
+        </>} />
 
       <div className="space-y-4">
         {loadError && (
@@ -239,8 +231,8 @@ function StatusCard({ status, count, active, onClick }) {
   const Icon = meta.icon;
   return (
     <button onClick={onClick} data-testid={`status-card-${status}`}
-      className={`relative overflow-hidden rounded-2xl border bg-white p-4 text-left shadow-sm transition-all hover:shadow-md sm:p-5 ${
-        active ? 'border-orange-300 ring-2 ring-orange-100' : 'border-slate-100 hover:border-orange-200'
+      className={`relative overflow-hidden rounded-3xl border bg-white p-4 text-left shadow-sm transition-all hover:shadow-md sm:p-5 ${
+        active ? 'border-orange-400 ring-2 ring-orange-100' : 'border-slate-200 hover:border-orange-200'
       }`}>
       <div className={`mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${meta.tone}`}>
         <Icon className="w-5 h-5 text-white" />
@@ -248,7 +240,7 @@ function StatusCard({ status, count, active, onClick }) {
       <p className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl" data-testid={`status-count-${status}`}>{count}</p>
       <p className="mt-0.5 text-xs font-bold text-slate-500 sm:text-sm">{meta.label}</p>
       {active && (
-        <div className="absolute right-3 top-3 h-2 w-2 rounded-full bg-[#FF5C00]" />
+        <div className="absolute right-3 top-3 h-2 w-2 rounded-full bg-orange-500" />
       )}
     </button>
   );

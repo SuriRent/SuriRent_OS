@@ -59,10 +59,12 @@ async def superadmin_overview(user: dict = Depends(_superadmin)):
     """Aggregate metrics voor het SaaS dashboard, incl. online-count,
     ontvangen inkomsten per valuta en open facturen in de lopende maand."""
     db = _deps.db
-    companies = await db.companies.find({}, {"_id": 0}).to_list(1000)
+    companies = await db.companies.find({}, {"_id": 0}).to_list(None)
     total = len(companies)
     trial = active = expired = cancelled = online_now = 0
     mrr_by_currency: dict[str, float] = {}
+    active_plans: dict[str, int] = {}
+    recent_companies = []
     for c in companies:
         s = await _deps.billing_summary(c)
         st = s["billing_status"]
@@ -70,6 +72,8 @@ async def superadmin_overview(user: dict = Depends(_superadmin)):
             trial += 1
         elif st == "active":
             active += 1
+            plan_name = c.get("plan") or "Onbekend"
+            active_plans[plan_name] = active_plans.get(plan_name, 0) + 1
             interval = (s.get("plan_interval") or "month").lower()
             if interval not in {"lifetime", "once"}:
                 period_count = {"quarter": 3, "year": 12}.get(interval, 1)
@@ -83,6 +87,28 @@ async def superadmin_overview(user: dict = Depends(_superadmin)):
             cancelled += 1
         if _deps.is_online(c.get("last_seen_at")):
             online_now += 1
+        recent_companies.append({
+            "id": c.get("id"), "name": c.get("name"), "slug": c.get("slug"),
+            "plan": c.get("plan"), "billing_status": st,
+            "access_restricted": s.get("access_restricted", False),
+            "grace_days_left": s.get("grace_days_left", 0),
+            "created_at": c.get("created_at"),
+        })
+
+    recent_companies.sort(key=lambda c: str(c.get("created_at") or ""), reverse=True)
+    recent_companies = recent_companies[:5]
+    recent_ids = [company["id"] for company in recent_companies if company.get("id")]
+    if recent_ids:
+        admins = await db.users.find(
+            {"company_id": {"$in": recent_ids}, "role": {"$in": ["admin", "owner"]}},
+            {"_id": 0, "company_id": 1, "name": 1, "created_at": 1},
+        ).sort("created_at", 1).to_list(None)
+        admins_by_company = {}
+        for admin in admins:
+            if admin.get("name"):
+                admins_by_company.setdefault(admin["company_id"], admin["name"])
+        for company in recent_companies:
+            company["admin_name"] = admins_by_company.get(company.get("id"))
 
     paid_invoices = await db.subscription_invoices.count_documents({
         "status": "paid", "merged_into_invoice_id": {"$exists": False},
@@ -96,16 +122,26 @@ async def superadmin_overview(user: dict = Depends(_superadmin)):
     # handmatige mutaties/refunds (positief = in, negatief = uit).
     total_received_by_currency: dict[str, float] = {}
     total_received_srd = 0.0
-    async for pmt in db.subscription_payments.find({}, {"_id": 0, "amount": 1, "currency": 1}):
+    now = _deps.now_utc()
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    months = []
+    for offset in range(5, -1, -1):
+        month_index = month_start.year * 12 + month_start.month - 1 - offset
+        months.append({"month": f"{month_index // 12:04d}-{month_index % 12 + 1:02d}", "by_currency": {}})
+    monthly_payments = {entry["month"]: entry["by_currency"] for entry in months}
+    async for pmt in db.subscription_payments.find({}, {"_id": 0, "amount": 1, "currency": 1, "paid_at": 1}):
         cur = (pmt.get("currency") or "SRD").upper()
         amt = float(pmt.get("amount") or 0)
         total_received_by_currency[cur] = total_received_by_currency.get(cur, 0.0) + amt
         if cur == "SRD":
             total_received_srd += amt
+        paid_at = pmt.get("paid_at")
+        month = str(paid_at or "")[:7]
+        if month in monthly_payments:
+            bucket = monthly_payments[month]
+            bucket[cur] = bucket.get(cur, 0.0) + amt
 
     # Open facturen in de lopende maand — per valuta + telling.
-    now = _deps.now_utc()
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     if month_start.month == 12:
         month_end = month_start.replace(year=month_start.year + 1, month=1)
     else:
@@ -121,6 +157,19 @@ async def superadmin_overview(user: dict = Depends(_superadmin)):
         current_month_open_by_currency[cur] = current_month_open_by_currency.get(cur, 0.0) + amt
         current_month_open_count += 1
 
+    outstanding_by_currency: dict[str, float] = {}
+    outstanding_invoice_count = 0
+    async for iv in db.subscription_invoices.find({
+        "status": {"$in": ["open", "overdue"]},
+        "merged_into_invoice_id": {"$exists": False},
+    }, {"_id": 0, "amount": 1, "paid_amount": 1, "balance_due": 1, "currency": 1}):
+        cur = (iv.get("currency") or "SRD").upper()
+        balance = iv.get("balance_due")
+        if balance is None:
+            balance = float(iv.get("amount") or 0) - float(iv.get("paid_amount") or 0)
+        outstanding_by_currency[cur] = outstanding_by_currency.get(cur, 0.0) + max(0, float(balance))
+        outstanding_invoice_count += 1
+
     return {
         "companies_total": total,
         "trial": trial, "active": active, "expired": expired, "cancelled": cancelled,
@@ -135,6 +184,11 @@ async def superadmin_overview(user: dict = Depends(_superadmin)):
         "total_received_by_currency": total_received_by_currency,
         "current_month_open_count": current_month_open_count,
         "current_month_open_by_currency": current_month_open_by_currency,
+        "monthly_payments": months,
+        "active_plans": active_plans,
+        "recent_companies": recent_companies,
+        "outstanding_by_currency": outstanding_by_currency,
+        "outstanding_invoice_count": outstanding_invoice_count,
     }
 
 
@@ -698,7 +752,7 @@ async def saas_auto_invoice_tick() -> list[dict]:
         plan = await _deps.get_plan(plan_id)
         interval = str((plan or {}).get("interval") or "month").lower()
         expired = c.get("billing_status") == "expired"
-        if expired and (interval != "month" or not c.get("trial_ends_at")):
+        if expired and not c.get("subscription_started_at") and (interval != "month" or not c.get("trial_ends_at")):
             continue
         is_trial_expiry = expired and not c.get("subscription_renews_at") and not c.get("subscription_started_at")
 
@@ -743,7 +797,7 @@ async def saas_auto_invoice_tick() -> list[dict]:
             )
             due_date = _deps.saas_due_date(period_end + timedelta(days=1))
         else:
-            if expired:
+            if expired and not c.get("subscription_started_at"):
                 continue
             renews_at_raw = c.get("subscription_renews_at")
             if not renews_at_raw:

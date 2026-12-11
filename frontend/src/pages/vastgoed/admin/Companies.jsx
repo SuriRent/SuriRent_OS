@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
+import SaasPageHeader from './SaasPageHeader';
 
 const BILLING_STATUSES = {
   pending_payment: { label: 'Wacht op betaling', className: 'bg-amber-50 text-amber-700 ring-amber-200' },
@@ -862,7 +863,10 @@ export default function Companies({
   }
 
   return (
-    <div data-testid="companies-management-page" className="space-y-3 pb-24 sm:pb-6">
+    <div data-testid="companies-management-page" className="space-y-4 pb-24 sm:pb-6">
+      <SaasPageHeader title="Uw bedrijven" icon={Building2}
+        description="Bekijk en beheer de aangesloten bedrijven."
+        badge={!loading && !err ? `${visibleItems.length} ${visibleItems.length === 1 ? 'bedrijf' : 'bedrijven'}` : null} />
       <div className="flex justify-end gap-2 xl:hidden">
         <button onClick={() => { setEditing(null); setShowForm(true); }}
           data-testid="company-new-btn"
@@ -883,7 +887,7 @@ export default function Companies({
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input type="search" value={searchQuery} onChange={(e) => onSearchQueryChange(e.target.value)} placeholder="Zoek naam, e-mail, pakket of slug"
             aria-label="Bedrijven zoeken" data-testid="company-search"
-            className="w-full h-9 rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-xs sm:text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100" />
+            className="w-full h-9 rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-xs sm:text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" />
         </div>
         <select value={statusFilter} onChange={(e) => onStatusFilterChange(e.target.value)} aria-label="Filter bedrijven"
           className="h-9 w-full rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 sm:px-3 sm:text-sm xl:w-48">
@@ -921,9 +925,9 @@ export default function Companies({
             const billing = BILLING_STATUSES[c.billing_status] || BILLING_STATUSES.active;
             return (
               <div key={c.id} data-testid={`company-card-${c.slug}`}
-                className={`flex flex-col rounded-3xl border bg-white p-4 shadow-sm transition-all ${isActive ? 'border-orange-400 ring-2 ring-orange-100' : 'border-slate-200 hover:border-orange-200 hover:shadow-md'}`}>
+                className={`flex flex-col rounded-3xl border bg-white p-5 shadow-sm transition-all ${isActive ? 'border-orange-400 ring-2 ring-orange-100' : 'border-slate-200 hover:border-orange-200 hover:shadow-md'}`}>
                 <div className="flex items-start gap-3">
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-600">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-700">
                     <Building2 className="h-6 w-6" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -945,7 +949,7 @@ export default function Companies({
                     { label: 'Huurders', value: c.stats?.tenants ?? '—' },
                     { label: 'Gebruikers', value: c.stats?.admins ?? '—' },
                   ].map((item) => (
-                    <div key={item.label} className="rounded-2xl bg-slate-50 px-2 py-2.5 text-center">
+                    <div key={item.label} className="rounded-xl border border-slate-100 bg-[#F8FAF9] px-2 py-2.5 text-center">
                       <p className="text-lg font-black text-slate-900">{item.value}</p>
                       <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
                     </div>
@@ -955,12 +959,12 @@ export default function Companies({
                 <div className="mt-4 flex gap-2">
                   <button type="button" onClick={() => setPaymentCompany(c)}
                     data-testid={`company-pay-${c.slug}`}
-                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-3 text-xs font-extrabold text-white hover:bg-[#E05200]">
+                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-orange-500 px-3 text-xs font-extrabold text-white hover:bg-orange-600">
                     <CreditCard className="h-4 w-4" /> Betalen
                   </button>
                   <button type="button" onClick={() => setSelectedCompany(c)}
                       data-testid={`company-manage-${c.slug}`}
-                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-slate-950 px-3 text-xs font-extrabold text-white hover:bg-slate-800">
+                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-slate-100 px-3 text-xs font-extrabold text-slate-800 hover:bg-slate-200">
                     Beheren <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
                   <button type="button" onClick={() => { setEditing(c); setShowForm(true); }}

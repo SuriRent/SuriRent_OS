@@ -147,6 +147,29 @@ test('kiosk separates the next invoice date from the existing invoice payment de
   } finally { await cleanup(); }
 });
 
+test.each([
+  [false, 4, 'Betaal binnen 4 dagen om beperkte toegang te voorkomen.'],
+  [true, 0, 'Beheerfuncties zijn beperkt. Betaal alle achterstallige facturen om toegang te herstellen.'],
+])('shows overdue warning inside the crown, restricted=%s', async (restricted, days, message) => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me' ? Promise.resolve({ data: {
+    status: 'past_due', access_restricted: restricted, grace_days_left: days,
+    currency: 'SRD', plan: { name: 'Professional' }, monthly_amount: 150,
+  } }) : get(path));
+  const { cleanup } = await setup();
+  try {
+    expect(find('subscription-bell-count')).not.toBeNull();
+    expect(find('subscription-alert-past-due')).toBeNull();
+    await click(find('subscription-bell-btn'));
+    const alert = find('subscription-alert-past-due');
+    expect(alert.textContent).toContain('Abonnementsbetaling achterstallig');
+    expect(alert.textContent).toContain(message);
+    expect(find('subscription-panel-body').firstElementChild).toBe(alert);
+    expect(find('subscription-open-total').textContent).toContain('SRD 3.000,00');
+    expect(find('subscription-pay-invoice-123')).not.toBeNull();
+  } finally { await cleanup(); }
+});
+
 test('demo shows January invoicing separately from the January downgrade and existing December debt', async () => {
   const get = api.get.getMockImplementation();
   api.get.mockImplementation((path) => {
