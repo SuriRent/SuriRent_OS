@@ -75,4 +75,28 @@ test('shows an error and unavailable values if overview data cannot be loaded', 
   expect(host.querySelector('[role="alert"]').textContent).toContain('niet beschikbaar');
   expect(host.querySelector('[data-testid="saas-platform-companies"]').textContent).toBe('—');
   expect(host.querySelector('[data-testid="saas-overview-retry"]')).not.toBeNull();
+  expect(host.textContent).toContain('Niet beschikbaar');
+  expect(host.textContent).toContain('Niet vastgesteld');
+});
+
+test('shows actual monthly amounts, balances and plan distribution per currency', async () => {
+  api.get.mockImplementation((path) => Promise.resolve({ data: path.endsWith('/overview') ? {
+    companies_total: 3, active: 2, active_plans: { starter: 1, professional: 1 },
+    monthly_payments: [{ month: '2026-12', by_currency: { SRD: 85, EUR: 40 } }],
+    outstanding_by_currency: { SRD: 60, EUR: 25 },
+    recent_companies: [{ id: 'one', name: 'Voorbeeld', plan: 'starter', billing_status: 'active', created_at: '2026-12-01' }],
+  } : { companies: [] } }));
+  await act(async () => root.render(<SaasOverview />));
+  expect(host.querySelector('[data-testid="saas-platform-revenue"]').textContent).toBe('SRD 85');
+  expect(host.querySelector('[data-testid="saas-platform-outstanding"]').textContent).toBe('SRD 60');
+  expect(host.textContent).toContain('starter');
+  expect(host.textContent).toContain('Voorbeeld');
+  expect(host.textContent).toContain('Niet gecontroleerd');
+  const select = host.querySelector('[aria-label="Valuta dashboard"]');
+  await act(async () => {
+    select.value = 'EUR';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(host.querySelector('[data-testid="saas-platform-revenue"]').textContent).toBe('EUR 40');
+  expect(host.querySelector('[data-testid="saas-platform-outstanding"]').textContent).toBe('EUR 25');
 });

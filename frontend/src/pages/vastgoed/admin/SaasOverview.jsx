@@ -4,10 +4,10 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
-  Crown, TrendingUp, Building2, Clock, AlertCircle, Wifi, WifiOff,
-  ScanLine, Receipt, RefreshCw, Loader2, ArrowRight, FileText, Briefcase,
+  CalendarDays, Clock, WifiOff, RefreshCw, Loader2, ArrowRight,
 } from 'lucide-react';
-import { api, formatError, fmtMoney } from '../../../lib/api';
+import { api, formatError } from '../../../lib/api';
+import SaasDashboardPanels from './SaasDashboardPanels';
 import { useAuth } from '../../../lib/auth';
 
 const fmtRelative = (iso) => {
@@ -60,6 +60,8 @@ export default function SaasOverview() {
   const [presence, setPresence] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [overviewReachable, setOverviewReachable] = useState(null);
+  const [currency, setCurrency] = useState('SRD');
   const [refreshing, setRefreshing] = useState(false);
   const requestInFlight = useRef(false);
 
@@ -73,12 +75,18 @@ export default function SaasOverview() {
         api.get('/superadmin/online-status'),
       ]);
       const failures = [];
-      if (overviewResult.status === 'fulfilled') setOverview(overviewResult.value.data || {});
-      else failures.push(`Platformgegevens: ${formatError(overviewResult.reason)}`);
+      if (overviewResult.status === 'fulfilled') {
+        setOverview(overviewResult.value.data || {});
+        setOverviewReachable(true);
+      } else {
+        setOverviewReachable(false);
+        failures.push(`Platformgegevens: ${formatError(overviewResult.reason)}`);
+      }
       if (presenceResult.status === 'fulfilled') setPresence(presenceResult.value.data || {});
       else failures.push(`Online status: ${formatError(presenceResult.reason)}`);
       setErr(failures.join(' · '));
     } catch (e) {
+      setOverviewReachable(false);
       setErr(formatError(e));
     } finally {
       setLoading(false);
@@ -101,10 +109,14 @@ export default function SaasOverview() {
     );
   }
 
-  const overviewData = overview || {};
   const companies = (presence?.companies || []).filter((company) => !activeCompanyId || company.id === activeCompanyId);
-  const hasOverview = overview !== null;
   const hasPresence = presence !== null;
+  const currencies = Array.from(new Set([
+    'SRD',
+    ...(overview?.monthly_payments || []).flatMap((month) => Object.keys(month.by_currency || {})),
+    ...Object.keys(overview?.outstanding_by_currency || {}),
+    ...Object.keys(overview?.total_received_by_currency || {}),
+  ]));
   const onlineCompanies = companies.filter((c) => c.online);
   const offlineCompanies = companies.filter((c) => !c.online);
   const trialActive = companies.filter((c) => c.billing_status === 'trial');
@@ -115,29 +127,24 @@ export default function SaasOverview() {
     return days >= 0 && days <= 3;
   });
 
-  // ===== Afgeleide metrics — spiegelen 1:1 de beheerder-Overzicht =====
-  const receivedByCur = overviewData.total_received_by_currency || {};
-  const openByCur = overviewData.current_month_open_by_currency || {};
-  const primaryCur = Object.keys(openByCur)[0] || Object.keys(receivedByCur)[0] || 'SRD';
-  const currentMonthOpenCount = overviewData.current_month_open_count || 0;
-  const currentOpenTotal = openByCur[primaryCur] || 0;
-
-  const companiesTotal = overviewData.companies_total || 0;
-  const activeCount = overviewData.active || 0;
-  const trialCount = overviewData.trial || 0;
-  const overdueCount = overviewData.overdue_invoices || 0;
   return (
     <div className="w-full min-w-0 space-y-4 sm:space-y-5" data-testid="saas-overview-page">
       <PageHeader
-        title="Dashboard"
-        subtitle="Uw platform in één overzicht"
+        title="Superadmin dashboard"
+        subtitle="Inzicht in uw platform en prestaties"
         action={
-          <button onClick={load} disabled={refreshing} data-testid="saas-overview-refresh"
+          <div className="saas-dashboard-currency">
+            <span className="saas-dashboard-period"><CalendarDays size={16} /> Deze maand</span>
+            <select aria-label="Valuta dashboard" value={currency} onChange={(event) => setCurrency(event.target.value)}>
+              {currencies.map((cur) => <option key={cur} value={cur}>{cur}</option>)}
+            </select>
+            <button onClick={load} disabled={refreshing} data-testid="saas-overview-refresh"
             className="h-10 w-10 sm:w-auto sm:px-4 rounded-xl bg-white border border-slate-200 hover:border-orange-300 text-sm font-bold text-slate-700 flex items-center justify-center gap-2 disabled:opacity-50"
             aria-label="Overzicht vernieuwen">
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Vernieuwen</span>
-          </button>
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Vernieuwen</span>
+            </button>
+          </div>
         }
       />
 
@@ -157,128 +164,7 @@ export default function SaasOverview() {
         </div>
       )}
 
-      <section className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(290px,0.8fr)]" data-testid="saas-platform-summary">
-        <div className="relative overflow-hidden rounded-3xl bg-[#102e2a] p-5 text-white shadow-sm sm:p-7">
-          <div className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full border border-white/10" />
-          <div className="pointer-events-none absolute -right-2 -top-14 h-52 w-52 rounded-full border border-white/10" />
-          <div className="relative">
-            <div className="flex items-center gap-2 text-emerald-200">
-              <Crown className="h-4 w-4" />
-              <span className="text-[10px] font-black uppercase tracking-[0.2em]">SuriRent · Platformbeheer</span>
-            </div>
-            <h2 className="mt-5 text-2xl font-black tracking-tight sm:text-3xl">Alles op één plek.</h2>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-emerald-100/80">Volg uw bedrijven, abonnementen en platformactiviteit vanuit één overzicht.</p>
-            <div className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
-                { id: 'companies', label: 'Bedrijven', value: companiesTotal, icon: Building2 },
-                { id: 'active', label: 'Actief', value: activeCount, icon: TrendingUp },
-                { id: 'overdue', label: 'Achterstallig', value: overdueCount, icon: AlertCircle },
-                { id: 'online', label: 'Online nu', value: overviewData.online_now || 0, icon: Wifi },
-              ].map(({ id, label, value, icon: Icon }) => (
-                <div key={label} className="rounded-2xl border border-white/10 bg-white/10 p-3 sm:p-4">
-                  <Icon className="mb-3 h-4 w-4 text-emerald-200" />
-                  <p className="text-2xl font-black tracking-tight text-white" data-testid={`saas-platform-${id}`}>{hasOverview ? value : '—'}</p>
-                  <p className="mt-1 text-xs font-semibold text-emerald-100/80">{label}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" data-testid="saas-revenue-summary">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-emerald-700">Inkomsten</p>
-              <h3 className="mt-1 text-lg font-black text-slate-900">Totaal ontvangen</h3>
-              <p className="text-xs text-slate-500">Betaalde abonnementen</p>
-            </div>
-            <button onClick={() => window.dispatchEvent(new CustomEvent('saas-nav', { detail: 'saas_invoices' }))}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100"
-              aria-label="Bekijk facturen" data-testid="saas-hero-cash-cta">
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="mt-5 space-y-2">
-            {[
-              { cur: 'SRD', label: 'Surinaamse dollar', symbol: '' },
-              { cur: 'EUR', label: 'Euro', symbol: '€' },
-              { cur: 'USD', label: 'Amerikaanse dollar', symbol: '$' },
-            ].map(({ cur, label, symbol }) => (
-              <div key={cur} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5"
-                data-testid={`saas-hero-cash-tile-${cur.toLowerCase()}`}>
-                <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-slate-800">{cur}</p>
-                  <p className="truncate text-[10px] text-slate-500">{label}</p>
-                </div>
-                <p className="shrink-0 text-lg font-black text-slate-900" data-testid={`saas-kpi-cash-${cur.toLowerCase()}`}>
-                  {symbol}{hasOverview ? Math.round(receivedByCur[cur] || 0).toLocaleString('nl-NL') : '—'}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Abonnementsstatus">
-        <button onClick={() => window.dispatchEvent(new CustomEvent('saas-nav', { detail: 'companies' }))}
-          className="flex items-center gap-4 rounded-2xl border border-slate-100 bg-white p-4 text-left shadow-sm transition hover:border-orange-200 hover:shadow-md"
-          data-testid="saas-kpi-companies">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-[#FF5C00]"><Building2 className="h-5 w-5" /></span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-xs font-bold text-slate-500">Bedrijven</span>
-            <span className="block text-2xl font-black text-slate-900">{hasOverview ? companiesTotal : '—'}</span>
-            <span className="block truncate text-[11px] font-semibold text-slate-500">{hasOverview ? `${activeCount} actief${trialCount ? ` · ${trialCount} proef` : ''}` : 'Status niet beschikbaar'}</span>
-          </span>
-          <ArrowRight className="h-4 w-4 text-slate-300" />
-        </button>
-        <button onClick={() => window.dispatchEvent(new CustomEvent('saas-nav', { detail: 'saas_invoices' }))}
-          className="flex items-center gap-4 rounded-2xl border border-slate-100 bg-white p-4 text-left shadow-sm transition hover:border-orange-200 hover:shadow-md"
-          data-testid="saas-kpi-current-open">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-sky-50 text-sky-600"><Receipt className="h-5 w-5" /></span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-xs font-bold text-slate-500">Open deze maand</span>
-            <span className="block text-2xl font-black text-slate-900">{hasOverview ? currentMonthOpenCount : '—'}</span>
-            <span className="block truncate text-[11px] font-semibold text-slate-500">{!hasOverview ? 'Niet beschikbaar' : currentOpenTotal > 0 ? fmtMoney(currentOpenTotal, primaryCur) : 'Geen open bedrag'}</span>
-          </span>
-          <ArrowRight className="h-4 w-4 text-slate-300" />
-        </button>
-        <button onClick={() => window.dispatchEvent(new CustomEvent('saas-nav', { detail: 'saas_invoices' }))}
-          className={`flex items-center gap-4 rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:shadow-md ${overdueCount ? 'border-red-200 hover:border-red-300' : 'border-slate-100 hover:border-emerald-200'}`}
-          data-testid="saas-kpi-overdue">
-          <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${overdueCount ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-600'}`}><AlertCircle className="h-5 w-5" /></span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-xs font-bold text-slate-500">Achterstand</span>
-            <span className="block text-2xl font-black text-slate-900">{hasOverview ? overdueCount : '—'}</span>
-            <span className={`block truncate text-[11px] font-semibold ${overdueCount ? 'text-red-600' : 'text-emerald-600'}`}>{!hasOverview ? 'Niet beschikbaar' : overdueCount ? 'Facturen te laat' : 'Alles op tijd'}</span>
-          </span>
-          <ArrowRight className="h-4 w-4 text-slate-300" />
-        </button>
-      </section>
-
-      <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-black text-slate-900">Snel naar</h2>
-          <span className="text-[11px] font-medium text-slate-400">Veelgebruikte onderdelen</span>
-        </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {[
-            { id: 'saas_invoices', title: 'Facturen', detail: 'Abonnementen en facturen', icon: FileText, tone: 'bg-orange-50 text-[#FF5C00]' },
-            { id: 'companies', title: 'Bedrijven', detail: 'Bedrijven beheren', icon: Briefcase, tone: 'bg-sky-50 text-sky-600' },
-            { id: 'saas_pending', title: `OCR (${hasOverview ? overviewData.pending_ocr || 0 : '—'})`, detail: overviewData.pending_ocr > 0 ? 'Wacht op keuring' : 'Alles goedgekeurd', icon: ScanLine, tone: 'bg-violet-50 text-violet-600' },
-          ].map(({ id, title, detail, icon: Icon, tone }) => (
-            <button key={id} onClick={() => window.dispatchEvent(new CustomEvent('saas-nav', { detail: id }))}
-              className="flex items-center gap-3 rounded-xl border border-slate-100 p-3 text-left transition hover:border-orange-200 hover:bg-orange-50/40"
-              data-testid={`saas-quick-${id}`}>
-              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon className="h-5 w-5" /></span>
-              <span className="min-w-0">
-                <span className="block text-sm font-black text-slate-900">{title}</span>
-                <span className="block truncate text-[11px] font-medium text-slate-500">{detail}</span>
-              </span>
-              <ArrowRight className="ml-auto h-4 w-4 shrink-0 text-slate-300" />
-            </button>
-          ))}
-        </div>
-      </section>
+      <SaasDashboardPanels overview={overview} overviewReachable={overviewReachable} currency={currency} />
 
       {/* ===================================================================
           SaaS-specifieke live-widgets (blijven onder de KPI-rij staan)
