@@ -698,7 +698,7 @@ async def saas_auto_invoice_tick() -> list[dict]:
         plan = await _deps.get_plan(plan_id)
         interval = str((plan or {}).get("interval") or "month").lower()
         expired = c.get("billing_status") == "expired"
-        if expired and (interval != "month" or not c.get("trial_ends_at")):
+        if expired and not c.get("subscription_started_at") and (interval != "month" or not c.get("trial_ends_at")):
             continue
         is_trial_expiry = expired and not c.get("subscription_renews_at") and not c.get("subscription_started_at")
 
@@ -743,7 +743,7 @@ async def saas_auto_invoice_tick() -> list[dict]:
             )
             due_date = _deps.saas_due_date(period_end + timedelta(days=1))
         else:
-            if expired:
+            if expired and not c.get("subscription_started_at"):
                 continue
             renews_at_raw = c.get("subscription_renews_at")
             if not renews_at_raw:

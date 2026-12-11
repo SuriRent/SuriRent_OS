@@ -611,7 +611,6 @@ ADMIN_TAB_LOADERS.push(
 );
 import SetupWizardSheet from './admin/SetupWizardSheet';
 import MyUrlCard from '../../components/MyUrlCard';
-import TrialBanner from '../../components/TrialBanner';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
 import LiveIndicator from '../../components/LiveIndicator';
 import SubscriptionBell from '../../components/SubscriptionBell';
@@ -5618,10 +5617,6 @@ export default function AdminDashboard() {
     window.location.replace(target);
   };
 
-  // Hard-blocken bij billing-issues is verwijderd — klanten mogen de app
-  // blijven gebruiken en zien alleen de TrialBanner als notificatie.
-  // Superadmin + impersonators zien uiteraard nooit iets.
-
   return (
     <div className={`${isSaasConsole ? 'min-h-screen flex flex-col bg-[#F1F2F4]' : 'min-h-screen flex bg-[#F7F8FA]'}`} data-testid={isSaasConsole ? 'saas-console-shell' : 'admin-shell'}>
       {!isSaasConsole && <Sidebar active={tab} onChange={handleSetTab} onLogout={doLogout}
@@ -5647,7 +5642,6 @@ export default function AdminDashboard() {
           /></>
           : <><MobileTopLogo user={user} activeCompany={activeCompany} /><DesktopTopBar user={user} activeCompany={activeCompany} tab={tab} tabs={tabs} onManual={() => setManualOpen(true)} /></>}
         <ImpersonationBanner />
-        <TrialBanner />
         <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F1F2F4] saas-console-main' : ''}`}>
           <div className={isSaasConsole ? 'w-full max-w-[1920px] mx-auto' : ''}>
           {isSaasConsole && activeCompanyId && (

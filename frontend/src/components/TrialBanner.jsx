@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Clock, ArrowRight, X, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { useBrandedNavigate } from '../lib/branded-nav';
+import { billingOpenInvoiceTotals, isBillingInvoiceOpen } from '../lib/billing-invoices';
 
 const intervalLabel = (interval) => ({
   quarter: 'kwartaal',
@@ -10,16 +11,32 @@ const intervalLabel = (interval) => ({
   once: 'eenmalig',
 }[interval] || 'maand');
 
-export default function TrialBanner() {
+export default function TrialBanner({ onPay }) {
   const navigate = useBrandedNavigate();
   const [info, setInfo] = useState(null);
   const [dismissed, setDismissed] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [bank, setBank] = useState(null);
+  const [invoiceTotals, setInvoiceTotals] = useState(null);
+  const [invoiceError, setInvoiceError] = useState(false);
 
   useEffect(() => {
-    api.get('/billing/me').then((r) => setInfo(r.data)).catch(() => setInfo(null));
+    const load = () => api.get('/billing/me').then((r) => setInfo(r.data)).catch(() => setInfo(null));
+    load();
+    window.addEventListener('focus', load);
+    window.addEventListener('surirent:subscription-payment', load);
+    return () => {
+      window.removeEventListener('focus', load);
+      window.removeEventListener('surirent:subscription-payment', load);
+    };
   }, []);
+
+  useEffect(() => {
+    if (info?.status !== 'past_due') return;
+    api.get('/billing/me/invoices')
+      .then((r) => { setInvoiceTotals(billingOpenInvoiceTotals(r.data.filter(isBillingInvoiceOpen))); setInvoiceError(false); })
+      .catch(() => setInvoiceError(true));
+  }, [info]);
 
   if (!info || dismissed) return null;
   // Toon banner voor alle niet-actieve statussen — behalve 'active' zelf.
@@ -28,7 +45,7 @@ export default function TrialBanner() {
   if (!NOTIFY_STATES.includes(info.status)) return null;
 
   const isRestricted = Boolean(info.access_restricted);
-  const isBlocking = isRestricted || info.status === 'cancelled' || info.status === 'past_due';
+  const isBlocking = isRestricted || info.status === 'cancelled';
   const days = Math.max(0, info.days_left ?? 0);
   const billingInterval = intervalLabel(info.plan?.interval);
 
@@ -44,8 +61,10 @@ export default function TrialBanner() {
     switch (info.status) {
       case 'expired': return isRestricted
         ? 'Toegang beperkt — activeer om beheerfuncties te hervatten'
-        : `Proefperiode verlopen — nog ${info.grace_days_left} ${info.grace_days_left === 1 ? 'dag' : 'dagen'} volledige toegang`;
-      case 'past_due': return 'Betaling staat open — voldoe om abonnement actief te houden';
+        : `Abonnement verlopen — nog ${info.grace_days_left} ${info.grace_days_left === 1 ? 'dag' : 'dagen'} volledige toegang`;
+      case 'past_due': return isRestricted
+        ? 'Toegang beperkt — betaal uw achterstallige facturen'
+        : `Abonnementsbetaling achterstallig — nog ${info.grace_days_left} ${info.grace_days_left === 1 ? 'dag' : 'dagen'} volledige toegang`;
       case 'cancelled': return 'Abonnement opgezegd — heractiveer wanneer u wilt';
       default: return `Nog ${days} ${days === 1 ? 'dag' : 'dagen'} proefperiode`;
     }
@@ -69,21 +88,25 @@ export default function TrialBanner() {
             {headline}
           </p>
           <p className="text-[11px] sm:text-xs text-white/90 truncate">
-            {isRestricted
+            {info.status === 'past_due'
+              ? `${invoiceError ? 'Openstaand bedrag niet beschikbaar' : invoiceTotals?.length
+                ? `Openstaand: ${invoiceTotals.map(({ currency, balance }) => `${currency} ${Number(balance).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(' · ')}`
+                : 'Openstaand bedrag laden...'} · ${isRestricted ? 'Betaal om de beheerfuncties te herstellen.' : 'Betaal op tijd om beperkte toegang te voorkomen.'}`
+              : isRestricted
               ? 'Uw gegevens blijven bewaard. De huurderkiosk en betalingen blijven beschikbaar; exporteer uw gegevens of activeer uw abonnement.'
               : info.status === 'expired'
                 ? 'Na de respijtperiode worden beheerfuncties tijdelijk beperkt. De huurderkiosk en betalingen blijven beschikbaar.'
                 : `${info.plan?.name} pakket · ${info.currency} ${Number(info.monthly_amount || 0).toLocaleString('nl-NL')} / ${billingInterval} · facturen uiterlijk de 10e betalen`}
           </p>
         </div>
-        <button onClick={openDetails} data-testid="trial-upgrade-btn"
+        <button onClick={info.status === 'past_due' ? () => onPay ? onPay() : navigate('/admin/mijn_abonnement') : openDetails} data-testid="trial-upgrade-btn"
           className="px-3 sm:px-4 h-9 rounded-lg bg-white text-orange-600 hover:bg-orange-50 font-extrabold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap">
-          {isBlocking ? 'Activeer' : 'Upgrade'} <ArrowRight className="w-3.5 h-3.5" />
+          {info.status === 'past_due' ? 'Betaal abonnement' : isBlocking ? 'Activeer' : 'Upgrade'} <ArrowRight className="w-3.5 h-3.5" />
         </button>
         {/* Sluitknop toegestaan ALTIJD — geen dwangvoering meer, alleen
             een vriendelijke reminder. De banner verschijnt weer bij de
             volgende page-load / route change. */}
-        <button onClick={() => setDismissed(true)} data-testid="trial-dismiss"
+        <button onClick={() => setDismissed(true)} data-testid="trial-dismiss" aria-label="Melding sluiten"
           className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0">
           <X className="w-4 h-4" />
         </button>

@@ -110,7 +110,11 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
   const now = Date.now();
   const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
   if (me.status === 'expired') {
-    out.push({ id: 'expired', tone: 'red', icon: AlertTriangle, title: 'Abonnement verlopen', text: 'Betaal de openstaande factuur om uw abonnement direct te heractiveren.' });
+    out.push({ id: 'expired', tone: 'red', icon: AlertTriangle, title: 'Abonnement verlopen', text: 'Betaal alle achterstallige facturen om uw abonnement te heractiveren.' });
+  } else if (me.status === 'past_due') {
+    out.push({ id: 'past-due', tone: 'red', icon: AlertTriangle, title: 'Abonnementsbetaling achterstallig', text: me.access_restricted
+      ? 'Beheerfuncties zijn beperkt. Betaal alle achterstallige facturen om toegang te herstellen.'
+      : `Betaal binnen ${me.grace_days_left} ${me.grace_days_left === 1 ? 'dag' : 'dagen'} om beperkte toegang te voorkomen.` });
   } else if (me.status === 'trial' && me.days_left != null && me.days_left <= 7) {
     out.push({ id: 'trial', tone: 'amber', icon: Clock, title: `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}`, text: `Op ${fmtDate(me.trial_ends_at)}. Rond de eerste betaling af om door te gaan.` });
   } else if (me.status === 'active' && nextInvoiceAt && new Date(nextInvoiceAt) - now < 7 * DAY) {
@@ -204,6 +208,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const invoiceTotals = billingOpenInvoiceTotals(invoices);
   const paidInvoices = invoices.filter((invoice) => invoice.status === 'paid');
   const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
+  const overdueAlert = alerts.find((alert) => alert.id === 'past-due');
   const TriggerIcon = checkoutInPopup ? Crown : Bell;
   const closePanel = useCallback(() => {
     setOpen(false);
@@ -290,6 +295,16 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
             </div>
 
             <div data-testid="subscription-panel-body" className={checkoutInPopup ? 'min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-white px-5 py-4' : 'min-h-0 max-h-[60vh] overflow-y-auto'}>
+              {overdueAlert && (
+                <div role="alert" data-testid="subscription-alert-past-due"
+                  className={`flex items-start gap-3 rounded-xl border p-4 ${me.access_restricted ? 'border-red-300 bg-red-50 text-red-800' : 'border-orange-300 bg-orange-50 text-orange-900'}`}>
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-black">{overdueAlert.title}</p>
+                    <p className="mt-1 text-xs leading-relaxed">{overdueAlert.text}</p>
+                  </div>
+                </div>
+              )}
               {checkoutInPopup && (
                 <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-4" data-testid="subscription-current-plan">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -337,7 +352,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                 </div>
               ) : (
                 <ul className={checkoutInPopup ? 'space-y-4' : 'divide-y divide-orange-50'}>
-                  {alerts.map((a) => {
+                  {alerts.filter((a) => a.id !== 'past-due').map((a) => {
                     const Icon = a.icon;
                     return (
                       <li key={a.id} className={`${checkoutInPopup ? 'overflow-hidden rounded-xl border border-slate-200 bg-white' : 'px-3 py-3 flex items-start gap-3'}`} data-testid={`subscription-alert-${a.id}`}>
@@ -451,7 +466,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
           </div>
         </SubscriptionDialog>
       )}
-      {checkoutInvoice && <SubscriptionCheckout key={checkoutInvoice} invoiceId={checkoutInvoice} onClose={closeCheckout} onReset={resetCheckout} onPaid={load} returnPath={kioskCheckoutBasePath(location)} />}
+      {checkoutInvoice && <SubscriptionCheckout key={checkoutInvoice} invoiceId={checkoutInvoice} onClose={closeCheckout} onReset={resetCheckout} onPaid={() => { load(); window.dispatchEvent(new Event('surirent:subscription-payment')); }} returnPath={kioskCheckoutBasePath(location)} />}
     </div>
   );
 }
