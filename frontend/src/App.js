@@ -401,6 +401,12 @@ function useTenantLandingResolver() {
   return state;
 }
 
+export function RootLandingRoute({ fallback, hostname = window.location.hostname }) {
+  return hostname.toLowerCase() === 'admin.surirent.sr'
+    ? <Navigate to="/superadmin/login" replace />
+    : fallback;
+}
+
 function AppRoutes() {
   // app.surirent.sr serves the kiosk + admin + tenant portal + contract sign.
   // On preview / local dev, all routes are reachable under the same domain.
@@ -416,7 +422,7 @@ function AppRoutes() {
   }
   return (
     <Routes>
-      <Route path="/" element={<LoginPage />} />
+      <Route path="/" element={<RootLandingRoute fallback={<LoginPage />} />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/app/download" element={<MarketingLanding />} />
       <Route path="/superadmin" element={<Navigate to="/superadmin/login" replace />} />
@@ -470,7 +476,7 @@ function HybridRoutes() {
   // - All app paths reachable directly (/login, /admin, /kiosk, ...)
   return (
     <Routes>
-      <Route path="/" element={<MarketingLanding />} />
+      <Route path="/" element={<RootLandingRoute fallback={<MarketingLanding />} />} />
       <Route path="/functies" element={<MarketingLanding />} />
       <Route path="/contact" element={<MarketingLanding />} />
       <Route path="/over-ons" element={<MarketingLanding />} />
