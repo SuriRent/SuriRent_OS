@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Plus, Trash2, Pencil, X, Check, Loader2, Building2, Users, KeySquare,
@@ -405,7 +405,7 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
   );
 }
 
-function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, onOpenAsCustomer, onChanged }) {
+function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, onOpenAsCustomer, onChanged, onPay, onDelete, invoices, invoicesLoading, invoicesError, onRetryInvoices }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [days, setDays] = useState(14);
@@ -414,6 +414,14 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
     label: company.billing_status || 'Onbekend',
     className: 'bg-slate-100 text-slate-600 ring-slate-200',
   };
+  const companyInvoices = invoices.filter((invoice) => invoice.company_id === company.id
+    && !OPEN_INVOICE_EXCLUDED_STATUSES.includes(String(invoice.status || '').toLowerCase())
+    && invoiceBalance(invoice) > 0);
+  const totals = companyInvoices.reduce((result, invoice) => {
+    const currency = invoice.currency || 'SRD';
+    result[currency] = (result[currency] || 0) + invoiceBalance(invoice);
+    return result;
+  }, {});
 
   const runAction = async (action, path, body) => {
     setBusy(action);
@@ -452,10 +460,9 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex justify-end" data-testid="company-details-overlay">
-      <button type="button" aria-label="Bedrijfsdetails sluiten" onClick={onClose} className="absolute inset-0 cursor-default" />
+    <div className="fixed inset-0 z-50 bg-[#f0f1f3] flex" data-testid="company-details-overlay">
       <section role="dialog" aria-modal="true" aria-labelledby="company-details-title"
-        className="relative w-full sm:max-w-2xl h-full overflow-y-auto bg-[#F7F8FA] shadow-2xl">
+        className="relative w-full h-full overflow-y-auto bg-[#f0f1f3] pb-24">
         <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-slate-200 px-5 sm:px-6 py-3 flex items-center justify-between">
           <div className="min-w-0">
             <p className="text-xs uppercase tracking-[0.18em] font-extrabold text-orange-600">Bedrijfsbeheer</p>
@@ -467,6 +474,41 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
         </div>
 
         <div className="p-4 sm:p-5 space-y-3">
+          <div className="company-kiosk-panels">
+            <div className="company-kiosk-detail">
+              <div className="flex items-center gap-3">
+                <span className="company-kiosk-avatar"><Building2 size={26} /></span>
+                <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-wider text-slate-400">Financieel overzicht</p>
+                  <p className="text-lg font-black text-slate-900 break-words">{company.name}</p>
+                  <p className="text-xs text-slate-500">{plan?.name || company.plan || 'Geen pakket'} · {status.label}</p>
+                </div>
+              </div>
+              <div className="mt-4">
+                {invoicesLoading && <p className="text-sm text-slate-500">Facturen laden…</p>}
+                {invoicesError && <div role="alert" className="text-sm text-red-700">{invoicesError} <button type="button" onClick={onRetryInvoices} className="font-bold underline">Opnieuw proberen</button></div>}
+                {!invoicesLoading && !invoicesError && companyInvoices.length === 0 && <p className="text-sm text-slate-500">Geen openstaande facturen.</p>}
+                {!invoicesLoading && !invoicesError && companyInvoices.map((invoice) => (
+                  <div key={invoice.id} className="flex items-center gap-3 border-b border-slate-100 py-3">
+                    <span className="rounded-lg bg-orange-50 p-2 text-orange-600"><Receipt size={17} /></span>
+                    <div className="min-w-0 flex-1"><p className="text-sm font-bold text-slate-900">{invoice.invoice_number || 'Abonnementsfactuur'}</p><p className="text-xs text-slate-500">Vervaldatum: {formatDate(invoice.due_date)}</p></div>
+                    <strong className="text-sm text-slate-900">{formatInvoiceAmount(invoiceBalance(invoice), invoice.currency)}</strong>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-auto border-t-2 border-slate-200 pt-3">
+                <div className="flex flex-wrap justify-between gap-2 text-sm font-bold"><span>Totaal openstaand</span><span>{invoicesLoading || invoicesError ? '—' : Object.keys(totals).length ? Object.entries(totals).map(([currency, amount]) => formatInvoiceAmount(amount, currency)).join(' · ') : formatInvoiceAmount(0, company.currency)}</span></div>
+                <button type="button" onClick={openCustomerEnvironment} className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-slate-700"><LogIn size={16} /> Klantomgeving openen</button>
+              </div>
+            </div>
+            <div className="company-kiosk-payment">
+              <span className="company-kiosk-wallet"><CreditCard size={30} /></span>
+              <p className="mt-4 text-xs font-bold uppercase tracking-wider text-slate-400">Te betalen</p>
+              {invoicesLoading ? <p className="mt-2 text-slate-500">Facturen laden…</p> : invoicesError ? <p className="mt-2 text-sm text-red-700">Bedrag niet beschikbaar</p> : Object.keys(totals).length ? Object.entries(totals).map(([currency, amount]) => <p key={currency} className="company-kiosk-amount">{formatInvoiceAmount(amount, currency)}</p>) : <p className="company-kiosk-amount">{formatInvoiceAmount(0, company.currency)}</p>}
+              <button type="button" onClick={onPay} disabled={invoicesLoading || !!invoicesError || companyInvoices.length === 0}
+                className="mt-5 min-h-12 w-full max-w-xs rounded-xl bg-orange-500 px-4 font-bold text-white hover:bg-orange-600 disabled:opacity-50">Volgende →</button>
+            </div>
+          </div>
+          <h3 id="company-kiosk-management" className="pt-2 text-lg font-black text-slate-900">Bedrijfsgegevens en beheer</h3>
           <div className="rounded-2xl bg-slate-950 p-4 text-white">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -534,6 +576,8 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
               <button type="button" onClick={onEdit} disabled={!!busy} className="h-10 rounded-xl border border-slate-200 hover:bg-slate-50 text-sm font-bold text-slate-700 flex items-center justify-center gap-2 disabled:opacity-50">
                 <Pencil className="w-4 h-4" /> Gegevens wijzigen
               </button>
+              <button type="button" onClick={onDelete} disabled={!!busy} data-testid={`company-delete-${company.slug}`}
+                className="h-10 rounded-xl border border-red-200 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"><Trash2 className="mr-2 inline h-4 w-4" />Bedrijf verwijderen</button>
               <button type="button" onClick={() => onSelect(selected ? null : company)} disabled={!!busy} className="h-10 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-sm font-bold text-orange-700 flex items-center justify-center gap-2 disabled:opacity-50">
                 {selected ? <Check className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
                 {selected ? 'Wis bedrijfsscope' : 'Selecteer bedrijfsscope'}
@@ -568,6 +612,14 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
             </div>
           </div>
         </div>
+        <nav className="company-kiosk-dock" aria-label="Bedrijfsnavigatie">
+          <button type="button" onClick={onClose}><ArrowUpRight size={20} className="rotate-180" />Terug</button>
+          <button type="button" onClick={(event) => event.currentTarget.closest('section')?.scrollTo({ top: 0, behavior: 'smooth' })}><CreditCard size={20} />Overzicht</button>
+          <button type="button" onClick={onPay}><Banknote size={20} />Betalen</button>
+          <button type="button" onClick={(event) => event.currentTarget.closest('section')?.querySelector('#company-kiosk-management')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}><Pencil size={20} />Gegevens</button>
+          <button type="button" onClick={openCustomerEnvironment}><LogIn size={20} />Klantomgeving</button>
+          <button type="button" onClick={onClose}><X size={20} />Sluiten</button>
+        </nav>
       </section>
     </div>
   );
@@ -768,6 +820,11 @@ export default function Companies({
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [paymentCompany, setPaymentCompany] = useState(null);
   const [impersonating, setImpersonating] = useState(false);
+  const [page, setPage] = useState(1);
+  const [invoices, setInvoices] = useState([]);
+  const [invoicesLoading, setInvoicesLoading] = useState(true);
+  const [invoicesError, setInvoicesError] = useState('');
+  const [invoiceRequest, setInvoiceRequest] = useState(0);
   // Plan-catalog ook op lijst-niveau ophalen zodat we op elke bedrijfskaart
   // de LEESBARE plan-naam kunnen tonen i.p.v. de plan_id ("professional"
   // → "Professional"). Voorkomt verwarring met de SaaS Pakketten labels.
@@ -781,11 +838,27 @@ export default function Companies({
     } catch (e) { setErr(formatError(e)); }
     finally { setLoading(false); }
   }, []);
+  const refresh = useCallback(() => {
+    load();
+    setInvoiceRequest((request) => request + 1);
+  }, [load]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (refreshRequest > 0) load();
-  }, [refreshRequest, load]);
+    let active = true;
+    setInvoicesLoading(true);
+    setInvoicesError('');
+    api.get('/superadmin/subscription-invoices').then(({ data }) => {
+      if (active) setInvoices(Array.isArray(data) ? data : []);
+    }).catch((error) => {
+      if (active) setInvoicesError(formatError(error, 'Facturen konden niet worden geladen.'));
+    }).finally(() => { if (active) setInvoicesLoading(false); });
+    return () => { active = false; };
+  }, [invoiceRequest]);
+  useEffect(() => { setPage(1); }, [searchQuery, statusFilter, activeCompanyId]);
+  useEffect(() => {
+    if (refreshRequest > 0) refresh();
+  }, [refreshRequest, refresh]);
   useEffect(() => {
     if (createRequest > 0) {
       setEditing(null);
@@ -850,10 +923,16 @@ export default function Companies({
     const matchesFilter = statusFilter === 'all'
       || (statusFilter === 'trial' && status === 'trial')
       || (statusFilter === 'active' && status === 'active')
-      || (statusFilter === 'attention' && ['expired', 'past_due', 'cancelled'].includes(status))
+      || (statusFilter === 'payment_open' && ['pending_payment', 'past_due'].includes(status))
+      || (statusFilter === 'expired' && status === 'expired')
+      || (statusFilter === 'attention' && ['pending_payment', 'expired', 'past_due', 'cancelled'].includes(status))
       || (statusFilter === 'disabled' && company.active === false);
     return matchesQuery && matchesFilter;
   });
+  const pageSize = 10;
+  const pageCount = Math.max(1, Math.ceil(visibleItems.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageItems = visibleItems.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   if (!isSuper) {
     return (
       <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-sm text-amber-800">
@@ -863,17 +942,17 @@ export default function Companies({
   }
 
   return (
-    <div data-testid="companies-management-page" className="space-y-4 pb-24 sm:pb-6">
-      <SaasPageHeader title="Uw bedrijven" icon={Building2}
+    <div data-testid="companies-management-page" className="company-kiosk-page">
+      <SaasPageHeader title="Overzicht bedrijven" icon={Building2}
         description="Bekijk en beheer de aangesloten bedrijven."
         badge={!loading && !err ? `${visibleItems.length} ${visibleItems.length === 1 ? 'bedrijf' : 'bedrijven'}` : null} />
-      <div className="flex justify-end gap-2 xl:hidden">
+      <div className="flex justify-end gap-2">
         <button onClick={() => { setEditing(null); setShowForm(true); }}
           data-testid="company-new-btn"
           className="h-10 px-3 sm:px-4 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white text-sm font-bold flex items-center gap-2 shadow-[0_6px_15px_-3px_rgba(255,92,0,0.5)]">
           <Plus className="w-4 h-4" /> Nieuw bedrijf
         </button>
-        <button onClick={load} disabled={loading} data-testid="company-refresh"
+        <button onClick={refresh} disabled={loading || invoicesLoading} data-testid="company-refresh"
           aria-label="Bedrijven vernieuwen"
           className="h-10 w-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center disabled:opacity-50">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -881,9 +960,10 @@ export default function Companies({
       </div>
 
       {err && <div role="alert" className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2"><AlertCircle className="w-4 h-4 shrink-0" />{err}</div>}
+      {invoicesError && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Openstaande bedragen konden niet worden geladen. <button type="button" onClick={() => setInvoiceRequest((request) => request + 1)} className="font-bold underline">Opnieuw proberen</button></div>}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_138px] gap-2 sm:grid-cols-[minmax(0,1fr)_auto] xl:hidden">
-        <div className="relative min-w-0 xl:hidden">
+      <div className="grid grid-cols-[minmax(0,1fr)_138px] gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="relative min-w-0">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input type="search" value={searchQuery} onChange={(e) => onSearchQueryChange(e.target.value)} placeholder="Zoek naam, e-mail, pakket of slug"
             aria-label="Bedrijven zoeken" data-testid="company-search"
@@ -894,9 +974,20 @@ export default function Companies({
           <option value="all">Alle status</option>
           <option value="active">Actief abonnement</option>
           <option value="trial">Proefperiode</option>
+          <option value="payment_open">Betaling open</option>
+          <option value="expired">Verlopen</option>
           <option value="attention">Aandacht nodig</option>
           <option value="disabled">Toegang uitgeschakeld</option>
         </select>
+      </div>
+      <div className="company-kiosk-filters" aria-label="Snelfilters bedrijven">
+        {[
+          ['all', 'Alle', () => true],
+          ['active', 'Actief', (company) => company.billing_status === 'active'],
+          ['payment_open', 'Betaling open', (company) => ['pending_payment', 'past_due'].includes(company.billing_status)],
+          ['expired', 'Verlopen', (company) => company.billing_status === 'expired'],
+        ].map(([value, label, matches]) => <button type="button" key={value} onClick={() => onStatusFilterChange(value)}
+          aria-pressed={statusFilter === value}>{label} <span>{scopedItems.filter(matches).length}</span></button>)}
       </div>
 
       {loading ? (
@@ -919,71 +1010,37 @@ export default function Companies({
           <p className="text-sm text-slate-500 mt-1">Pas je zoekopdracht of filter aan.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {visibleItems.map((c) => {
+        <>
+        <div className="company-kiosk-grid">
+          {pageItems.map((c) => {
             const isActive = c.id === activeCompanyId;
-            const billing = BILLING_STATUSES[c.billing_status] || BILLING_STATUSES.active;
+            const billing = BILLING_STATUSES[c.billing_status] || { label: c.billing_status || 'Onbekend', className: 'bg-slate-100 text-slate-600 ring-slate-200' };
+            const openInvoices = invoices.filter((invoice) => invoice.company_id === c.id && !OPEN_INVOICE_EXCLUDED_STATUSES.includes(String(invoice.status || '').toLowerCase()) && invoiceBalance(invoice) > 0);
+            const totals = openInvoices.reduce((result, invoice) => {
+              const currency = invoice.currency || 'SRD';
+              result[currency] = (result[currency] || 0) + invoiceBalance(invoice);
+              return result;
+            }, {});
             return (
-              <div key={c.id} data-testid={`company-card-${c.slug}`}
-                className={`flex flex-col rounded-3xl border bg-white p-5 shadow-sm transition-all ${isActive ? 'border-orange-400 ring-2 ring-orange-100' : 'border-slate-200 hover:border-orange-200 hover:shadow-md'}`}>
-                <div className="flex items-start gap-3">
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-700">
-                    <Building2 className="h-6 w-6" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                      <h3 className="max-w-full truncate font-black text-slate-900">{c.name}</h3>
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ring-1 ring-inset ${billing.className}`}>{billing.label}</span>
-                      {isActive && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold text-orange-700">Scope actief</span>}
-                      {c.active === false && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-500">Toegang uit</span>}
-                    </div>
-                    <p className="truncate text-xs font-semibold text-slate-600">{planMap[c.plan]?.name || c.plan} · {c.currency || 'SRD'} {Number(c.monthly_amount || 0).toLocaleString('nl-NL')}/{c.plan_interval || 'maand'}</p>
-                    <p className="mt-1 truncate text-xs text-slate-400">{c.contact_email || c.owner_email || 'Geen contact-e-mailadres'}</p>
-                    <p className="mt-1 text-[11px] font-semibold text-slate-400">/{c.slug}</p>
-                  </div>
-                </div>
-
-                <div className="mt-4 grid grid-cols-3 gap-2">
-                  {[
-                    { label: 'Appartementen', value: c.stats?.apartments ?? '—' },
-                    { label: 'Huurders', value: c.stats?.tenants ?? '—' },
-                    { label: 'Gebruikers', value: c.stats?.admins ?? '—' },
-                  ].map((item) => (
-                    <div key={item.label} className="rounded-xl border border-slate-100 bg-[#F8FAF9] px-2 py-2.5 text-center">
-                      <p className="text-lg font-black text-slate-900">{item.value}</p>
-                      <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-4 flex gap-2">
-                  <button type="button" onClick={() => setPaymentCompany(c)}
-                    data-testid={`company-pay-${c.slug}`}
-                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-orange-500 px-3 text-xs font-extrabold text-white hover:bg-orange-600">
-                    <CreditCard className="h-4 w-4" /> Betalen
-                  </button>
-                  <button type="button" onClick={() => setSelectedCompany(c)}
-                      data-testid={`company-manage-${c.slug}`}
-                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-slate-100 px-3 text-xs font-extrabold text-slate-800 hover:bg-slate-200">
-                    Beheren <ArrowUpRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button type="button" onClick={() => { setEditing(c); setShowForm(true); }}
-                    data-testid={`company-edit-${c.slug}`}
-                    aria-label={`${c.name} bewerken`} title="Gegevens wijzigen"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200">
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button type="button" onClick={() => onDelete(c)}
-                    data-testid={`company-delete-${c.slug}`}
-                    aria-label={`${c.name} verwijderen`} title="Verwijderen"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600 hover:bg-red-100">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+              <button type="button" key={c.id} onClick={() => setSelectedCompany(c)} data-testid={`company-manage-${c.slug}`}
+                className={`company-kiosk-card ${isActive ? 'is-scoped' : ''}`}>
+                <span className="company-kiosk-avatar"><Building2 size={29} /></span>
+                <strong className="company-kiosk-name">{c.name}</strong>
+                <span className="company-kiosk-plan">{planMap[c.plan]?.name || c.plan || 'Geen pakket'} · {c.currency || 'SRD'} {Number(c.monthly_amount || 0).toLocaleString('nl-NL')}/{c.plan_interval || 'maand'}</span>
+                <span className={`rounded-full px-3 py-1 text-xs font-extrabold ring-1 ring-inset ${billing.className}`}>{billing.label}</span>
+                {isActive && <span className="text-xs font-bold text-orange-700">Scope actief</span>}
+                {c.active === false && <span className="text-xs font-bold text-slate-500">Toegang uit</span>}
+                <span className="company-kiosk-outstanding">Openstaand: {invoicesLoading || invoicesError ? '—' : Object.keys(totals).length ? Object.entries(totals).map(([currency, amount]) => formatInvoiceAmount(amount, currency)).join(' · ') : formatInvoiceAmount(0, c.currency)}</span>
+              </button>
             );
           })}
         </div>
+        <nav className="company-kiosk-pagination" aria-label="Bedrijven pagina's">
+          <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} aria-label="Vorige pagina">‹</button>
+          {Array.from({ length: pageCount }, (_, index) => index + 1).filter((number) => number === 1 || number === pageCount || Math.abs(number - currentPage) <= 1).map((number, index, pages) => <Fragment key={number}>{index > 0 && number - pages[index - 1] > 1 && <span>…</span>}<button type="button" onClick={() => setPage(number)} aria-current={currentPage === number ? 'page' : undefined}>{number}</button></Fragment>)}
+          <button type="button" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)} aria-label="Volgende pagina">›</button>
+        </nav>
+        </>
       )}
 
       {showForm && (
@@ -1002,11 +1059,17 @@ export default function Companies({
           onEdit={() => { setEditing(items.find((company) => company.id === selectedCompany.id) || selectedCompany); setSelectedCompany(null); setShowForm(true); }}
           onSelect={(company) => setActiveCompany(company?.id || null)}
           onOpenAsCustomer={openCustomerEnvironment}
-          onChanged={load}
+          onChanged={async () => { await load(); setInvoiceRequest((request) => request + 1); }}
+          onPay={() => setPaymentCompany(items.find((company) => company.id === selectedCompany.id) || selectedCompany)}
+          onDelete={() => onDelete(selectedCompany)}
+          invoices={invoices}
+          invoicesLoading={invoicesLoading}
+          invoicesError={invoicesError}
+          onRetryInvoices={() => setInvoiceRequest((request) => request + 1)}
         />
       )}
       {paymentCompany && (
-        <CompanyPaymentWizard company={paymentCompany} onClose={() => setPaymentCompany(null)} onPaid={load} />
+        <CompanyPaymentWizard company={paymentCompany} onClose={() => setPaymentCompany(null)} onPaid={async () => { await load(); setInvoiceRequest((request) => request + 1); }} />
       )}
       {impersonating && (
         <div className="fixed inset-0 z-[60] bg-slate-950/60 flex items-center justify-center p-5" role="status">

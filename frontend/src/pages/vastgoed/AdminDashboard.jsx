@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo, useContext, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, useContext, lazy, Suspense, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { KioskFxCtx, FxRow, FxIconBtn, FxEmpty } from '../../components/KioskFx';
 import { hostConfirm } from '../../components/EmbedConfirm';
@@ -7,7 +7,7 @@ import { useLocation } from 'react-router-dom';
 import { useBrandedNavigate } from '../../lib/branded-nav';
 import { availableInstellingenSections, activeInstellingenSection } from './admin/instellingenSections';
 import SaasPageHeader from './admin/SaasPageHeader';
-import { SaasDesktopSidebar, SaasDashboardTopbar } from './admin/SaasDesktopNavigation';
+import { SaasDashboardTopbar } from './admin/SaasDesktopNavigation';
 import { useBadge } from '../../lib/pwa';
 import { useAutoRefresh } from '../../lib/auto-refresh';
 import {
@@ -646,7 +646,8 @@ const BASE_TABS = [
   { id: 'instellingen', label: 'Instellingen', icon: SettingsIcon },
 ];
 const SUPER_TABS = [
-  { id: 'saas_overview', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'saas_overview', label: 'Overzicht', icon: LayoutDashboard },
+  { id: 'saas_dashboard', label: 'Platformdashboard', icon: LayoutDashboard },
   { id: 'companies', label: 'Bedrijven', icon: Briefcase },
   { id: 'plans', label: 'Pakketten', icon: Package },
   { id: 'saas_contracts', label: 'Contracten', icon: FileSignature },
@@ -680,7 +681,7 @@ const SIDEBAR_GROUPS = {
   account: { label: 'Account', ids: ['instellingen'] },
 };
 const SAAS_SIDEBAR_GROUPS = {
-  saas_platform: { label: 'Platform & bedrijven', ids: ['saas_overview', 'companies', 'plans', 'saas_contracts'] },
+  saas_platform: { label: 'Platform & bedrijven', ids: ['saas_overview', 'saas_dashboard', 'companies', 'plans', 'saas_contracts'] },
   saas_billing: { label: 'Financieel', ids: ['saas_payments', 'saas_invoices', 'saas_payment_plans', 'saas_kasgeld', 'saas_client_payments'] },
   saas_operations: { label: 'Beheer', ids: ['saas_employees', 'saas_notifications', 'saas_pending', 'saas_kiosk'] },
   saas_content: { label: 'Website', ids: ['landing_editor'] },
@@ -5047,23 +5048,25 @@ function DesktopTopBar({ user, activeCompany, tab, tabs, onManual }) {
 }
 
 const SAAS_DOCK_IDS = [
-  'saas_overview', 'companies', 'saas_contracts',
-  'saas_payments', 'saas_invoices', 'plans',
+  'saas_overview', 'companies', 'saas_employees', 'plans',
+  'saas_invoices', 'saas_payments',
 ];
 const SAAS_MOBILE_DOCK_IDS = ['saas_overview', 'companies', 'saas_invoices'];
 
-function SaasConsoleDock({ tab, tabs, onChange }) {
+function SaasConsoleDock({ tab, tabs, onChange, onLogout, onCreateCompany }) {
   const byId = Object.fromEntries(tabs.map((item) => [item.id, item]));
   return (
-    <nav className="saas-console-dock fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)] xl:hidden"
+    <nav className="saas-console-dock fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)]"
       style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 8px)' }}
       aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-dock">
-      {SAAS_DOCK_IDS.filter((id) => byId[id]).map((id) => {
+      {SAAS_DOCK_IDS.filter((id) => byId[id]).map((id, index) => {
         const item = byId[id];
         const Icon = item.icon;
         const selected = id === tab;
         return (
-          <button key={id} type="button" onClick={() => onChange(id)}
+          <Fragment key={id}>
+          {index === 1 && <button type="button" onClick={onCreateCompany} className="hidden xl:flex min-w-[76px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-xs font-bold text-slate-600 hover:bg-orange-50" data-testid="saas-dock-create-company"><Plus className="h-6 w-6" /><span>Snel toevoegen</span></button>}
+          <button type="button" onClick={() => onChange(id)}
             data-testid={`tab-${id}`} data-active={selected ? 'true' : 'false'}
             aria-current={selected ? 'page' : undefined}
             className={`${SAAS_MOBILE_DOCK_IDS.includes(id) ? 'flex' : 'hidden md:flex'} min-w-[64px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-center text-[10px] font-bold transition sm:min-w-[76px] sm:text-xs ${
@@ -5072,6 +5075,7 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
             <Icon className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" strokeWidth={selected ? 2.5 : 2} />
             <span className="w-full truncate">{item.label}</span>
           </button>
+          </Fragment>
         );
       })}
       <button type="button" onClick={() => window.dispatchEvent(new Event('saas-open-menu'))}
@@ -5084,11 +5088,14 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
         <MoreHorizontal className="h-5 w-5 sm:h-6 sm:w-6" />
         <span className="w-full truncate">Meer</span>
       </button>
+      <button type="button" onClick={onLogout} className="hidden xl:flex min-w-[76px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-xs font-bold text-slate-600 hover:bg-orange-50" data-testid="saas-dock-logout">
+        <LogOut className="h-6 w-6" /><span>Uitloggen</span>
+      </button>
     </nav>
   );
 }
 
-function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan }) {
+function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan, onCreateCompany }) {
   const current = tabs.find((item) => item.id === tab);
   const CurrentIcon = current?.icon || LayoutDashboard;
   const groups = groupTabs(tabs);
@@ -5226,7 +5233,7 @@ function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount,
         document.body
       )}
     </header>
-    <SaasConsoleDock tab={tab} tabs={tabs} onChange={onChange} />
+    <SaasConsoleDock tab={tab} tabs={tabs} onChange={onChange} onLogout={onLogout} onCreateCompany={onCreateCompany} />
     </>
   );
 }
@@ -5235,7 +5242,7 @@ function SaasConsoleDesktopTopbar({
   tab, companySearchQuery, onCompanySearchChange, companyStatusFilter, onCompanyStatusChange,
   onCreateCompany, onRefreshCompanies, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan,
 }) {
-  if (!['companies', 'saas_contracts', 'saas_payments', 'saas_invoices', 'plans'].includes(tab)) return null;
+  if (!['saas_contracts', 'saas_payments', 'saas_invoices', 'plans'].includes(tab)) return null;
   return (
     <div className="saas-desktop-actions hidden xl:flex" data-testid="saas-console-page-actions">
         {tab === 'companies' && (
@@ -5306,7 +5313,6 @@ export default function AdminDashboard() {
   // Filter de Overzicht-tab uit voor de gewone beheerder-MobileSheet.
   const sheetTabs = tabs.filter((t) => t.id !== 'overview');
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [saasSidebarCollapsed, setSaasSidebarCollapsed] = useState(false);
   // Auto-open Setup Wizard als bottom-sheet / modal voor nieuwe bedrijven.
   // Activatie: setup-status laat zien dat een verplichte basisstap nog openstaat EN
   // de admin heeft de wizard nog niet bewust gesloten voor dit bedrijf.
@@ -5562,12 +5568,9 @@ export default function AdminDashboard() {
 
   return (
     <div className={`${isSaasConsole ? 'min-h-screen flex flex-col bg-[#F4F7F6]' : 'min-h-screen flex bg-[#F7F8FA]'}`}
-      data-testid={isSaasConsole ? 'saas-console-shell' : 'admin-shell'}
-      data-sidebar-collapsed={isSaasConsole && saasSidebarCollapsed ? 'true' : undefined}>
+      data-testid={isSaasConsole ? 'saas-console-shell' : 'admin-shell'}>
       {!isSaasConsole && <Sidebar active={tab} onChange={handleSetTab} onLogout={doLogout}
         user={user} tabs={tabs} badgeCount={badgeCount} activeCompany={activeCompany} />}
-      {isSaasConsole && <SaasDesktopSidebar tab={tab} tabs={tabs} onChange={handleSetTab} collapsed={saasSidebarCollapsed}
-        onToggle={() => setSaasSidebarCollapsed((value) => !value)} />}
       <div className={`flex-1 flex flex-col min-w-0${isSaasConsole ? ' saas-desktop-content' : ''}`}>
         {isSaasConsole
           ? <><SaasConsoleMobileNav user={user} tab={tab} tabs={tabs} onChange={handleSetTab} onLogout={doLogout} badgeCount={badgeCount}
@@ -5575,8 +5578,9 @@ export default function AdminDashboard() {
             paymentTopbarRef={setPaymentMobileTopbar}
             invoiceTopbarRef={setInvoiceMobileTopbar}
             onCreatePlan={() => setPlansCreateRequest((request) => request + 1)}
+            onCreateCompany={() => { handleSetTab('companies'); setCompaniesCreateRequest((request) => request + 1); }}
           /><SaasDashboardTopbar user={user} onChange={handleSetTab}
-            onMenu={() => setSaasSidebarCollapsed((value) => !value)}
+            onMenu={() => window.dispatchEvent(new Event('saas-open-menu'))}
             onSearch={(query) => { setCompanySearchQuery(query); handleSetTab('companies'); }} /><SaasConsoleDesktopTopbar
             tab={tab} companySearchQuery={companySearchQuery}
             companyStatusFilter={companyStatusFilter}
@@ -5591,7 +5595,7 @@ export default function AdminDashboard() {
           /></>
           : <><MobileTopLogo user={user} activeCompany={activeCompany} /><DesktopTopBar user={user} activeCompany={activeCompany} tab={tab} tabs={tabs} onManual={() => setManualOpen(true)} /></>}
         <ImpersonationBanner />
-        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F4F7F6] saas-console-main' : ''}${isSaasConsole && tab === 'saas_overview' ? ' saas-dashboard-main' : ''}`}>
+        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F4F7F6] saas-console-main' : ''}${isSaasConsole && tab === 'saas_dashboard' ? ' saas-dashboard-main' : ''}${isSaasConsole && (tab === 'saas_overview' || tab === 'companies') ? ' saas-company-main' : ''}`}>
           <div className={isSaasConsole ? 'w-full max-w-[1920px] mx-auto' : ''}>
           {isSaasConsole && activeCompanyId && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3"
@@ -5610,7 +5614,7 @@ export default function AdminDashboard() {
             </div>
           )}
           <Suspense fallback={<div className="min-h-[60vh]" aria-hidden="true" />}>
-          <KeepAliveTab active={tab === 'companies'} tabId="companies" currentTab={tab}>
+          <KeepAliveTab active={tab === 'companies' || tab === 'saas_overview'} tabId={tab === 'saas_overview' ? 'saas_overview' : 'companies'} currentTab={tab}>
             <Companies
               searchQuery={companySearchQuery}
               onSearchQueryChange={setCompanySearchQuery}
@@ -5621,7 +5625,7 @@ export default function AdminDashboard() {
             />
           </KeepAliveTab>
           <KeepAliveTab active={tab === 'subscriptions'} tabId="subscriptions" currentTab={tab}><Subscriptions /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'saas_overview'} tabId="saas_overview" currentTab={tab}><SaasOverview /></KeepAliveTab>
+          <KeepAliveTab active={tab === 'saas_dashboard'} tabId="saas_dashboard" currentTab={tab}><SaasOverview /></KeepAliveTab>
           <KeepAliveTab active={tab === 'saas_pending'} tabId="saas_pending" currentTab={tab}><Subscriptions viewMode="pending" /></KeepAliveTab>
           <KeepAliveTab active={tab === 'saas_invoices'} tabId="saas_invoices" currentTab={tab}><Subscriptions viewMode="invoices" invoiceTopbar={invoiceTopbar} invoiceMobileTopbar={invoiceMobileTopbar} invoiceTopbarActive={tab === 'saas_invoices'} /></KeepAliveTab>
           <KeepAliveTab active={tab === 'saas_payments'} tabId="saas_payments" currentTab={tab}><Subscriptions viewMode="payments" paymentTopbar={paymentTopbar} paymentMobileTopbar={paymentMobileTopbar} paymentTopbarActive={tab === 'saas_payments'} /></KeepAliveTab>
