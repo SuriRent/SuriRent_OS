@@ -3333,7 +3333,7 @@ function PlanArrangedReceipt({ plan, currency, tenant, onClose }) {
 // =====================================================================
 // Method select
 // =====================================================================
-function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentView, customerCommand, posLayout = false }) {
+export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentView, customerCommand, posLayout = false }) {
   const { tenant, apartment: apt } = overview;
   const cur = payload.currency || 'SRD';
   const [stripeMethod, setStripeMethod] = useState(null);
@@ -3365,7 +3365,7 @@ function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentView, cus
     setCustomerInitiated(false);
     close();
   };
-  const methodCards = methods.filter((m) => m.v !== 'bank').map((m) => {
+  const methodCards = methods.filter((m) => m.v !== 'bank' && m.v !== 'uni5pay_link').map((m) => {
     const Icon = { contant: Banknote, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
     return (
       <button key={m.v} onClick={() => { setCustomerInitiated(false); pick(m); }} data-testid={`method-${m.v}`}

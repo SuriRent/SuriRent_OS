@@ -79,7 +79,7 @@ function PayBanner({ me, openInvoices, stripeOn, uni5payOn, bankOn, onPayMany, o
   const totals = billingOpenInvoiceTotals(chosen);
   const mixedCurrencies = totals.length > 1;
   const cur = openInvoices[0].currency;
-  const urgent = ['expired', 'pending_payment'].includes(me.status) || openInvoices.length > 1;
+  const urgent = ['expired', 'past_due', 'pending_payment'].includes(me.status) || openInvoices.length > 1;
   const toggle = (id) => setSel((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allOn = chosen.length === openInvoices.length;
   return (
@@ -93,7 +93,7 @@ function PayBanner({ me, openInvoices, stripeOn, uni5payOn, bankOn, onPayMany, o
           <p className="text-sm font-black text-slate-900">
             {me.status === 'pending_payment'
               ? 'Betaal om uw abonnement te activeren'
-              : me.status === 'expired' ? 'Uw abonnement is verlopen' : openInvoices.length > 1 ? `${openInvoices.length} facturen staan open` : 'Openstaande factuur'}
+              : me.status === 'past_due' ? 'Uw abonnementsbetaling is achterstallig' : me.status === 'expired' ? 'Uw abonnement is verlopen' : openInvoices.length > 1 ? `${openInvoices.length} facturen staan open` : 'Openstaande factuur'}
           </p>
           <p className="text-xs text-slate-500 mt-0.5">
             {me.status === 'pending_payment'
@@ -606,7 +606,7 @@ export default function MijnAbonnement({ plansOnly = false }) {
       </div>
       <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-slate-50 p-4">
         <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-        <p className="text-xs leading-relaxed text-slate-500">Bij maandpakketten betaalt u voor een upgrade alleen het prijsverschil voor de resterende dagen. Een downgrade gaat in vanaf de volgende maand, zonder extra factuur. Tijdens de proefperiode verandert het maandpakket direct.</p>
+        <p className="text-xs leading-relaxed text-slate-500">Bij maandpakketten betaalt u voor een upgrade alleen het prijsverschil voor de resterende dagen. Een downgrade gaat in vanaf de volgende maand, zonder extra factuur.</p>
       </div>
     </div>
   );
@@ -670,7 +670,7 @@ export default function MijnAbonnement({ plansOnly = false }) {
         {tab === 'plans' && planOptions}
         {tab === 'bank' && showBank && (
           <BankPanel details={bank} invoice={oldestOpen} amount={me.monthly_amount} currency={me.currency} company={me.company_name || 'UW BEDRIJF'}
-            onSuccess={() => { setMsg('Betaling automatisch goedgekeurd â€” abonnement is geactiveerd!'); load(); }} onErr={setErr} />
+            onSuccess={() => { setMsg('Betaling automatisch goedgekeurd.'); load(); window.dispatchEvent(new Event('surirent:subscription-payment')); }} onErr={setErr} />
         )}
       </div>
 

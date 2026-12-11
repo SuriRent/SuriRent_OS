@@ -5,6 +5,7 @@ import {
 import { api, formatError } from '../../../lib/api';
 import ApkReleases from './ApkReleases';
 import { MessenteForm } from './Settings';
+import SaasPageHeader from './SaasPageHeader';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -12,11 +13,11 @@ function urlBase64ToUint8Array(base64String) {
   return Uint8Array.from(rawData, (char) => char.charCodeAt(0));
 }
 
-function Section({ title, icon: Icon, children, accent }) {
+function Section({ title, icon: Icon, children }) {
   return (
-    <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
-        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${accent || 'bg-orange-100 text-orange-600'}`}>
+    <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex items-center gap-3 border-b border-slate-100 bg-[#FAF9F7] px-5 py-4">
+        <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-orange-50 text-orange-600">
           <Icon className="w-5 h-5" />
         </div>
         <h3 className="text-base font-extrabold text-slate-900">{title}</h3>
@@ -82,7 +83,7 @@ function StripeSection() {
   if (!cfg) return null;
   const k = cfg[mode];
   return (
-    <Section title="Stripe betalingen (Creditcard & iDEAL)" icon={CreditCard} accent="bg-indigo-100 text-indigo-600">
+    <Section title="Stripe betalingen (Creditcard & iDEAL)" icon={CreditCard}>
       <div className="flex gap-2" data-testid="stripe-mode-toggle">
         {['test', 'live'].map((m) => (
           <button key={m} type="button" onClick={() => setMode(m)} data-testid={`stripe-mode-${m}`}
@@ -123,7 +124,7 @@ function StripeSection() {
           {busy === 'test' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />} Test verbinding
         </button>
         <button type="button" onClick={save} disabled={!!busy} data-testid="stripe-save-btn"
-          className="h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+          className="h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
           {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Stripe opslaan
         </button>
       </div>
@@ -167,7 +168,7 @@ function Uni5PaySection() {
     : { set: cfg.test_api_key_set, masked: cfg.test_api_key_masked };
 
   return (
-    <Section title="Uni5Pay+ (QR & betaallink)" icon={QrCode} accent="bg-emerald-100 text-emerald-700">
+    <Section title="Uni5Pay+ (QR & betaallink)" icon={QrCode}>
       <p className="text-xs text-slate-500">
         Betalingen worden in SRD aangemaakt. De API-key blijft versleuteld op de server en wordt niet naar de browser teruggestuurd.
       </p>
@@ -202,7 +203,7 @@ function Uni5PaySection() {
         </div>
       )}
       <button type="button" onClick={save} disabled={busy} data-testid="uni5pay-save-btn"
-        className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+        className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Uni5Pay opslaan
       </button>
     </Section>
@@ -233,7 +234,7 @@ function MopeSection() {
     } finally { setBusy(false); }
   };
   return (
-    <Section title="Mopé abonnementsbetalingen" icon={Landmark} accent="bg-blue-100 text-blue-700">
+    <Section title="Mopé abonnementsbetalingen" icon={Landmark}>
       <p className="text-xs text-slate-500">Gebruik het live webshoptoken van het SuriRent-bedrijfsaccount. Een testtoken kan geen echte facturen betalen.</p>
       {cfg && <>
         <Field label={cfg.token_set ? 'Webshoptoken — ingesteld' : 'Live webshoptoken'} type="password" mono value={token}
@@ -243,7 +244,7 @@ function MopeSection() {
           hint="Beschikbaar bij registratie en het hervatten van een registratiebetaling." testid="saas-mope-enabled" />
         <p className="break-all text-xs text-slate-500">Webhook: {(process.env.REACT_APP_BACKEND_URL || window.location.origin).replace(/\/$/, '')}/api/saas-mope/notify</p>
         <button type="button" onClick={save} disabled={busy} data-testid="saas-mope-save"
-          className="w-full h-11 rounded-xl bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+          className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Mopé opslaan
         </button>
       </>}
@@ -436,17 +437,14 @@ export default function SaasSettings() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3 flex-wrap mb-2">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">Instellingen</h1>
-          <p className="text-sm text-slate-500 mt-1">Bankgegevens, e-mail en platformbranding.</p>
-        </div>
+      <SaasPageHeader title="Instellingen" icon={UserCog}
+        description="Beheer uw account, betaalmethoden en platforminstellingen."
+        action={
         <button onClick={save} disabled={saving} data-testid="saas-save"
-          className="px-5 h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-extrabold flex items-center gap-2 disabled:opacity-50 shadow-lg shadow-orange-500/25">
+          className="flex h-11 items-center gap-2 rounded-xl bg-orange-500 px-5 font-extrabold text-white hover:bg-orange-600 disabled:opacity-50">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           Opslaan
-        </button>
-      </div>
+        </button>} />
 
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm flex items-center gap-2" data-testid="saas-error">
@@ -460,7 +458,7 @@ export default function SaasSettings() {
       )}
 
       <div className="grid lg:grid-cols-2 gap-4">
-        <Section title="Mijn Account" icon={UserCog} accent="bg-emerald-100 text-emerald-600">
+        <Section title="Mijn Account" icon={UserCog}>
           <p className="text-xs text-slate-500 -mt-1">
             Beheer je accountnaam en e-mailadres. Inloggen gaat uitsluitend met je superadmin-pincode.
           </p>
@@ -481,7 +479,7 @@ export default function SaasSettings() {
             </div>
           )}
           <button type="button" onClick={saveAccount} disabled={accSaving} data-testid="acc-save"
-            className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+            className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
             {accSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             Account opslaan
           </button>
@@ -510,7 +508,7 @@ export default function SaasSettings() {
               </div>
             )}
             <button type="button" onClick={savePin} disabled={pinSaving} data-testid="superadmin-pin-save"
-              className="w-full h-11 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+              className="w-full h-11 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-800 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
               {pinSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               {pinConfigured ? 'Pincode wijzigen' : 'Pincode instellen'}
             </button>
@@ -537,11 +535,11 @@ export default function SaasSettings() {
         <Uni5PaySection />
         <MopeSection />
 
-        <Section title="WhatsApp & SMS (Messente)" icon={Smartphone} accent="bg-emerald-100 text-emerald-600">
+        <Section title="WhatsApp & SMS (Messente)" icon={Smartphone}>
           <MessenteForm initial={data.messente} receiptMediaUrl={data.whatsapp_receipt_media_url} platform />
         </Section>
 
-        <Section title="Superadmin pushmeldingen" icon={Bell} accent="bg-emerald-100 text-emerald-600">
+        <Section title="Superadmin pushmeldingen" icon={Bell}>
           <p className="text-xs text-slate-500">
             Kies van welke gebeurtenissen je een pushmelding ontvangt. Meldingen komen alleen op apparaten
             waarop je hieronder push hebt ingeschakeld.
@@ -570,7 +568,7 @@ export default function SaasSettings() {
             </div>
             <button type="button" onClick={enablePushOnDevice} disabled={pushDeviceBusy}
               data-testid="saas-push-device-enable"
-              className="shrink-0 h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50">
+              className="shrink-0 h-10 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold disabled:opacity-50">
               {pushDeviceBusy ? 'Bezig…' : 'Dit apparaat koppelen'}
             </button>
           </div>
@@ -583,7 +581,7 @@ export default function SaasSettings() {
           </p>
         </Section>
 
-        <Section title="Wisselkoers SRD → EUR" icon={RefreshCw} accent="bg-amber-100 text-amber-600">
+        <Section title="Wisselkoers SRD → EUR" icon={RefreshCw}>
           <div className="flex gap-2">
             {['auto', 'manual'].map((m) => (
               <button key={m} type="button" onClick={() => upd('fx', { mode: m })}
@@ -613,7 +611,7 @@ export default function SaasSettings() {
           )}
         </Section>
 
-        <Section title="Platform e-mail (SMTP)" icon={Mail} accent="bg-blue-100 text-blue-600">
+        <Section title="Platform e-mail (SMTP)" icon={Mail}>
           <Toggle label="SMTP ingeschakeld" hint="Wordt gebruikt voor welkom-mails en facturen"
             value={data.smtp?.enabled} onChange={(v) => upd('smtp', { enabled: v })} testid="smtp-enabled" />
           <div className="grid grid-cols-3 gap-2">
@@ -638,13 +636,13 @@ export default function SaasSettings() {
           <Toggle label="STARTTLS gebruiken" hint="Aanbevolen voor poort 587"
             value={data.smtp?.use_tls} onChange={(v) => upd('smtp', { use_tls: v })} testid="smtp-use-tls" />
           <button type="button" onClick={testSmtp} disabled={testing || !data.smtp?.enabled} data-testid="smtp-test"
-            className="w-full h-11 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+            className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
             {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             Verstuur test-mail naar mijzelf
           </button>
         </Section>
 
-        <Section title="Platform branding" icon={Globe} accent="bg-purple-100 text-purple-600">
+        <Section title="Platform branding" icon={Globe}>
           <Field label="Platform naam" value={data.branding?.platform_name} placeholder="SuriRent"
             onChange={(v) => upd('branding', { platform_name: v })} testid="branding-name" />
           <Field label="App URL" value={data.branding?.app_url} placeholder="https://app.surirent.sr" mono

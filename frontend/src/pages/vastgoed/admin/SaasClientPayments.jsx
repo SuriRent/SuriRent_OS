@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, CreditCard, Building2, CheckCircle, AlertCircle, Clock, RefreshCw } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
+import SaasPageHeader from './SaasPageHeader';
 
 const STATUS_COLORS = {
   active: 'bg-emerald-100 text-emerald-700 border-emerald-200',
@@ -49,11 +50,10 @@ export default function SaasClientPayments() {
     : rows;
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
-      <header className="mb-6">
-        <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">Betaalstatus per klant</h1>
-        <p className="text-sm text-slate-500 mt-1">Overzicht van actieve abonnementen, laatste factuur en laatste betaling per klant.</p>
-      </header>
+    <div className="w-full space-y-4">
+      <SaasPageHeader title="Betaalstatus per klant" icon={CreditCard}
+        description="Abonnement, laatste factuur en betaling per klant."
+        badge={!loading && !err ? `${scopedRows.length} ${scopedRows.length === 1 ? 'klant' : 'klanten'}` : null} />
 
       {err && (
         <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 mb-4" data-testid="payments-err">
@@ -81,7 +81,7 @@ export default function SaasClientPayments() {
       )}
 
       {!loading && scopedRows.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden" data-testid="payments-table">
+        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm" data-testid="payments-table">
           {/* Desktop table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">

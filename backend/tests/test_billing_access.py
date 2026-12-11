@@ -67,3 +67,29 @@ def test_pending_payment_company_is_restricted_immediately():
     assert state["status"] == "pending_payment"
     assert state["access_restricted"] is True
     assert state["grace_days_left"] == 0
+
+
+def test_subscription_overdue_uses_invoice_date_not_old_trial_date():
+    overdue = datetime(2026, 12, 11, 3, tzinfo=timezone.utc)
+    company = {
+        "billing_status": "active",
+        "subscription_started_at": "2026-10-01T00:00:00Z",
+        "trial_ends_at": "2026-01-01T00:00:00Z",
+    }
+    during_grace = billing_access_state(company, overdue + timedelta(days=6, hours=23), overdue)
+    assert during_grace["status"] == "past_due"
+    assert during_grace["grace_days_left"] == 1
+    assert not during_grace["access_restricted"]
+    restricted = billing_access_state(company, overdue + timedelta(days=7), overdue)
+    assert restricted["access_restricted"]
+    assert restricted["restricted_at"] == "2026-12-18T03:00:00+00:00"
+
+
+def test_settled_subscription_does_not_inherit_stale_expired_status():
+    now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    state = billing_access_state({
+        "billing_status": "expired", "subscription_started_at": "2026-10-01",
+        "trial_ends_at": "2026-01-01", "expired_at": "2026-11-11",
+    }, now)
+    assert state["status"] == "active"
+    assert not state["access_restricted"]
