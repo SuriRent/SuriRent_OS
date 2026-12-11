@@ -5378,13 +5378,13 @@ export default function AdminDashboard() {
   // kon raken en dubbele renders veroorzaakte bij navigatie.
   const tab = (() => {
     if (user?.role === 'superadmin' && (!location.pathname || location.pathname === '/admin')) {
-      return 'companies';
+      return 'saas_overview';
     }
     const seg = location.pathname.split('/').filter(Boolean);
     const adminIdx = seg.indexOf('admin');
     const wanted = adminIdx >= 0 && seg[adminIdx + 1] ? seg[adminIdx + 1] : null;
     if (wanted && tabs.find((t) => t.id === wanted)) return wanted;
-    if (user?.role === 'superadmin') return 'companies';
+    if (user?.role === 'superadmin') return 'saas_overview';
     // Fallback: mobile → invoices (facturen als landingpagina op verzoek
     // gebruiker feb 2026), anders overview.
     try {
@@ -5426,7 +5426,7 @@ export default function AdminDashboard() {
     const wanted = seg[adminIdx + 1] || null;
     if (user?.role === 'superadmin'
       && (!wanted || wanted === 'overview' || !SUPER_TABS.some((item) => item.id === wanted))) {
-      navigate('/admin/companies', { replace: true });
+      navigate('/admin/saas_overview', { replace: true });
       return;
     }
     if (!wanted) return;

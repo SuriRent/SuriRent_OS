@@ -55,7 +55,7 @@ test('payment topbar filters scoped payments on desktop and mobile', async () =>
 
 test('invoice topbar filters scoped invoices and opens the create dialog', async () => {
   const invoices = [
-    { id: 'open', company_id: 'company-1', company_name: 'Open', status: 'open', due_date: '2099-12-10', amount: 10 },
+    { id: 'open', company_id: 'company-1', company_name: 'Open', status: 'open', due_date: '2099-12-10', amount: 10, paid_amount: 4, balance_due: 6, currency: 'EUR' },
     { id: 'paid', company_id: 'company-1', company_name: 'Paid', status: 'paid', amount: 20 },
     { id: 'late', company_id: 'company-1', company_name: 'Late', status: 'open', due_date: '2020-12-10', amount: 30 },
     { id: 'other', company_id: 'company-2', company_name: 'Other', status: 'paid', amount: 40 },
@@ -77,6 +77,13 @@ test('invoice topbar filters scoped invoices and opens the create dialog', async
     expect(desktop.querySelector('[data-testid="saas-inv-filter-all"]').textContent).toContain('3');
     expect(desktop.querySelector('[data-testid="saas-inv-filter-open"]').textContent).toContain('1');
     expect(mobile.querySelector('[data-testid="saas-inv-mobile-filter-overdue"]').textContent).toContain('1');
+    expect(host.querySelector('[data-testid="invoice-summary-all"] strong').textContent).toBe('3');
+    expect(host.querySelector('[data-testid="invoice-summary-open"] strong').textContent).toBe('1');
+    expect(host.querySelector('[data-testid="invoice-summary-overdue"] strong').textContent).toBe('1');
+    expect(host.querySelector('[data-testid="invoice-summary-paid"] strong').textContent).toBe('1');
+    expect(host.querySelector('[data-testid="sub-invoice-open"]').textContent).toContain('EUR 10');
+    expect(host.querySelector('[data-testid="sub-invoice-open"]').textContent).toContain('Betaald: EUR 4');
+    expect(host.querySelector('[data-testid="sub-invoice-open"]').textContent).toContain('Openstaand: EUR 6');
     expect(host.textContent).not.toContain('Facturen die SuriRent N.V. uitstuurt aan klanten.');
     await act(async () => desktop.querySelector('[data-testid="saas-inv-filter-paid"]').click());
     expect(host.querySelector('[data-testid="sub-invoice-paid"]')).not.toBeNull();

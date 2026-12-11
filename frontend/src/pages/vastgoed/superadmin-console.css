@@ -120,6 +120,51 @@ html[data-pwa-role="superadmin"] body {
 .saas-page-header-badge { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid #f5deca; border-radius: .6rem; background: #fff8f1; padding: .45rem .7rem; color: #a94e04; font-size: .75rem; font-weight: 700; }
 [data-testid="saas-console-shell"] main :where(div, section, article)[class*="rounded-3xl"][class*="bg-white"] { border-radius: .85rem; }
 
+.saas-invoice-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; margin: 1rem 0 1.25rem; }
+.saas-invoice-summary-card { display: flex; min-width: 0; align-items: center; gap: .9rem; border: 1px solid #e8e7e4; border-radius: .85rem; background: #fff; padding: 1rem; box-shadow: 0 2px 8px rgba(15, 23, 42, .035); }
+.saas-invoice-summary-card > span:last-child { min-width: 0; }
+.saas-invoice-summary-icon { display: grid; width: 2.8rem; height: 2.8rem; flex: 0 0 2.8rem; place-items: center; border-radius: .75rem; }
+.saas-invoice-summary-icon.orange { background: #fff0e2; color: #e97100; }
+.saas-invoice-summary-icon.amber { background: #fff6dd; color: #b77900; }
+.saas-invoice-summary-icon.red { background: #fff0f0; color: #dc2626; }
+.saas-invoice-summary-icon.green { background: #e9f9ef; color: #16803d; }
+.saas-invoice-summary-label, .saas-invoice-summary-card strong, .saas-invoice-summary-card small { display: block; }
+.saas-invoice-summary-label { color: #475569; font-size: .78rem; font-weight: 700; }
+.saas-invoice-summary-card strong { margin-top: .15rem; color: #111827; font-size: 1.5rem; line-height: 1.2; }
+.saas-invoice-summary-card small { margin-top: .2rem; color: #718096; font-size: .68rem; }
+.saas-invoice-list { overflow: hidden; border: 1px solid #e8e7e4; border-radius: .85rem; background: #fff; box-shadow: 0 2px 8px rgba(15, 23, 42, .035); }
+.saas-invoice-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.15rem 1.25rem; }
+.saas-invoice-list-heading h2 { color: #17213c; font-size: 1rem; font-weight: 800; }
+.saas-invoice-list-heading p { margin-top: .2rem; color: #718096; font-size: .75rem; }
+.saas-invoice-list-heading > span { flex-shrink: 0; border-radius: 999px; background: #fff5eb; padding: .35rem .65rem; color: #b45309; font-size: .7rem; font-weight: 700; }
+.saas-invoice-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, .8fr); gap: 1rem; align-items: start; border-top: 1px solid #edf0f2; padding: 1.15rem 1.25rem; }
+.saas-invoice-company { display: flex; min-width: 0; align-items: center; gap: .75rem; }
+.saas-invoice-company-icon { display: grid; width: 2.75rem; height: 2.75rem; flex: 0 0 2.75rem; place-items: center; border-radius: .75rem; }
+.saas-invoice-reference { overflow-wrap: anywhere; margin-top: .35rem; color: #718096; font-size: .75rem; }
+.saas-invoice-period, .saas-invoice-amount { display: flex; min-width: 0; flex-direction: column; gap: .2rem; }
+.saas-invoice-period > span, .saas-invoice-amount > span { color: #8290a4; font-size: .65rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.saas-invoice-period strong { color: #273449; font-size: .8rem; }
+.saas-invoice-period small, .saas-invoice-amount small { color: #718096; font-size: .72rem; }
+.saas-invoice-amount { align-items: flex-end; text-align: right; }
+.saas-invoice-amount strong { color: #17213c; font-size: 1rem; }
+.saas-invoice-actions { display: flex; grid-column: 1 / -1; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+.saas-invoice-action { display: inline-flex; min-height: 2.2rem; align-items: center; justify-content: center; gap: .35rem; border: 1px solid #e4e9ef; border-radius: .55rem; background: #fff; padding: .35rem .65rem; color: #475569; font-size: .72rem; font-weight: 700; }
+.saas-invoice-action:hover { background: #f8fafc; }
+.saas-invoice-action.pay { border-color: #fed7aa; background: #fff7ed; color: #c55300; }
+.saas-invoice-action.pay:hover { background: #ffedd5; }
+.saas-invoice-action.delete { color: #b91c1c; }
+.saas-invoice-action.delete:hover { background: #fef2f2; }
+.saas-invoice-action:disabled { cursor: not-allowed; opacity: .5; }
+@media (max-width: 900px) { .saas-invoice-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 639px) {
+  .saas-invoice-summary { gap: .5rem; }
+  .saas-invoice-summary-card { gap: .6rem; padding: .75rem; }
+  .saas-invoice-summary-card small { display: none; }
+  .saas-invoice-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; padding: 1rem; }
+  .saas-invoice-company { grid-column: 1 / -1; }
+  .saas-invoice-actions { justify-content: flex-start; }
+}
+
 .saas-dashboard-panels { color: #141a29; }
 .saas-dashboard-currency { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .6rem; font-size: .75rem; color: #64748b; }
 .saas-dashboard-currency select { border: 1px solid #e2e8f0; border-radius: .65rem; background: white; padding: .5rem .75rem; color: #17213c; font-weight: 700; }
