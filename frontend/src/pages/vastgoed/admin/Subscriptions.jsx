@@ -4,12 +4,13 @@ import { useNavigate } from 'react-router-dom';
 import {
   Building2, Users, Loader2, TrendingUp, Clock, AlertCircle, CheckCircle, XCircle,
   Banknote, Receipt, Search, Mail, Phone, Plus, X, Check, Calendar,
-  Pencil, ArrowRight, Crown, LogIn, CreditCard, ScanLine, FileImage, Download, RefreshCw, Trash2,
+  Pencil, ArrowRight, LogIn, CreditCard, ScanLine, FileImage, Download, RefreshCw, Trash2, Wallet,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
 import { billingInvoiceBalance } from '../../../lib/registration-payment';
 import { billingInvoiceDate, billingInvoiceTitle, billingInvoiceReference, isBillingInvoiceOpen } from '../../../lib/billing-invoices';
+import SaasPageHeader from './SaasPageHeader';
 
 const fmt = (n, c = 'SRD') => `${c} ${Number(n || 0).toLocaleString('nl-NL')}`;
 const fmtDate = (s) => s ? new Date(s).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
@@ -820,40 +821,24 @@ export default function Subscriptions({
     if (search && !`${c.name} ${c.slug} ${c.owner_email || ''}`.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
+  const pageInfo = {
+    companies: { title: 'Bedrijven', description: 'Abonnementen en pakketten per bedrijf.', icon: Building2 },
+    pending: { title: 'OCR-goedkeuring', description: 'Controleer betalingen die handmatige beoordeling nodig hebben.', icon: ScanLine },
+    invoices: { title: 'Facturen', description: 'Beheer abonnementsfacturen en openstaande bedragen.', icon: Receipt },
+    payments: { title: 'Betalingen', description: 'Bekijk de betalingshistorie van het platform.', icon: Banknote },
+    payment_plans: { title: 'Betalingsregelingen', description: 'Beheer afspraken voor betaling in termijnen.', icon: Calendar },
+    kasgeld: { title: 'Kasgeld', description: 'Volg de mutaties en saldi van het platform.', icon: Wallet },
+  }[viewMode] || { title: 'Abonnementen', description: 'Beheer bedrijven en abonnementsbetalingen.', icon: Building2 };
 
   return (
-    <div>
+    <div className="space-y-4">
       {loadError && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
           <span>{loadError}</span>
           <button onClick={load} disabled={loading} className="shrink-0 font-bold underline disabled:opacity-50">Opnieuw laden</button>
         </div>
       )}
-      {!['payments', 'invoices'].includes(viewMode) && <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <Crown className="w-6 h-6 text-orange-500" />
-            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
-              {viewMode === 'companies' ? 'Bedrijven'
-                : viewMode === 'pending' ? 'OCR-goedkeuring'
-                : viewMode === 'invoices' ? 'Facturen'
-                : viewMode === 'payments' ? 'Betalingen'
-                : viewMode === 'payment_plans' ? 'Betalingsregelingen'
-                : viewMode === 'kasgeld' ? 'Kasgeld'
-                : 'Beheer'}
-            </h1>
-          </div>
-          <p className="text-sm text-slate-500">
-            {viewMode === 'companies' ? 'Alle klanten met hun abonnementsstatus en plan.'
-              : viewMode === 'pending' ? 'Handmatig goedkeuren van OCR-mismatches bij betalingen.'
-              : viewMode === 'invoices' ? 'Facturen die SuriRent N.V. uitstuurt aan klanten.'
-              : viewMode === 'payments' ? 'Ontvangen betalingen van klanten.'
-              : viewMode === 'payment_plans' ? 'Bedrijven die hun abonnement in termijnen betalen.'
-              : viewMode === 'kasgeld' ? 'Volledig kasboek van alle ontvangen betalingen — cash flow overzicht.'
-              : 'Alle bedrijven, abonnementen, facturen en betalingen op één plek.'}
-          </p>
-        </div>
-      </div>}
+      <SaasPageHeader {...pageInfo} />
 
       {viewMode === 'invoices' && invoiceTopbarActive === null && (
         <div className="mb-4">
@@ -1005,7 +990,7 @@ export default function Subscriptions({
             const ocr = pr.ocr || {};
             return (
               <div key={pr.id} data-testid={`pending-row-${pr.id}`}
-                className="bg-white rounded-2xl border border-amber-200 p-4 sm:p-5">
+                className="rounded-3xl border border-amber-200 bg-white p-5 shadow-sm sm:p-6">
                 <div className="flex items-start gap-3 mb-3">
                   <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                     <ScanLine className="w-5 h-5" />
@@ -1280,7 +1265,7 @@ function SaasInvoiceList({ invoices, onDeleted }) {
         const balanceDue = billingInvoiceBalance(inv);
         return (
           <div key={inv.id} data-testid={`sub-invoice-${inv.id}`}
-            className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex flex-wrap sm:flex-nowrap items-center gap-3 border border-slate-100 transition">
+            className="flex w-full flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-200 sm:flex-nowrap">
             <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
               paid ? 'bg-emerald-50 text-emerald-600'
                 : overdue ? 'bg-red-50 text-red-600'
@@ -1355,7 +1340,7 @@ function SaasPaymentList({ payments }) {
         const initials = (p.company_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
         return (
           <div key={p.id} data-testid={`sub-payment-${p.id}`}
-            className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex items-center gap-3 border border-slate-100 transition">
+            className="flex w-full min-w-0 items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-200">
             <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 font-black text-sm">
               {initials}
             </div>
@@ -1469,7 +1454,7 @@ function SaasPaymentPlansView({ invoices, companies, onNewPlan }) {
             const openCount = (p.invoices || []).filter((i) => i.status !== 'paid').length;
             return (
               <div key={p.id} data-testid={`saas-plan-${p.id}`}
-                className="bg-white rounded-2xl shadow-sm p-4 border border-slate-100">
+                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex items-center gap-3 mb-3">
                   <div className="w-11 h-11 rounded-xl bg-orange-50 text-[#FF5C00] flex items-center justify-center shrink-0">
                     <Calendar className="w-5 h-5" />
@@ -1564,7 +1549,7 @@ function SaasKasgeldView({ payments, filter, onFilter }) {
           const v = totals[c] || 0;
           const negative = v < 0;
           return (
-            <div key={c} className={`rounded-2xl p-4 ${negative ? 'bg-gradient-to-br from-red-50 to-red-100' : 'bg-gradient-to-br from-emerald-50 to-emerald-100'}`}
+            <div key={c} className={`rounded-3xl border p-5 ${negative ? 'border-red-100 bg-red-50' : 'border-emerald-100 bg-white'}`}
               data-testid={`saas-kas-saldo-${c}`}>
               <p className={`text-[10px] font-black uppercase tracking-widest mb-1 ${negative ? 'text-red-700' : 'text-emerald-700'}`}>Saldo {c}</p>
               <p className={`text-2xl font-black ${negative ? 'text-red-800' : 'text-emerald-800'}`}>{fmt(v, c)}</p>

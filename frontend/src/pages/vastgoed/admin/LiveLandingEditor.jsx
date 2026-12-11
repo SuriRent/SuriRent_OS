@@ -337,12 +337,12 @@ export default function LiveLandingEditor() {
   const dev = DEVICE_PRESETS.find((d) => d.id === device) || DEVICE_PRESETS[0];
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-6rem)] min-h-[420px] md:h-[calc(100vh-7rem)] -mx-5 md:-mx-6 lg:-mx-8 -my-5 md:-my-5 lg:-my-3" data-testid="live-landing-editor">
+    <div className="flex h-[calc(100dvh-12rem)] min-h-[420px] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm" data-testid="live-landing-editor">
       {/* Toolbar */}
-      <div className="px-4 lg:px-6 py-3 bg-white border-b border-slate-200 flex items-center gap-2 flex-wrap shrink-0 max-h-[34dvh] overflow-y-auto lg:max-h-none">
+      <div className="flex max-h-[34dvh] shrink-0 flex-wrap items-center gap-2 overflow-y-auto border-b border-slate-200 bg-white px-4 py-4 lg:max-h-none lg:px-6">
         <div className="flex items-center gap-2 mr-3">
-          <Paintbrush className="w-5 h-5 text-orange-500" />
-          <h1 className="font-extrabold text-slate-900">Landing Editor</h1>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Paintbrush className="h-5 w-5" /></span>
+          <div><p className="text-[9px] font-black uppercase tracking-widest text-emerald-700">Website</p><h1 className="font-extrabold text-slate-900">Landing Editor</h1></div>
         </div>
 
         {/* Device switcher */}
@@ -450,7 +450,7 @@ export default function LiveLandingEditor() {
       )}
 
       {/* Iframe preview and automatically discovered content fields */}
-      <div className="flex-1 min-h-0 bg-slate-100 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F0F5F2] lg:flex-row">
         {loading ? (
           <div className="flex-1 flex items-center justify-center">
             <Loader2 className="w-8 h-8 text-orange-500 animate-spin" />

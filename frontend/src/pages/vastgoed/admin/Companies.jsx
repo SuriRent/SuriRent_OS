@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
+import SaasPageHeader from './SaasPageHeader';
 
 const BILLING_STATUSES = {
   pending_payment: { label: 'Wacht op betaling', className: 'bg-amber-50 text-amber-700 ring-amber-200' },
@@ -862,7 +863,10 @@ export default function Companies({
   }
 
   return (
-    <div data-testid="companies-management-page" className="space-y-3 pb-24 sm:pb-6">
+    <div data-testid="companies-management-page" className="space-y-4 pb-24 sm:pb-6">
+      <SaasPageHeader title="Uw bedrijven" icon={Building2}
+        description="Bekijk en beheer de aangesloten bedrijven."
+        badge={!loading && !err ? `${visibleItems.length} ${visibleItems.length === 1 ? 'bedrijf' : 'bedrijven'}` : null} />
       <div className="flex justify-end gap-2 xl:hidden">
         <button onClick={() => { setEditing(null); setShowForm(true); }}
           data-testid="company-new-btn"
@@ -921,16 +925,16 @@ export default function Companies({
             const billing = BILLING_STATUSES[c.billing_status] || BILLING_STATUSES.active;
             return (
               <div key={c.id} data-testid={`company-card-${c.slug}`}
-                className={`flex flex-col rounded-3xl border bg-white p-4 shadow-sm transition-all ${isActive ? 'border-orange-400 ring-2 ring-orange-100' : 'border-slate-200 hover:border-orange-200 hover:shadow-md'}`}>
+                className={`flex flex-col rounded-3xl border bg-white p-5 shadow-sm transition-all ${isActive ? 'border-emerald-400 ring-2 ring-emerald-100' : 'border-slate-200 hover:border-emerald-200 hover:shadow-md'}`}>
                 <div className="flex items-start gap-3">
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-600">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
                     <Building2 className="h-6 w-6" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="mb-1 flex flex-wrap items-center gap-1.5">
                       <h3 className="max-w-full truncate font-black text-slate-900">{c.name}</h3>
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ring-1 ring-inset ${billing.className}`}>{billing.label}</span>
-                      {isActive && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold text-orange-700">Scope actief</span>}
+                      {isActive && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">Scope actief</span>}
                       {c.active === false && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-500">Toegang uit</span>}
                     </div>
                     <p className="truncate text-xs font-semibold text-slate-600">{planMap[c.plan]?.name || c.plan} · {c.currency || 'SRD'} {Number(c.monthly_amount || 0).toLocaleString('nl-NL')}/{c.plan_interval || 'maand'}</p>
@@ -945,7 +949,7 @@ export default function Companies({
                     { label: 'Huurders', value: c.stats?.tenants ?? '—' },
                     { label: 'Gebruikers', value: c.stats?.admins ?? '—' },
                   ].map((item) => (
-                    <div key={item.label} className="rounded-2xl bg-slate-50 px-2 py-2.5 text-center">
+                    <div key={item.label} className="rounded-xl border border-slate-100 bg-[#F8FAF9] px-2 py-2.5 text-center">
                       <p className="text-lg font-black text-slate-900">{item.value}</p>
                       <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
                     </div>
@@ -955,12 +959,12 @@ export default function Companies({
                 <div className="mt-4 flex gap-2">
                   <button type="button" onClick={() => setPaymentCompany(c)}
                     data-testid={`company-pay-${c.slug}`}
-                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-3 text-xs font-extrabold text-white hover:bg-[#E05200]">
+                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 text-xs font-extrabold text-white hover:bg-emerald-800">
                     <CreditCard className="h-4 w-4" /> Betalen
                   </button>
                   <button type="button" onClick={() => setSelectedCompany(c)}
                       data-testid={`company-manage-${c.slug}`}
-                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-slate-950 px-3 text-xs font-extrabold text-white hover:bg-slate-800">
+                    className="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-slate-100 px-3 text-xs font-extrabold text-slate-800 hover:bg-slate-200">
                     Beheren <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
                   <button type="button" onClick={() => { setEditing(c); setShowForm(true); }}

@@ -12,6 +12,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Save, Trash2, Loader2, Package } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { PLAN_MODULES } from '../../../lib/plan-modules';
+import SaasPageHeader from './SaasPageHeader';
 
 function LimitsEditor({ value, onChange }) {
   const v = value || {};
@@ -90,11 +91,11 @@ function PlanCard({ plan, onSave, onDelete, isNew = false, onCancel }) {
   };
 
   return (
-    <div className={`min-w-0 bg-white rounded-2xl border-2 ${draft.active ? 'border-slate-100' : 'border-slate-200 opacity-70'} overflow-hidden`}
+    <div className={`min-w-0 overflow-hidden rounded-3xl border bg-white shadow-sm ${draft.active ? 'border-slate-200' : 'border-slate-200 opacity-70'}`}
       data-testid={`plan-card-${plan.id || 'new'}`}>
-      <div className="px-3 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-gradient-to-r from-orange-50 to-amber-50">
+      <div className="flex items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50/60 px-5 py-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-orange-500 text-white flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center">
             <Package className="w-4.5 h-4.5" />
           </div>
           <div className="min-w-0">
@@ -111,7 +112,7 @@ function PlanCard({ plan, onSave, onDelete, isNew = false, onCancel }) {
         </label>
       </div>
 
-      <div className="p-3 space-y-3">
+      <div className="space-y-4 p-5">
         {isNew && (
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Plan ID (slug)</label>
@@ -273,6 +274,9 @@ export default function PlansAdmin({ createRequest = 0 } = {}) {
 
   return (
     <div className="space-y-4" data-testid="plans-admin-page">
+      <SaasPageHeader title="Pakketten" icon={Package}
+        description="Beheer prijzen, modules en limieten van abonnementen."
+        badge={!loading && !error ? `${plans.length} ${plans.length === 1 ? 'pakket' : 'pakketten'}` : null} />
       {error && (
         <div className="px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-3">
           <span>{error}</span>

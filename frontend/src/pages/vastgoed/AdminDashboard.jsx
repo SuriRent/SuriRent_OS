@@ -6,6 +6,7 @@ import { useEmbedConfirm } from '../../components/EmbedConfirm';
 import { useLocation } from 'react-router-dom';
 import { useBrandedNavigate } from '../../lib/branded-nav';
 import { availableInstellingenSections, activeInstellingenSection } from './admin/instellingenSections';
+import SaasPageHeader from './admin/SaasPageHeader';
 import { useBadge } from '../../lib/pwa';
 import { useAutoRefresh } from '../../lib/auto-refresh';
 import {
@@ -337,6 +338,9 @@ function SaasContracts({ items, setItems, filter }) {
   const filtered = scopedItems.filter((c) => filter === 'all' || bs(c) === filter);
   return (
     <div className="space-y-4 pb-24 sm:pb-6" data-testid="saas-contracts-page">
+      <SaasPageHeader title="Contracten" icon={FileSignature}
+        description="Abonnementen en facturatie per bedrijf."
+        badge={!loading && !error ? `${filtered.length} ${filtered.length === 1 ? 'bedrijf' : 'bedrijven'}` : null} />
       {error && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
           <span>{error}</span>
@@ -360,7 +364,7 @@ function SaasContracts({ items, setItems, filter }) {
           <p className="text-slate-500 font-semibold">Geen contracten in deze filter.</p>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {filtered.map((c) => {
             const s = bs(c);
             const statusClasses = {
@@ -379,7 +383,7 @@ function SaasContracts({ items, setItems, filter }) {
                 : '';
             return (
               <div key={c.id} data-testid={`saas-contract-${c.id}`}
-                className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex items-center gap-3 border border-slate-100">
+                className="flex w-full min-w-0 flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-200">
                 <div className={`w-11 h-11 rounded-xl ${classes.icon} flex items-center justify-center shrink-0`}>
                   <FileSignature className="w-5 h-5" />
                 </div>
@@ -428,10 +432,9 @@ function SaasEmployees() {
   useEffect(() => { load(); }, [load]);
   return (
     <div className="space-y-4 pb-24 sm:pb-6" data-testid="saas-employees-page">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-black text-slate-900">Werknemers</h1>
-        <p className="text-sm text-slate-500 mt-0.5">Interne SuriRent staff met platform-toegang.</p>
-      </div>
+      <SaasPageHeader title="Werknemers" icon={Users}
+        description="Interne medewerkers met toegang tot het platform."
+        badge={!loading && !error ? `${items.length} ${items.length === 1 ? 'medewerker' : 'medewerkers'}` : null} />
       {error && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
           <span>{error}</span>
@@ -455,13 +458,13 @@ function SaasEmployees() {
           <p className="text-slate-500 font-semibold">Nog geen interne staff toegevoegd.</p>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {items.map((u) => {
             const initials = (u.name || u.email || '?').split(/[\s@]/).filter(Boolean).map((s) => s[0]).slice(0, 2).join('').toUpperCase();
             return (
               <div key={u.id} data-testid={`saas-emp-${u.id}`}
-                className="w-full bg-white rounded-2xl shadow-sm p-4 flex items-center gap-3 border border-slate-100">
-                <div className="w-11 h-11 rounded-xl bg-orange-50 text-[#FF5C00] flex items-center justify-center shrink-0 font-black text-sm">
+                className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 font-black text-sm">
                   {initials}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -533,10 +536,9 @@ function SaasNotifications() {
   const nav = (t) => window.dispatchEvent(new CustomEvent('saas-nav', { detail: t }));
   return (
     <div className="space-y-4 pb-24 sm:pb-6" data-testid="saas-notifications-page">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-black text-slate-900">Notificaties</h1>
-        <p className="text-sm text-slate-500 mt-0.5">{alerts.length} openstaande platform-waarschuwingen.</p>
-      </div>
+      <SaasPageHeader title="Notificaties" icon={Bell}
+        description="Meldingen die aandacht vragen op het platform."
+        badge={!loading && !error ? `${alerts.length} openstaand` : null} />
       {error && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
           <span>{error}</span>
@@ -643,6 +645,7 @@ const BASE_TABS = [
   { id: 'instellingen', label: 'Instellingen', icon: SettingsIcon },
 ];
 const SUPER_TABS = [
+  { id: 'saas_overview', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'companies', label: 'Bedrijven', icon: Briefcase },
   { id: 'plans', label: 'Pakketten', icon: Package },
   { id: 'saas_contracts', label: 'Contracten', icon: FileSignature },
@@ -676,7 +679,7 @@ const SIDEBAR_GROUPS = {
   account: { label: 'Account', ids: ['instellingen'] },
 };
 const SAAS_SIDEBAR_GROUPS = {
-  saas_platform: { label: 'Platform & bedrijven', ids: ['companies', 'plans', 'saas_contracts'] },
+  saas_platform: { label: 'Platform & bedrijven', ids: ['saas_overview', 'companies', 'plans', 'saas_contracts'] },
   saas_billing: { label: 'Financieel', ids: ['saas_payments', 'saas_invoices', 'saas_payment_plans', 'saas_kasgeld', 'saas_client_payments'] },
   saas_operations: { label: 'Beheer', ids: ['saas_employees', 'saas_notifications', 'saas_pending', 'saas_kiosk'] },
   saas_content: { label: 'Website', ids: ['landing_editor'] },
@@ -5043,10 +5046,10 @@ function DesktopTopBar({ user, activeCompany, tab, tabs, onManual }) {
 }
 
 const SAAS_DOCK_IDS = [
-  'companies', 'saas_contracts',
+  'saas_overview', 'companies', 'saas_contracts',
   'saas_payments', 'saas_invoices', 'plans',
 ];
-const SAAS_MOBILE_DOCK_IDS = ['companies', 'saas_invoices'];
+const SAAS_MOBILE_DOCK_IDS = ['saas_overview', 'companies', 'saas_invoices'];
 
 function SaasConsoleDock({ tab, tabs, onChange }) {
   const byId = Object.fromEntries(tabs.map((item) => [item.id, item]));
@@ -5063,7 +5066,7 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
             data-testid={`tab-${id}`} data-active={selected ? 'true' : 'false'}
             aria-current={selected ? 'page' : undefined}
             className={`${SAAS_MOBILE_DOCK_IDS.includes(id) ? 'flex' : 'hidden md:flex'} min-w-[64px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-center text-[10px] font-bold transition sm:min-w-[76px] sm:text-xs ${
-              selected ? 'bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-md' : 'text-[#1B2A5C] hover:bg-orange-50'
+              selected ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-emerald-50 hover:text-emerald-800'
             }`}>
             <Icon className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" strokeWidth={selected ? 2.5 : 2} />
             <span className="w-full truncate">{item.label}</span>
@@ -5075,7 +5078,7 @@ function SaasConsoleDock({ tab, tabs, onChange }) {
         data-active={!SAAS_DOCK_IDS.includes(tab) ? 'true' : 'false'}
         data-active-mobile={!SAAS_MOBILE_DOCK_IDS.includes(tab) ? 'true' : 'false'}
         className={`flex min-w-[64px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-center text-[10px] font-bold transition sm:min-w-[76px] sm:text-xs ${
-          !SAAS_DOCK_IDS.includes(tab) ? 'bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-md' : 'text-[#1B2A5C] hover:bg-orange-50'
+          !SAAS_DOCK_IDS.includes(tab) ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-emerald-50 hover:text-emerald-800'
         }`}>
         <MoreHorizontal className="h-5 w-5 sm:h-6 sm:w-6" />
         <span className="w-full truncate">Meer</span>
@@ -5096,7 +5099,7 @@ function SaasConsoleDesktopDock({ tab, tabs, onChange }) {
             data-testid={`desktop-tab-${item.id}`} aria-current={selected ? 'page' : undefined}
             title={item.label}
             className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1.5 py-3 text-center text-[11px] font-bold transition ${
-              selected ? 'bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-md' : 'text-[#1B2A5C] hover:bg-orange-50'
+              selected ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-emerald-50 hover:text-emerald-800'
             }`}>
             <Icon className="h-4 w-4 shrink-0" strokeWidth={selected ? 2.5 : 2} />
             <span className="min-w-0 truncate">{item.label}</span>
@@ -5132,7 +5135,7 @@ function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount,
   }, []);
   return (
     <>
-    <header className="xl:hidden sticky top-0 z-30 mx-2 mt-2 rounded-[20px] bg-white shadow-[0_10px_30px_-16px_rgba(15,23,42,0.35)]"
+    <header className="xl:hidden sticky top-0 z-30 mx-3 mt-3 rounded-2xl bg-white shadow-sm"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }} data-testid="saas-console-mobile-nav">
       <div className="min-h-[64px] flex items-center gap-3 px-3 sm:px-5">
         <div className="w-10 h-10 rounded-xl bg-orange-50 p-1.5 shrink-0">
@@ -5258,7 +5261,7 @@ function SaasConsoleDesktopTopbar({
   const CurrentIcon = current?.icon || LayoutDashboard;
   const group = groupTabs(tabs).find((item) => item.items.some((entry) => entry.id === tab));
   return (
-    <header className="hidden xl:flex mx-2 mt-2 h-[76px] shrink-0 items-center justify-between gap-4 rounded-[20px] bg-white px-7 shadow-[0_10px_30px_-16px_rgba(15,23,42,0.35)]"
+    <header className="hidden xl:flex mx-5 mt-5 min-h-[76px] shrink-0 items-center justify-between gap-4 rounded-2xl bg-white px-7 shadow-sm"
       data-testid="saas-console-header">
       <div className="flex min-w-0 items-center gap-5">
         <div className="flex shrink-0 items-center gap-3">
@@ -5618,7 +5621,7 @@ export default function AdminDashboard() {
   };
 
   return (
-    <div className={`${isSaasConsole ? 'min-h-screen flex flex-col bg-[#F1F2F4]' : 'min-h-screen flex bg-[#F7F8FA]'}`} data-testid={isSaasConsole ? 'saas-console-shell' : 'admin-shell'}>
+    <div className={`${isSaasConsole ? 'min-h-screen flex flex-col bg-[#F4F7F6]' : 'min-h-screen flex bg-[#F7F8FA]'}`} data-testid={isSaasConsole ? 'saas-console-shell' : 'admin-shell'}>
       {!isSaasConsole && <Sidebar active={tab} onChange={handleSetTab} onLogout={doLogout}
         user={user} tabs={tabs} badgeCount={badgeCount} activeCompany={activeCompany} />}
       <div className="flex-1 flex flex-col min-w-0">
@@ -5642,7 +5645,7 @@ export default function AdminDashboard() {
           /></>
           : <><MobileTopLogo user={user} activeCompany={activeCompany} /><DesktopTopBar user={user} activeCompany={activeCompany} tab={tab} tabs={tabs} onManual={() => setManualOpen(true)} /></>}
         <ImpersonationBanner />
-        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F1F2F4] saas-console-main' : ''}`}>
+        <main className={`flex-1 min-w-0 p-3 sm:p-5 md:px-6 md:py-5 lg:px-8 lg:pt-6 pb-24 md:pb-8 w-full ${isSaasConsole ? 'bg-[#F4F7F6] saas-console-main' : ''}`}>
           <div className={isSaasConsole ? 'w-full max-w-[1920px] mx-auto' : ''}>
           {isSaasConsole && activeCompanyId && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3"

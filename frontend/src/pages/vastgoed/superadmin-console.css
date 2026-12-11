@@ -32,13 +32,13 @@ html[data-pwa-role="superadmin"] body {
 }
 
 [data-testid="saas-console-shell"] {
-  background: #f1f2f4;
+  background: #f4f7f6;
   color: #17213c;
   font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', system-ui, sans-serif;
 }
 
 [data-testid="saas-console-shell"] main {
-  background: #f1f2f4;
+  background: #f4f7f6;
 }
 
 .saas-console-main {
@@ -47,12 +47,13 @@ html[data-pwa-role="superadmin"] body {
 
 [data-testid="saas-console-mobile-nav"],
 [data-testid="saas-console-header"] {
-  border: 0;
+  border: 1px solid #e4ece8;
+  box-shadow: 0 8px 24px -20px rgba(15, 50, 40, 0.3);
 }
 
 [data-testid="saas-console-mobile-menu-overlay"],
 [data-testid="saas-console-mobile-menu"] {
-  background-color: #f1f2f4;
+  background-color: #f4f7f6;
 }
 
 [data-testid="saas-console-mobile-menu-items"] button {
@@ -66,24 +67,42 @@ html[data-pwa-role="superadmin"] body {
   color: #9a3412;
 }
 
-[data-testid="saas-console-shell"] main [class*="rounded-2xl"][class*="bg-white"],
-[data-testid="saas-console-shell"] main [class*="rounded-3xl"][class*="bg-white"] {
-  border-color: #e7eaf0;
-  box-shadow: 0 12px 28px -18px rgba(15, 23, 42, 0.4);
+[data-testid="saas-console-shell"] main :where([class*="rounded-2xl"], [class*="rounded-3xl"])[class*="bg-white"] {
+  box-shadow: 0 12px 28px -24px rgba(15, 50, 40, 0.35);
 }
 
 [data-testid="saas-console-dock"] button[data-active="true"] {
-  background: linear-gradient(180deg, #10b981, #047857);
+  background: #047857;
   color: #fff;
 }
 
 [data-testid="saas-console-dock"] button:not([data-active="true"]) {
-  color: #1b2a5c;
+  color: #52635f;
 }
 
 [data-testid="saas-console-shell"] main :where(input, select, textarea):focus {
-  border-color: #ff5c00;
-  outline-color: #ff5c00;
+  border-color: #059669;
+  outline-color: #059669;
+}
+
+[data-testid="saas-console-shell"] main :where(button, input, select, textarea):focus-visible {
+  outline: 2px solid #059669;
+  outline-offset: 2px;
+}
+
+[data-testid="saas-console-shell"] main table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+[data-testid="saas-console-shell"] main th {
+  letter-spacing: 0.04em;
+}
+
+[data-testid="saas-console-desktop-dock"],
+[data-testid="saas-console-dock"] {
+  border-color: #e4ece8;
+  box-shadow: 0 -12px 36px -24px rgba(15, 50, 40, 0.35);
 }
 
 html[data-pwa-role="superadmin"] .saas-console-shell .bg-\[\#FF5C00\],
@@ -119,7 +138,7 @@ html[data-pwa-role="superadmin"] .saas-console-shell .text-orange-700 {
   }
 
   [data-testid="saas-console-more"][data-active-mobile="true"] {
-    background: linear-gradient(180deg, #10b981, #047857);
+    background: #047857;
     color: #fff;
   }
 }

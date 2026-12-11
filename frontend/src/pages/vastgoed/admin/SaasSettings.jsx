@@ -5,6 +5,7 @@ import {
 import { api, formatError } from '../../../lib/api';
 import ApkReleases from './ApkReleases';
 import { MessenteForm } from './Settings';
+import SaasPageHeader from './SaasPageHeader';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -14,8 +15,8 @@ function urlBase64ToUint8Array(base64String) {
 
 function Section({ title, icon: Icon, children, accent }) {
   return (
-    <div className="bg-white rounded-2xl border border-slate-100 overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
+    <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex items-center gap-3 border-b border-slate-100 bg-[#F8FAF9] px-5 py-4">
         <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${accent || 'bg-orange-100 text-orange-600'}`}>
           <Icon className="w-5 h-5" />
         </div>
@@ -436,17 +437,14 @@ export default function SaasSettings() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3 flex-wrap mb-2">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">Instellingen</h1>
-          <p className="text-sm text-slate-500 mt-1">Bankgegevens, e-mail en platformbranding.</p>
-        </div>
+      <SaasPageHeader title="Instellingen" icon={UserCog}
+        description="Beheer uw account, betaalmethoden en platforminstellingen."
+        action={
         <button onClick={save} disabled={saving} data-testid="saas-save"
-          className="px-5 h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-extrabold flex items-center gap-2 disabled:opacity-50 shadow-lg shadow-orange-500/25">
+          className="flex h-11 items-center gap-2 rounded-xl bg-emerald-700 px-5 font-extrabold text-white hover:bg-emerald-800 disabled:opacity-50">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           Opslaan
-        </button>
-      </div>
+        </button>} />
 
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm flex items-center gap-2" data-testid="saas-error">

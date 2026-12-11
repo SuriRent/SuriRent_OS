@@ -5,7 +5,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Crown, TrendingUp, Building2, Clock, AlertCircle, Wifi, WifiOff,
-  ScanLine, Receipt, RefreshCw, Loader2, ArrowRight, Trash2, FileText, Briefcase,
+  ScanLine, Receipt, RefreshCw, Loader2, ArrowRight, FileText, Briefcase,
 } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
@@ -129,8 +129,8 @@ export default function SaasOverview() {
   return (
     <div className="w-full min-w-0 space-y-4 sm:space-y-5" data-testid="saas-overview-page">
       <PageHeader
-        title="Overzicht"
-        subtitle="Snelle blik op uw platform · bedrijven, abonnementen en inkomsten"
+        title="Dashboard"
+        subtitle="Uw platform in één overzicht"
         action={
           <button onClick={load} disabled={refreshing} data-testid="saas-overview-refresh"
             className="h-10 w-10 sm:w-auto sm:px-4 rounded-xl bg-white border border-slate-200 hover:border-orange-300 text-sm font-bold text-slate-700 flex items-center justify-center gap-2 disabled:opacity-50"
@@ -157,42 +157,43 @@ export default function SaasOverview() {
         </div>
       )}
 
-      <section className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.85fr)]" data-testid="saas-platform-summary">
-        <div className="relative overflow-hidden rounded-3xl border border-orange-100 bg-white p-5 shadow-sm sm:p-7">
-          <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-orange-50" />
+      <section className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(290px,0.8fr)]" data-testid="saas-platform-summary">
+        <div className="relative overflow-hidden rounded-3xl bg-[#102e2a] p-5 text-white shadow-sm sm:p-7">
+          <div className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full border border-white/10" />
+          <div className="pointer-events-none absolute -right-2 -top-14 h-52 w-52 rounded-full border border-white/10" />
           <div className="relative">
-            <div className="mb-4 flex items-center gap-2">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-100 text-[#FF5C00]"><Crown className="h-4 w-4" /></span>
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#FF5C00]">Platform</span>
+            <div className="flex items-center gap-2 text-emerald-200">
+              <Crown className="h-4 w-4" />
+              <span className="text-[10px] font-black uppercase tracking-[0.2em]">SuriRent · Platformbeheer</span>
             </div>
-            <h2 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">Beheer je platform</h2>
-            <p className="mt-1 max-w-xl text-sm text-slate-500">Bedrijven, abonnementen en inkomsten op één centrale plek.</p>
-            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <h2 className="mt-5 text-2xl font-black tracking-tight sm:text-3xl">Alles op één plek.</h2>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-emerald-100/80">Volg uw bedrijven, abonnementen en platformactiviteit vanuit één overzicht.</p>
+            <div className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
-                { id: 'companies', label: 'Bedrijven', value: companiesTotal, icon: Building2, tone: 'text-[#FF5C00] bg-orange-50' },
-                { id: 'active', label: 'Actief', value: activeCount, icon: TrendingUp, tone: 'text-emerald-600 bg-emerald-50' },
-                { id: 'trial', label: 'Proefperiode', value: trialCount, icon: Clock, tone: 'text-amber-600 bg-amber-50' },
-                { id: 'online', label: 'Online nu', value: overviewData.online_now || 0, icon: Wifi, tone: 'text-sky-600 bg-sky-50' },
-              ].map(({ id, label, value, icon: Icon, tone }) => (
-                <div key={label} className="rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
-                  <span className={`mb-3 flex h-8 w-8 items-center justify-center rounded-lg ${tone}`}><Icon className="h-4 w-4" /></span>
-                  <p className="text-2xl font-black tracking-tight text-slate-900" data-testid={`saas-platform-${id}`}>{hasOverview ? value : '—'}</p>
-                  <p className="text-xs font-semibold text-slate-500">{label}</p>
+                { id: 'companies', label: 'Bedrijven', value: companiesTotal, icon: Building2 },
+                { id: 'active', label: 'Actief', value: activeCount, icon: TrendingUp },
+                { id: 'overdue', label: 'Achterstallig', value: overdueCount, icon: AlertCircle },
+                { id: 'online', label: 'Online nu', value: overviewData.online_now || 0, icon: Wifi },
+              ].map(({ id, label, value, icon: Icon }) => (
+                <div key={label} className="rounded-2xl border border-white/10 bg-white/10 p-3 sm:p-4">
+                  <Icon className="mb-3 h-4 w-4 text-emerald-200" />
+                  <p className="text-2xl font-black tracking-tight text-white" data-testid={`saas-platform-${id}`}>{hasOverview ? value : '—'}</p>
+                  <p className="mt-1 text-xs font-semibold text-emerald-100/80">{label}</p>
                 </div>
               ))}
             </div>
           </div>
         </div>
 
-        <div className="rounded-3xl bg-[#FFF7F1] p-5 sm:p-6" data-testid="saas-revenue-summary">
+        <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" data-testid="saas-revenue-summary">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-orange-700">Inkomsten</p>
+              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-emerald-700">Inkomsten</p>
               <h3 className="mt-1 text-lg font-black text-slate-900">Totaal ontvangen</h3>
               <p className="text-xs text-slate-500">Betaalde abonnementen</p>
             </div>
             <button onClick={() => window.dispatchEvent(new CustomEvent('saas-nav', { detail: 'saas_invoices' }))}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#FF5C00] shadow-sm transition hover:bg-orange-100"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100"
               aria-label="Bekijk facturen" data-testid="saas-hero-cash-cta">
               <ArrowRight className="h-4 w-4" />
             </button>
@@ -203,7 +204,7 @@ export default function SaasOverview() {
               { cur: 'EUR', label: 'Euro', symbol: '€' },
               { cur: 'USD', label: 'Amerikaanse dollar', symbol: '$' },
             ].map(({ cur, label, symbol }) => (
-              <div key={cur} className="flex items-center justify-between gap-3 rounded-xl border border-orange-100/80 bg-white/80 px-3 py-2.5"
+              <div key={cur} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5"
                 data-testid={`saas-hero-cash-tile-${cur.toLowerCase()}`}>
                 <div className="min-w-0">
                   <p className="text-sm font-extrabold text-slate-800">{cur}</p>
@@ -226,7 +227,7 @@ export default function SaasOverview() {
           <span className="min-w-0 flex-1">
             <span className="block text-xs font-bold text-slate-500">Bedrijven</span>
             <span className="block text-2xl font-black text-slate-900">{hasOverview ? companiesTotal : '—'}</span>
-            <span className="block truncate text-[11px] font-semibold text-slate-500">{hasOverview ? `${activeCount} actief · ${trialCount} proef` : 'Status niet beschikbaar'}</span>
+            <span className="block truncate text-[11px] font-semibold text-slate-500">{hasOverview ? `${activeCount} actief${trialCount ? ` · ${trialCount} proef` : ''}` : 'Status niet beschikbaar'}</span>
           </span>
           <ArrowRight className="h-4 w-4 text-slate-300" />
         </button>
@@ -401,117 +402,6 @@ export default function SaasOverview() {
         </div>}
       </section>
 
-      {/* Danger Zone — volledige database reset (behoud alleen Demo + superadmins) */}
-      <DangerZone onDone={load} />
     </div>
-  );
-}
-
-// =====================================================================
-// DangerZone — knop om ALLE bedrijven + hun data te wissen. Vereist een
-// dubbele bevestiging: eerst een knop om het paneel open te klappen, dan
-// exact intypen van "WIPE ALL COMPANIES" om te bevestigen.
-// =====================================================================
-function DangerZone({ onDone }) {
-  const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null);
-  const [err, setErr] = useState('');
-
-  const canSubmit = confirm.trim() === 'WIPE ALL COMPANIES';
-
-  const submit = async () => {
-    if (!canSubmit) return;
-    setLoading(true); setErr(''); setResult(null);
-    try {
-      const { data } = await api.post('/superadmin/wipe-all-companies', {
-        confirm: 'WIPE ALL COMPANIES',
-      });
-      setResult(data);
-      setConfirm('');
-      if (onDone) onDone();
-    } catch (e) {
-      setErr(formatError(e) || 'Kon niet wissen');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <section className="mt-8" data-testid="danger-zone">
-      <div className="rounded-2xl border-2 border-red-200 bg-red-50/50 overflow-hidden">
-        <div className="px-5 py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-red-100 flex items-center justify-center">
-              <Trash2 className="w-4 h-4 text-red-600" />
-            </div>
-            <div>
-              <h2 className="text-sm font-black text-red-700 uppercase tracking-widest">Danger Zone</h2>
-              <p className="text-[11px] text-red-600/80 font-semibold">Onomkeerbare acties — pas op.</p>
-            </div>
-          </div>
-          {!open && (
-            <button onClick={() => setOpen(true)} data-testid="danger-open-btn"
-              className="h-9 px-3 rounded-lg bg-white border border-red-200 hover:border-red-400 text-red-700 font-bold text-xs">
-              Toon opties
-            </button>
-          )}
-        </div>
-
-        {open && (
-          <div className="px-5 pb-5 border-t border-red-200 pt-4">
-            <div className="bg-white rounded-xl p-4 border border-red-200">
-              <h3 className="font-black text-slate-900 text-sm">Alle bedrijven + data wissen</h3>
-              <p className="text-xs text-slate-600 mt-1">
-                Verwijdert <b>alle</b> bedrijven, huurders, facturen, betalingen, plans en admins.
-                Behoudt: <b>superadmin logins</b> en het <b>&ldquo;Demo Vastgoed N.V.&rdquo;</b> demo-bedrijf.
-              </p>
-              <div className="mt-3">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                  Typ ter bevestiging: <span className="text-red-600 font-mono">WIPE ALL COMPANIES</span>
-                </label>
-                <input type="text" value={confirm} onChange={(e) => setConfirm(e.target.value)}
-                  data-testid="danger-confirm-input"
-                  placeholder="WIPE ALL COMPANIES"
-                  className="w-full mt-1 h-11 px-3 rounded-lg border-2 border-slate-200 focus:border-red-500 outline-none text-sm font-mono" />
-              </div>
-
-              {err && (
-                <div className="mt-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold" data-testid="danger-error">
-                  {err}
-                </div>
-              )}
-              {result && (
-                <div className="mt-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800" data-testid="danger-result">
-                  <p className="font-black mb-1">✓ Wipe voltooid</p>
-                  <p>Behouden: {result.remaining_companies} bedrijf · {result.remaining_users} users (superadmin + demo).</p>
-                  <p className="mt-1 text-[11px] opacity-80">
-                    Verwijderd: {Object.entries(result.deleted || {})
-                      .filter(([, v]) => v > 0)
-                      .map(([k, v]) => `${v} ${k}`)
-                      .join(', ')}
-                  </p>
-                </div>
-              )}
-
-              <div className="mt-4 flex gap-2 justify-end">
-                <button onClick={() => { setOpen(false); setConfirm(''); setErr(''); }}
-                  data-testid="danger-cancel-btn"
-                  className="h-10 px-4 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">
-                  Annuleren
-                </button>
-                <button onClick={submit} disabled={!canSubmit || loading}
-                  data-testid="danger-wipe-btn"
-                  className="h-10 px-4 rounded-lg bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white font-bold text-sm inline-flex items-center gap-2">
-                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                  Definitief wissen
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </section>
   );
 }
