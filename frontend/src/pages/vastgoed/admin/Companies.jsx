@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
+import { getKioskApartmentPage, getKioskSwipePage } from '../kiosk-apartment-pagination';
 import SaasPageHeader from './SaasPageHeader';
 
 const BILLING_STATUSES = {
@@ -25,17 +26,21 @@ const formatDate = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' });
 };
-const OPEN_INVOICE_EXCLUDED_STATUSES = ['paid', 'superseded', 'cancelled', 'void'];
+const OPEN_INVOICE_EXCLUDED_STATUSES = ['paid', 'merged', 'superseded', 'cancelled', 'void'];
 const invoiceBalance = (invoice) => {
   const balance = Number(invoice.balance_due ?? (Number(invoice.amount || 0) - Number(invoice.paid_amount || 0)));
   return Number.isFinite(balance) ? Math.max(0, balance) : 0;
 };
 const invoiceBankPaymentAmount = (invoice) => {
-  const next = (invoice.payment_plans || [])
-    .flatMap((plan) => (plan.schedule || []).map((term) => ({ plan, term })))
-    .filter(({ term }) => term.status !== 'paid' && Number(term.amount || 0) > Number(term.paid_amount || 0))
-    .sort((a, b) => (a.term.due_date || '').localeCompare(b.term.due_date || '') || a.term.seq - b.term.seq)[0];
-  return next ? Number(next.term.amount) - Number(next.term.paid_amount || 0) : invoiceBalance(invoice);
+  const plans = [...(invoice.payment_plans || [])]
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  for (const plan of plans) {
+    const next = [...(plan.schedule || [])]
+      .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || '') || (a.seq || 0) - (b.seq || 0))
+      .find((term) => term.status !== 'paid' && Number(term.amount || 0) > Number(term.paid_amount || 0));
+    if (next) return Number(next.amount) - Number(next.paid_amount || 0);
+  }
+  return invoiceBalance(invoice);
 };
 const formatInvoiceAmount = (amount, currency) => `${currency || 'SRD'} ${Number(amount || 0).toLocaleString('nl-NL', {
   minimumFractionDigits: 2,
@@ -70,7 +75,6 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
           && invoiceBalance(invoice) > 0)
         .sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)));
       setInvoices(openInvoices);
-      if (openInvoices.length > 0) setSelectedIds([openInvoices[0].id]);
       const availableMethods = stripeResponse.data?.enabled
         ? (stripeResponse.data.methods || []).filter((item) => ['card', 'ideal'].includes(item))
         : [];
@@ -90,6 +94,8 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
   const selectedInvoices = invoices.filter((invoice) => selectedIds.includes(invoice.id));
   const currency = selectedInvoices[0]?.currency || 'SRD';
   const total = selectedInvoices.reduce((sum, invoice) => sum + invoiceBalance(invoice), 0);
+  const confirmationAmount = method === 'bank' && selectedInvoices.length === 1
+    ? invoiceBankPaymentAmount(selectedInvoices[0]) : total;
 
   const toggleInvoice = (invoice) => {
     setError('');
@@ -129,12 +135,11 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
       return;
     }
     if (method === 'cash') {
-      if (!window.confirm(`Contante betaling van ${formatInvoiceAmount(total, currency)} voor ${company.name} registreren? De factuur wordt direct bijgewerkt.`)) return;
       setBusy(true);
       try {
         const { data } = await api.post(`/superadmin/subscription-invoices/${selectedInvoices[0].id}/cash-payment`);
         setPaymentResult({ ...data, method: 'cash' });
-        setStep(3);
+        setStep(4);
         await onPaid?.();
       } catch (e) {
         setError(formatError(e, 'De contante betaling kon niet worden geregistreerd.'));
@@ -152,7 +157,7 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
       const { data } = await api.get('/billing/bank-details');
       setBankDetails(data);
       setPaymentResult(null);
-      setStep(3);
+      setStep(4);
     } catch (e) {
       setError(formatError(e, 'Bankgegevens konden niet worden geladen.'));
     } finally {
@@ -188,44 +193,37 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[70] bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4"
+    <div className="fixed inset-0 z-[70] bg-[#f0f1f3] flex"
       data-testid="company-payment-wizard">
       <section role="dialog" aria-modal="true" aria-labelledby="company-payment-title"
-        className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl bg-[#F7F8FA] shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur">
-          <div className="min-w-0">
-            <p className="text-xs font-extrabold uppercase tracking-wider text-orange-600">Abonnement betalen</p>
-            <h2 id="company-payment-title" className="truncate text-xl font-black text-slate-900">{company.name}</h2>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Betaalvenster sluiten"
+        className="company-payment-shell">
+        <div className="company-payment-header">
+          <div className="company-payment-brand"><Building2 size={30} /><strong>SuriRent N.V.</strong></div>
+          <p className="company-payment-stage">{step === 1 ? 'Wat wilt u betalen?' : step === 2 ? 'Betaalmethode' : step === 3 ? 'Bevestigen' : 'Betaling'}</p>
+          <h2 id="company-payment-title" className="ml-auto truncate text-sm font-black text-slate-900">{company.name}</h2>
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Betaalvenster sluiten"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl hover:bg-slate-100">
             <X className="h-5 w-5 text-slate-500" />
           </button>
         </div>
 
-        <div className="space-y-4 p-5">
-          <div className="flex items-center gap-2 text-xs font-bold">
-            <span className={`rounded-full px-3 py-1 ${step === 1 ? 'bg-orange-100 text-orange-700' : 'bg-emerald-100 text-emerald-700'}`}>1. Facturen</span>
-            <span className="h-px flex-1 bg-slate-200" />
-            <span className={`rounded-full px-3 py-1 ${step === 2 ? 'bg-orange-100 text-orange-700' : step > 2 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>2. Betaalmethode</span>
-            <span className="h-px flex-1 bg-slate-200" />
-            <span className={`rounded-full px-3 py-1 ${step === 3 ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-500'}`}>3. Afronden</span>
-          </div>
-
+        <div className="company-payment-content">
           {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
           {loading ? (
             <div className="rounded-2xl bg-white p-10 text-center text-sm text-slate-500">
               <Loader2 className="mx-auto mb-2 h-6 w-6 animate-spin text-orange-500" />Facturen laden…
             </div>
-          ) : invoices.length === 0 ? (
+          ) : error && invoices.length === 0 ? null : invoices.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
               <Receipt className="mx-auto mb-3 h-10 w-10 text-slate-300" />
               <p className="font-bold text-slate-800">Geen openstaande facturen</p>
               <p className="mt-1 text-sm text-slate-500">Voor {company.name} zijn er geen abonnementsfacturen om te betalen.</p>
             </div>
           ) : step === 1 ? (
-            <>
+            <div className="company-payment-selection">
+              <div className="company-payment-list">
+              <div className="mb-4 flex items-center gap-3"><span className="company-kiosk-avatar"><Building2 size={24} /></span><div><p className="text-xs font-bold uppercase tracking-wider text-slate-400">Wat wilt u betalen?</p><p className="font-black text-slate-900">{company.name}</p></div></div>
               <div className="space-y-2">
                 {invoices.map((invoice) => {
                   const checked = selectedIds.includes(invoice.id);
@@ -249,15 +247,23 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                   );
                 })}
               </div>
-              <div className="flex items-center justify-between rounded-xl bg-slate-100 px-4 py-3">
+              <div className="mt-auto flex items-center justify-between rounded-xl bg-slate-100 px-4 py-3">
                 <span className="text-sm font-bold text-slate-600">{selectedInvoices.length} factuur{selectedInvoices.length === 1 ? '' : 'en'} geselecteerd</span>
                 <span className="font-black text-slate-900">{formatInvoiceAmount(total, currency)}</span>
               </div>
               <button type="button" onClick={() => { setError(''); setStep(2); }} disabled={!selectedIds.length}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5C00] font-bold text-white hover:bg-[#E05200] disabled:cursor-not-allowed disabled:opacity-50">
-                Verder naar betaalmethode <ArrowUpRight className="h-4 w-4" />
+                data-testid="company-payment-next"
+                className="mt-2 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5C00] font-bold text-white hover:bg-[#E05200] disabled:cursor-not-allowed disabled:opacity-50">
+                Direct betalen — {formatInvoiceAmount(total, currency)} <ArrowUpRight className="h-4 w-4" />
               </button>
-            </>
+              </div>
+              <aside className="company-payment-summary">
+                <p className="font-black text-slate-900">Geselecteerde facturen</p>
+                <p className="mt-1 text-sm text-slate-500">Kies de facturen die u wilt betalen.</p>
+                <p className="company-kiosk-amount">{formatInvoiceAmount(total, currency)}</p>
+                <p className="mt-2 text-xs text-slate-500">De beschikbare betaalmethoden bepalen of meerdere facturen tegelijk kunnen worden betaald.</p>
+              </aside>
+            </div>
           ) : step === 2 ? (
             <>
               <div className="space-y-2">
@@ -280,7 +286,7 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                   Online betalen is niet geactiveerd. Bankoverschrijving en contant blijven beschikbaar.
                 </div>
               )}
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="company-payment-method-grid">
                 {[
                   ...methods.map((item) => ({
                     id: item,
@@ -296,9 +302,9 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                   const selected = method === id;
                   return (
                     <button key={id} type="button" onClick={() => { setMethod(id); setError(''); }}
-                      className={`flex min-h-16 items-center gap-3 rounded-2xl border-2 bg-white px-4 text-left transition ${selected ? 'border-orange-400 ring-2 ring-orange-50' : 'border-slate-200 hover:border-slate-300'}`}
+                      className={`company-payment-method ${selected ? 'is-selected' : ''}`}
                       data-testid={`company-payment-method-${id}`}>
-                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-orange-600"><Icon className="h-5 w-5" /></span>
+                      <span className="flex h-16 w-16 items-center justify-center rounded-full bg-orange-50 text-orange-600"><Icon className="h-8 w-8" /></span>
                       <span className="flex-1 font-black text-slate-900">{label}</span>
                       <span className={`h-5 w-5 rounded-full border-2 ${selected ? 'border-orange-500 bg-orange-500 ring-2 ring-orange-100' : 'border-slate-300'}`} />
                     </button>
@@ -327,7 +333,7 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                   className="h-12 flex-1 rounded-xl border border-slate-200 bg-white font-bold text-slate-700 hover:bg-slate-50">
                   Terug
                 </button>
-                <button type="button" onClick={continueToCheckout}
+                <button type="button" onClick={() => { setError(''); setStep(3); }}
                   disabled={busy || selectedIds.length === 0
                     || (['bank', 'cash'].includes(method) && selectedInvoices.length !== 1)
                     || (method === 'bank' && currency.toUpperCase() !== 'SRD')
@@ -338,8 +344,7 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                     : method === 'cash' ? <Banknote className="h-4 w-4" />
                     : method === 'bank' ? <Landmark className="h-4 w-4" />
                     : <CreditCard className="h-4 w-4" />}
-                  {method === 'cash' ? 'Contante betaling registreren'
-                    : method === 'bank' ? 'Bankgegevens tonen' : 'Doorgaan naar betalen'}
+                  Verder naar bevestigen
                 </button>
               </div>
               {methods.includes(method) && <p className="text-center text-xs text-slate-500">
@@ -348,6 +353,25 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
                   : 'De veilige betaling wordt verwerkt via Stripe.'}
               </p>}
             </>
+          ) : step === 3 ? (
+            <div className="company-payment-confirm">
+              <h3 className="mb-4 text-center text-base font-bold text-slate-900">Bevestig betaling</h3>
+              <div className="rounded-3xl bg-white p-5 shadow-sm sm:p-8">
+                <div className="rounded-2xl bg-slate-900 p-6 text-center">
+                  <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Te betalen</p>
+                  <p className="mt-2 text-3xl font-black text-orange-400 sm:text-5xl">{formatInvoiceAmount(confirmationAmount, currency)}</p>
+                </div>
+                <div className="mt-4 space-y-2 text-sm">
+                  <p className="flex justify-between gap-3 rounded-lg bg-slate-50 p-3"><span>Bedrijf</span><strong>{company.name}</strong></p>
+                  <p className="flex justify-between gap-3 rounded-lg bg-slate-50 p-3"><span>Facturen</span><strong>{selectedInvoices.length}</strong></p>
+                  <p className="flex justify-between gap-3 rounded-lg bg-slate-50 p-3"><span>Betaalwijze</span><strong>{method === 'cash' ? 'Contant' : method === 'bank' ? 'Bankoverschrijving' : method === 'ideal' ? 'iDEAL' : method === 'card' ? 'Creditcard' : 'Uni5Pay+'}</strong></p>
+                </div>
+                <button type="button" onClick={continueToCheckout} disabled={busy} data-testid="company-payment-confirm"
+                  className="mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 font-black text-white hover:bg-emerald-600 disabled:opacity-50">
+                  {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />} Bevestig betaling
+                </button>
+              </div>
+            </div>
           ) : method === 'bank' ? (
             <div className="space-y-4">
               <div className="rounded-2xl border border-slate-200 bg-white p-4" data-testid="company-bank-details">
@@ -400,6 +424,16 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
             </div>
           )}
         </div>
+        <nav className="company-payment-dock" aria-label="Betaalstappen">
+          <button type="button" disabled={busy} onClick={() => {
+            setError('');
+            if (step === 1 || (step === 4 && paymentResult)) onClose();
+            else setStep(step === 4 ? 2 : step - 1);
+          }}><ArrowUpRight size={20} className="rotate-180" />Terug</button>
+          <button type="button" disabled={busy} onClick={onClose}><CreditCard size={20} />Overzicht</button>
+          <button type="button" className="is-active" disabled={busy}><Banknote size={20} />Betalen</button>
+          <button type="button" disabled={busy} onClick={onClose}><X size={20} />Sluiten</button>
+        </nav>
       </section>
     </div>
   );
@@ -407,6 +441,7 @@ function CompanyPaymentWizard({ company, onClose, onPaid }) {
 
 function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, onOpenAsCustomer, onChanged, onPay, onDelete, invoices, invoicesLoading, invoicesError, onRetryInvoices }) {
   const [busy, setBusy] = useState('');
+  const [view, setView] = useState('overview');
   const [error, setError] = useState('');
   const [days, setDays] = useState(14);
   const [copyStatus, setCopyStatus] = useState('');
@@ -474,7 +509,8 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
         </div>
 
         <div className="p-4 sm:p-5 space-y-3">
-          <div className="company-kiosk-panels">
+          {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+          <div className="company-kiosk-panels" hidden={view !== 'overview'}>
             <div className="company-kiosk-detail">
               <div className="flex items-center gap-3">
                 <span className="company-kiosk-avatar"><Building2 size={26} /></span>
@@ -508,6 +544,7 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
                 className="mt-5 min-h-12 w-full max-w-xs rounded-xl bg-orange-500 px-4 font-bold text-white hover:bg-orange-600 disabled:opacity-50">Volgende →</button>
             </div>
           </div>
+          <div hidden={view !== 'details'} className="space-y-3">
           <h3 id="company-kiosk-management" className="pt-2 text-lg font-black text-slate-900">Bedrijfsgegevens en beheer</h3>
           <div className="rounded-2xl bg-slate-950 p-4 text-white">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -565,8 +602,6 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
             </div>
           </div>
 
-          {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-
           <div className="rounded-2xl bg-white border border-slate-200 p-3">
             <div className="grid sm:grid-cols-2 gap-2">
               <button type="button" onClick={openCustomerEnvironment} disabled={!!busy}
@@ -611,12 +646,13 @@ function CompanyDetails({ company, plan, selected, onClose, onEdit, onSelect, on
               )}
             </div>
           </div>
+          </div>
         </div>
         <nav className="company-kiosk-dock" aria-label="Bedrijfsnavigatie">
-          <button type="button" onClick={onClose}><ArrowUpRight size={20} className="rotate-180" />Terug</button>
-          <button type="button" onClick={(event) => event.currentTarget.closest('section')?.scrollTo({ top: 0, behavior: 'smooth' })}><CreditCard size={20} />Overzicht</button>
+          <button type="button" onClick={() => view === 'overview' ? onClose() : setView('overview')}><ArrowUpRight size={20} className="rotate-180" />Terug</button>
+          <button type="button" onClick={() => setView('overview')} data-active={view === 'overview' ? 'true' : undefined}><CreditCard size={20} />Overzicht</button>
           <button type="button" onClick={onPay}><Banknote size={20} />Betalen</button>
-          <button type="button" onClick={(event) => event.currentTarget.closest('section')?.querySelector('#company-kiosk-management')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}><Pencil size={20} />Gegevens</button>
+          <button type="button" onClick={() => setView('details')} data-active={view === 'details' ? 'true' : undefined}><Pencil size={20} />Gegevens</button>
           <button type="button" onClick={openCustomerEnvironment}><LogIn size={20} />Klantomgeving</button>
           <button type="button" onClick={onClose}><X size={20} />Sluiten</button>
         </nav>
@@ -821,6 +857,11 @@ export default function Companies({
   const [paymentCompany, setPaymentCompany] = useState(null);
   const [impersonating, setImpersonating] = useState(false);
   const [page, setPage] = useState(1);
+  const [viewport, setViewport] = useState(() => typeof window.matchMedia === 'function'
+    ? { desktop: window.matchMedia('(min-width: 768px)').matches, wide: window.matchMedia('(min-width: 1024px)').matches }
+    : { desktop: true, wide: true });
+  const touchStart = useRef(null);
+  const suppressClickUntil = useRef(0);
   const [invoices, setInvoices] = useState([]);
   const [invoicesLoading, setInvoicesLoading] = useState(true);
   const [invoicesError, setInvoicesError] = useState('');
@@ -856,6 +897,15 @@ export default function Companies({
     return () => { active = false; };
   }, [invoiceRequest]);
   useEffect(() => { setPage(1); }, [searchQuery, statusFilter, activeCompanyId]);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const update = () => { setViewport({ desktop: desktop.matches, wide: wide.matches }); setPage(1); };
+    desktop.addEventListener('change', update);
+    wide.addEventListener('change', update);
+    return () => { desktop.removeEventListener('change', update); wide.removeEventListener('change', update); };
+  }, []);
   useEffect(() => {
     if (refreshRequest > 0) refresh();
   }, [refreshRequest, refresh]);
@@ -929,10 +979,8 @@ export default function Companies({
       || (statusFilter === 'disabled' && company.active === false);
     return matchesQuery && matchesFilter;
   });
-  const pageSize = 10;
-  const pageCount = Math.max(1, Math.ceil(visibleItems.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const pageItems = visibleItems.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const { items: desktopItems, pageCount, currentPage } = getKioskApartmentPage(visibleItems, page, viewport.wide ? 10 : 6);
+  const pageItems = viewport.desktop ? desktopItems : visibleItems;
   if (!isSuper) {
     return (
       <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-sm text-amber-800">
@@ -943,10 +991,10 @@ export default function Companies({
 
   return (
     <div data-testid="companies-management-page" className="company-kiosk-page">
-      <SaasPageHeader title="Overzicht bedrijven" icon={Building2}
+      <div className="xl:hidden"><SaasPageHeader title="Overzicht bedrijven" icon={Building2}
         description="Bekijk en beheer de aangesloten bedrijven."
-        badge={!loading && !err ? `${visibleItems.length} ${visibleItems.length === 1 ? 'bedrijf' : 'bedrijven'}` : null} />
-      <div className="flex justify-end gap-2">
+        badge={!loading && !err ? `${visibleItems.length} ${visibleItems.length === 1 ? 'bedrijf' : 'bedrijven'}` : null} /></div>
+      <div className="flex justify-end gap-2 xl:hidden">
         <button onClick={() => { setEditing(null); setShowForm(true); }}
           data-testid="company-new-btn"
           className="h-10 px-3 sm:px-4 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white text-sm font-bold flex items-center gap-2 shadow-[0_6px_15px_-3px_rgba(255,92,0,0.5)]">
@@ -962,7 +1010,7 @@ export default function Companies({
       {err && <div role="alert" className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2"><AlertCircle className="w-4 h-4 shrink-0" />{err}</div>}
       {invoicesError && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Openstaande bedragen konden niet worden geladen. <button type="button" onClick={() => setInvoiceRequest((request) => request + 1)} className="font-bold underline">Opnieuw proberen</button></div>}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_138px] gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="grid grid-cols-[minmax(0,1fr)_138px] gap-2 sm:grid-cols-[minmax(0,1fr)_auto] xl:hidden">
         <div className="relative min-w-0">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input type="search" value={searchQuery} onChange={(e) => onSearchQueryChange(e.target.value)} placeholder="Zoek naam, e-mail, pakket of slug"
@@ -984,10 +1032,14 @@ export default function Companies({
         {[
           ['all', 'Alle', () => true],
           ['active', 'Actief', (company) => company.billing_status === 'active'],
+          ['trial', 'Proefperiode', (company) => company.billing_status === 'trial'],
           ['payment_open', 'Betaling open', (company) => ['pending_payment', 'past_due'].includes(company.billing_status)],
           ['expired', 'Verlopen', (company) => company.billing_status === 'expired'],
+          ['attention', 'Aandacht nodig', (company) => ['pending_payment', 'expired', 'past_due', 'cancelled'].includes(company.billing_status)],
+          ['disabled', 'Toegang uitgeschakeld', (company) => company.active === false],
         ].map(([value, label, matches]) => <button type="button" key={value} onClick={() => onStatusFilterChange(value)}
           aria-pressed={statusFilter === value}>{label} <span>{scopedItems.filter(matches).length}</span></button>)}
+        <button type="button" onClick={refresh} disabled={loading || invoicesLoading} aria-label="Bedrijven en facturen vernieuwen"><RefreshCw size={16} /></button>
       </div>
 
       {loading ? (
@@ -1011,7 +1063,18 @@ export default function Companies({
         </div>
       ) : (
         <>
-        <div className="company-kiosk-grid">
+        <div className="company-kiosk-grid"
+          onTouchStart={(event) => { suppressClickUntil.current = 0; const touch = event.touches[0]; touchStart.current = { x: touch.clientX, y: touch.clientY }; }}
+          onTouchEnd={(event) => {
+            const start = touchStart.current;
+            touchStart.current = null;
+            if (!start || !viewport.desktop) return;
+            const touch = event.changedTouches[0];
+            const next = getKioskSwipePage(currentPage, touch.clientX - start.x, touch.clientY - start.y, pageCount);
+            if (next !== currentPage) { suppressClickUntil.current = Date.now() + 300; setPage(next); }
+          }}
+          onTouchCancel={() => { touchStart.current = null; }}
+          onClickCapture={(event) => { if (Date.now() <= suppressClickUntil.current) { event.preventDefault(); event.stopPropagation(); suppressClickUntil.current = 0; } }}>
           {pageItems.map((c) => {
             const isActive = c.id === activeCompanyId;
             const billing = BILLING_STATUSES[c.billing_status] || { label: c.billing_status || 'Onbekend', className: 'bg-slate-100 text-slate-600 ring-slate-200' };
@@ -1035,11 +1098,11 @@ export default function Companies({
             );
           })}
         </div>
-        <nav className="company-kiosk-pagination" aria-label="Bedrijven pagina's">
+        {viewport.desktop && pageCount > 1 && <nav className="company-kiosk-pagination" aria-label="Bedrijven pagina's">
           <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} aria-label="Vorige pagina">‹</button>
           {Array.from({ length: pageCount }, (_, index) => index + 1).filter((number) => number === 1 || number === pageCount || Math.abs(number - currentPage) <= 1).map((number, index, pages) => <Fragment key={number}>{index > 0 && number - pages[index - 1] > 1 && <span>…</span>}<button type="button" onClick={() => setPage(number)} aria-current={currentPage === number ? 'page' : undefined}>{number}</button></Fragment>)}
           <button type="button" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)} aria-label="Volgende pagina">›</button>
-        </nav>
+        </nav>}
         </>
       )}
 

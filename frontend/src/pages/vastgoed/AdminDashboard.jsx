@@ -5053,19 +5053,26 @@ const SAAS_DOCK_IDS = [
 ];
 const SAAS_MOBILE_DOCK_IDS = ['saas_overview', 'companies', 'saas_invoices'];
 
-function SaasConsoleDock({ tab, tabs, onChange, onLogout, onCreateCompany }) {
+function SaasConsoleDock({ tab, tabs, onChange, onLogout, onQuickActions, onBack }) {
   const byId = Object.fromEntries(tabs.map((item) => [item.id, item]));
   return (
     <nav className="saas-console-dock fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-[1920px] items-stretch gap-1 overflow-x-auto rounded-t-[24px] border-t border-slate-100 bg-white px-2 pt-2 shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.3)]"
       style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 8px)' }}
       aria-label="Superadmin hoofdnavigatie" data-testid="saas-console-dock">
-      {SAAS_DOCK_IDS.filter((id) => byId[id]).map((id, index) => {
+      <button type="button" onClick={onBack} data-testid="saas-dock-back"
+        className="flex min-w-[54px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl bg-orange-500 px-1 py-2 text-center text-[10px] font-bold text-white sm:text-xs">
+        <ArrowLeft className="h-5 w-5 sm:h-6 sm:w-6" /><span>Terug</span>
+      </button>
+      <button type="button" onClick={onQuickActions} data-testid="saas-dock-quick-actions"
+        className="flex min-w-[54px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-center text-[10px] font-bold text-slate-600 hover:bg-orange-50 sm:text-xs">
+        <Plus className="h-5 w-5 sm:h-6 sm:w-6" /><span>Snel toevoegen</span>
+      </button>
+      {SAAS_DOCK_IDS.filter((id) => byId[id]).map((id) => {
         const item = byId[id];
         const Icon = item.icon;
         const selected = id === tab;
         return (
           <Fragment key={id}>
-          {index === 1 && <button type="button" onClick={onCreateCompany} className="hidden xl:flex min-w-[76px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-xs font-bold text-slate-600 hover:bg-orange-50" data-testid="saas-dock-create-company"><Plus className="h-6 w-6" /><span>Snel toevoegen</span></button>}
           <button type="button" onClick={() => onChange(id)}
             data-testid={`tab-${id}`} data-active={selected ? 'true' : 'false'}
             aria-current={selected ? 'page' : undefined}
@@ -5095,11 +5102,18 @@ function SaasConsoleDock({ tab, tabs, onChange, onLogout, onCreateCompany }) {
   );
 }
 
-function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan, onCreateCompany }) {
+function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, onBack, badgeCount, contractFilter, onContractFilterChange, contractCounts, paymentTopbarRef, invoiceTopbarRef, onCreatePlan, onCreateCompany }) {
   const current = tabs.find((item) => item.id === tab);
   const CurrentIcon = current?.icon || LayoutDashboard;
   const groups = groupTabs(tabs);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  useEffect(() => {
+    if (!quickOpen) return undefined;
+    const onKeyDown = (event) => { if (event.key === 'Escape') setQuickOpen(false); };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [quickOpen]);
   useEffect(() => {
     if (!menuOpen) return undefined;
     const previousOverflow = document.body.style.overflow;
@@ -5233,7 +5247,19 @@ function SaasConsoleMobileNav({ user, tab, tabs, onChange, onLogout, badgeCount,
         document.body
       )}
     </header>
-    <SaasConsoleDock tab={tab} tabs={tabs} onChange={onChange} onLogout={onLogout} onCreateCompany={onCreateCompany} />
+    <SaasConsoleDock tab={tab} tabs={tabs} onChange={onChange} onLogout={onLogout} onBack={onBack} onQuickActions={() => setQuickOpen(true)} />
+    {quickOpen && createPortal(
+      <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/50 p-4" onClick={() => setQuickOpen(false)}>
+        <section role="dialog" aria-modal="true" aria-labelledby="saas-quick-title" className="w-full max-w-xl rounded-3xl bg-white p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+          <div className="mb-5 flex items-center justify-between"><h2 id="saas-quick-title" className="text-xl font-black text-slate-900">Snel toevoegen</h2>
+            <button type="button" onClick={() => setQuickOpen(false)} aria-label="Snel toevoegen sluiten" className="rounded-xl bg-slate-100 p-3"><X className="h-5 w-5" /></button></div>
+          <div className="grid grid-cols-2 gap-3">
+            <button type="button" onClick={() => { setQuickOpen(false); onCreateCompany(); }} className="flex min-h-32 flex-col items-center justify-center gap-3 rounded-2xl bg-orange-50 font-bold text-slate-900 hover:bg-orange-100"><Building2 className="h-8 w-8 text-orange-600" />Nieuw bedrijf</button>
+            <button type="button" onClick={() => { setQuickOpen(false); onChange('plans'); onCreatePlan(); }} className="flex min-h-32 flex-col items-center justify-center gap-3 rounded-2xl bg-orange-50 font-bold text-slate-900 hover:bg-orange-100"><Package className="h-8 w-8 text-orange-600" />Nieuw pakket</button>
+          </div>
+        </section>
+      </div>, document.body
+    )}
     </>
   );
 }
@@ -5378,6 +5404,7 @@ export default function AdminDashboard() {
   }, [contractItems, activeCompanyId]);
   const [companiesCreateRequest, setCompaniesCreateRequest] = useState(0);
   const [companiesRefreshRequest, setCompaniesRefreshRequest] = useState(0);
+  const saasTabHistory = useRef([]);
 
   // TAB-STATE = URL-derived (single source of truth). We lezen de actieve
   // tab uit `location.pathname` — geen aparte useState meer die uit sync
@@ -5455,8 +5482,15 @@ export default function AdminDashboard() {
   const handleSetTab = async (id) => {
     const target = `/admin/${id}`;
     if (location.pathname !== target) {
+      if (isSaasConsole) saasTabHistory.current.push(tab);
       navigate(target, { replace: false });
     }
+  };
+  const handleSaasBack = () => {
+    let previous = saasTabHistory.current.pop();
+    while (previous === tab) previous = saasTabHistory.current.pop();
+    if (previous) navigate(`/admin/${previous}`);
+    else if (tab !== 'saas_overview') navigate('/admin/saas_overview');
   };
   useEffect(() => { /* document.title centraal beheerd via usePwaManifest() */ }, []);
   useEffect(() => {
@@ -5573,7 +5607,7 @@ export default function AdminDashboard() {
         user={user} tabs={tabs} badgeCount={badgeCount} activeCompany={activeCompany} />}
       <div className={`flex-1 flex flex-col min-w-0${isSaasConsole ? ' saas-desktop-content' : ''}`}>
         {isSaasConsole
-          ? <><SaasConsoleMobileNav user={user} tab={tab} tabs={tabs} onChange={handleSetTab} onLogout={doLogout} badgeCount={badgeCount}
+          ? <><SaasConsoleMobileNav user={user} tab={tab} tabs={tabs} onChange={handleSetTab} onLogout={doLogout} onBack={handleSaasBack} badgeCount={badgeCount}
             contractFilter={contractFilter} onContractFilterChange={setContractFilter} contractCounts={contractCounts}
             paymentTopbarRef={setPaymentMobileTopbar}
             invoiceTopbarRef={setInvoiceMobileTopbar}

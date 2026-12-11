@@ -63,7 +63,7 @@ export function SaasDashboardTopbar({ user, onChange, onMenu, onSearch }) {
         onSearch(query.trim());
       }}>
         <Search size={20} />
-        <input aria-label="Zoek bedrijven" placeholder="Zoek bedrijven..." value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input aria-label="Zoek bedrijven" placeholder="Zoek bedrijven..." value={query} onChange={(event) => { setQuery(event.target.value); onSearch(event.target.value); }} />
       </form>
       <button type="button" className="saas-dashboard-top-icon" onClick={() => onChange('saas_notifications')} aria-label="Notificaties"><Bell size={23} /></button>
       <button type="button" className="saas-dashboard-profile" onClick={() => onChange('saas_settings')} data-testid="saas-desktop-settings" aria-label="Superadmin instellingen">
