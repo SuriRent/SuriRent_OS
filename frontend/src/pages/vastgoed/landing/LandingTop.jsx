@@ -2,16 +2,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowRight, ChevronRight, Download, Lock, Menu, User, X, ShieldCheck, Cloud, Headphones,
+  ArrowRight, ChevronRight, Download, Lock, Menu, User, X, ShieldCheck, Cloud, Headphones, Monitor, Apple,
   Users, CreditCard, BarChart3, Receipt, UserCheck, Tablet, Smartphone, ClipboardList,
 } from 'lucide-react';
 import { EditableText, EditableImage, EditableLink, getPath, useEditable } from '../../../lib/landing-editable';
 import { MARKETING_HERO_BACKGROUND } from '../../../lib/marketing-assets';
 import { translateMarketingText } from '../../../lib/marketing-language';
-import { MarketingTrialRequest } from '../../../components/MarketingWhatsAppButton';
+import { MarketingHelpLink } from '../../../components/MarketingWhatsAppButton';
 
 export const NAVY = '#0B1B3F';
 const APK_URL = `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/apk/download`;
+const EXE_URL = `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/exe/download`;
 
 export const goToSection = (id) => {
   if (id === 'home') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -54,11 +55,11 @@ function Logo() {
   const location = useLocation();
   const { editMode } = useEditable();
   return (
-    <button onClick={() => (location.pathname === '/' ? goToSection('home') : navigate(editMode ? '/?edit=1&landing=1' : '/'))} className="flex items-center gap-2.5 shrink-0" data-testid="topheader-logo">
-      <span className="w-12 h-12 xl:w-[47px] xl:h-[47px] 2xl:w-[50px] 2xl:h-[50px] rounded-xl shrink-0 shadow-[0_6px_14px_-6px_rgba(255,92,0,0.7)]">
+    <button onClick={() => (location.pathname === '/' ? goToSection('home') : navigate(editMode ? '/?edit=1&landing=1' : '/'))} className="flex items-center gap-2.5 max-[359px]:gap-1.5 shrink-0" data-testid="topheader-logo">
+      <span className="w-12 h-12 max-[359px]:w-10 max-[359px]:h-10 xl:w-[47px] xl:h-[47px] 2xl:w-[50px] 2xl:h-[50px] rounded-xl shrink-0 shadow-[0_6px_14px_-6px_rgba(255,92,0,0.7)]">
         <EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/kioskapp-512.png" alt="" className="w-full h-full object-contain rounded-xl" />
       </span>
-      <span className="text-[26px] lg:text-[28px] xl:text-[28px] 2xl:text-[30px] font-extrabold tracking-[-0.035em] leading-none" style={{ color: NAVY }}>
+      <span className="text-[26px] max-[359px]:text-[22px] lg:text-[28px] xl:text-[28px] 2xl:text-[30px] font-extrabold tracking-[-0.035em] leading-none" style={{ color: NAVY }}>
         <EditableText path="v2.brand.name_prefix" fallback="Suri" as="span" />
         <EditableText path="v2.brand.name_suffix" fallback="Rent" as="span" className="text-[#E65300]" />
       </span>
@@ -113,7 +114,7 @@ export function LandingHeader({ onLogin, onRegister }) {
   }, [location.pathname, location.hash]);
   return (
     <header className="sticky top-0 z-40 border-b border-[#F2EBE5] bg-white/95 shadow-[0_8px_24px_-22px_rgba(11,27,63,0.3)] backdrop-blur-md" data-testid="landing-header">
-      <div className="max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px] h-[76px] xl:h-[74px] 2xl:h-[78px] flex items-center justify-between xl:justify-start gap-4">
+      <div className="max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 max-[359px]:px-3 lg:px-10 2xl:px-[70px] h-[76px] xl:h-[74px] 2xl:h-[78px] flex items-center justify-between xl:justify-start gap-4 max-[359px]:gap-2">
         <Logo />
         <nav className="hidden xl:flex items-center gap-2.5 xl:ml-2" aria-label="Hoofdnavigatie">
           {NAV.map((n) => (
@@ -125,10 +126,10 @@ export function LandingHeader({ onLogin, onRegister }) {
             </EditableLink>
           ))}
         </nav>
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0 xl:ml-auto">
-          <button onClick={onLogin} data-testid="topheader-login"
-            className="hidden sm:inline-flex h-[44px] xl:h-[44px] 2xl:h-12 px-4 xl:px-3 2xl:px-4 rounded-xl border border-[#E8E2DC] bg-white hover:border-[#FF5C00] hover:text-[#E65300] text-[15px] xl:text-[15px] 2xl:text-[16px] text-[#0B1B3F] font-bold items-center gap-2 transition-colors">
-            <Lock className="w-4 h-4" /><EditableText path="v2.brand.cta_login" fallback="Inloggen" as="span" />
+        <div className="flex items-center gap-2 max-[359px]:gap-1.5 sm:gap-3 shrink-0 xl:ml-auto">
+          <button onClick={() => { setOpen(false); onLogin(); }} data-testid="topheader-login"
+            className="inline-flex h-[44px] xl:h-[44px] 2xl:h-12 px-3 max-[359px]:px-2 sm:px-4 xl:px-3 2xl:px-4 rounded-xl border border-[#E8E2DC] bg-white hover:border-[#FF5C00] hover:text-[#E65300] text-[15px] xl:text-[15px] 2xl:text-[16px] text-[#0B1B3F] font-bold items-center gap-2 max-[359px]:gap-1 transition-colors">
+            <Lock className="w-4 h-4 shrink-0" /><EditableText path="v2.brand.cta_login" fallback="Inloggen" as="span" />
           </button>
           <button onClick={() => onRegister()} data-testid="topheader-register"
             className="hidden sm:inline-flex h-[44px] xl:h-[44px] 2xl:h-12 px-4 xl:px-3 2xl:px-4 rounded-xl bg-[#FF5C00] hover:bg-[#E65300] text-white text-[15px] xl:text-[15px] 2xl:text-[16px] font-bold items-center gap-2 shadow-[0_8px_18px_-8px_rgba(255,92,0,0.8)] transition-colors">
@@ -226,30 +227,50 @@ function HeroVisual() {
   return <div className="relative w-full"><DeviceStage /></div>;
 }
 
-function ApkCard({ rel }) {
-  const v = rel ? `v${rel.version}` : 'Gratis';
-  const mb = rel ? `${(rel.size / 1024 / 1024).toFixed(0)} MB` : 'App';
-  const link = rel ? { href: APK_URL, download: true } : { href: '#download', onClick: (e) => { e.preventDefault(); goToSection('download'); } };
+function HeroDownloadCard({ apk, apkLoading, apkError, exe, exeLoading, exeError, pwaInstall }) {
+  const { platform, isWindows, install, installed, setShowIosModal } = pwaInstall;
+  const { language } = useEditable();
+  const cls = 'inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-[#0B1B3F] shadow-[0_6px_16px_-10px_rgba(11,27,63,0.3)] transition-colors hover:border-[#FF5C00]';
+  if (platform === 'ios') return (
+    <button type="button" onClick={() => setShowIosModal(true)} className={cls} data-testid="hero-ios-install">
+      <Apple className="h-5 w-5" />
+      <EditableText path="marketing.download.hero_ios.label" fallback="Installeer op iPhone / iPad" as="span" label="Startpagina · iPhone installatieknop" />
+    </button>
+  );
+  const android = platform === 'android';
+  if (!android && !isWindows) return (
+    <button type="button" onClick={install} disabled={installed} className={cls} data-testid="hero-webapp-install">
+      <Monitor className="h-5 w-5" />
+      <EditableText path="marketing.download.hero_web.label" fallback={installed ? 'App is geïnstalleerd' : 'Installeer de webapp'} as="span" label="Startpagina · Webapp installatieknop" />
+    </button>
+  );
+  const rel = android ? apk : exe;
+  const loading = android ? apkLoading : exeLoading;
+  const error = android ? apkError : exeError;
+  const label = android ? 'Download de Android-app' : 'Download de Windows-app';
+  const type = android ? 'android' : 'windows';
+  const Icon = android ? Smartphone : Monitor;
+  if (loading) return <span role="status" className={cls}>{translateMarketingText(android ? 'Android-download controleren…' : 'Windows-download controleren…', language)}</span>;
+  if (!rel || error) return (
+    <a href="/app/download#download-beheer" className={cls} data-testid={`hero-${type}-unavailable`}>
+      <Icon className="h-5 w-5" />
+      {translateMarketingText(android ? 'Android-download momenteel niet beschikbaar' : 'Windows-download momenteel niet beschikbaar', language)}
+    </a>
+  );
   return (
-    <EditableLink path="marketing.download.hero.href" href={link.href} download={link.download} onClick={link.onClick}
-      label="Startpagina · Androiddownloadlink" data-testid="hero-apk-download"
-      className="inline-flex items-center h-[56px] xl:h-[54px] 2xl:h-[58px] sm:whitespace-nowrap rounded-xl bg-white border border-slate-200 hover:border-[#FF5C00] shadow-[0_6px_16px_-10px_rgba(11,27,63,0.3)] transition-colors">
-      <span className="flex-1 flex items-center gap-2.5 px-4 sm:px-5 xl:px-5 2xl:px-5 text-[14px] sm:text-[15px] xl:text-[15px] 2xl:text-[16px] font-bold" style={{ color: NAVY }}>
-        <svg viewBox="0 0 24 24" className="w-5 h-5" fill={NAVY} aria-hidden="true"><path d="M17.6 9.48l1.84-3.18a.38.38 0 10-.66-.38l-1.86 3.22a11.4 11.4 0 00-9.84 0L5.22 5.92a.38.38 0 10-.66.38L6.4 9.48A10.8 10.8 0 001 18h22a10.8 10.8 0 00-5.4-8.52zM7 15.25a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5zm10 0a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5z" /></svg>
-        <EditableText path="marketing.download.hero.label" fallback="Download de Android-app" as="span" label="Startpagina · Androiddownload knop" /> <Download className="w-4 h-4" />
-      </span>
-      <span className="h-8 w-px bg-slate-200" />
-      <span className="px-4 leading-tight">
-        <span className="block text-[12px] font-bold" style={{ color: NAVY }}>{v}</span>
-        {mb && <span className="block text-[11px] text-slate-400">{mb}</span>}
-      </span>
+    <EditableLink path={`marketing.download.hero_${type}.href`} href={android ? APK_URL : EXE_URL} download
+      label={`Startpagina · ${android ? 'Android' : 'Windows'}downloadlink`} data-testid={`hero-${type}-download`} className={cls}>
+      <Icon className="h-5 w-5" />
+      <EditableText path={`marketing.download.hero_${type}.label`} fallback={label} as="span" label={`Startpagina · ${android ? 'Android' : 'Windows'}downloadknop`} />
+      <Download className="h-4 w-4" />
+      <span className="border-l border-slate-200 pl-3 text-xs">v{rel.version}<span className="block text-slate-400">{(rel.size / 1024 / 1024).toFixed(0)} MB</span></span>
     </EditableLink>
   );
 }
 
 const TRUST = [[ShieldCheck, 'Veilig & betrouwbaar', 'Jouw gegevens zijn goed beschermd'], [Cloud, 'Altijd en overal', 'Toegang via web en mobiel'], [Headphones, 'Nederlandse support', 'Wij staan voor je klaar']];
 
-export function LandingHero({ onDemo, apk }) {
+export function LandingHero({ onDemo, onRegister, apk, apkLoading, apkError, exe, exeLoading, exeError, pwaInstall = {} }) {
   return (
     <section id="home" className="relative overflow-hidden bg-[#FBF8F5]" data-testid="hero-canvas">
       <EditableImage path="v3.hero.background" fallback={MARKETING_HERO_BACKGROUND} alt=""
@@ -273,18 +294,23 @@ export function LandingHero({ onDemo, apk }) {
               className="inline-flex items-center justify-center gap-3 h-[56px] xl:h-[54px] 2xl:h-[58px] px-10 xl:px-10 2xl:px-12 whitespace-nowrap rounded-xl bg-[#FF5C00] hover:bg-[#E65300] text-white text-[17px] xl:text-[16px] 2xl:text-[18px] font-black shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition-colors">
               <EditableText path="v3.hero.cta_primary" fallback="Bekijk de demo" as="span" /><ArrowRight className="w-5 h-5" />
             </button>
-            <MarketingTrialRequest />
-            <ApkCard rel={apk} />
+            <button type="button" onClick={onRegister} data-testid="hero-trial-start"
+              className="inline-flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#FF5C00] px-6 text-base font-black text-[#E65300] transition-colors hover:bg-orange-50">
+              <EditableText path="marketing.trial_start.button" fallback="Start 14 dagen gratis" as="span" label="Startpagina · Proefperiodeknop" />
+            </button>
+            <HeroDownloadCard apk={apk} apkLoading={apkLoading} apkError={apkError}
+              exe={exe} exeLoading={exeLoading} exeError={exeError} pwaInstall={pwaInstall} />
           </div>
-          <EditableText path="marketing.trial_request.description" fallback="Vraag uw proefaccount aan via WhatsApp. Wij maken het account voor u aan." as="p"
+          <EditableText path="marketing.trial_start.description" fallback="14 dagen proberen zonder betaling vooraf. Daarna kiest u zelf of u doorgaat." as="p"
             className="mt-3 text-sm text-slate-600" label="Startpagina · Proefaccount toelichting" />
-          <div className="mt-9 xl:mt-8 2xl:mt-9 grid sm:grid-cols-3 gap-y-4">
+          <MarketingHelpLink />
+          <div className="mt-9 xl:mt-8 2xl:mt-9 grid grid-cols-3 gap-x-2 sm:gap-x-0" data-testid="hero-trust">
             {TRUST.map(([I, t, s], i) => (
-              <div key={t} className={`flex items-center gap-3 pr-3 ${i ? 'sm:pl-4 sm:border-l border-slate-200' : ''}`} data-testid={`hero-trust-${i}`}>
-                <I className="w-9 h-9 xl:w-9 xl:h-9 2xl:w-10 2xl:h-10 shrink-0 text-[#FF5C00]" strokeWidth={1.8} />
+              <div key={t} className={`min-w-0 flex flex-col items-center text-center gap-2 sm:flex-row sm:text-left sm:gap-3 sm:pr-3 ${i ? 'border-l border-slate-200 pl-2 sm:pl-4' : ''}`} data-testid={`hero-trust-${i}`}>
+                <I className="w-7 h-7 sm:w-9 sm:h-9 xl:w-9 xl:h-9 2xl:w-10 2xl:h-10 shrink-0 text-[#FF5C00]" strokeWidth={1.8} />
                 <div className="min-w-0">
-                  <EditableText path={`v3.hero.trust.${i}.title`} fallback={t} as="div" label={`Startpagina · Vertrouwen ${i + 1}`} className="text-[13px] xl:text-[14px] font-bold" style={{ color: NAVY }} />
-                  <EditableText path={`v3.hero.trust.${i}.desc`} fallback={s} as="div" label={`Startpagina · Vertrouwen ${i + 1} toelichting`} className="text-[11px] xl:text-[13px] text-slate-500" />
+                  <EditableText path={`v3.hero.trust.${i}.title`} fallback={t} as="div" label={`Startpagina · Vertrouwen ${i + 1}`} className="text-[11px] sm:text-[13px] xl:text-[14px] leading-tight font-bold" style={{ color: NAVY }} />
+                  <EditableText path={`v3.hero.trust.${i}.desc`} fallback={s} as="div" label={`Startpagina · Vertrouwen ${i + 1} toelichting`} className="mt-1 sm:mt-0 text-[10px] sm:text-[11px] xl:text-[13px] leading-tight text-slate-500" />
                 </div>
               </div>
             ))}

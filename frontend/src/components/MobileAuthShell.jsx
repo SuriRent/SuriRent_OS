@@ -292,7 +292,7 @@ export function MobileEmailLogin({ onBack, onForgot, branding, onLoginStart, sho
 const STEPS = ['Bedrijf', 'Persoon', 'Account', 'Pakket'];
 
 // Gedeelde registratie-logica voor mobiele en desktop wizard.
-export function useRegisterWizard({ onClose, initialPlan, onRegistered }) {
+export function useRegisterWizard({ onClose, initialPlan, initialMode, onRegistered }) {
   const { register } = useAuth();
 
   const [step, setStep] = useState(0);
@@ -307,7 +307,7 @@ export function useRegisterWizard({ onClose, initialPlan, onRegistered }) {
   const [confirmPersonalPin, setConfirmPersonalPin] = useState('');
   const [country, setCountry] = useState('SR');
   const [plan, setPlan] = useState(typeof initialPlan === 'string' && initialPlan ? initialPlan : 'starter');
-  const [registrationMode, setRegistrationMode] = useState('paid');
+  const [registrationMode, setRegistrationMode] = useState(initialMode === 'trial' ? 'trial' : 'paid');
   const [plans, setPlans] = useState([]);
   const [plansLoading, setPlansLoading] = useState(false);
   const [plansError, setPlansError] = useState('');

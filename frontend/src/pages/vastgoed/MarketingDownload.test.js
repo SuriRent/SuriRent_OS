@@ -18,6 +18,23 @@ const pwaInstall = {
   setShowIosModal: jest.fn(),
 };
 
+test('iPhone installation instructions explain the Safari steps', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<DownloadPage pwaInstall={{ ...pwaInstall, platform: 'ios', showIosModal: true }} />));
+    const modal = host.querySelector('[data-testid="ios-install-modal"]');
+    expect(modal.textContent).toContain('Safari');
+    expect(modal.textContent).toContain('Zet op beginscherm');
+    expect(modal.textContent).toContain('Voeg toe');
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('offers a published Android APK and desktop PWA installation', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;

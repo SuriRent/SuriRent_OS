@@ -4,7 +4,6 @@ import { EditableText, useEditable } from '../lib/landing-editable';
 
 function useMarketingWhatsApp() {
   const [number, setNumber] = useState('');
-  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -12,41 +11,38 @@ function useMarketingWhatsApp() {
       .then(({ data }) => {
         if (active) setNumber(String(data.whatsapp || '').trim());
       })
-      .catch((error) => console.error('WhatsApp-contactgegevens laden mislukt', error))
-      .finally(() => { if (active) setLoading(false); });
+      .catch((error) => console.error('WhatsApp-contactgegevens laden mislukt', error));
     return () => { active = false; };
   }, []);
 
   const digits = number.replace(/[\s()+.-]/g, '').replace(/^00/, '');
-  return { digits: /^[1-9]\d{6,14}$/.test(digits) ? digits : '', loading };
+  return { digits: /^[1-9]\d{6,14}$/.test(digits) ? digits : '' };
 }
 
-export function MarketingTrialRequest() {
-  const { digits, loading } = useMarketingWhatsApp();
+export function MarketingHelpLink() {
+  const { digits } = useMarketingWhatsApp();
   const { editMode, language } = useEditable();
   const message = language === 'en'
-    ? 'Hello, I would like to request a SuriRent trial account.'
-    : 'Hallo, ik wil graag een proefaccount voor SuriRent aanvragen.';
-  const label = <EditableText path="marketing.trial_request.button" fallback="Proefaccount aanvragen" as="span" label="Startpagina · Proefaccountknop" />;
+    ? 'Hello, I need help with SuriRent.'
+    : 'Hallo, ik heb hulp nodig met SuriRent.';
 
   if (editMode) {
-    return <span className="inline-flex h-[56px] items-center justify-center rounded-xl border-2 border-[#FF5C00] px-6 text-base font-black text-[#E65300]">{label}</span>;
+    return <span className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline">
+      <EditableText path="marketing.help.whatsapp" fallback="Hulp nodig? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
+    </span>;
   }
   if (!digits) {
     return (
-      <div className="flex flex-col justify-center gap-1">
-        <span className="inline-flex min-h-[56px] items-center justify-center rounded-xl border-2 border-slate-200 px-6 text-base font-black text-slate-400" aria-disabled="true">{label}</span>
-        {!loading && <a href="/contact" className="text-sm font-semibold text-[#0B1B3F] underline">
-          <EditableText path="marketing.trial_request.unavailable" fallback="WhatsApp niet beschikbaar. Neem contact met ons op." as="span" />
-        </a>}
-      </div>
+      <a href="/contact" className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline" data-testid="marketing-help-contact">
+        <EditableText path="marketing.help.contact" fallback="Hulp nodig? Neem contact met ons op." as="span" label="Startpagina · Contact hulp" />
+      </a>
     );
   }
   return (
     <a href={`https://wa.me/${digits}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"
-      data-testid="marketing-trial-request"
-      className="inline-flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#FF5C00] px-6 text-base font-black text-[#E65300] transition-colors hover:bg-orange-50">
-      {label}
+      data-testid="marketing-help-whatsapp"
+      className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline">
+      <EditableText path="marketing.help.whatsapp" fallback="Hulp nodig? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
     </a>
   );
 }

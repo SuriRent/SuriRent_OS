@@ -53,6 +53,26 @@ beforeEach(() => {
   });
 });
 
+test('trial entry preselects the trial and still permits direct payment', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<RegisterModal open initialMode="trial" onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-mode-trial"]').checked).toBe(true);
+    expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(false);
+    await act(async () => host.querySelector('[data-testid="register-mode-paid"]').click());
+    expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(true);
+    await act(async () => root.render(<RegisterModal open={false} onClose={jest.fn()} />));
+    await act(async () => root.render(<RegisterModal open onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('preserves the registration language choice', async () => {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -202,8 +222,8 @@ test('starts a 14-day trial without opening the payment flow', async () => {
   };
   const next = async () => act(async () => host.querySelector('[data-testid="register-next"]').click());
   try {
-    await act(async () => root.render(<RegisterModal open initialPlan="starter" onClose={jest.fn()} />));
-    await act(async () => host.querySelector('[data-testid="register-mode-trial"]').click());
+    await act(async () => root.render(<RegisterModal open initialPlan="starter" initialMode="trial" onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-mode-trial"]').checked).toBe(true);
     expect(host.textContent).toContain('Stap 1 van 4');
     expect(host.querySelector('[data-testid="registration-payment-brand"]').textContent).toContain('Gratis proberen');
     await fill('register-company', 'Testbedrijf');

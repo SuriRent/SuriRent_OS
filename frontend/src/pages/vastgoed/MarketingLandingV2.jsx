@@ -1192,6 +1192,8 @@ function isStandalone() {
 // `beforeinstallprompt`-event en delen ze de installed-state.
 function usePwaInstall() {
   const [platform] = useState(detectPlatform);
+  const [isWindows] = useState(() => typeof navigator !== 'undefined'
+    && (/Windows/i.test(navigator.userAgent || '') || /Windows/i.test(navigator.userAgentData?.platform || '')));
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [installed, setInstalled] = useState(isStandalone);
   const [showIosModal, setShowIosModal] = useState(false);
@@ -1225,7 +1227,7 @@ function usePwaInstall() {
     setShowIosModal(true);
   }, [installed, platform, deferredPrompt]);
 
-  return { platform, deferredPrompt, installed, install, showIosModal, setShowIosModal };
+  return { platform, isWindows, deferredPrompt, installed, install, showIosModal, setShowIosModal };
 }
 
 function InstallPwaSection({ install, installed, platform, showIosModal, setShowIosModal, editMode }) {
@@ -1932,9 +1934,10 @@ export default function MarketingLandingV2() {
     else navigate(t);
   };
 
-  const onRegister = (planId) => {
+  const onRegister = (planId, mode) => {
     if (editMode) return;
     setRegisterPlan(planId || null);
+    setRegisterMode(mode === 'trial' ? 'trial' : 'paid');
     setRegisterOpen(true);
   };
 
@@ -1943,6 +1946,7 @@ export default function MarketingLandingV2() {
   // dragen we de plan-id door naar de register-wizard zodat het pakket
   // meteen voorgeselecteerd staat op stap 4.
   const [registerPlan, setRegisterPlan] = useState(null);
+  const [registerMode, setRegisterMode] = useState('paid');
 
   // Auto-open de register popup wanneer iemand binnenkomt via een link
   // met ?register=1 (bijvoorbeeld via een oude bookmark naar /login?register=1
@@ -2061,7 +2065,9 @@ export default function MarketingLandingV2() {
           </>
         ) : (
           <>
-            <LandingHero onDemo={onDemo} apk={apk} />
+            <LandingHero onDemo={onDemo} onRegister={() => onRegister(null, 'trial')}
+              apk={apk} apkLoading={apkLoading} apkError={apkError}
+              exe={exe} exeLoading={exeLoading} exeError={exeError} pwaInstall={pwaInstall} />
             <LandingFeatures />
             <KioskSection />
             <PricingSection onDemo={onDemo} onWhatsApp={onWhatsApp} onRegister={onRegister} editMode={editMode} />
@@ -2078,7 +2084,7 @@ export default function MarketingLandingV2() {
         )}
       </div>
       {!editMode && !registerOpen && <MarketingWhatsAppButton />}
-      <RegisterModal open={registerOpen} onClose={() => setRegisterOpen(false)} initialPlan={registerPlan} />
+      <RegisterModal open={registerOpen} onClose={() => setRegisterOpen(false)} initialPlan={registerPlan} initialMode={registerMode} />
     </EditableProvider>
   );
 }

@@ -41,8 +41,8 @@ function Field({ icon: Icon, label, optional, hint, lang, children }) {
   );
 }
 
-function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
-  const w = useRegisterWizard({ onClose, initialPlan, onRegistered });
+function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollRef }) {
+  const w = useRegisterWizard({ onClose, initialPlan, initialMode, onRegistered });
   const [lang, setLang] = useState(() => {
     try { return localStorage.getItem('register_lang') === 'en' ? 'en' : 'nl'; } catch { return 'nl'; }
   });
@@ -222,7 +222,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
   );
 }
 
-export default function RegisterModal({ open, onClose, initialPlan }) {
+export default function RegisterModal({ open, onClose, initialPlan, initialMode }) {
   const [invoiceId, setInvoiceId] = useState(null);
   const { user } = useAuth();
   const company = user?.active_company || user?.company;
@@ -238,7 +238,7 @@ export default function RegisterModal({ open, onClose, initialPlan }) {
     <div ref={scrollRef} className="fixed inset-0 z-[200] overflow-y-auto" data-testid="registration-flow">
       {activeInvoiceId
         ? <SaaSRegistrationPayment invoiceId={activeInvoiceId} onBack={onClose} />
-        : <Registration onClose={onClose} initialPlan={initialPlan} onRegistered={setInvoiceId} scrollRef={scrollRef} />}
+        : <Registration onClose={onClose} initialPlan={initialPlan} initialMode={initialMode} onRegistered={setInvoiceId} scrollRef={scrollRef} />}
     </div>
   );
 }
