@@ -2,6 +2,7 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../lib/api';
 import { setIosStatusBar } from '../lib/ios-status-bar';
+import { createRentCheckoutReceipt } from '../lib/rentCheckoutReceipt';
 import RentCheckout from './RentCheckout';
 import RentCheckoutSmsDialog from '../components/RentCheckoutSmsDialog';
 
@@ -17,6 +18,9 @@ jest.mock('../components/StripePayElements', () => ({
 }));
 jest.mock('../lib/ios-status-bar', () => ({
   setIosStatusBar: jest.fn(),
+}));
+jest.mock('../lib/rentCheckoutReceipt', () => ({
+  createRentCheckoutReceipt: jest.fn(),
 }));
 
 const invoice = { id: 'invoice-a', invoice_number: 'F001', period_month: 12, period_year: 2026, remaining_amount: 100, currency: 'SRD' };
@@ -127,7 +131,7 @@ test('only the backend can confirm payment and polling never creates another req
   await act(async () => jest.advanceTimersByTime(4000));
   expect(host.textContent).toContain('Betaling gelukt!');
   expect(host.textContent).toContain('Bonnummer: B001');
-  expect(button('Betaalbewijs afdrukken')).toBeDefined();
+  expect(button('Betaalbewijs opslaan')).toBeDefined();
   expect(api.post).toHaveBeenCalledTimes(1);
 });
 
@@ -150,6 +154,50 @@ test('a confirmed partial payment allows returning to remaining invoices', async
   await click(button('Overige facturen betalen'));
   expect(api.post).toHaveBeenCalledWith(`${tokenPath}/continue`);
   expect(host.textContent).toContain('Kies de facturen');
+});
+
+test('saving a confirmed receipt downloads the generated PDF without starting a payment', async () => {
+  const paid = { ...open, status: 'paid', receipt_number: 'B001' };
+  const save = jest.fn();
+  createRentCheckoutReceipt.mockReturnValue({ save });
+  api.get.mockResolvedValue({ data: paid });
+  await render();
+  await click(button('Betaalbewijs opslaan'));
+  expect(createRentCheckoutReceipt).toHaveBeenCalledWith(paid);
+  expect(save).toHaveBeenCalledWith('SuriRent-betaalbewijs.pdf');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('saving a receipt surfaces download errors', async () => {
+  createRentCheckoutReceipt.mockImplementation(() => { throw new Error('PDF generation failed'); });
+  api.get.mockResolvedValue({ data: { ...open, status: 'paid', receipt_number: 'B001' } });
+  await render();
+  await click(button('Betaalbewijs opslaan'));
+  expect(host.querySelector('[role="alert"]').textContent).toContain('kon niet worden opgeslagen');
+});
+
+test('saving a receipt offers the PDF to the device share sheet', async () => {
+  const originalShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+  const originalCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+  const share = jest.fn().mockResolvedValue(undefined);
+  const save = jest.fn();
+  Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+  createRentCheckoutReceipt.mockReturnValue({ output: () => new Blob(['PDF']), save });
+  api.get.mockResolvedValue({ data: { ...open, status: 'paid', receipt_number: 'B001' } });
+  try {
+    await render();
+    await click(button('Betaalbewijs opslaan'));
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({
+      files: [expect.objectContaining({ name: 'SuriRent-betaalbewijs.pdf', type: 'application/pdf' })],
+    }));
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    if (originalShare) Object.defineProperty(navigator, 'share', originalShare);
+    else delete navigator.share;
+    if (originalCanShare) Object.defineProperty(navigator, 'canShare', originalCanShare);
+    else delete navigator.canShare;
+  }
 });
 
 test('returning to an existing link payment resumes it without creating or redirecting automatically', async () => {

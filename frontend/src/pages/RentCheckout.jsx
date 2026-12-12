@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { AlertCircle, ArrowRight, CheckCircle, ChevronRight, CreditCard, FileText, House, Loader2, Lock, Printer, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle, ChevronRight, CreditCard, Download, FileText, House, Loader2, Lock, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
 import { api, fmtMoney, formatError, MONTHS_NL } from '../lib/api';
 import { setIosStatusBar } from '../lib/ios-status-bar';
+import { createRentCheckoutReceipt } from '../lib/rentCheckoutReceipt';
 import { StripePayElements } from '../components/StripePayElements';
 import './RentCheckout.css';
 
@@ -17,6 +18,7 @@ export default function RentCheckout() {
   const [pollFinished, setPollFinished] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectedMethod, setSelectedMethod] = useState('');
+  const [receiptError, setReceiptError] = useState('');
   const endpoint = `/public/rent-checkouts/${encodeURIComponent(token)}`;
   const returnUrl = `${window.location.origin}${window.location.pathname}`;
 
@@ -135,6 +137,25 @@ export default function RentCheckout() {
     } finally { setBusy(false); }
   };
 
+  const saveReceipt = async () => {
+    setReceiptError('');
+    try {
+      const pdf = createRentCheckoutReceipt(data);
+      const filename = 'SuriRent-betaalbewijs.pdf';
+      if (typeof File !== 'undefined' && typeof navigator.share === 'function'
+        && typeof navigator.canShare === 'function') {
+        const file = new File([pdf.output('blob')], filename, { type: 'application/pdf' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Betaalbewijs' });
+          return;
+        }
+      }
+      pdf.save(filename);
+    } catch (err) {
+      if (err?.name !== 'AbortError') setReceiptError('Het betaalbewijs kon niet worden opgeslagen. Probeer opnieuw.');
+    }
+  };
+
   const paid = data?.status === 'paid';
   const debt = data?.kind === 'restschuld';
   const installments = data?.kind === 'termijnen';
@@ -247,12 +268,13 @@ export default function RentCheckout() {
                 : `Bonnummer: ${data.receipt_number}`}</strong></p>
               {data.paid_at && <p>Betaald op: {new Date(data.paid_at).toLocaleString('nl-NL')}</p>}
               <div className="rent-checkout-status-actions">
-                <button type="button" onClick={() => window.print()} className="rent-checkout-secondary print:hidden">
-                  <Printer aria-hidden="true" /> Betaalbewijs afdrukken
+                <button type="button" onClick={saveReceipt} className="rent-checkout-secondary print:hidden">
+                  <Download aria-hidden="true" /> Betaalbewijs opslaan
                 </button>
                 {data.can_continue && <button type="button" onClick={continueCheckout} disabled={busy}
                   className="rent-checkout-secondary print:hidden">Overige facturen betalen</button>}
               </div>
+              {receiptError && <p role="alert">{receiptError}</p>}
             </div>}
             {data.status === 'settled' && <p role="status" className="rent-checkout-status rent-checkout-status-success">
               {debt ? 'Deze restschuld staat niet meer open. U hoeft via deze link niet opnieuw te betalen.'
