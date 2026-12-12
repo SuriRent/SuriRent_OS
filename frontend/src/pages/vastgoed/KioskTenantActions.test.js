@@ -1,7 +1,7 @@
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../lib/api';
-import { PaySelect, TenantBarIcon, TenantInfoModal } from './KioskLayout';
+import { LinkTenantModal, PaySelect, TenantBarIcon, TenantInfoModal } from './KioskLayout';
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(), useLocation: () => ({ pathname: '/kiosk' }),
@@ -119,4 +119,25 @@ test('contact biedt de SMS-actie aan ook als telefoonnummer ontbreekt', async ()
   expect(document.body.textContent).toContain('Geen telefoonnummer bekend');
   await click('tenant-contact-sms');
   expect(onSms).toHaveBeenCalledTimes(1);
+});
+
+test('een vrije woning koppelen opent direct het formulier voor een nieuwe huurder', async () => {
+  const onLinked = jest.fn();
+  post.mockResolvedValue({ data: { tenant_id: 'tenant-2' } });
+  await act(async () => root.render(<LinkTenantModal
+    apartment={{ id: 'apt-1', number: '1' }} onClose={() => {}} onLinked={onLinked} />));
+  expect(host.textContent).not.toContain('Bestaande huurder');
+  expect(el('link-tenant-scan')).not.toBeNull();
+  expect(el('link-tenant-save').disabled).toBe(true);
+  expect(get).not.toHaveBeenCalledWith('/kiosk/tenants/unassigned');
+  const input = el('link-tenant-name');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Nieuwe huurder');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('link-tenant-save');
+  expect(post).toHaveBeenCalledWith('/kiosk/apartments/apt-1/link-tenant', {
+    new_tenant: { name: 'Nieuwe huurder', phone: '', email: '', id_number: '', birth_date: '' },
+  });
+  expect(onLinked).toHaveBeenCalledWith({ tenant_id: 'tenant-2' });
 });

@@ -238,6 +238,8 @@ Maak een [Azure Document Intelligence-resource](https://portal.azure.com/#create
 
 Andere bedrijven gebruiken de centrale `GEMINI_API_KEY`; de applicatie kan niet controleren of die bij een gratis of betaald project hoort. Google verbiedt het versturen van persoonlijke gegevens naar de gratis Gemini-dienst; controleer de [voorwaarden](https://aistudio.google.com/docs/terms) en gebruik voor echte ID-kaarten een geschikt betaald project. Bij een Azure-fout of ontbrekende Azure-configuratie wordt niet automatisch naar Gemini overgeschakeld. Een superadmin moet eerst een actief bedrijf selecteren om een ID te scannen.
 
+Voor Gemini gebruikt de ID-scan standaard `gemini-3.5-flash-lite`, met terugval op oudere modellen bij een HTTP 404.
+
 Na een scan toont de app de gebruikte dienst. In de backendlogs staat ook `ID-scan provider`, zonder ID-gegevens of sleutels. Controleer bij een onverwachte Gemini-scan of de bijgewerkte versie is gedeployed en de bedrijfs-ID in de Azure-lijst staat; herstart of redeploy de `app`-service na een wijziging.
 
 De foto wordt naar Azure gestuurd voor verwerking. Controleer de privacyvoorwaarden en de herkenning van de gebruikte ID-kaarten; uitlezen kan fouten bevatten. De gratis Azure-laag heeft beperkingen, waaronder maximaal 4 MB per foto. Raadpleeg de [actuele prijzen](https://azure.microsoft.com/en-us/pricing/details/document-intelligence/).

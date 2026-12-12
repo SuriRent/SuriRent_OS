@@ -1281,11 +1281,7 @@ function ApartmentSelect({
 // Open koppelscherm vangt telefoon-ID-scans op (i.p.v. Nieuwe huurder-modal).
 const linkScanHandler = { current: null };
 
-function LinkTenantModal({ apartment, onClose, onLinked }) {
-  const [tab, setTab] = useState('existing');
-  const [list, setList] = useState(null);
-  const [q, setQ] = useState('');
-  const [pick, setPick] = useState(null);
+export function LinkTenantModal({ apartment, onClose, onLinked }) {
   const [f, setF] = useState({ name: '', phone: '', email: '', id_number: '', birth_date: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -1296,7 +1292,6 @@ function LinkTenantModal({ apartment, onClose, onLinked }) {
   useEffect(() => {
     linkScanHandler.current = (msg) => {
       const sc = msg.scan || {};
-      setTab('new');
       setF((p) => ({ ...p, name: sc.name || p.name, id_number: sc.id_number || p.id_number, birth_date: sc.birth_date || p.birth_date }));
       setScan({ scan: sc, asset_id: msg.asset_id, id_photo_url: msg.id_photo_url });
       setPhoneScanned(true);
@@ -1314,20 +1309,12 @@ function LinkTenantModal({ apartment, onClose, onLinked }) {
       if (!sc.name && !sc.id_number) setErr('ID-kaart niet goed gelezen — vul de gegevens zelf in of scan opnieuw.');
     } catch (e) { setErr(formatError(e)); } finally { setScanning(false); if (scanRef.current) scanRef.current.value = ''; }
   };
-  const loadUnassigned = useCallback(() => api.get('/kiosk/tenants/unassigned').then((r) => {
-      setList(r.data || []);
-      if (!(r.data || []).length) setTab('new');
-    }).catch((e) => { setList([]); setErr(formatError(e)); }), []);
-  useEffect(() => { loadUnassigned(); }, [loadUnassigned]);
-  useKioskLiveRefresh(loadUnassigned);
-  const shown = (list || []).filter((t) => !q || `${t.name} ${t.phone || ''} ${t.id_number || ''}`.toLowerCase().includes(q.toLowerCase()));
-  const canSave = tab === 'existing' ? !!pick : f.name.trim().length > 1;
+  const canSave = f.name.trim().length > 1;
   const save = async () => {
     setBusy(true); setErr('');
     try {
-      const { data } = await api.post(`/kiosk/apartments/${apartment.id}/link-tenant`,
-        tab === 'existing' ? { tenant_id: pick } : { new_tenant: f });
-      if (tab === 'new' && scan?.asset_id) {
+      const { data } = await api.post(`/kiosk/apartments/${apartment.id}/link-tenant`, { new_tenant: f });
+      if (scan?.asset_id) {
         await api.post(`/kiosk/tenants/${data.tenant_id}/attach-id-photo`, { asset_id: scan.asset_id }).catch(() => {});
       }
       onLinked(data);
@@ -1345,31 +1332,7 @@ function LinkTenantModal({ apartment, onClose, onLinked }) {
   );
   return (
     <KioskModalShell title={`Huurder koppelen — ${apartment.number}`} Icon={UserPlus} testId="link-tenant" onClose={onClose} footer={footer}>
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 mb-3">
-        {[['existing', 'Bestaande huurder'], ['new', 'Nieuwe huurder']].map(([v, l]) => (
-          <button key={v} type="button" onClick={() => setTab(v)} data-testid={`link-tenant-tab-${v}`}
-            className={`h-10 rounded-lg text-sm font-black transition-colors ${tab === v ? 'bg-white text-[#FF5C00] shadow-sm' : 'text-slate-500'}`}>{l}</button>
-        ))}
-      </div>
-      {tab === 'existing' ? (
-        <div className="space-y-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Zoek op naam, telefoon of ID" data-testid="link-tenant-search" className={input} />
-          {!list ? <Loader2 className="w-5 h-5 animate-spin text-slate-400 mx-auto my-4" />
-            : shown.length === 0 ? <p className="text-sm text-slate-500 text-center py-4" data-testid="link-tenant-empty">{q ? 'Geen resultaten.' : 'Geen huurders zonder appartement.'}</p>
-              : (
-                <div className="max-h-[45vh] overflow-y-auto space-y-1.5">
-                  {shown.map((t) => (
-                    <button key={t.id} type="button" onClick={() => setPick(t.id)} data-testid={`link-tenant-option-${t.id}`}
-                      className={`w-full text-left px-3 py-2.5 rounded-xl border-2 transition-colors ${pick === t.id ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200 hover:border-orange-300'}`}>
-                      <p className="font-bold text-slate-900">{t.name}</p>
-                      <p className="text-xs text-slate-500">{[t.phone, t.id_number].filter(Boolean).join(' · ') || '—'}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-        </div>
-      ) : (
-        <div className="space-y-2">
+      <div className="space-y-2">
           <input ref={scanRef} type="file" accept="image/*" capture="environment" className="hidden" data-testid="link-tenant-scan-input"
             onChange={(e) => onScanFile(e.target.files?.[0])} />
           <button type="button" onClick={() => scanRef.current?.click()} disabled={scanning} data-testid="link-tenant-scan"
@@ -1388,8 +1351,7 @@ function LinkTenantModal({ apartment, onClose, onLinked }) {
           <input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="Telefoon" inputMode="tel" data-testid="link-tenant-phone" className={input} />
           <input value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="E-mail" inputMode="email" data-testid="link-tenant-email" className={input} />
           <input value={f.id_number} onChange={(e) => setF({ ...f, id_number: e.target.value })} placeholder="ID-nummer" data-testid="link-tenant-idnr" className={input} />
-        </div>
-      )}
+      </div>
       <p className="text-xs text-slate-500 mt-3">Na het koppelen opent direct het borgscherm. De huurfacturen starten pas na betaling van de borg.</p>
       {err && <p className="mt-2 text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2" data-testid="link-tenant-err">{err}</p>}
     </KioskModalShell>

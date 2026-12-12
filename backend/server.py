@@ -10979,7 +10979,7 @@ async def _ocr_id_card(file: UploadFile, company_id: str | None):
         "Als het document GEEN ID/paspoort/rijbewijs is, zet confidence=0. "
         "Als een veld onduidelijk is: null."
     )
-    models = [m for m in (os.getenv("GEMINI_MODEL"), "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash") if m]
+    models = [m for m in (os.getenv("GEMINI_MODEL"), "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash") if m]
     payload = {
         "systemInstruction": {"parts": [{"text": "Je bent een OCR-engine die uitsluitend geldig JSON terug geeft."}]},
         "contents": [{"parts": [
@@ -10998,8 +10998,11 @@ async def _ocr_id_card(file: UploadFile, company_id: str | None):
                 )
                 if resp.status_code != 404:
                     break
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="OCR-dienst niet bereikbaar")
+    except httpx.HTTPError as error:
+        _logging.getLogger("uvicorn.error").warning(
+            "ID-scan Gemini verbindingsfout: %s", type(error).__name__
+        )
+        raise HTTPException(status_code=502, detail="OCR-dienst niet bereikbaar. Probeer opnieuw of vul de gegevens handmatig in.")
     if resp.status_code != 200:
         try:
             gmsg = resp.json().get("error", {}).get("message", "")
