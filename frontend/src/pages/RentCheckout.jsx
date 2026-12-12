@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { AlertCircle, ArrowRight, CheckCircle, ChevronRight, CreditCard, FileText, House, Loader2, Lock, Printer, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
 import { api, fmtMoney, formatError, MONTHS_NL } from '../lib/api';
+import { setIosStatusBar } from '../lib/ios-status-bar';
 import { StripePayElements } from '../components/StripePayElements';
 import './RentCheckout.css';
 
@@ -20,8 +21,25 @@ export default function RentCheckout() {
   const returnUrl = `${window.location.origin}${window.location.pathname}`;
 
   useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const previousHtmlColor = html.style.backgroundColor;
+    const previousBodyColor = body.style.backgroundColor;
+    const themeColors = [...document.querySelectorAll('meta[name="theme-color"]')]
+      .map((meta) => [meta, meta.getAttribute('content')]);
+    html.style.backgroundColor = '#0b2f60';
+    body.style.backgroundColor = '#0b2f60';
+    setIosStatusBar('#0b2f60');
     document.body.classList.add('rent-checkout-page');
-    return () => document.body.classList.remove('rent-checkout-page');
+    return () => {
+      body.classList.remove('rent-checkout-page');
+      html.style.backgroundColor = previousHtmlColor;
+      body.style.backgroundColor = previousBodyColor;
+      themeColors.forEach(([meta, color]) => {
+        if (color === null) meta.removeAttribute('content');
+        else meta.setAttribute('content', color);
+      });
+    };
   }, []);
 
   useEffect(() => {

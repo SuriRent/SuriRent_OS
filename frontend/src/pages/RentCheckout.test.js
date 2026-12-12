@@ -1,6 +1,7 @@
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../lib/api';
+import { setIosStatusBar } from '../lib/ios-status-bar';
 import RentCheckout from './RentCheckout';
 import RentCheckoutSmsDialog from '../components/RentCheckoutSmsDialog';
 
@@ -13,6 +14,9 @@ jest.mock('../lib/api', () => ({
 }));
 jest.mock('../components/StripePayElements', () => ({
   StripePayElements: ({ onPaid }) => <button onClick={onPaid}>Provider zegt betaald</button>,
+}));
+jest.mock('../lib/ios-status-bar', () => ({
+  setIosStatusBar: jest.fn(),
 }));
 
 const invoice = { id: 'invoice-a', invoice_number: 'F001', period_month: 12, period_year: 2026, remaining_amount: 100, currency: 'SRD' };
@@ -54,6 +58,35 @@ test('opening a personal checkout never starts a payment automatically', async (
   expect(host.textContent).toContain('afgerekend in EUR');
   expect(api.get).toHaveBeenCalledWith(tokenPath, { headers: { 'Cache-Control': 'no-cache' } });
   expect(api.post).not.toHaveBeenCalled();
+});
+
+test('checkout uses its own browser background and restores the previous page colors', async () => {
+  const htmlColor = document.documentElement.style.backgroundColor;
+  const bodyColor = document.body.style.backgroundColor;
+  const meta = document.createElement('meta');
+  meta.name = 'theme-color';
+  meta.content = '#ff5c00';
+  document.head.appendChild(meta);
+  setIosStatusBar.mockImplementation((color) => {
+    document.querySelectorAll('meta[name="theme-color"]').forEach((item) => item.setAttribute('content', color));
+  });
+  document.documentElement.style.backgroundColor = '#ff5c00';
+  document.body.style.backgroundColor = '#ff5c00';
+  try {
+    await render();
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(11, 47, 96)');
+    expect(document.body.style.backgroundColor).toBe('rgb(11, 47, 96)');
+    expect(setIosStatusBar).toHaveBeenCalledWith('#0b2f60');
+    expect(meta.content).toBe('#0b2f60');
+    await render(<div />);
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(255, 92, 0)');
+    expect(document.body.style.backgroundColor).toBe('rgb(255, 92, 0)');
+    expect(meta.content).toBe('#ff5c00');
+  } finally {
+    document.documentElement.style.backgroundColor = htmlColor;
+    document.body.style.backgroundColor = bodyColor;
+    meta.remove();
+  }
 });
 
 test.each([
