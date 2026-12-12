@@ -59,6 +59,7 @@ company_has_plan_feature = None         # async (company_id, feature_key) -> boo
 enrich_rent_invoices = None
 book_rent_checkout = None
 book_debt_checkout = None
+plan_payment_core = None
 broadcast_company_event = None
 send_company_sms = None
 get_company_section = None

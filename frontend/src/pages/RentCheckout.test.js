@@ -1,6 +1,8 @@
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../lib/api';
+import { setIosStatusBar } from '../lib/ios-status-bar';
+import { createRentCheckoutReceipt } from '../lib/rentCheckoutReceipt';
 import RentCheckout from './RentCheckout';
 import RentCheckoutSmsDialog from '../components/RentCheckoutSmsDialog';
 
@@ -13,6 +15,12 @@ jest.mock('../lib/api', () => ({
 }));
 jest.mock('../components/StripePayElements', () => ({
   StripePayElements: ({ onPaid }) => <button onClick={onPaid}>Provider zegt betaald</button>,
+}));
+jest.mock('../lib/ios-status-bar', () => ({
+  setIosStatusBar: jest.fn(),
+}));
+jest.mock('../lib/rentCheckoutReceipt', () => ({
+  createRentCheckoutReceipt: jest.fn(),
 }));
 
 const invoice = { id: 'invoice-a', invoice_number: 'F001', period_month: 12, period_year: 2026, remaining_amount: 100, currency: 'SRD' };
@@ -56,6 +64,35 @@ test('opening a personal checkout never starts a payment automatically', async (
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test('checkout uses its own browser background and restores the previous page colors', async () => {
+  const htmlColor = document.documentElement.style.backgroundColor;
+  const bodyColor = document.body.style.backgroundColor;
+  const meta = document.createElement('meta');
+  meta.name = 'theme-color';
+  meta.content = '#ff5c00';
+  document.head.appendChild(meta);
+  setIosStatusBar.mockImplementation((color) => {
+    document.querySelectorAll('meta[name="theme-color"]').forEach((item) => item.setAttribute('content', color));
+  });
+  document.documentElement.style.backgroundColor = '#ff5c00';
+  document.body.style.backgroundColor = '#ff5c00';
+  try {
+    await render();
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(11, 47, 96)');
+    expect(document.body.style.backgroundColor).toBe('rgb(11, 47, 96)');
+    expect(setIosStatusBar).toHaveBeenCalledWith('#0b2f60');
+    expect(meta.content).toBe('#0b2f60');
+    await render(<div />);
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(255, 92, 0)');
+    expect(document.body.style.backgroundColor).toBe('rgb(255, 92, 0)');
+    expect(meta.content).toBe('#ff5c00');
+  } finally {
+    document.documentElement.style.backgroundColor = htmlColor;
+    document.body.style.backgroundColor = bodyColor;
+    meta.remove();
+  }
+});
+
 test.each([
   ['open', 'Uw restschuld betalen'],
   ['paid', 'Restschuldbetaling ontvangen'],
@@ -69,11 +106,24 @@ test.each([
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test('installment checkout shows only the overdue terms and their total', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, kind: 'termijnen', amount: 30, invoices: [],
+    installments: [{ sequence: 1, due_date: '2026-01-01', amount: 30 }],
+  } });
+  await render();
+  expect(host.textContent).toContain('Achterstallige termijnen betalen');
+  expect(host.textContent).toContain('toekomstige termijnen niet');
+  expect(host.textContent).toContain('Termijn 1');
+  expect(host.textContent).toContain('SRD 30');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
 test('only the backend can confirm payment and polling never creates another request', async () => {
   await render();
-  await click(button('Creditcard'));
+  await click(button('Betalen met Creditcard'));
   expect(api.post).toHaveBeenCalledTimes(1);
-  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard' });
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['invoice-a'] });
   api.get.mockResolvedValue({ data: pending });
   await click(button('Provider zegt betaald'));
   expect(host.textContent).not.toContain('Betaling gelukt!');
@@ -81,8 +131,73 @@ test('only the backend can confirm payment and polling never creates another req
   await act(async () => jest.advanceTimersByTime(4000));
   expect(host.textContent).toContain('Betaling gelukt!');
   expect(host.textContent).toContain('Bonnummer: B001');
-  expect(button('Betaalbewijs afdrukken')).toBeDefined();
+  expect(button('Betaalbewijs opslaan')).toBeDefined();
   expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test('selecting invoices changes the total and sends only the selected IDs', async () => {
+  api.get.mockResolvedValue({ data: { ...open, amount: 150,
+    invoices: [invoice, { ...invoice, id: 'invoice-b', invoice_number: 'F002', remaining_amount: 50 }] } });
+  await render();
+  expect(host.textContent).toContain('SRD 150');
+  await click(host.querySelector('input'));
+  expect(host.textContent).toContain('SRD 50');
+  await click(button('Betalen met Creditcard'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['invoice-b'] });
+});
+
+test('a confirmed partial payment allows returning to remaining invoices', async () => {
+  api.get.mockResolvedValue({ data: { ...open, status: 'paid', can_continue: true, receipt_number: 'B001' } });
+  api.post.mockResolvedValue({ data: open });
+  await render();
+  expect(host.textContent).toContain('Bonnummer: B001');
+  await click(button('Overige facturen betalen'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/continue`);
+  expect(host.textContent).toContain('Kies de facturen');
+});
+
+test('saving a confirmed receipt downloads the generated PDF without starting a payment', async () => {
+  const paid = { ...open, status: 'paid', receipt_number: 'B001' };
+  const save = jest.fn();
+  createRentCheckoutReceipt.mockReturnValue({ save });
+  api.get.mockResolvedValue({ data: paid });
+  await render();
+  await click(button('Betaalbewijs opslaan'));
+  expect(createRentCheckoutReceipt).toHaveBeenCalledWith(paid);
+  expect(save).toHaveBeenCalledWith('SuriRent-betaalbewijs.pdf');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('saving a receipt surfaces download errors', async () => {
+  createRentCheckoutReceipt.mockImplementation(() => { throw new Error('PDF generation failed'); });
+  api.get.mockResolvedValue({ data: { ...open, status: 'paid', receipt_number: 'B001' } });
+  await render();
+  await click(button('Betaalbewijs opslaan'));
+  expect(host.querySelector('[role="alert"]').textContent).toContain('kon niet worden opgeslagen');
+});
+
+test('saving a receipt offers the PDF to the device share sheet', async () => {
+  const originalShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+  const originalCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+  const share = jest.fn().mockResolvedValue(undefined);
+  const save = jest.fn();
+  Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+  createRentCheckoutReceipt.mockReturnValue({ output: () => new Blob(['PDF']), save });
+  api.get.mockResolvedValue({ data: { ...open, status: 'paid', receipt_number: 'B001' } });
+  try {
+    await render();
+    await click(button('Betaalbewijs opslaan'));
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({
+      files: [expect.objectContaining({ name: 'SuriRent-betaalbewijs.pdf', type: 'application/pdf' })],
+    }));
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    if (originalShare) Object.defineProperty(navigator, 'share', originalShare);
+    else delete navigator.share;
+    if (originalCanShare) Object.defineProperty(navigator, 'canShare', originalCanShare);
+    else delete navigator.canShare;
+  }
 });
 
 test('returning to an existing link payment resumes it without creating or redirecting automatically', async () => {
@@ -108,11 +223,32 @@ test('an uncertain start is surfaced and its existing request is reloaded', asyn
   await render();
   api.post.mockRejectedValueOnce(new Error('Aanvraag niet bevestigd'));
   api.get.mockResolvedValue({ data: { ...open, status: 'review', methods: [] } });
-  await click(button('Creditcard'));
+  await click(button('Betalen met Creditcard'));
   expect(host.textContent).toContain('Aanvraag niet bevestigd');
   expect(host.textContent).toContain('Betaal niet opnieuw');
   expect(button('Creditcard')).toBeUndefined();
   expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test('choosing a payment method does not start payment until explicitly confirmed', async () => {
+  api.get.mockResolvedValue({ data: { ...open, methods: [
+    { id: 'creditcard', label: 'Creditcard', mode: 'test' },
+    { id: 'uni5pay_link', label: 'Uni5Pay+', mode: 'test' },
+  ] } });
+  await render();
+  await click(host.querySelector('[data-testid="rent-method-uni5pay_link"]'));
+  expect(api.post).not.toHaveBeenCalled();
+  expect(host.querySelector('[data-testid="rent-method-uni5pay_link"]').getAttribute('aria-pressed')).toBe('true');
+  await click(button('Betalen met Uni5Pay+'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'uni5pay_link', invoice_ids: ['invoice-a'] });
+});
+
+test('payment stays disabled until an open invoice is selected', async () => {
+  await render();
+  await click(host.querySelector('input[type="checkbox"]'));
+  expect(button('Betalen met Creditcard').disabled).toBe(true);
+  expect(host.textContent).toContain('Selecteer minimaal één openstaande factuur');
+  expect(api.post).not.toHaveBeenCalled();
 });
 
 test.each(['review', 'settled', 'failed'])('%s does not claim this checkout payment succeeded', async (status) => {

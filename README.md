@@ -214,7 +214,7 @@ Bij bestaande betaalde abonnementen toont het abonnementsvenster via de kroon va
 
 Messente-SMS'jes zijn beperkt tot één segment: maximaal 160 GSM-septetten (sommige tekens tellen dubbel) of 70 UTF-16-code-eenheden. Betaalbewijzen gebruiken een korte link die 30 dagen geldig is; hiervoor moet `APP_PUBLIC_URL` een publiek bereikbare HTTPS-origin zijn. Te lange berichten worden niet verzonden.
 
-Alle automatische telefoonberichten gebruiken **SMS eerst, WhatsApp daarna**: huurfacturen, herinneringen, kioskbonnen, regelingtermijnen, stroommeldingen, salarisbonnen, utility-betaalopdrachten en herstelcodes. Bij automatisch aangemaakte huurfacturen bevat de SMS een 30 dagen geldige factuurlink. Hiervoor zijn een telefoonnummer en ingeschakelde Messente-instellingen nodig. Handmatige kanaalkeuzes en afzonderlijke e-mail- en pushmeldingen blijven behouden.
+Alle automatische telefoonberichten gebruiken **SMS eerst, WhatsApp daarna**: huurfacturen, herinneringen, kioskbonnen, regelingtermijnen, stroommeldingen, salarisbonnen, utility-betaalopdrachten en herstelcodes. Bij automatisch aangemaakte huurfacturen bevat de SMS zo mogelijk een persoonlijke betaallink met het openstaande totaal. Als een online betaalmethode ontbreekt of het betaalde saldo van een oudere factuur onbekend is, wordt een gewone factuurlink verstuurd. Hiervoor zijn een telefoonnummer en ingeschakelde Messente-instellingen nodig. Handmatige kanaalkeuzes en afzonderlijke e-mail- en pushmeldingen blijven behouden.
 
 WhatsApp wordt alleen geprobeerd na een duidelijke SMS-afwijzing of een ondertekend afleverrapport met een mislukte status. **Aangenomen is niet afgeleverd**; bij timeouts, ontbrekende afleverrapporten en onbekende statussen wordt niet blind opnieuw verzonden. Stel `APP_PUBLIC_URL` in op een publiek bereikbare HTTPS-origin zodat Messente afleverrapporten kan terugsturen. De WhatsApp-afzender en toepasselijke goedgekeurde templates moeten zijn ingesteld; zonder template kan WhatsApp buiten het 24-uursvenster weigeren. Fallbackgegevens worden versleuteld opgeslagen en na een herstart bij bevestigde SMS-mislukking verwerkt, maximaal 24 uur na verzending (herstelcodes: 15 minuten). Een mislukte of onzekere WhatsApp-poging wordt niet automatisch herhaald. De SMS-geschiedenis toont de afzonderlijke WhatsApp-verzendstatus; provideracceptatie bevestigt ook daar geen aflevering.
 
@@ -532,13 +532,19 @@ Ook **Betalingsherinnering > SMS** voegt standaard een persoonlijke betaallink
 toe voor de openstaande, niet-toekomstige facturen uit die herinnering. De optie
 kan worden uitgeschakeld voor een gewone herinnerings-sms. Een actieve online
 betaalmethode is nodig voor de link; inclusief eventuele extra tekst blijft het
-bericht beperkt tot twee SMS-delen. WhatsApp, e-mail en automatische herinneringen
-blijven ongewijzigd.
+bericht beperkt tot twee SMS-delen. Bij automatische factuurmeldingen en
+herinneringen wordt waar mogelijk ook een betaallink toegevoegd. Nieuwe handmatige
+en historische facturen beginnen met een betaald saldo van nul; beschikbaar tegoed
+kan daarna worden verrekend. Bij oudere facturen met een onbekend betaald saldo
+wordt geen automatisch totaal geraden.
 
 De persoonlijke `/huur/<token>`-link is zeven dagen geldig en vereist geen login.
 Hij biedt de bedrijfseigen Mopé-, Uni5Pay+-betaallink-, creditcard- en
 iDEAL-koppelingen aan, voor zover geactiveerd. Stripe rekent om naar EUR volgens
 de bestaande bedrijfskoppeling; de huurfactuur behoudt haar oorspronkelijke valuta.
+De huurder kan alle of één of meer openstaande facturen uit deze link kiezen.
+Na een bevestigde deelbetaling blijven de overige oorspronkelijke facturen binnen
+de geldigheidsduur via dezelfde link beschikbaar; nieuwe facturen worden niet toegevoegd.
 Directe Uni5Pay-QR wordt hier niet aangeboden zolang volledige verificatie ontbreekt.
 De SaaS-betaalaccounts van de superadmin worden niet gebruikt.
 

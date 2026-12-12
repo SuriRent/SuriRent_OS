@@ -6,6 +6,8 @@ import Payments from './Payments';
 
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 let mockPagedItems = [];
+let mockReviewData = { items: [] };
+let mockReviewError = null;
 const mockPending = [{ id: 'pending', tenant_id: 'p', tenant_name: 'Bo', receipt_number: 'KW-P', amount: 25, currency: 'SRD' }];
 jest.mock('../../../lib/use-paged-list', () => ({
   usePagedList: () => ({ items: mockPagedItems, summary: {}, loading: false, refetch: mockRefetch, hasMore: false, loadMore: jest.fn() }),
@@ -13,7 +15,11 @@ jest.mock('../../../lib/use-paged-list', () => ({
   LoadMoreSentinel: () => null,
 }));
 jest.mock('../../../lib/swr', () => ({
-  useApiSWR: (url) => ({ data: url.includes('pending_approval') ? mockPending : [], mutate: mockRefetch }),
+  useApiSWR: (url) => ({
+    data: url.includes('review-needed') ? mockReviewData : url.includes('pending_approval') ? mockPending : [],
+    error: url.includes('review-needed') ? mockReviewError : null,
+    mutate: mockRefetch,
+  }),
 }));
 jest.mock('../../../lib/admin-events', () => ({ useAdminEvents: () => {} }));
 jest.mock('../../../lib/deep-link', () => ({ useDeepLink: () => {} }));
@@ -27,7 +33,7 @@ jest.mock('../../../components/KioskFx', () => ({
   KioskFxCtx: require('react').createContext(false),
   TenantPhoto: ({ tenantId, name }) => <span data-testid="tenant-photo" data-tenant-id={tenantId}>{name}</span>,
   FxEmpty: ({ text }) => <p>{text}</p>,
-  FxRow: ({ testId, onClick, title }) => <button data-testid={testId} onClick={onClick}>{title}</button>,
+  FxRow: ({ testId, onClick, title, status }) => <button data-testid={testId} onClick={onClick}>{title} {status}</button>,
 }));
 jest.mock('../../../components/KeyboardSafeModal', () => {
   const Modal = ({ children, testId }) => <div data-testid={testId}>{children}</div>;
@@ -137,6 +143,92 @@ test('mobile embedded payments keep their existing payment list', async () => {
     get.mockRestore();
     mockPagedItems = [];
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('payments requiring allocation review are not shown as received', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
+  mockPagedItems = [{ ...payments[0], status: 'allocation_review' }];
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: [] });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<Payments embedded />); });
+    expect(host.querySelector('[data-testid="payment-row-a"]').textContent).toContain('Controle nodig');
+    await act(async () => host.querySelector('[data-testid="payment-row-a"]').click());
+    expect(host.querySelector('[data-testid="payment-detail-page-a"]').textContent).toContain('Controle nodig');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    mockPagedItems = [];
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('shows financial review items and reports an unavailable review overview', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
+  mockReviewData = { items: [{
+    id: 'review', kind: 'betaallink', reference: 'checkout-1', reason: 'Controle nodig.',
+    provider_reference: 'provider-1', method: 'mope', amount_cents: 10000, currency: 'SRD',
+  }] };
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: [] });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<Payments embedded />); });
+    const notice = host.querySelector('[data-testid="payment-review-notice"]');
+    expect(notice.textContent).toContain('checkout-1');
+    expect(notice.textContent).toContain('Betaal niet opnieuw');
+    expect(notice.textContent).toContain('provider-1');
+    expect(notice.textContent).toContain('betalingshistorie');
+    expect(notice.textContent).toContain('Geef geen reservering vrij');
+    mockReviewError = new Error('offline');
+    await act(async () => { root.render(<Payments embedded />); });
+    expect(host.querySelector('[data-testid="payment-review-error"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    mockReviewData = { items: [] };
+    mockReviewError = null;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test.each([
+  ['desktop', 1280, { embedded: true }],
+  ['kiosk', 400, { kioskLayout: true }],
+])('shows financial review warnings in %s layout', async (_label, width, props) => {
+  const previousWidth = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  mockReviewData = { items: [{ id: 'check-1', kind: 'betaallink', reference: 'checkout-1', reason: 'Controle nodig.' }] };
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [], has_more: false } });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<Payments {...props} />); });
+    expect(host.querySelector('[data-testid="payment-review-notice"]').textContent).toContain('checkout-1');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    mockReviewData = { items: [] };
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
     globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
   }
 });

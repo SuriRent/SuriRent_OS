@@ -440,7 +440,10 @@ def test_booking_routes_require_server_confirmation_before_creating_a_receipt(st
         "get_current_user": lambda: None, "get_kiosk_session": lambda: None, "get_tenant_session": lambda: None,
         "HTTPException": HTTPException, "company_id_of": _deps.company_id_of, "db": store.db,
         "_company_uni5pay_routes": payments, "_online_installment_amount": AsyncMock(return_value=10),
-        "_create_payment_doc": ledger, "_plan_core": {"pay_installment_for": ledger},
+        "_create_payment_doc": ledger, "_plan_core": {
+            "pay_installment_for": ledger, "claim_payment": AsyncMock(return_value="claim-1"),
+            "mark_external_payment": AsyncMock(), "abort_payment": AsyncMock(),
+        },
     }
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "<booking routes>", "exec"), namespace)
     body = {"amount": 10, "method": "uni5pay_qr", "tenant_id": "company-a-tenant", "currency": "SRD"}

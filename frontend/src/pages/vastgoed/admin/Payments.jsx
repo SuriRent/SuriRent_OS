@@ -378,6 +378,7 @@ function PaymentRow({ p, onOpen }) {
   const statusBadge = (() => {
     const s = p.status || 'approved';
     if (s === 'pending_approval') return { l: 'Wacht', cls: 'bg-amber-100 text-amber-700' };
+    if (s === 'allocation_review' || s === 'approving') return { l: 'Controle nodig', cls: 'bg-amber-100 text-amber-700' };
     if (s === 'rejected') return { l: 'Afgekeurd', cls: 'bg-red-100 text-red-700' };
     return null;
   })();
@@ -496,6 +497,7 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
   const statusBadge = (() => {
     const s = p.status || 'approved';
     if (s === 'pending_approval') return { l: 'Wacht op goedkeuring', cls: 'bg-amber-100 text-amber-700' };
+    if (s === 'allocation_review' || s === 'approving') return { l: 'Controle nodig', cls: 'bg-amber-100 text-amber-700' };
     if (s === 'rejected') return { l: 'Afgekeurd', cls: 'bg-red-100 text-red-700' };
     return { l: 'Ontvangen', cls: 'bg-emerald-100 text-emerald-700' };
   })();
@@ -993,6 +995,49 @@ function MonthStepper({ year, month, onPrev, onNext, isCurrent, count, sum, curr
 // =====================================================================
 // Main page
 // =====================================================================
+function PaymentReviewNotice({ data, error, tenants }) {
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!error && items.length === 0 && !data?.truncated) return null;
+  if (error) return (
+    <div role="alert" data-testid="payment-review-error" className="mb-3 rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-800">
+      Controleoverzicht niet beschikbaar. Controleer onzekere betalingen handmatig.
+    </div>
+  );
+  if (items.length === 0) return (
+    <div role="alert" data-testid="payment-review-error" className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-950">
+      Controleoverzicht is onvolledig. Controleer onzekere betalingen handmatig.
+    </div>
+  );
+  return (
+    <div role="alert" data-testid="payment-review-notice" className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+      <p className="flex items-center gap-2 font-black"><AlertTriangle className="h-4 w-4 shrink-0" />
+        {items.length}{data.truncated ? '+' : ''} aandachtspunt{items.length === 1 && !data.truncated ? '' : 'en'} bij betalingen
+      </p>
+      <p className="mt-1">Controleer de betaling bij de provider en in de administratie. Betaal niet opnieuw en neem zo nodig contact op met ondersteuning.</p>
+      <details className="mt-2">
+        <summary className="cursor-pointer font-bold">Bekijk aandachtspunten</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5">
+          <li>Vergelijk bij online betalingen de referentie, het bedrag en de valuta met de betaalprovider.</li>
+          <li>Controleer de betalingshistorie, facturen en eventuele betalingsregeling op een gedeeltelijke verwerking.</li>
+          <li>Laat ondersteuning de gegevens herstellen. Geef geen reservering vrij en start geen nieuwe betaling zonder bevestiging.</li>
+        </ol>
+        <ul className="mt-2 space-y-1">
+          {items.map((item) => {
+            const tenant = tenants.find((row) => row.id === item.tenant_id);
+            return <li key={`${item.kind}-${item.id}`} className="break-words">
+              <span className="font-bold">{tenant?.name || 'Huurder onbekend'} · {item.reference}</span> — {item.reason}
+              {item.provider_reference && <span className="block">
+                Provider: {METHOD_LABELS[item.method] || item.method || 'Onbekend'} · {item.provider_reference}
+                {Number.isFinite(item.amount_cents) && item.currency ? ` · ${fmtMoney(item.amount_cents / 100, item.currency)}` : ''}
+              </span>}
+            </li>;
+          })}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
 export default function Payments({ embedded = false, kioskLayout = false, onBack, onDetailNavigationChange }) {
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   useEffect(() => {
@@ -1019,6 +1064,10 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
   const refetchP = paged.refetch;
   const { data: tenantsRaw, mutate: refetchT } = useApiSWR('/tenants');
   const { data: pendingRaw, mutate: refetchPend } = useApiSWR('/payments?status=pending_approval');
+  const reviewKey = `/payments/review-needed?company_context=${encodeURIComponent(localStorage.getItem('active_company_id') || '')}`;
+  const { data: reviewData, error: reviewError, mutate: refetchReview } = useApiSWR(reviewKey, {
+    keepPreviousData: false, refreshInterval: 30000,
+  });
   const filteredItems = paged.items;
   const tenants = tenantsRaw || [];
   const pending = pendingRaw || [];
@@ -1077,8 +1126,8 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
 
   const load = useCallback(async () => {
     if (desktopKiosk) setDesktopRevision((revision) => revision + 1);
-    await Promise.all([refetchP(), refetchT(), refetchPend()]);
-  }, [desktopKiosk, refetchP, refetchT, refetchPend]);
+    await Promise.all([refetchP(), refetchT(), refetchPend(), refetchReview()]);
+  }, [desktopKiosk, refetchP, refetchT, refetchPend, refetchReview]);
   const closePaymentDetail = useCallback(() => { setDetailPayment(null); load(); }, [load]);
   const closeDesktopDetail = useCallback(() => {
     if (detailPayment) closePaymentDetail();
@@ -1239,6 +1288,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
 
   return (
     <div data-testid="payments-page" className={kioskLayout ? 'h-full w-full' : embedded ? 'space-y-4' : ''}>
+      {!kioskLayout && <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants} />}
       {kioskLayout ? (
         <div className="h-full w-full bg-[#FF5C00] flex flex-col pt-[max(var(--kiosk-sat),12px)] md:pt-0"
           style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }} data-testid="kiosk-payments-panel">
@@ -1255,6 +1305,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
             </div>
           </div>
 
+          <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants} />
           <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3 overflow-hidden">
             <section className="kiosk-admin-summary bg-white rounded-2xl md:flex-[2] md:order-2 flex flex-col p-2.5 sm:p-6 shrink-0 md:shrink md:overflow-y-auto"
               data-testid="payments-summary">
@@ -1432,7 +1483,9 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
                     <FxRow key={p.id} testId={`payment-row-${p.id}`} tenantId={p.tenant_id} onClick={() => setDetailPayment(p)} title={p.apartment_number || 'Geen appartement'}
                       sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
                       meta={`${p.paid_at ? new Date(p.paid_at).toLocaleDateString('nl-NL') : ''}${p.method ? ` · ${METHOD_LABELS[p.method] || p.method}` : ''}`}
-                      amount={fmtMoney(p.amount, p.currency)} status={CATEGORY_LABELS[p.category] || 'Betaald'} tone="green" />
+                      amount={fmtMoney(p.amount, p.currency)}
+                      status={['allocation_review', 'approving'].includes(p.status) ? 'Controle nodig' : CATEGORY_LABELS[p.category] || 'Betaald'}
+                      tone={['allocation_review', 'approving'].includes(p.status) ? 'amber' : 'green'} />
                   ))}
                   <LoadMoreSentinel active={paged.hasMore || paged.loadingMore}
                     onVisible={paged.loadMore} testid="payments-load-more" />
