@@ -83,10 +83,10 @@ const SHOTS = {
   appartementen: '/marketing/appartementen.png',
   betalingen:    '/marketing/betalingen.png',
   facturen:      '/marketing/facturen.png',
-  kioskLoc:      '/marketing/kioskLoc.png',
-  kioskApt:      '/marketing/kioskApt.png',
-  kioskOverview: '/marketing/kioskOverview.png',
-  kioskNumpad:   '/marketing/kioskNumpad.png',
+  kioskWoningen: '/marketing/beheer-kiosk-woningen.png',
+  kioskFinancieel: '/marketing/beheer-kiosk-financieel.png',
+  kioskFacturen: '/marketing/beheer-kiosk-facturen.png',
+  kioskGeschiedenis: '/marketing/beheer-kiosk-geschiedenis.png',
 };
 
 // =============================================================================
@@ -267,16 +267,16 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
 }
 
 // =============================================================================
-// Kiosk PWA — donker met 4 tablet screenshots
+// Beheerderskiosk
 // =============================================================================
-function KioskSection() {
-  const tablets = [
-    { num: '01', src: SHOTS.kioskLoc,      label: 'Locatie kiezen',     desc: 'Tik uw complex aan.' },
-    { num: '02', src: SHOTS.kioskApt,      label: 'Appartement kiezen', desc: 'Selecteer de juiste unit.' },
-    { num: '03', src: SHOTS.kioskOverview, label: 'Bedrag bekijken',    desc: 'Overzicht van openstaand.' },
-    { num: '04', src: SHOTS.kioskNumpad,   label: 'Betalen',            desc: 'Touchscreen numpad.' },
+export function KioskSection() {
+  const screens = [
+    { src: SHOTS.kioskWoningen, label: 'Woningen en betaalstatus' },
+    { src: SHOTS.kioskFinancieel, label: 'Financieel overzicht', desc: 'Bekijk achterstand en openstaande huur per huurder.' },
+    { src: SHOTS.kioskFacturen, label: 'Facturen selecteren', desc: 'Kies eenvoudig welke facturen u wilt betalen.' },
+    { src: SHOTS.kioskGeschiedenis, label: 'Betalingsgeschiedenis', desc: 'Bekijk eerdere betalingen en kwitanties.' },
   ];
-  return <KioskShowcase steps={tablets} />;
+  return <KioskShowcase screens={screens} />;
 }
 
 // =============================================================================

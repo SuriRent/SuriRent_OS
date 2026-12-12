@@ -1,119 +1,52 @@
-// Kiosk-onderdeel (licht) met nagebouwde tablet + prijsvergelijker voor de landing.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Building2, Delete, Minus, Plus, Sparkles } from 'lucide-react';
+// Beheerderskiosk en prijsvergelijker voor de landing.
+import { useMemo, useState } from 'react';
+import { ArrowRight, Building2, Minus, Plus, Sparkles } from 'lucide-react';
 import { EditableText, EditableImage, useEditable } from '../../../lib/landing-editable';
 import { translateMarketingText } from '../../../lib/marketing-language';
 import { NAVY } from './LandingTop';
 
-const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'del'];
-
-function TabletMockup() {
-  return (
-    <div className="w-[560px] rounded-[30px] bg-[#111827] p-[14px] shadow-[0_40px_80px_-30px_rgba(11,27,63,0.55)]" data-testid="kiosk-tablet">
-      <div className="rounded-[18px] overflow-hidden bg-[#FF5C00] h-[360px] flex">
-        <div className="flex-1 bg-white rounded-r-[22px] p-4 flex flex-col">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <span className="w-6 h-6 rounded-md"><EditableImage path="v2.brand.logo_url" fallback="/kiosk-icons/kioskapp-512.png" alt="" className="w-full h-full object-contain rounded-md" /></span>
-              <span className="text-[12px] font-black" style={{ color: NAVY }}>
-                <EditableText path="v2.brand.name_prefix" fallback="Suri" as="span" label="Merk · Voorvoegsel" />
-                <EditableText path="v2.brand.name_suffix" fallback="Rent" as="span" label="Merk · Achtervoegsel" className="text-[#FF5C00]" />
-                <EditableText path="marketing.kiosk_mockup.brand_suffix" fallback=" Kiosk" label="Startpagina · Kiosk mock-up merk" />
-              </span>
-            </span>
-            <EditableText path="marketing.kiosk_mockup.tenant" fallback="Huis 7A · J. Ramautar" as="span" label="Startpagina · Kiosk mock-up huurder" className="text-[8px] font-bold text-slate-400" />
-          </div>
-          <EditableText path="marketing.kiosk_mockup.outstanding" fallback="Openstaand" as="div" label="Startpagina · Kiosk mock-up openstaand" className="mt-3 text-[9px] font-bold uppercase tracking-wide text-slate-400" />
-          <div className="grid grid-cols-3 gap-1.5 mt-1.5">
-            {[['Achterstand', 'SRD 2.500', 'text-red-600'], ['Lopende maand', 'SRD 7.000', 'text-[#FF5C00]'], ['Boete', 'SRD 0', 'text-slate-500']].map(([l, v, c], i) => (
-              <div key={l} className="rounded-lg bg-slate-50 px-2 py-1.5">
-                <EditableText path={`marketing.kiosk_mockup.summary.${i}.label`} fallback={l} as="div" label={`Startpagina · Kiosk mock-up samenvatting ${i + 1}`} className="text-[6.5px] font-bold uppercase tracking-wide text-slate-400" />
-                <EditableText path={`marketing.kiosk_mockup.summary.${i}.amount`} fallback={v} as="div" label={`Startpagina · Kiosk mock-up bedrag ${i + 1}`} className={`text-[11px] font-black ${c}`} />
-              </div>
-            ))}
-          </div>
-          <div className="mt-3 space-y-1.5">
-            {[['Huur april 2026', 'SRD 7.000', 'Open'], ['Huur maart 2026', 'SRD 2.500', 'Achterstand']].map(([t, a, s], i) => (
-              <div key={t} className="rounded-lg border border-slate-200 px-2.5 py-2 flex items-center justify-between">
-                <div><EditableText path={`marketing.kiosk_mockup.payments.${i}.title`} fallback={t} as="div" label={`Startpagina · Kiosk mock-up betaling ${i + 1}`} className="text-[9px] font-black" style={{ color: NAVY }} /><EditableText path={`marketing.kiosk_mockup.payments.${i}.property`} fallback="Huis 7A" as="div" label={`Startpagina · Kiosk mock-up woning ${i + 1}`} className="text-[7px] text-slate-400" /></div>
-                <div className="text-right"><EditableText path={`marketing.kiosk_mockup.payments.${i}.amount`} fallback={a} as="div" label={`Startpagina · Kiosk mock-up betaling bedrag ${i + 1}`} className="text-[9px] font-black" style={{ color: NAVY }} />
-                  <EditableText path={`marketing.kiosk_mockup.payments.${i}.status`} fallback={s} as="div" label={`Startpagina · Kiosk mock-up status ${i + 1}`} className={`text-[6.5px] font-bold uppercase ${s === 'Open' ? 'text-[#FF5C00]' : 'text-red-600'}`} /></div>
-              </div>
-            ))}
-          </div>
-          <EditableText path="marketing.kiosk_mockup.pay_button" fallback="Betaal SRD 9.500" as="div" label="Startpagina · Kiosk mock-up betaalactie" className="mt-auto h-9 rounded-xl bg-[#FF5C00] text-white text-[10px] font-black flex items-center justify-center" />
-        </div>
-        <div className="w-[190px] p-3 flex flex-col">
-          <div className="rounded-xl bg-white/15 px-3 py-2 text-right">
-            <EditableText path="marketing.kiosk_mockup.amount_label" fallback="Bedrag" as="div" label="Startpagina · Kiosk mock-up bedraglabel" className="text-[7px] font-bold uppercase tracking-wide text-white/70" />
-            <EditableText path="marketing.kiosk_mockup.keypad_amount" fallback="9.500" as="div" label="Startpagina · Kiosk mock-up toetsenbordbedrag" className="text-[20px] font-black text-white leading-tight" />
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 mt-2 flex-1">
-            {KEYS.map((k) => (
-              <div key={k} className="rounded-lg bg-white/90 flex items-center justify-center text-[13px] font-black" style={{ color: NAVY }}>
-                {k === 'del' ? <Delete className="w-3.5 h-3.5" /> : k}
-              </div>
-            ))}
-          </div>
-          <EditableText path="marketing.kiosk_mockup.confirm" fallback="Bevestigen" as="div" label="Startpagina · Kiosk mock-up bevestigen" className="mt-2 h-8 rounded-lg bg-[#0B1B3F] text-white text-[9px] font-black flex items-center justify-center" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TabletStage() {
-  const ref = useRef(null);
-  const [scale, setScale] = useState(1);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-    const ro = new ResizeObserver(([e]) => setScale(Math.min(1.1, e.contentRect.width / 560)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return (
-    <div ref={ref} className="w-full relative" style={{ height: 390 * scale }} data-testid="kiosk-tablet-stage">
-      <div className="absolute left-1/2 top-0 origin-top" style={{ width: 560, transform: `translateX(-50%) scale(${scale})` }}>
-        <TabletMockup />
-      </div>
-    </div>
-  );
-}
-
-export function KioskShowcase({ steps }) {
+export function KioskShowcase({ screens }) {
+  const { language } = useEditable();
+  const [main, ...details] = screens;
   return (
     <section id="kiosk" className="relative bg-[#FBF8F5] py-16 lg:py-24 overflow-hidden" data-testid="kiosk-section">
       <div className="absolute -top-32 -right-32 w-[520px] h-[520px] rounded-full opacity-25 blur-3xl pointer-events-none" style={{ background: 'radial-gradient(circle, #FF8A3D, transparent 65%)' }} />
       <div className="relative max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px]">
         <div className="grid lg:grid-cols-[minmax(0,1fr),minmax(0,1.05fr)] gap-10 items-center">
           <div>
-            <EditableText path="v2.kiosk.eyebrow" fallback="Kiosk PWA" as="p" label="Startpagina · Kiosk label"
+            <EditableText path="marketing.admin_kiosk.eyebrow" fallback="Beheerderskiosk" as="p" label="Startpagina · Beheerderskiosk label"
               className="inline-block px-3.5 py-1.5 rounded-md bg-[#FCE9DC] text-[12px] font-black tracking-[0.14em] uppercase text-[#E65300]" />
             <h2 className="mt-5 text-4xl lg:text-[52px] font-black tracking-[-0.03em] leading-[1.05]" style={{ color: NAVY }}>
-              <EditableText path="v2.kiosk.title_line1" fallback="Selfservice in" as="span" label="Startpagina · Kiosktitel" />
-              <span className="block text-[#FF5C00]"><EditableText path="v2.kiosk.title_highlight" fallback="vier tikken." as="span" label="Startpagina · Kiosktitel accent" /></span>
+              <EditableText path="marketing.admin_kiosk.title" fallback="Uw vastgoed." as="span" label="Startpagina · Beheerderskiosk titel" />
+              <span className="block text-[#FF5C00]"><EditableText path="marketing.admin_kiosk.title_highlight" fallback="Direct in beeld." as="span" label="Startpagina · Beheerderskiosk titel accent" /></span>
             </h2>
-            <EditableText path="v2.kiosk.subtitle" multiline as="p"
-              fallback="Werkt op tablet, telefoon én desktop. Installeer in 1 tik — geen App Store nodig. Achterstand, lopende maand en boetes met groot lettertype voor elke huurder."
-              label="Startpagina · Kiosk toelichting"
+            <EditableText path="marketing.admin_kiosk.subtitle" multiline as="p"
+              fallback="Bekijk woningen, huurders en betalingen in één overzicht. Met de beheerderskiosk heeft u belangrijke informatie direct bij de hand."
+              label="Startpagina · Beheerderskiosk toelichting"
               className="mt-5 text-lg font-semibold text-slate-500 max-w-[520px] leading-snug" />
+            <EditableText path="marketing.admin_kiosk.example_note" as="p"
+              fallback="Schermafbeeldingen met fictieve voorbeeldgegevens."
+              label="Startpagina · Beheerderskiosk voorbeeldgegevens"
+              className="mt-5 text-sm font-semibold text-slate-400" />
           </div>
-          <TabletStage />
+          <div className="rounded-2xl bg-[#0B1B3F] p-2 sm:p-3 shadow-[0_24px_50px_-25px_rgba(11,27,63,0.5)]">
+            <EditableImage path="marketing.admin_kiosk.screens.0.img" fallback={main.src}
+              alt={translateMarketingText(main.label, language)} label="Startpagina · Beheerderskiosk afbeelding 1"
+              className="block w-full rounded-lg" />
+          </div>
         </div>
-        <div className="mt-10 grid sm:grid-cols-2 gap-5">
-          {steps.map((t, i) => (
-            <div key={t.num} data-testid={`kiosk-step-${i}`}
-              className="group bg-white rounded-xl p-4 shadow-[0_8px_24px_-14px_rgba(11,27,63,0.18)] hover:-translate-y-0.5 hover:shadow-[0_18px_36px_-16px_rgba(11,27,63,0.28)] transition-[transform,box-shadow]">
-              <div className="rounded-lg overflow-hidden bg-slate-100 aspect-[16/9]">
-                <EditableImage path={`v2.kiosk.steps.${i}.img`} fallback={t.src} alt={t.label} label={`Startpagina · Kiosk afbeelding ${i + 1}`} className="w-full h-full object-cover object-top" />
+        <div className="mt-10 grid md:grid-cols-3 gap-5">
+          {details.map((screen, i) => (
+            <div key={screen.src} data-testid={`kiosk-screen-${i + 1}`}
+              className="bg-white rounded-xl p-4 shadow-[0_8px_24px_-14px_rgba(11,27,63,0.18)]">
+              <div className="rounded-lg overflow-hidden bg-slate-100">
+                <EditableImage path={`marketing.admin_kiosk.screens.${i + 1}.img`} fallback={screen.src}
+                  alt={translateMarketingText(screen.label, language)} label={`Startpagina · Beheerderskiosk afbeelding ${i + 2}`}
+                  className="block w-full" />
               </div>
-              <div className="mt-4 flex items-start gap-3">
-                <span className="w-10 h-10 rounded-xl bg-orange-50 text-[#FF5C00] text-sm font-black flex items-center justify-center shrink-0">{t.num}</span>
-                <div className="min-w-0">
-                  <EditableText path={`v2.kiosk.steps.${i}.label`} fallback={t.label} as="p" label={`Startpagina · Kiosk stap ${i + 1}`} className="text-[17px] font-black" style={{ color: NAVY }} />
-                  <EditableText path={`v2.kiosk.steps.${i}.desc`} fallback={t.desc} as="p" label={`Startpagina · Kiosk stap ${i + 1} toelichting`} className="text-[13px] text-slate-500 mt-0.5" />
-                </div>
+              <div className="mt-4">
+                <EditableText path={`marketing.admin_kiosk.screens.${i + 1}.label`} fallback={screen.label} as="p" label={`Startpagina · Beheerderskiosk scherm ${i + 2}`} className="text-[17px] font-black" style={{ color: NAVY }} />
+                <EditableText path={`marketing.admin_kiosk.screens.${i + 1}.desc`} fallback={screen.desc} as="p" label={`Startpagina · Beheerderskiosk scherm ${i + 2} toelichting`} className="text-[13px] text-slate-500 mt-0.5" />
               </div>
             </div>
           ))}
