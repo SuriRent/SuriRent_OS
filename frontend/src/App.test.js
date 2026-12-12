@@ -72,7 +72,8 @@ test('temporary kiosk startup errors still retry without logging out and preserv
     expect(mockLogout).not.toHaveBeenCalled();
     expect(api.post).toHaveBeenCalledTimes(2);
     expect(localStorage.getItem('kiosk_token')).toBe('kiosk-session');
-    expect(mockNavigate).toHaveBeenCalledWith('/kiosk?filter=open&admin=betalingen#invoice-123', { replace: true });
+    expect(localStorage.getItem('kiosk_admin_cookie')).toBe('1');
+    expect(mockNavigate).toHaveBeenCalledWith('/bedrijf/kiosk?filter=open&admin=betalingen#invoice-123', { replace: true });
   } finally { await cleanup(); }
 });
 
@@ -112,6 +113,26 @@ test('an expired trial can reach subscription settings without a redirect loop',
     await act(async () => root.unmount());
     host.remove();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
+    Object.assign(mockUser, previous);
+    delete mockUser._billing_trial_choice;
+    Object.assign(mockLocation, previousLocation);
+  }
+});
+
+test.each([
+  ['/c/bedrijf/admin/mijn_abonnement', '?filter=open', '#old', '/bedrijf/kiosk?filter=open&subscription=1'],
+  ['/c/bedrijf/admin/instellingen', '?filter=open', '#abonnement', '/bedrijf/kiosk?filter=open&subscription=1'],
+])('old subscription route %s opens the kiosk crown', async (pathname, search, hash, expected) => {
+  const previous = { ...mockUser };
+  const previousLocation = { ...mockLocation };
+  Object.assign(mockUser, { staff: false, _billing_trial_choice: true });
+  Object.assign(mockLocation, { pathname, search, hash });
+  api.post.mockResolvedValue({ data: { token: 'kiosk-session', company: { id: 'company-a' } } });
+  const { cleanup } = await setup();
+  try {
+    expect(mockNavigate).toHaveBeenCalledWith(expected, { replace: true });
+  } finally {
+    await cleanup();
     Object.assign(mockUser, previous);
     delete mockUser._billing_trial_choice;
     Object.assign(mockLocation, previousLocation);

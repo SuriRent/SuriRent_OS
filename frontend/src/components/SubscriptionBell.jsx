@@ -109,7 +109,7 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
   if (!me) return out;
   const now = Date.now();
   const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
-  if (me.status === 'expired' && me.trial_requires_consent) {
+  if (me.status === 'expired' && me.trial_requires_consent && !me.trial_consent_recorded) {
     out.push({ id: 'expired-trial', tone: 'red', icon: AlertTriangle, title: 'Proefperiode afgelopen', text: 'Kies of u wilt doorgaan. Zonder bevestiging wordt geen abonnement gefactureerd.' });
   } else if (me.status === 'expired') {
     out.push({ id: 'expired', tone: 'red', icon: AlertTriangle, title: 'Abonnement verlopen', text: 'Betaal alle achterstallige facturen om uw abonnement te heractiveren.' });
@@ -118,7 +118,7 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
       ? 'Beheerfuncties zijn beperkt. Betaal alle achterstallige facturen om toegang te herstellen.'
       : `Betaal binnen ${me.grace_days_left} ${me.grace_days_left === 1 ? 'dag' : 'dagen'} om beperkte toegang te voorkomen.` });
   } else if (me.status === 'trial' && me.days_left != null && me.days_left <= 7) {
-    out.push({ id: 'trial', tone: 'amber', icon: Clock, title: `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}`, text: me.trial_requires_consent ? `Op ${fmtDate(me.trial_ends_at)}. Kies zelf of u wilt doorgaan.` : `Op ${fmtDate(me.trial_ends_at)}. Rond de eerste betaling af om door te gaan.` });
+    out.push({ id: 'trial', tone: 'amber', icon: Clock, title: `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}`, text: me.trial_requires_consent && !me.trial_consent_recorded ? `Op ${fmtDate(me.trial_ends_at)}. Kies zelf of u wilt doorgaan.` : `Op ${fmtDate(me.trial_ends_at)}. Rond de eerste betaling af om door te gaan.` });
   } else if (me.status === 'active' && nextInvoiceAt && new Date(nextInvoiceAt) - now < 7 * DAY) {
     out.push({ id: 'renew', tone: 'amber', icon: Clock, title: 'Volgende factuur binnenkort', text: `Factuurdatum: ${billingInvoiceDate(nextInvoiceAt)}.` });
   }
@@ -154,13 +154,17 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const [bankOn, setBankOn] = useState(false);
   const [open, setOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [checkoutInvoice, setCheckoutInvoice] = useState(() => checkoutInPopup
     ? new URLSearchParams(location.search).get(KIOSK_CHECKOUT_PARAM) : null);
   const [checkoutError, setCheckoutError] = useState('');
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
   const panelId = useId();
-  const subPath = `${slug ? `/c/${slug}` : ''}/admin/instellingen#abonnement`;
+  const subPath = `${slug ? `/c/${slug}` : ''}/admin/mijn_abonnement`;
+  const returnParams = new URLSearchParams(location.search);
+  returnParams.set('subscription', '1');
+  const subscriptionReturnPath = `${location.pathname}?${returnParams.toString()}${location.hash}`;
 
   const load = useCallback(async () => {
     try {
@@ -185,6 +189,20 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   }, [load]);
 
   useAdminEvents((evt) => { if (evt?.type === 'notification' || evt?.type === 'subscription_updated') load(); });
+
+  useEffect(() => {
+    if (!checkoutInPopup) return;
+    const params = new URLSearchParams(location.search);
+    if (params.has(KIOSK_CHECKOUT_PARAM)) return;
+    const legacy = params.get('admin') === 'instellingen' && location.hash === '#abonnement';
+    if (params.get('subscription') !== '1' && !legacy) return;
+    setOpen(true);
+    if (legacy) {
+      params.delete('admin');
+      params.set('subscription', '1');
+      navigate(`${location.pathname}?${params.toString()}`, { replace: true });
+    }
+  }, [checkoutInPopup, location.pathname, location.search, location.hash, navigate]);
 
   useEffect(() => {
     if (!open || checkoutInPopup) return undefined;
@@ -214,12 +232,23 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const TriggerIcon = checkoutInPopup ? Crown : Bell;
   const closePanel = useCallback(() => {
     setOpen(false);
+    const params = new URLSearchParams(location.search);
+    if (checkoutInPopup && params.has('subscription')) {
+      params.delete('subscription');
+      const query = params.toString();
+      navigate(`${location.pathname}${query ? `?${query}` : ''}${location.hash}`, { replace: true });
+    }
     triggerRef.current?.querySelector('button')?.focus();
-  }, []);
+  }, [checkoutInPopup, location.pathname, location.search, location.hash, navigate]);
   const closePlans = useCallback(() => {
     setPlansOpen(false);
+    closePanel();
     load();
-    triggerRef.current?.querySelector('button')?.focus();
+  }, [closePanel, load]);
+  const closeDetails = useCallback(() => {
+    setDetailsOpen(false);
+    setOpen(true);
+    load();
   }, [load]);
 
   const resetCheckout = useCallback(() => {
@@ -333,6 +362,16 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                 </div>
               )}
               {checkoutError && <p role="alert" className="px-4 py-3 text-sm text-red-700">{checkoutError}</p>}
+              {checkoutInPopup && me?.trial_requires_consent && !payableInvoices.length && (
+                <Suspense fallback={<p role="status">Proefperiode laden...</p>}>
+                  <MijnAbonnement trialOnly onTrialChoice={load} />
+                </Suspense>
+              )}
+              {checkoutInPopup && <button type="button" onClick={() => { setOpen(false); setDetailsOpen(true); }}
+                data-testid="subscription-manage"
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm font-black text-[#FF5C00] hover:bg-orange-50">
+                Abonnement beheren <ChevronRight className="h-4 w-4" />
+              </button>}
               {invoiceTotals.length > 0 && (
                 <div className={checkoutInPopup ? 'flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3' : 'border-b border-orange-100 bg-orange-50/50 px-4 py-3'} data-testid="subscription-open-total">
                   <div>
@@ -349,7 +388,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                   <div className="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center mx-auto mb-2">
                     <CheckCircle2 className="w-6 h-6 text-emerald-500" strokeWidth={2.4} />
                   </div>
-                  <p className="text-sm font-bold text-slate-900">Alles is betaald</p>
+                  <p className="text-sm font-bold text-slate-900">{me?.trial_requires_consent ? 'Nog geen facturen' : 'Alles is betaald'}</p>
                   <p className="text-xs text-slate-500 mt-1">Geen openstaande facturen voor uw abonnement.</p>
                 </div>
               ) : (
@@ -465,6 +504,22 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
             <Suspense fallback={<p role="status">Pakketten laden...</p>}><MijnAbonnement plansOnly /></Suspense>
+          </div>
+        </SubscriptionDialog>
+      )}
+      {detailsOpen && (
+        <SubscriptionDialog testId="subscription-details" titleId="subscription-details-title" onClose={closeDetails} wide>
+          <header className="kiosk-theme-header flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]">
+            <h2 id="subscription-details-title" className="text-xl font-black text-slate-900">Abonnement beheren</h2>
+            <button type="button" onClick={closeDetails} aria-label="Abonnementsbeheer sluiten"
+              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700 hover:bg-slate-200">
+              <X className="h-7 w-7" />
+            </button>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
+            <Suspense fallback={<p role="status">Abonnement laden...</p>}>
+              <MijnAbonnement returnTo={subscriptionReturnPath} onTrialChoice={load} />
+            </Suspense>
           </div>
         </SubscriptionDialog>
       )}

@@ -1,9 +1,8 @@
-import { Crown, Briefcase, Palette, Database, Mail, MessageCircle, FileText, CreditCard, Printer, Tablet, Bluetooth, ShieldCheck, Zap, Globe, LayoutTemplate, Bell } from 'lucide-react';
+import { Briefcase, Palette, Database, Mail, MessageCircle, FileText, CreditCard, Printer, Tablet, Bluetooth, ShieldCheck, Zap, Globe, LayoutTemplate, Bell } from 'lucide-react';
 
 // Eén bron voor de Instellingen-onderdelen: gebruikt door zijmenu-dropdown,
 // mobiele sheet en InstellingenHub.
 export const INSTELLINGEN_SECTIONS = [
-  { id: 'abonnement', label: 'Mijn abonnement', desc: 'Bekijk en wijzig je plan, betalingen en facturen.', icon: Crown },
   { id: 'bedrijf', label: 'Bedrijfsgegevens', desc: 'Naam, adres, KvK en contactgegevens van je bedrijf.', icon: Briefcase },
   { id: 'branding', label: 'Branding', desc: 'Logo, kleuren en visuele identiteit.', icon: Palette },
   { id: 'smtp', label: 'E-mail (SMTP)', desc: 'Verstuur kwitanties en facturen via je eigen SMTP server.', icon: Mail },
@@ -32,5 +31,5 @@ export const availableInstellingenSections = (limits) => INSTELLINGEN_SECTIONS.f
 export const activeInstellingenSection = (hash, limits) => {
   const raw = (hash || '').replace('#', '').trim();
   const h = ['stripe', 'mope', 'uni5pay'].includes(raw) ? 'betaalmethoden' : raw;
-  return availableInstellingenSections(limits).some((s) => s.id === h) ? h : 'abonnement';
+  return availableInstellingenSections(limits).some((s) => s.id === h) ? h : 'bedrijf';
 };

@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
 import MijnAbonnement from './MijnAbonnement';
@@ -49,13 +49,18 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-async function setup(plansOnly = true) {
+function Location() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}{location.hash}</output>;
+}
+
+async function setup(plansOnly = true, extraProps = {}, path = '/kiosk') {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  await act(async () => root.render(<MemoryRouter initialEntries={['/kiosk']}><MijnAbonnement plansOnly={plansOnly} /></MemoryRouter>));
+  await act(async () => root.render(<MemoryRouter initialEntries={[path]}><MijnAbonnement plansOnly={plansOnly} {...extraProps} /><Location /></MemoryRouter>));
   return { host, cleanup: async () => {
     await act(async () => root.unmount());
     host.remove();
@@ -63,7 +68,9 @@ async function setup(plansOnly = true) {
   } };
 }
 
-test.each(['continue', 'decline'])('trial choice %s does not create an invoice before a decision', async (choice) => {
+test.each([
+  ['continue', false], ['decline', false], ['continue', true], ['decline', true],
+])('trial choice %s (compact: %s) does not create an invoice before a decision', async (choice, trialOnly) => {
   const offer = {
     plan_id: 'pro', plan_name: 'Professional', interval: 'month', regular_amount: 310,
     amount: 170, currency: 'SRD', period_start: '2026-12-15T00:00:00+00:00',
@@ -80,7 +87,8 @@ test.each(['continue', 'decline'])('trial choice %s does not create an invoice b
   });
   api.post.mockResolvedValue({ data: { ok: true } });
   jest.spyOn(window, 'confirm').mockReturnValue(true);
-  const { host, cleanup } = await setup(false);
+  const onTrialChoice = jest.fn();
+  const { host, cleanup } = await setup(false, { trialOnly, onTrialChoice });
   try {
     expect(api.post).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="trial-offer"]').textContent).toContain('SRD 170');
@@ -88,12 +96,39 @@ test.each(['continue', 'decline'])('trial choice %s does not create an invoice b
     expect(host.textContent).toContain('SRD 310');
     expect(host.textContent).not.toContain('Alles is betaald');
     await act(async () => host.querySelector(`[data-testid="trial-${choice}"]`).click());
+    expect(onTrialChoice).toHaveBeenCalledTimes(1);
     if (choice === 'continue') {
       expect(api.post).toHaveBeenCalledWith('/billing/me/trial-continue', { offer });
     } else {
       expect(api.post).toHaveBeenCalledWith('/billing/me/trial-decline');
       expect(api.post).not.toHaveBeenCalledWith('/billing/me/trial-continue', expect.anything());
     }
+  } finally { await cleanup(); }
+});
+
+test.each([
+  ['saas-pay-card-btn', '/c/bedrijf/saas/checkout/selectie', 'method=card'],
+  ['saas-pay-uni5pay-link-btn', '/c/bedrijf/saas/uni5pay/selectie', 'method=link'],
+  ['saas-pay-bank-btn', '/c/bedrijf/saas/bank-checkout/invoice-1', 'back='],
+])('payment %s preserves branded kiosk return', async (button, expectedPath, query) => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [
+      { id: 'invoice-1', status: 'open', amount: 100, currency: 'SRD' },
+    ] });
+    if (path === '/billing/bank-details' || path === '/saas-stripe/public-config' || path === '/saas-uni5pay/public-config') {
+      return Promise.resolve({ data: { enabled: true } });
+    }
+    return get(path);
+  });
+  const back = '/c/bedrijf/kiosk?terminal=1&subscription=1#beheer';
+  const { host, cleanup } = await setup(false, { returnTo: back }, '/c/bedrijf/kiosk?terminal=1#beheer');
+  try {
+    await act(async () => host.querySelector(`[data-testid="${button}"]`).click());
+    const url = new URL(host.querySelector('[data-testid="location"]').textContent, 'https://example.test');
+    expect(url.pathname).toBe(expectedPath);
+    expect(url.search).toContain(query);
+    expect(url.searchParams.get('back')).toBe(back);
   } finally { await cleanup(); }
 });
 

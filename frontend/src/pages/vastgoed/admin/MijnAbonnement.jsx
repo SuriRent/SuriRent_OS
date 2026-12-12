@@ -474,7 +474,7 @@ function BankPanel({ details, invoice, amount, currency, company, onSuccess, onE
   );
 }
 
-export default function MijnAbonnement({ plansOnly = false }) {
+export default function MijnAbonnement({ plansOnly = false, trialOnly = false, returnTo, onTrialChoice }) {
   const seed = readSeed('/billing/me:bundle');
   const [me, setMe] = useState(seed?.me ?? null);
   const [plans, setPlans] = useState(seed?.plans ?? []);
@@ -495,6 +495,9 @@ export default function MijnAbonnement({ plansOnly = false }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { refresh: refreshAuth } = useAuth();
+  const paymentPath = (path) => returnTo
+    ? `${location.pathname.replace(/\/kiosk\/?$/, '')}${path}`
+    : path;
 
   useEffect(() => {
     if (new URLSearchParams(location.search).get('tab') === 'bank') {
@@ -508,28 +511,28 @@ export default function MijnAbonnement({ plansOnly = false }) {
   }, []);
 
   const goPay = (invoiceId, method) => {
-    const back = encodeURIComponent(location.pathname + location.hash);
-    navigate(`/saas/checkout/${invoiceId || 'open'}?method=${method}&back=${back}`);
+    const back = encodeURIComponent(returnTo || location.pathname + location.hash);
+    navigate(paymentPath(`/saas/checkout/${invoiceId || 'open'}?method=${method}&back=${back}`));
   };
 
   const goBankPay = (invoiceId) => {
-    const back = encodeURIComponent(location.pathname + location.hash);
-    navigate(`/saas/bank-checkout/${invoiceId}?back=${back}`);
+    const back = encodeURIComponent(returnTo || location.pathname + location.hash);
+    navigate(paymentPath(`/saas/bank-checkout/${invoiceId}?back=${back}`));
   };
 
   const payMany = (ids, method, save) => {
-    const back = encodeURIComponent(location.pathname + location.hash);
-    navigate(`/saas/checkout/selectie?ids=${ids.join(',')}&method=${method}${save ? '&save=1' : ''}&back=${back}`);
+    const back = encodeURIComponent(returnTo || location.pathname + location.hash);
+    navigate(paymentPath(`/saas/checkout/selectie?ids=${ids.join(',')}&method=${method}${save ? '&save=1' : ''}&back=${back}`));
   };
 
   const payUni5Pay = (invoiceId, method) => {
-    const back = encodeURIComponent(location.pathname + location.hash);
-    navigate(`/saas/uni5pay/${invoiceId}?method=${method}&back=${back}`);
+    const back = encodeURIComponent(returnTo || location.pathname + location.hash);
+    navigate(paymentPath(`/saas/uni5pay/${invoiceId}?method=${method}&back=${back}`));
   };
 
   const payUni5PayMany = (ids, method) => {
-    const back = encodeURIComponent(location.pathname + location.hash);
-    navigate(`/saas/uni5pay/selectie?ids=${ids.join(',')}&method=${method}&back=${back}`);
+    const back = encodeURIComponent(returnTo || location.pathname + location.hash);
+    navigate(paymentPath(`/saas/uni5pay/selectie?ids=${ids.join(',')}&method=${method}&back=${back}`));
   };
 
   const apCall = async (fn) => {
@@ -575,6 +578,7 @@ export default function MijnAbonnement({ plansOnly = false }) {
         setMsg('U heeft gekozen niet door te gaan. Er wordt geen abonnement gefactureerd; u kunt later alsnog kiezen om door te gaan.');
       }
       await load();
+      onTrialChoice?.();
     } catch (error) {
       setErr(formatError(error));
       if (choice === 'continue') {
@@ -625,7 +629,7 @@ export default function MijnAbonnement({ plansOnly = false }) {
     try { await api.post('/companies/me/cancel-subscription'); window.location.reload(); } catch (e) { setErr(formatError(e, 'Opzeggen mislukt')); }
   };
 
-  if (loading || !me) return plansOnly && err
+  if (loading || !me) return err
     ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{err}</p>
     : <div className="py-16 flex items-center justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>;
 
@@ -670,11 +674,7 @@ export default function MijnAbonnement({ plansOnly = false }) {
     </div>
   );
 
-  return (
-    <div className="space-y-6" data-testid="mijn-abonnement">
-      {notices}
-
-      {needsTrialChoice && (
+  const trialChoice = needsTrialChoice && (
         <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 space-y-3" data-testid="trial-choice">
           <h2 className="text-lg font-black text-slate-900">
             {me.status === 'expired' ? 'Uw proefperiode is afgelopen' : 'Kies of u doorgaat na uw proefperiode'}
@@ -703,7 +703,13 @@ export default function MijnAbonnement({ plansOnly = false }) {
           </div>
           {me.trial_declined && !me.trial_consent_recorded && <p className="text-xs text-slate-600">U heeft gekozen niet door te gaan. U kunt die keuze hier later wijzigen.</p>}
         </section>
-      )}
+  );
+  if (trialOnly) return <div className="space-y-3">{notices}{trialChoice}</div>;
+
+  return (
+    <div className="space-y-6" data-testid="mijn-abonnement">
+      {notices}
+      {trialChoice}
 
       <section aria-label="Betalingen en facturen" className={`grid grid-cols-1 gap-4 [&>*]:min-w-0 ${stripeOn ? 'xl:grid-cols-5' : ''}`}>
         <div className={stripeOn ? 'xl:col-span-3' : ''}>

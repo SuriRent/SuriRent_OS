@@ -60,5 +60,5 @@ test('Uni5Pay entitlement exposes payment settings without granting Stripe or Mo
   const limits = { allow_uni5pay: true, allow_stripe: false, allow_mope: false };
   expect(availableInstellingenSections(limits).some((section) => section.id === 'betaalmethoden')).toBe(true);
   expect(activeInstellingenSection('#uni5pay', limits)).toBe('betaalmethoden');
-  expect(activeInstellingenSection('#uni5pay', {})).toBe('abonnement');
+  expect(activeInstellingenSection('#uni5pay', {})).toBe('bedrijf');
 });

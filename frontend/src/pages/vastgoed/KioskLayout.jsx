@@ -197,6 +197,7 @@ const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen
 
 function requestedAdminStep() {
   const page = new URLSearchParams(window.location.search).get('admin');
+  if (page === 'instellingen' && window.location.hash === '#abonnement') return 'select';
   if (page === 'kasgeld') return 'kasgeld';
   if (page === 'nfc') return 'select';
   return KIOSK_ADMIN_PAGES[page] ? `admin:${page}` : 'select';
@@ -313,7 +314,7 @@ function KioskSettingsMenu() {
   }));
   return (
     <>
-      <button type="button" onClick={() => navAdmin('inst-abonnement')} data-testid="kiosk-header-settings" aria-label="Instellingen" aria-expanded={open}
+      <button type="button" onClick={() => navAdmin('inst-bedrijf')} data-testid="kiosk-header-settings" aria-label="Instellingen" aria-expanded={open}
         className={`${isUi ? 'hidden md:flex md:bg-white' : 'hidden md:flex'} md:shadow-none w-10 h-10 rounded-full items-center justify-center text-white transition-colors hover:bg-white/15`}>
         <SettingsIcon className="w-6 h-6" />
       </button>
