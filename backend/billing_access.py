@@ -52,6 +52,23 @@ def billing_access_state(company, now=None, overdue_at=None):
     status = str(company.get("billing_status") or ("trial" if trial_ends_at else "active")).lower()
     pending_payment = status == "pending_payment"
 
+    if (
+        company.get("trial_requires_consent")
+        and not company.get("subscription_started_at")
+        and status in {"trial", "expired", "active", "cancelled"}
+        and trial_ends_at
+        and trial_ends_at <= now
+    ):
+        return {
+            "status": "expired",
+            "trial_choice_required": True,
+            "access_restricted": True,
+            "grace_period_days": 0,
+            "grace_days_left": 0,
+            "restricted_at": trial_ends_at.isoformat(),
+            "overdue_at": None,
+        }
+
     if status == "trial" and trial_ends_at and trial_ends_at <= now:
         status = "expired"
 

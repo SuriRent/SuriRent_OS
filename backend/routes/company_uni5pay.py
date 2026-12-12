@@ -187,7 +187,7 @@ async def _get_payment(payment_id: str, cid: str, tenant_id: Optional[str] = Non
 
 async def consume_uni5pay_payment(
     payment_id: Optional[str], *, method: str, company_id: str, tenant_id: str,
-    amount: float, currency: str,
+    amount: float, currency: str, before_consume=None,
 ) -> None:
     if method not in PAYMENT_METHODS:
         if payment_id:
@@ -201,6 +201,8 @@ async def consume_uni5pay_payment(
     if currency != tx["currency"] or method != f'uni5pay_{tx["method"]}':
         raise HTTPException(400, "Valuta of methode komt niet overeen met de Uni5Pay-betaling")
     cents = _amount_to_cents(amount)
+    if before_consume:
+        await before_consume()
     updated = await _deps.db.kiosk_uni5pay_payments.find_one_and_update(
         {"id": payment_id, "company_id": company_id, "tenant_id": tenant_id, "status": "paid",
          "booked_amount_cents": {"$lte": tx["amount_cents"] - cents}},

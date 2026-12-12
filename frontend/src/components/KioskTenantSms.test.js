@@ -84,7 +84,7 @@ test('sends a typed message and blocks messages exceeding one segment', async ()
 });
 
 test.each([
-  ['invoice', 'invoice-1'], ['receipt', 'payment-1'], ['reminder', null], ['signature', null],
+  ['invoice', 'invoice-1'], ['receipt', 'payment-1'], ['signature', null],
 ])('sends selected %s action', async (action, id) => {
   await withComponent(async (host) => {
     await chooseAction(host, action);
@@ -103,6 +103,25 @@ test.each([
     await act(async () => button.click());
     expect(api.post).toHaveBeenCalledWith('/kiosk/tenants/tenant-1/sms', {
       action, document_id: id, message: '',
+    });
+  });
+});
+
+test('offers a personal payment link for reminders and sends the selected choice', async () => {
+  await withComponent(async (host) => {
+    await chooseAction(host, 'reminder');
+    const checkbox = host.querySelector('[data-testid="tenant-sms-payment-link"]');
+    expect(checkbox.checked).toBe(true);
+    expect(host.textContent).toContain('zeven dagen geldig');
+    const button = host.querySelector('[data-testid="tenant-sms-send"]');
+    await act(async () => button.click());
+    expect(api.post).toHaveBeenLastCalledWith('/kiosk/tenants/tenant-1/sms', {
+      action: 'reminder', document_id: null, message: '', include_payment_link: true,
+    });
+    await act(async () => checkbox.click());
+    await act(async () => button.click());
+    expect(api.post).toHaveBeenLastCalledWith('/kiosk/tenants/tenant-1/sms', {
+      action: 'reminder', document_id: null, message: '', include_payment_link: false,
     });
   });
 });

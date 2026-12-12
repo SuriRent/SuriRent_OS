@@ -613,7 +613,9 @@ function CompanyDetailDrawer({ company, onClose, onChanged }) {
             )}
             {company.billing_status === 'expired' && (
               <p className="text-sm text-slate-700">
-                {company.access_restricted
+                {company.trial_requires_consent
+                  ? 'De proefperiode is afgelopen. De klant kiest zelf of het abonnement wordt voortgezet.'
+                  : company.access_restricted
                   ? 'Respijtperiode verlopen: beheerfuncties zijn beperkt. De huurderkiosk en betalingen blijven beschikbaar; gegevens worden niet verwijderd.'
                   : `Proefperiode verlopen: nog ${company.grace_days_left ?? '—'} dagen volledige toegang. Daarna worden beheerfuncties beperkt; de huurderkiosk en betalingen blijven beschikbaar.`}
               </p>

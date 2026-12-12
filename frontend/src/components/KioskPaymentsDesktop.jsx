@@ -17,6 +17,7 @@ function matches(payment, search) {
 function PaymentRow({ payment, groupKey, selected, onOpen, methodLabels, onEmail, onDelete }) {
   const [expanded, setExpanded] = useState(false);
   const rejected = payment.status === 'rejected';
+  const review = payment.status === 'allocation_review' || payment.status === 'approving';
   return <tbody>
     <tr className="h-12 border-t border-slate-100 bg-white text-sm text-slate-900 hover:bg-orange-50/50"
       data-testid={selected ? `kiosk-pay-line-${payment.id}` : `kiosk-pay-tenant-${groupKey}`}>
@@ -29,7 +30,7 @@ function PaymentRow({ payment, groupKey, selected, onOpen, methodLabels, onEmail
       <td className="border-r border-slate-100 px-3 py-0.5">{payment.paid_at ? new Date(payment.paid_at).toLocaleDateString('nl-NL') : '—'}</td>
       <td className="break-words border-r border-slate-100 px-3 py-0.5">{methodLabels[payment.method] || payment.method || '—'}</td>
       <td className="whitespace-nowrap border-r border-slate-100 px-3 py-0.5">{fmtMoney(payment.amount, payment.currency)}</td>
-      <td className="border-r border-slate-100 px-3 py-0.5"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${rejected ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{rejected ? 'Afgekeurd' : 'Ontvangen'}</span></td>
+      <td className="border-r border-slate-100 px-3 py-0.5"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${rejected ? 'bg-red-50 text-red-700' : review ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{rejected ? 'Afgekeurd' : review ? 'Controle nodig' : 'Ontvangen'}</span></td>
       <td className="px-3 py-0.5"><button type="button" onClick={() => selected ? setExpanded(!expanded) : onOpen(payment)}
         data-testid={selected ? `kiosk-pay-open-payment-${payment.id}` : `kiosk-pay-open-tenant-${groupKey}`}
         aria-expanded={selected ? expanded : undefined}

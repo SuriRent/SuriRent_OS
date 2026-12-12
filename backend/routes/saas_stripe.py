@@ -572,10 +572,17 @@ async def expiry_push_tick() -> int:
             except ValueError:
                 end = None
         expired = st == "expired" or (end is not None and end <= now)
+        consent_trial = c.get("trial_requires_consent") and not c.get("subscription_started_at")
+        if consent_trial and (c.get("trial_declined_at") or c.get("trial_consent")):
+            continue
         if expired:
             if st == "active":
                 continue
-            title, msg, stage = "Abonnement verlopen", "Uw abonnement is verlopen. Betaal nu om toegang te behouden.", "expired"
+            title, msg, stage = (
+                ("Proefperiode afgelopen", "Kies zelf of u wilt doorgaan. Zonder bevestiging volgt geen factuur.", "expired")
+                if consent_trial else
+                ("Abonnement verlopen", "Uw abonnement is verlopen. Betaal nu om toegang te behouden.", "expired")
+            )
         elif end is not None:
             days = math.ceil((end - now).total_seconds() / 86400)
             if days > 7:
@@ -583,7 +590,11 @@ async def expiry_push_tick() -> int:
             stage = "1d" if days <= 1 else "3d" if days <= 3 else "7d"
             human = "morgen" if days <= 1 else f"over {days} dagen"
             title = "Abonnement loopt bijna af" if st == "active" else "Proefperiode loopt bijna af"
-            msg = f"Uw {'abonnement' if st == 'active' else 'proefperiode'} loopt {human} af. Verleng tijdig om onderbreking te voorkomen."
+            msg = (
+                f"Uw proefperiode loopt {human} af. Kies zelf of u wilt doorgaan."
+                if consent_trial else
+                f"Uw {'abonnement' if st == 'active' else 'proefperiode'} loopt {human} af. Verleng tijdig om onderbreking te voorkomen."
+            )
         else:
             continue
         key = f"{c['id']}:{ref or st}" if stage == "expired" else f"{c['id']}:{ref}:{stage}"

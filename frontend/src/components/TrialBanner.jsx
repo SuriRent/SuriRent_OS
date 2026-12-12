@@ -60,7 +60,7 @@ export default function TrialBanner({ onPay }) {
   const headline = (() => {
     switch (info.status) {
       case 'expired': return isRestricted
-        ? 'Toegang beperkt — activeer om beheerfuncties te hervatten'
+        ? (info.trial_requires_consent ? 'Uw proefperiode is afgelopen' : 'Toegang beperkt — activeer om beheerfuncties te hervatten')
         : `Abonnement verlopen — nog ${info.grace_days_left} ${info.grace_days_left === 1 ? 'dag' : 'dagen'} volledige toegang`;
       case 'past_due': return isRestricted
         ? 'Toegang beperkt — betaal uw achterstallige facturen'
@@ -92,6 +92,8 @@ export default function TrialBanner({ onPay }) {
               ? `${invoiceError ? 'Openstaand bedrag niet beschikbaar' : invoiceTotals?.length
                 ? `Openstaand: ${invoiceTotals.map(({ currency, balance }) => `${currency} ${Number(balance).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(' · ')}`
                 : 'Openstaand bedrag laden...'} · ${isRestricted ? 'Betaal om de beheerfuncties te herstellen.' : 'Betaal op tijd om beperkte toegang te voorkomen.'}`
+              : info.status === 'expired' && info.trial_requires_consent
+              ? 'Kies of u wilt doorgaan. Zonder uw bevestiging wordt geen abonnement gefactureerd.'
               : isRestricted
               ? 'Uw gegevens blijven bewaard. De huurderkiosk en betalingen blijven beschikbaar; exporteer uw gegevens of activeer uw abonnement.'
               : info.status === 'expired'
@@ -99,9 +101,9 @@ export default function TrialBanner({ onPay }) {
                 : `${info.plan?.name} pakket · ${info.currency} ${Number(info.monthly_amount || 0).toLocaleString('nl-NL')} / ${billingInterval} · facturen uiterlijk de 10e betalen`}
           </p>
         </div>
-        <button onClick={info.status === 'past_due' ? () => onPay ? onPay() : navigate('/admin/mijn_abonnement') : openDetails} data-testid="trial-upgrade-btn"
+        <button onClick={info.status === 'past_due' || info.trial_requires_consent ? () => onPay ? onPay() : navigate('/admin/mijn_abonnement') : openDetails} data-testid="trial-upgrade-btn"
           className="px-3 sm:px-4 h-9 rounded-lg bg-white text-orange-600 hover:bg-orange-50 font-extrabold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap">
-          {info.status === 'past_due' ? 'Betaal abonnement' : isBlocking ? 'Activeer' : 'Upgrade'} <ArrowRight className="w-3.5 h-3.5" />
+          {info.trial_requires_consent ? 'Bekijk uw keuze' : info.status === 'past_due' ? 'Betaal abonnement' : isBlocking ? 'Activeer' : 'Upgrade'} <ArrowRight className="w-3.5 h-3.5" />
         </button>
         {/* Sluitknop toegestaan ALTIJD — geen dwangvoering meer, alleen
             een vriendelijke reminder. De banner verschijnt weer bij de

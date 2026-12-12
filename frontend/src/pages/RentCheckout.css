@@ -1,0 +1,750 @@
+body.rent-checkout-page {
+  min-width: 0;
+}
+
+.rent-checkout {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f2f5f9;
+  color: #071d42;
+}
+
+.rent-checkout-top {
+  position: relative;
+  flex: none;
+  height: 112px;
+  overflow: hidden;
+  background: linear-gradient(125deg, #071c3e 0%, #0b315f 68%, #114575 100%);
+}
+
+.rent-checkout-top::before {
+  position: absolute;
+  top: 16px;
+  right: -85px;
+  width: 240px;
+  height: 105px;
+  border-radius: 100% 0 0 0;
+  background: linear-gradient(150deg, #ff8a00 8%, #d64d08 50%, transparent 76%);
+  content: '';
+}
+
+.rent-checkout-brand {
+  position: relative;
+  z-index: 1;
+  width: min(72%, 1060px);
+  height: 84px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  color: #fff;
+}
+
+.rent-checkout-brand-identity,
+.rent-checkout-brand-security {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rent-checkout-brand-logo {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 9px;
+  overflow: hidden;
+  border-radius: 15px;
+  background: #fff;
+  box-shadow: 0 5px 15px #0002;
+}
+
+.rent-checkout-brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rent-checkout-brand-name {
+  min-width: 0;
+}
+
+.rent-checkout-brand-name strong,
+.rent-checkout-brand-name span {
+  display: block;
+}
+
+.rent-checkout-brand-name strong {
+  overflow: hidden;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rent-checkout-brand-name span {
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+}
+
+.rent-checkout-brand-security {
+  flex: none;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.rent-checkout-brand-security svg {
+  width: 31px;
+  height: 31px;
+  flex: none;
+}
+
+.rent-checkout-top-wave {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 100%;
+  height: 35px;
+}
+
+.rent-checkout-card {
+  position: relative;
+  z-index: 1;
+  width: min(72%, 1060px);
+  margin: 15px auto 0;
+  padding: 22px;
+  border: 1px solid #e8ebf0;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 12px 25px #0e24421a, 0 3px 8px #0e244212;
+}
+
+.rent-checkout-grid {
+  display: grid;
+  grid-template-areas: 'intro total' 'invoices payment';
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 32px;
+  row-gap: 22px;
+  align-items: start;
+}
+
+.rent-checkout-intro { grid-area: intro; min-width: 0; }
+.rent-checkout-total { grid-area: total; }
+.rent-checkout-invoices { grid-area: invoices; min-width: 0; }
+.rent-checkout-payment { grid-area: payment; min-width: 0; }
+
+.rent-checkout-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #ffeadc;
+  color: #ac3d06;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rent-checkout-badge svg {
+  width: 14px;
+  height: 14px;
+  color: #f06500;
+  stroke-width: 3;
+}
+
+.rent-checkout-intro h1 {
+  margin: 0;
+  font-size: clamp(24px, 2.2vw, 32px);
+  font-weight: 850;
+  letter-spacing: -.035em;
+  line-height: 1.15;
+}
+
+.rent-checkout-intro > p:last-child {
+  margin: 6px 0 0;
+  color: #56657a;
+  font-size: 14px;
+}
+
+.rent-checkout-total {
+  min-height: 90px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 20px;
+  border: 1px solid #ffd4b9;
+  border-radius: 15px;
+  background: linear-gradient(125deg, #fff5ec, #ffdfce);
+}
+
+.rent-checkout-total-icon {
+  position: relative;
+  width: 62px;
+  height: 55px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.rent-checkout-total-icon svg {
+  width: 48px;
+  height: 48px;
+  color: #0a3b70;
+  stroke-width: 3;
+}
+
+.rent-checkout-total-icon::after {
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  left: 0;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff7300;
+  content: '';
+  transform: rotate(-5deg);
+}
+
+.rent-checkout-total > div {
+  min-width: 0;
+}
+
+.rent-checkout-total > div > span,
+.rent-checkout-total strong {
+  display: block;
+}
+
+.rent-checkout-total > div > span {
+  color: #46546b;
+  font-size: 13px;
+}
+
+.rent-checkout-total strong {
+  margin-top: 1px;
+  font-size: clamp(25px, 2.5vw, 34px);
+  font-weight: 850;
+  letter-spacing: -.035em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.rent-checkout-total-long strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rent-checkout-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.rent-checkout-list-heading h2,
+.rent-checkout-methods h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.rent-checkout-list-heading h2 svg,
+.rent-checkout-methods h2 svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: #0b3567;
+  stroke-width: 2.7;
+}
+
+.rent-checkout-list-heading button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 0;
+  color: #d54e00;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rent-checkout-list-heading button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rent-checkout-list,
+.rent-checkout-method-list {
+  display: grid;
+  gap: 8px;
+}
+
+.rent-checkout-invoice {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 4px #1027460d;
+}
+
+.rent-checkout-checkbox {
+  width: 25px;
+  height: 25px;
+  flex: none;
+  margin: 0;
+  border: 2px solid #b0bac8;
+  border-radius: 6px;
+  appearance: none;
+  cursor: pointer;
+}
+
+.rent-checkout-checkbox:checked {
+  border-color: #ff7100;
+  background: #ff7100;
+  box-shadow: 0 4px 10px #f76b0033;
+}
+
+.rent-checkout-checkbox:checked::after {
+  display: block;
+  width: 12px;
+  height: 7px;
+  margin: 6px 0 0 5px;
+  border-bottom: 3px solid white;
+  border-left: 3px solid white;
+  content: '';
+  transform: rotate(-45deg);
+}
+
+.rent-checkout-checkbox:focus-visible,
+.rent-checkout button:focus-visible,
+.rent-checkout a:focus-visible {
+  outline: 3px solid #2469b2;
+  outline-offset: 3px;
+}
+
+.rent-checkout-checkbox:disabled,
+.rent-checkout button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+.rent-checkout-invoice-details {
+  min-width: 0;
+  flex: 1;
+}
+
+.rent-checkout-invoice-details strong,
+.rent-checkout-invoice-details span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.rent-checkout-invoice-details strong,
+.rent-checkout-invoice-amount {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.rent-checkout-invoice-details span {
+  color: #617087;
+  font-size: 13px;
+}
+
+.rent-checkout-invoice-amount {
+  flex: none;
+  text-align: right;
+}
+
+.rent-checkout-description,
+.rent-checkout-fineprint {
+  margin: 0 0 10px;
+  color: #5a687b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.rent-checkout-methods h2 {
+  margin-bottom: 12px;
+}
+
+.rent-checkout-method {
+  width: 100%;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 2px solid #e3e8ef;
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+}
+
+.rent-checkout-method[aria-pressed='true'] {
+  border-color: #f9780b;
+  box-shadow: 0 4px 12px #fb780f1f;
+}
+
+.rent-checkout-method-icon {
+  width: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: #f36900;
+}
+
+.rent-checkout-method-icon svg {
+  width: 29px;
+  height: 29px;
+}
+
+.rent-checkout-method-icon img {
+  width: 100%;
+  height: auto;
+}
+
+.rent-checkout-method-details {
+  min-width: 0;
+  flex: 1;
+}
+
+.rent-checkout-method-details strong,
+.rent-checkout-method-details span {
+  display: block;
+}
+
+.rent-checkout-method-details strong {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.rent-checkout-method-details span {
+  color: #617087;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.rent-checkout-test-badge {
+  width: fit-content;
+  flex: none;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: #ffe1b5;
+  color: #8d3300;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.rent-checkout-method-arrow {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #f0f3f8;
+}
+
+.rent-checkout-method-arrow svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 3;
+}
+
+.rent-checkout-fineprint {
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+
+.rent-checkout-pay {
+  width: 100%;
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(110deg, #ff8700, #ff5600);
+  box-shadow: 0 8px 16px #f76a002b;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.rent-checkout-pay svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  stroke-width: 2.7;
+}
+
+.rent-checkout-pay svg:last-child {
+  margin-left: auto;
+}
+
+.rent-checkout-pay span {
+  flex: 1;
+}
+
+.rent-checkout-security {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #102b55;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.rent-checkout-security::before,
+.rent-checkout-security::after {
+  height: 1px;
+  flex: 1;
+  background: #d7dfe9;
+  content: '';
+}
+
+.rent-checkout-security svg {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  color: #0c4078;
+}
+
+.rent-checkout-security-desktop {
+  margin-top: 16px;
+  padding-top: 13px;
+  border-top: 1px solid #e6eaf0;
+}
+
+.rent-checkout-security-mobile { display: none; }
+
+.rent-checkout-footer {
+  width: min(72%, 1060px);
+  margin: 10px auto 0;
+  color: #728096;
+  font-size: 11px;
+  text-align: center;
+}
+
+.rent-checkout-footer p {
+  margin: 0;
+}
+
+.rent-checkout-bottom {
+  height: 74px;
+  flex: none;
+  margin-top: auto;
+}
+
+.rent-checkout-bottom svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.rent-checkout-alert,
+.rent-checkout-status,
+.rent-checkout-previous,
+.rent-checkout-pending {
+  padding: 16px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.rent-checkout-alert-error {
+  margin-bottom: 18px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.rent-checkout-alert > svg {
+  width: 20px;
+  height: 20px;
+  margin-bottom: 5px;
+}
+
+.rent-checkout-alert button {
+  display: block;
+  margin-top: 8px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.rent-checkout-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 0;
+}
+
+.rent-checkout-loading svg,
+.rent-checkout-status > svg {
+  width: 28px;
+  height: 28px;
+}
+
+.rent-checkout-status-success {
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.rent-checkout-status-warning {
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.rent-checkout-status h2 {
+  margin: 8px 0;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.rent-checkout-status p + p {
+  margin-top: 8px;
+}
+
+.rent-checkout-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.rent-checkout-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #dce4ec;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rent-checkout-secondary svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rent-checkout-previous {
+  margin-top: 16px;
+  background: #f5f7fa;
+  color: #516077;
+}
+
+.rent-checkout-previous h2 {
+  color: #071d42;
+  font-weight: 800;
+}
+
+.rent-checkout-previous p {
+  margin-top: 5px;
+}
+
+.rent-checkout-pending {
+  padding: 0;
+  color: #516077;
+}
+
+.rent-checkout-pending > * + * {
+  margin-top: 12px;
+}
+
+@media (max-width: 900px) {
+  .rent-checkout-brand,
+  .rent-checkout-card,
+  .rent-checkout-footer {
+    width: calc(100% - 40px);
+    max-width: 700px;
+  }
+}
+
+@media (max-width: 640px) {
+  .rent-checkout-top { height: 148px; }
+  .rent-checkout-top::before { top: 35px; right: -100px; }
+  .rent-checkout-top-wave { height: 36px; }
+  .rent-checkout-brand { height: 112px; }
+  .rent-checkout-brand-logo { width: 62px; height: 62px; border-radius: 18px; }
+  .rent-checkout-brand-name strong { font-size: 19px; }
+  .rent-checkout-brand-security { gap: 7px; font-size: 11px; }
+  .rent-checkout-brand-security svg { width: 28px; height: 28px; }
+  .rent-checkout-card { margin-top: 5px; padding: 22px 18px; border-radius: 22px; }
+  .rent-checkout-grid {
+    grid-template-areas: 'intro' 'total' 'invoices' 'payment';
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 22px;
+  }
+  .rent-checkout-intro h1 { font-size: clamp(28px, 8vw, 36px); }
+  .rent-checkout-intro > p:last-child { font-size: 16px; }
+  .rent-checkout-badge { font-size: 13px; }
+  .rent-checkout-total { min-height: 76px; gap: 12px; padding: 10px 16px; }
+  .rent-checkout-total > div { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .rent-checkout-total > div > span { font-size: 14px; white-space: nowrap; }
+  .rent-checkout-total strong { font-size: clamp(21px, 6vw, 32px); text-align: right; }
+  .rent-checkout-total-long > div { flex-wrap: wrap; }
+  .rent-checkout-list-heading h2, .rent-checkout-methods h2 { font-size: 15px; }
+  .rent-checkout-invoice { min-height: 61px; }
+  .rent-checkout-method { min-height: 70px; }
+  .rent-checkout-pay { min-height: 58px; font-size: 16px; }
+  .rent-checkout-security-desktop { display: none; }
+  .rent-checkout-security-mobile { display: flex; margin: 0 0 12px; font-size: 14px; }
+  .rent-checkout-footer { margin-top: 18px; }
+  .rent-checkout-bottom { height: 70px; }
+}
+
+@media (max-width: 375px) {
+  .rent-checkout-brand, .rent-checkout-card, .rent-checkout-footer { width: calc(100% - 28px); }
+  .rent-checkout-brand-logo { width: 50px; height: 50px; border-radius: 15px; }
+  .rent-checkout-brand-identity { gap: 9px; }
+  .rent-checkout-brand-name strong { font-size: 16px; }
+  .rent-checkout-brand-name span { font-size: 9px; }
+  .rent-checkout-brand-security { font-size: 10px; }
+  .rent-checkout-total { gap: 8px; padding: 10px 12px; }
+  .rent-checkout-total-icon { width: 43px; }
+  .rent-checkout-total-icon svg { width: 39px; height: 39px; }
+  .rent-checkout-total > div > span { font-size: 12px; }
+  .rent-checkout-list-heading { align-items: flex-start; }
+  .rent-checkout-list-heading h2 { font-size: 14px; }
+  .rent-checkout-method { gap: 8px; padding: 10px; }
+  .rent-checkout-method-icon { width: 38px; }
+  .rent-checkout-test-badge { padding: 4px 7px; }
+}
+
+@media print {
+  .rent-checkout { background: white; }
+  .rent-checkout-top, .rent-checkout-bottom, .rent-checkout-footer,
+  .rent-checkout-security, .rent-checkout-status-actions { display: none; }
+  .rent-checkout-card { width: 100%; max-width: none; margin: 0; box-shadow: none; }
+}

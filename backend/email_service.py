@@ -116,7 +116,8 @@ def get_platform_smtp_config() -> dict | None:
 
 async def send_platform_email(to: str, subject: str, body_html: str,
                               body_text: str | None = None,
-                              attachments: list[tuple[str, bytes, str]] | None = None) -> None:
+                              attachments: list[tuple[str, bytes, str]] | None = None,
+                              *, strict: bool = False) -> None:
     """Send a transactional email using SuriRent's platform SMTP.
 
     Silently no-ops when not configured (so registration still succeeds
@@ -124,11 +125,15 @@ async def send_platform_email(to: str, subject: str, body_html: str,
     """
     cfg = get_platform_smtp_config()
     if not cfg:
+        if strict:
+            raise EmailError("Platform SMTP is niet geconfigureerd")
         return
     msg = _build_message(cfg, to, subject, body_html, body_text, attachments)
     try:
         await asyncio.to_thread(_send_sync, cfg, msg)
     except EmailError:
+        if strict:
+            raise
         # Welcome email is best-effort: registration must not fail.
         return
 

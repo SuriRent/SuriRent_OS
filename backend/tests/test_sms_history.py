@@ -127,3 +127,35 @@ def test_sms_history_requires_admin(monkeypatch, role, expected):
             return await client.get("/api/sms/history")
 
     assert asyncio.run(request()).status_code == expected
+
+
+@pytest.mark.parametrize("role,expected", [("superadmin", 200), ("admin", 403)])
+def test_platform_sms_history_requires_superadmin(monkeypatch, role, expected):
+    import server
+
+    cursor = SimpleNamespace(sort=lambda *args: SimpleNamespace(to_list=AsyncMock(return_value=[])))
+    monkeypatch.setattr(server, "db", SimpleNamespace(platform_sms_events=SimpleNamespace(find=lambda *args: cursor)))
+    monkeypatch.setitem(server.app.dependency_overrides, server.get_current_user,
+                        lambda: {"role": role, "active_company_id": "company-1"})
+
+    async def request():
+        async with AsyncClient(transport=ASGITransport(app=server.app), base_url="http://test") as client:
+            return await client.get("/api/superadmin/platform-sms-history")
+
+    assert asyncio.run(request()).status_code == expected
+
+
+def test_platform_sms_history_reports_delivery_receipts(monkeypatch):
+    import server
+
+    events = [{"email": "owner@example.test", "status": "accepted", "sms_record_id": "event-1"}]
+    reports = [{"_id": "event-1", "status": "DELIVRD", "status_at": "2026-12-12T12:00:00Z"}]
+    event_cursor = SimpleNamespace(sort=lambda *args: SimpleNamespace(to_list=AsyncMock(return_value=events)))
+    report_cursor = SimpleNamespace(to_list=AsyncMock(return_value=reports))
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        platform_sms_events=SimpleNamespace(find=lambda *args: event_cursor),
+        sms_history=SimpleNamespace(find=lambda *args: report_cursor),
+    ))
+    result = asyncio.run(server.platform_sms_history({"role": "superadmin"}))
+    assert result[0]["status"] == "DELIVRD"
+    assert "sms_record_id" not in result[0]

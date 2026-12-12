@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, parse_qs, urlencode, urlsplit, urlunsplit
 
 import httpx
 import qrcode
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from . import _deps
@@ -80,6 +80,23 @@ async def get_uni5pay_config(user: dict = Depends(_deps.require_role("superadmin
         "live_api_key_set": bool(config.get("live_api_key")),
         "live_api_key_masked": _mask_key(config.get("live_api_key")),
     }
+
+
+@router.get("/superadmin/uni5pay-health")
+async def uni5pay_health(response: Response, user: dict = Depends(_deps.require_role("superadmin"))):
+    response.headers["Cache-Control"] = "no-store"
+    config = await _config()
+    mode = config.get("mode") or "test"
+    if not config.get("enabled"):
+        return {"status": "disabled", "mode": mode}
+    if not config.get(f"{mode}_api_key"):
+        return {"status": "not_configured", "mode": mode}
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+            result = await client.get(f"{API_BASE}/")
+    except httpx.RequestError:
+        return {"status": "unavailable", "mode": mode}
+    return {"status": "reachable" if result.is_success else "unavailable", "mode": mode}
 
 
 @router.put("/superadmin/uni5pay-config")

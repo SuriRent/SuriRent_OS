@@ -108,6 +108,9 @@ test('superadmin bewaart en test de aparte platformkoppeling via SMS', async () 
   try {
     await act(async () => root.render(<MessenteForm initial={{ enabled: true, sms_from: 'SuriRent' }} platform />));
     expect(host.querySelector('[data-testid="messente-test-channel"]').value).toBe('sms');
+    expect(host.textContent).toContain('automatische SMS-meldingen');
+    expect(host.textContent).toContain('maximaal twee SMS-delen');
+    expect(host.textContent).toContain('Activeren kan kosten veroorzaken');
     await act(async () => host.querySelector('[data-testid="settings-save"]').click());
     expect(api.put).toHaveBeenLastCalledWith('/superadmin/settings/messente', { enabled: true, sms_from: 'SuriRent' });
     await act(async () => {

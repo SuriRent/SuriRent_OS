@@ -387,13 +387,14 @@
       }
     </style>
     <script>
-      // First-paint background matches the superadmin palette on its routes;
+      // First-paint background matches the superadmin and checkout palettes;
       // other routes retain the standard SuriRent splash.
       (function () {
         try {
           var isSuperadmin = document.documentElement.getAttribute('data-pwa-role') === 'superadmin';
           var isKiosk = document.documentElement.getAttribute('data-pwa-role') === 'kiosk';
-          var BRAND = isSuperadmin ? '#F3F8F5' : '#FF5C00';
+          var isRentCheckout = /^\/huur\/[^/]+\/?$/.test(window.location.pathname);
+          var BRAND = isSuperadmin ? '#F3F8F5' : isRentCheckout ? '#0b2f60' : '#FF5C00';
           var CONTRAST = isSuperadmin ? '#047857' : '#FFFFFF';
           document.documentElement.style.setProperty('--pwa-splash-bg', BRAND);
           document.documentElement.style.setProperty('--pwa-splash-fg', CONTRAST);

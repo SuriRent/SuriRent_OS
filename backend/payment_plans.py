@@ -18,10 +18,18 @@ Termijn-betaling registreert een normale Payment doc met category=
 'betalingsregeling' + metadata.plan_id + metadata.installment_seq.
 """
 import asyncio
+import logging
 from typing import List, Optional, Literal
 from datetime import datetime, date as date_t, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+log = logging.getLogger(__name__)
+
+
+def _invoice_total(invoice: dict) -> float:
+    total = invoice.get("amount_due")
+    return float(total if total is not None else invoice.get("amount") or 0)
 
 
 def make_router(db, helpers):
@@ -124,9 +132,9 @@ def make_router(db, helpers):
         total = 0.0
         async for inv in db.invoices.find(
             {"id": {"$in": list(invoice_ids)}},
-            {"_id": 0, "amount": 1, "paid_amount": 1},
+            {"_id": 0, "amount": 1, "amount_due": 1, "paid_amount": 1},
         ):
-            amt = float(inv.get("amount") or 0)
+            amt = _invoice_total(inv)
             paid = float(inv.get("paid_amount") or 0)
             total += max(0.0, amt - paid)
         return round(total + 1e-9, 2)
@@ -139,7 +147,7 @@ def make_router(db, helpers):
         tenants, insts, invs = await asyncio.gather(
             db.tenants.find({"id": {"$in": tids}}, {"_id": 0, "id": 1, "name": 1, "apartment_id": 1}).to_list(None),
             db.payment_plan_installments.find({"plan_id": {"$in": pids}}, {"_id": 0}).sort("sequence", 1).to_list(None),
-            db.invoices.find({"id": {"$in": iids}}, {"_id": 0, "id": 1, "amount": 1, "paid_amount": 1}).to_list(None),
+            db.invoices.find({"id": {"$in": iids}}, {"_id": 0, "id": 1, "amount": 1, "amount_due": 1, "paid_amount": 1}).to_list(None),
         )
         aids = list({t["apartment_id"] for t in tenants if t.get("apartment_id")})
         apts = await db.apartments.find({"id": {"$in": aids}}, {"_id": 0, "id": 1, "number": 1}).to_list(None)
@@ -186,7 +194,7 @@ def make_router(db, helpers):
         installments_remaining = _round2(plan.get("total_amount", 0) - paid_amount)
         # Cap tegen wat er ECHT nog open staat op de gekoppelde factuur.
         if pre is not None:
-            invoice_open = round(sum(max(0.0, float(i.get("amount") or 0) - float(i.get("paid_amount") or 0))
+            invoice_open = round(sum(max(0.0, _invoice_total(i) - float(i.get("paid_amount") or 0))
                                      for i in (pre["inv"].get(x) for x in set(plan.get("invoice_ids") or [])) if i) + 1e-9, 2)
         else:
             invoice_open = await _linked_invoice_open_sum(plan.get("invoice_ids") or [])
@@ -353,9 +361,13 @@ def make_router(db, helpers):
             raise HTTPException(status_code=404, detail="Regeling niet gevonden")
         if p.get("status") != "active":
             raise HTTPException(status_code=400, detail="Regeling is niet actief")
-        await db.payment_plans.update_one(
-            {"id": plan_id}, {"$set": {"status": "cancelled", "cancelled_at": iso(now_utc())}}
+        cancelled = await db.payment_plans.find_one_and_update(
+            {"id": plan_id, **scope(user), "status": "active",
+             "payment_claim_id": {"$exists": False}},
+            {"$set": {"status": "cancelled", "cancelled_at": iso(now_utc())}}
         )
+        if not cancelled:
+            raise HTTPException(status_code=409, detail="Deze regeling wordt momenteel verwerkt. Probeer niet opnieuw te betalen.")
         # Bestaande PENDING termijnen markeren als cancelled
         await db.payment_plan_installments.update_many(
             {"plan_id": plan_id, "status": "pending"},
@@ -399,6 +411,7 @@ def _build_pay_core(db, helpers):
     # door bij init zodat partial-betalingen ook hier de factuur bijwerken.
     allocate_to_invoices = helpers.get("allocate_to_invoices")
     notify_tenant_paid = helpers.get("notify_tenant_paid")
+    sync_invoice = helpers.get("sync_plan_invoice")
 
     def _round2(x): return round(float(x) + 1e-9, 2)
 
@@ -408,9 +421,9 @@ def _build_pay_core(db, helpers):
         total = 0.0
         async for inv in db.invoices.find(
             {"id": {"$in": list(invoice_ids)}},
-            {"_id": 0, "amount": 1, "paid_amount": 1},
+            {"_id": 0, "amount": 1, "amount_due": 1, "paid_amount": 1},
         ):
-            amt = float(inv.get("amount") or 0)
+            amt = _invoice_total(inv)
             paid = float(inv.get("paid_amount") or 0)
             total += max(0.0, amt - paid)
         return round(total + 1e-9, 2)
@@ -452,7 +465,7 @@ def _build_pay_core(db, helpers):
         paid_amount = sum(i["amount"] for i in installments if i["status"] == "paid")
         installments_remaining = _round2(plan.get("total_amount", 0) - paid_amount)
         if pre is not None:
-            invoice_open = round(sum(max(0.0, float(i.get("amount") or 0) - float(i.get("paid_amount") or 0))
+            invoice_open = round(sum(max(0.0, _invoice_total(i) - float(i.get("paid_amount") or 0))
                                      for i in (pre["inv"].get(x) for x in set(plan.get("invoice_ids") or [])) if i) + 1e-9, 2)
         else:
             invoice_open = await _linked_invoice_open_sum(plan.get("invoice_ids") or [])
@@ -497,13 +510,15 @@ def _build_pay_core(db, helpers):
             "linked_invoice_open": invoice_open,
         }
 
-    async def pay_installment_for(
+    async def _pay_installment_claimed(
         plan: dict, seq: int,
         *, method: str = "contant", amount=None, note: str = "",
         mope_payment_request_id: Optional[str] = None,
         uni5pay_transaction_id: Optional[str] = None,
+        stripe_payment_intent_id: Optional[str] = None,
         received_by: str = "", approved_by_label: str = "",
         status: str = "approved", kiosk_employee_id=None, kiosk_employee_name=None,
+        claim_id: str, expected_amount: Optional[float] = None,
     ) -> dict:
         if plan.get("status") != "active":
             from fastapi import HTTPException
@@ -514,16 +529,22 @@ def _build_pay_core(db, helpers):
         if not inst:
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Termijn niet gevonden")
-        if inst.get("status") == "paid":
+        if inst.get("status") != "pending":
             from fastapi import HTTPException
-            raise HTTPException(status_code=400, detail="Termijn is al betaald")
+            raise HTTPException(status_code=409, detail="Termijn is al betaald of wordt verwerkt")
 
         # Cap het bedrag aan wat er nog ECHT openstaat op de gekoppelde
         # facturen. Voorkomt over-betaling wanneer buiten de regeling om al
         # een deelbetaling is gedaan.
         raw_amt = _round2(amount if amount is not None else inst["amount"])
+        if expected_amount is not None and _round2(inst.get("amount") or 0) != _round2(expected_amount):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=409, detail="Het termijnbedrag is gewijzigd; controleer de betaling.")
         invoice_open = 0.0
         if plan.get("invoice_ids"):
+            if not allocate_to_invoices and status == "approved":
+                from fastapi import HTTPException
+                raise HTTPException(status_code=503, detail="Factuurtoewijzing is niet beschikbaar.")
             invoice_open = await _linked_invoice_open_sum(plan.get("invoice_ids") or [])
             if invoice_open <= 0.01:
                 from fastapi import HTTPException
@@ -534,6 +555,9 @@ def _build_pay_core(db, helpers):
             amt = _round2(min(raw_amt, invoice_open))
         else:
             amt = raw_amt
+        if expected_amount is not None and amt != _round2(expected_amount):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=409, detail="Het openstaande factuurbedrag is gewijzigd; controleer de betaling.")
         receipt = await next_receipt_number()
         cid = plan.get("company_id")
         company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1}) or {}
@@ -552,7 +576,8 @@ def _build_pay_core(db, helpers):
             "method": method,
             "mope_payment_request_id": mope_payment_request_id,
             "uni5pay_transaction_id": uni5pay_transaction_id,
-            "status": status,  # approved by default; kiosk-pending-flow can pass 'pending_approval'
+            "stripe_payment_intent_id": stripe_payment_intent_id,
+            "status": "allocation_review" if status == "approved" else status,
             "paid_at": now_iso,
             "receipt_number": receipt,
             "note": (note or "") + f" — Betalingsregeling termijn {seq}/{plan['id'][:8]}",
@@ -564,14 +589,21 @@ def _build_pay_core(db, helpers):
                 "plan_id": plan["id"],
                 "installment_seq": seq,
             },
+            "payment_claim_id": claim_id,
+            "plan_items": [{"plan_id": plan["id"], "sequence": seq}],
         }
+        claim = await db.payment_plans.find_one_and_update(
+            {"id": plan["id"], "payment_claim_id": claim_id, "status": "active"},
+            {"$set": {"payment_claim_state": "writing_payment"}},
+        )
+        if not claim:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=409, detail="De betalingsregeling is gewijzigd; controleer de betaling.")
         await db.payments.insert_one({**payment_doc})
 
-        # Only mark as paid when status is approved. For pending_approval we
-        # still mark it as paid because the installment is tied to the
-        # specific payment_id — admin's approval/decline will update both.
+        # Keep the installment pending until the payment is fully allocated.
         inst_update = {
-            "status": "paid" if status == "approved" else "pending_payment",
+            "status": "pending_payment",
             "paid_at": now_iso,
             "payment_id": payment_doc["id"],
         }
@@ -583,22 +615,43 @@ def _build_pay_core(db, helpers):
             inst_update["amount"] = amt
             if inst.get("original_amount") is None:
                 inst_update["original_amount"] = _round2(inst.get("amount") or 0)
-        await db.payment_plan_installments.update_one(
-            {"plan_id": plan["id"], "sequence": seq},
+        changed = await db.payment_plan_installments.update_one(
+            {"plan_id": plan["id"], "sequence": seq, "status": "pending", "amount": inst["amount"]},
             {"$set": inst_update},
         )
+        if not changed.modified_count:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=409, detail="De termijn is gewijzigd; de betaling vereist controle.")
 
         if status == "approved":
             # Termijnbetaling alloceren op de gelinkte facturen (FIFO).
             if allocate_to_invoices and plan.get("invoice_ids"):
-                try:
-                    await allocate_to_invoices(
-                        plan.get("invoice_ids") or [], amt,
-                        payment_id=payment_doc["id"], paid_at=now_iso,
-                        method=method, receipt_number=receipt,
-                    )
-                except Exception as e:  # noqa: BLE001
-                    print(f"[plan] allocate-to-invoices failed: {e}")
+                allocated = await allocate_to_invoices(
+                    plan.get("invoice_ids") or [], amt,
+                    payment_id=payment_doc["id"], paid_at=now_iso,
+                    method=method, receipt_number=receipt, reservation_id=claim_id,
+                )
+                if abs(allocated - amt) >= 0.005:
+                    from fastapi import HTTPException
+                    raise HTTPException(status_code=502, detail="Termijnbetaling vereist controle: factuurtoewijzing is onvolledig.")
+                stored = await db.payments.find_one({"id": payment_doc["id"]}, {"_id": 0, "allocations": 1})
+                tracked = sum(float(item.get("amount") or 0) for item in (stored or {}).get("allocations") or [])
+                if abs(tracked - amt) >= 0.005:
+                    from fastapi import HTTPException
+                    raise HTTPException(status_code=502, detail="Termijnbetaling vereist controle: factuurtoewijzing ontbreekt.")
+            approved = await db.payments.update_one(
+                {"id": payment_doc["id"], "status": "allocation_review"}, {"$set": {"status": "approved"}},
+            )
+            if not approved.modified_count:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=502, detail="Termijnbetaling vereist controle voordat opnieuw wordt betaald.")
+            settled = await db.payment_plan_installments.update_one(
+                {"plan_id": plan["id"], "sequence": seq, "status": "pending_payment",
+                 "payment_id": payment_doc["id"]}, {"$set": {"status": "paid"}},
+            )
+            if not settled.modified_count:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=502, detail="Termijnbetaling vereist controle voordat opnieuw wordt betaald.")
             # Als de factuur na deze betaling volledig gedekt is, cancel
             # eventuele nog openstaande termijnen — anders blijft de UI
             # "Markeer betaald" tonen terwijl er niets meer verschuldigd is.
@@ -614,7 +667,7 @@ def _build_pay_core(db, helpers):
                               "cancelled_reason": "invoice_fully_paid"}},
                 )
             remaining_pending = await db.payment_plan_installments.count_documents(
-                {"plan_id": plan["id"], "status": {"$in": ["pending"]}}
+                {"plan_id": plan["id"], "status": {"$in": ["pending", "pending_payment"]}}
             )
             if remaining_pending == 0:
                 await db.payment_plans.update_one(
@@ -631,6 +684,112 @@ def _build_pay_core(db, helpers):
         p = await db.payment_plans.find_one({"id": plan["id"]}, {"_id": 0})
         return await enrich_plan(p)
 
+    async def claim_payment(plan: dict, claim_id: Optional[str] = None) -> str:
+        from fastapi import HTTPException
+        claim_id = claim_id or new_id()
+        claimed = await db.payment_plans.find_one_and_update(
+            {"id": plan["id"], "company_id": plan.get("company_id"), "status": "active",
+             "payment_claim_id": {"$exists": False}},
+            {"$set": {"payment_claim_id": claim_id, "payment_claim_state": "preparing",
+                      "payment_claim_started_at": iso(now_utc())}},
+        )
+        if not claimed:
+            raise HTTPException(status_code=409, detail="Deze regeling wordt al verwerkt of is niet meer actief.")
+        return claim_id
+
+    async def mark_external_payment(plan: dict, claim_id: str) -> None:
+        from fastapi import HTTPException
+        claimed = await db.payment_plans.update_one(
+            {"id": plan["id"], "payment_claim_id": claim_id, "payment_claim_state": "preparing"},
+            {"$set": {"payment_claim_state": "external_payment"}},
+        )
+        if not claimed.modified_count:
+            raise HTTPException(status_code=409, detail="De betalingsregeling is gewijzigd; controleer de betaling.")
+
+    async def abort_payment(plan: dict, claim_id: str) -> None:
+        current = await db.payment_plans.find_one(
+            {"id": plan["id"], "payment_claim_id": claim_id}, {"_id": 0, "payment_claim_state": 1},
+        )
+        if current and current.get("payment_claim_state") == "preparing":
+            await db.payment_plans.update_one(
+                {"id": plan["id"], "payment_claim_id": claim_id},
+                {"$unset": {"payment_claim_id": "", "payment_claim_state": "", "payment_claim_started_at": ""}},
+            )
+        elif current:
+            await db.payment_plans.update_one(
+                {"id": plan["id"], "payment_claim_id": claim_id},
+                {"$set": {"payment_claim_state": "review"}},
+            )
+            log.error("Termijnbetaling vereist controle voor regeling %s", plan["id"])
+
+    async def pay_installment_for(plan: dict, seq: int, *, claim_id: Optional[str] = None, **kwargs) -> dict:
+        from fastapi import HTTPException
+        claim_id = claim_id or await claim_payment(plan)
+        try:
+            claimed = await db.payment_plans.find_one(
+                {"id": plan["id"], "company_id": plan.get("company_id"), "payment_claim_id": claim_id,
+                 "status": "active"}, {"_id": 0},
+            )
+            if not claimed:
+                raise HTTPException(status_code=409, detail="De betalingsregeling is gewijzigd; controleer de betaling.")
+            result = await _pay_installment_claimed(claimed, seq, claim_id=claim_id, **kwargs)
+            if sync_invoice and kwargs.get("status", "approved") == "approved":
+                for invoice_id in claimed.get("invoice_ids") or []:
+                    await sync_invoice(invoice_id, payment_claim_id=claim_id)
+                updated = await db.payment_plans.find_one({"id": plan["id"]}, {"_id": 0})
+                result = await enrich_plan(updated)
+        except Exception:
+            await abort_payment(plan, claim_id)
+            raise
+        await db.payment_plans.update_one(
+            {"id": plan["id"], "payment_claim_id": claim_id},
+            {"$unset": {"payment_claim_id": "", "payment_claim_state": "", "payment_claim_started_at": ""}},
+        )
+        return result
+
+    async def pay_claimed_installments(plan: dict, claim_id: str, installments: list,
+                                       method: str, provider_id: str) -> list:
+        from fastapi import HTTPException
+        receipts = []
+        for item in installments:
+            current = await db.payment_plans.find_one(
+                {"id": plan["id"], "company_id": plan["company_id"], "tenant_id": plan["tenant_id"],
+                 "status": "active", "payment_claim_id": claim_id}, {"_id": 0},
+            )
+            if not current:
+                raise HTTPException(status_code=409, detail="De betalingsregeling is gewijzigd; controleer de betaling.")
+            await _pay_installment_claimed(
+                current, item["sequence"], claim_id=claim_id, method=method,
+                amount=item["amount"], expected_amount=item["amount"],
+                mope_payment_request_id=provider_id if method == "mope" else None,
+                uni5pay_transaction_id=provider_id if method == "uni5pay_link" else None,
+                stripe_payment_intent_id=provider_id if method in {"creditcard", "ideal"} else None,
+                received_by="Online betaallink", approved_by_label="Online betaallink",
+            )
+            installment = await db.payment_plan_installments.find_one(
+                {"plan_id": plan["id"], "sequence": item["sequence"]}, {"_id": 0},
+            )
+            payment = await db.payments.find_one({"id": installment["payment_id"]}, {"_id": 0})
+            receipts.append(payment)
+        return receipts
+
+    async def release_checkout_claim(plan: dict, claim_id: str) -> None:
+        from fastapi import HTTPException
+        current = await db.payment_plans.find_one(
+            {"id": plan["id"], "company_id": plan["company_id"], "payment_claim_id": claim_id}, {"_id": 0},
+        )
+        if not current:
+            raise HTTPException(status_code=409, detail="De betalingsregeling vereist controle.")
+        if sync_invoice:
+            for invoice_id in current.get("invoice_ids") or []:
+                await sync_invoice(invoice_id, payment_claim_id=claim_id)
+        released = await db.payment_plans.update_one(
+            {"id": plan["id"], "company_id": plan["company_id"], "payment_claim_id": claim_id},
+            {"$unset": {"payment_claim_id": "", "payment_claim_state": "", "payment_claim_started_at": ""}},
+        )
+        if not released.modified_count:
+            raise HTTPException(status_code=409, detail="De betalingsregeling vereist controle.")
+
     async def list_plans_for_tenant(tenant_id: str, company_id: str, status: str = "active"):
         q = {"tenant_id": tenant_id, "company_id": company_id}
         if status and status != "all":
@@ -644,4 +803,9 @@ def _build_pay_core(db, helpers):
         "enrich_plan": enrich_plan,
         "pay_installment_for": pay_installment_for,
         "list_plans_for_tenant": list_plans_for_tenant,
+        "claim_payment": claim_payment,
+        "mark_external_payment": mark_external_payment,
+        "abort_payment": abort_payment,
+        "pay_claimed_installments": pay_claimed_installments,
+        "release_checkout_claim": release_checkout_claim,
     }

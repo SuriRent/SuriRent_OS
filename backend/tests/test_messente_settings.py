@@ -18,10 +18,49 @@ class AsyncItems:
         return iterate()
 
 
-def test_overdue_invoice_sms_sends_once_next_day_even_with_whatsapp(monkeypatch):
+def test_installment_reminders_separate_currencies_and_fall_back_without_a_link(monkeypatch):
+    from datetime import datetime, timezone
+    import server
+    from routes import installment_checkout
+
+    groups = [
+        {"_id": {"tenant_id": "tenant-1", "company_id": "company-1", "currency": currency},
+         "installment_ids": [f"inst-{currency}"], "overdue_count": 1,
+         "overdue_total": amount, "earliest_due": "2026-01-01"}
+        for currency, amount in [("SRD", 50), ("USD", 20)]
+    ]
+    aggregate = lambda pipeline: AsyncItems(groups)
+    tenant = {"id": "tenant-1", "phone": "+5971234567", "name": "Huurder"}
+    send_link = AsyncMock(side_effect=[{"channel": "sms"}, None])
+    fallback = AsyncMock()
+    markers = AsyncMock()
+    monkeypatch.setattr(installment_checkout, "send_automatic_installment_checkout", send_link)
+    monkeypatch.setattr(server, "_messente_send", fallback)
+    monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 8, 11, 12, tzinfo=timezone.utc))
+    monkeypatch.setattr(server, "get_company_section", AsyncMock(side_effect=lambda cid, section: {
+        "enabled": section == "messente",
+    }))
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        payment_plan_installments=SimpleNamespace(aggregate=aggregate),
+        payment_plan_reminders=SimpleNamespace(find_one=AsyncMock(return_value=None), update_one=markers),
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value=tenant)),
+        companies=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Bedrijf"})),
+    ))
+    asyncio.run(server._send_overdue_installment_reminders())
+    assert [call.args[2] for call in send_link.await_args_list] == ["SRD", "USD"]
+    assert [call.args[3] for call in send_link.await_args_list] == [["inst-SRD"], ["inst-USD"]]
+    fallback.assert_awaited_once()
+    assert "USD 20.00" in fallback.await_args.args[3]
+    assert [call.args[0]["currency"] for call in markers.await_args_list] == ["SRD", "USD"]
+
+
+@pytest.mark.parametrize("with_fee", [False, True])
+def test_overdue_invoice_sms_sends_once_next_day_even_with_whatsapp(monkeypatch, with_fee):
     from datetime import datetime, timezone
     from pymongo.errors import DuplicateKeyError
     import server
+    from routes import rent_checkout
+    monkeypatch.setattr(rent_checkout, "send_automatic_invoice_checkout", AsyncMock(return_value=None))
 
     invoices = [
         {"id": "due", "company_id": "company-1", "tenant_id": "tenant-1", "status": "open",
@@ -33,6 +72,8 @@ def test_overdue_invoice_sms_sends_once_next_day_even_with_whatsapp(monkeypatch)
         {"id": "fully-paid", "company_id": "company-1", "tenant_id": "tenant-1", "status": "open",
          "due_date": "2026-08-10", "amount": 100, "paid_amount": 100},
     ]
+    if with_fee:
+        invoices[0].update(status="paid", amount_due=175, paid_amount=100)
     markers = {}
 
     def find_invoices(query, projection):
@@ -85,6 +126,8 @@ def test_overdue_invoice_sms_records_failure_without_retry(monkeypatch):
     from datetime import datetime, timezone
     from pymongo.errors import DuplicateKeyError
     import server
+    from routes import rent_checkout
+    monkeypatch.setattr(rent_checkout, "send_automatic_invoice_checkout", AsyncMock(return_value=None))
 
     marker = {}
 
@@ -155,6 +198,17 @@ def load_server_with_event_loop():
         asyncio.set_event_loop(None)
 
 
+def test_payment_review_endpoint_is_registered_on_startup():
+    import server
+
+    assert any(
+        route.path == "/api/payments/review-needed"
+        and "GET" in (route.methods or set())
+        and route.endpoint is server.payment_review_needed
+        for route in server.app.routes
+    )
+
+
 @pytest.mark.parametrize("number", ["+5971234567", "+597 123-4567", "whatsapp:+597 123-4567"])
 def test_messente_settings_test_sends_to_requested_number(monkeypatch, number):
     import server
@@ -201,6 +255,30 @@ def test_messente_settings_test_accepts_recipient_in_http_body(monkeypatch):
     assert response.status_code == 200
     assert response.json()["ok"] is True
     assert send.await_args.args[1] == "+5971234567"
+
+
+@pytest.mark.parametrize("company_id", [None, "company-1"])
+def test_sms_test_message_fits_one_segment_for_any_brand(monkeypatch, company_id):
+    import server
+    import messente_service
+
+    send = AsyncMock()
+    if company_id:
+        monkeypatch.setattr(server, "_send_company_sms", send)
+    else:
+        monkeypatch.setattr(messente_service, "send_sms", send)
+
+    result = asyncio.run(server._test_messente_settings(
+        {"enabled": True, "sms_from": "SuriRent"},
+        server.SettingsTestIn(to="+5971234567", channel="sms"),
+        "Een zeer lange bedrijfsnaam " * 20,
+        company_id=company_id,
+    ))
+
+    assert result["ok"] is True
+    send.assert_awaited_once()
+    body = send.await_args.args[3 if company_id else 2]
+    messente_service.validate_sms_body(body, max_segments=1)
 
 
 @pytest.mark.parametrize("number", [None, "", "5971234567", "+123"])
@@ -631,6 +709,7 @@ def test_sms_validation_allows_at_most_two_segments():
 def test_auto_invoice_sms_always_uses_sms_and_private_invoice_link(monkeypatch):
     from datetime import timedelta
     import server
+    from routes import rent_checkout
     from fastapi.responses import Response
     from urllib.parse import urlsplit
 
@@ -661,6 +740,7 @@ def test_auto_invoice_sms_always_uses_sms_and_private_invoice_link(monkeypatch):
     monkeypatch.setattr(server, "_send_company_sms", send)
     monkeypatch.setattr(server, "_invoice_image_response", render)
     monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="Bedrijf"))
+    monkeypatch.setattr(rent_checkout, "send_automatic_invoice_checkout", AsyncMock(return_value=None))
     monkeypatch.setattr(server, "db", SimpleNamespace(
         sms_receipt_links=SimpleNamespace(insert_one=insert, find_one=find_link),
         invoices=SimpleNamespace(find_one=find_invoice),
@@ -911,6 +991,26 @@ def test_kiosk_sms_uses_existing_tenant_actions(monkeypatch, action):
     chosen = reminder if action == "reminder" else signature
     chosen.assert_awaited_once()
     assert chosen.await_args.kwargs["user"]["active_company_id"] == "company-1"
+
+
+@pytest.mark.parametrize("include_link", [True, False])
+def test_kiosk_sms_reminder_passes_payment_link_choice(monkeypatch, include_link):
+    import server
+
+    reminder = AsyncMock()
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value={"phone": "+5971234567"})),
+    ))
+    monkeypatch.setattr(server, "tenant_payment_reminder", reminder)
+    asyncio.run(server.kiosk_tenant_send_sms(
+        "tenant-1",
+        server.KioskTenantSmsIn(action="reminder", include_payment_link=include_link),
+        session={"company_id": "company-1"},
+    ))
+    reminder.assert_awaited_once_with(
+        "tenant-1", {"channel": "sms", "include_payment_link": include_link},
+        user={"active_company_id": "company-1", "email": "kiosk"},
+    )
 
 
 def test_invoice_sms_uses_invoice_amount_due(monkeypatch):
@@ -1350,6 +1450,28 @@ def test_forgot_password_sms_route_is_generic_and_uses_stored_contact(monkeypatc
         assert send_sms.await_args.args[3] == "company-1"
     else:
         send_sms.assert_not_awaited()
+
+
+def test_forgot_password_email_does_not_send_sms(monkeypatch):
+    import server
+
+    send_sms, send_email = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(server, "_send_password_reset_sms", send_sms)
+    monkeypatch.setattr(server, "_send_password_reset_email", send_email)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        users=SimpleNamespace(find_one=AsyncMock(return_value={
+            "email": "user@example.com", "phone": "+5971234567",
+        })),
+        password_reset_tokens=SimpleNamespace(update_one=AsyncMock()),
+    ))
+
+    async def request():
+        async with AsyncClient(transport=ASGITransport(app=server.app), base_url="http://test") as client:
+            return await client.post("/api/auth/forgot-password", json={"email": "user@example.com", "channel": "email"})
+
+    assert asyncio.run(request()).status_code == 200
+    send_email.assert_awaited_once()
+    send_sms.assert_not_awaited()
 
 
 @pytest.mark.parametrize("channel", ["whatsapp", "sms"])

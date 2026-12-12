@@ -30,8 +30,9 @@ export function registrationCheckoutPath(invoiceId, provider, method, back = '/a
   return `/saas/uni5pay/${id}?method=${encodeURIComponent(method)}&back=${returnTo}`;
 }
 
-export function savePendingGoogleRegistration(plan) {
+export function savePendingGoogleRegistration(plan, mode = 'paid') {
   try {
     sessionStorage.setItem('pending_google_registration_plan', plan || 'starter');
+    sessionStorage.setItem('pending_google_registration_mode', mode);
   } catch { /* ignore */ }
 }

@@ -43,7 +43,10 @@ test('shows platform metrics and navigates to the selected management page', asy
     expect(host.querySelector('[data-testid="saas-platform-companies"]').textContent).toBe('8');
     expect(host.querySelector('[data-testid="saas-platform-online"]').textContent).toBe('2');
     expect(host.querySelector('[data-testid="saas-kpi-overdue"]').textContent).toContain('3');
-    expect(host.querySelector('[data-testid="online-row-one"]').textContent).toContain('Voorbeeld');
+    expect(host.querySelector('[data-testid="online-section"]')).toBeNull();
+    expect(host.querySelector('[data-testid="offline-section"]')).toBeNull();
+    expect(host.textContent).not.toContain('Nu online');
+    expect(host.textContent).not.toContain('Recent gezien');
     expect(host.querySelector('[data-testid="danger-zone"]')).toBeNull();
     await act(async () => host.querySelector('[data-testid="saas-quick-saas_invoices"]').click());
     expect(navigate.mock.calls[0][0].detail).toBe('saas_invoices');
@@ -52,18 +55,20 @@ test('shows platform metrics and navigates to the selected management page', asy
   }
 });
 
-test('keeps global totals while filtering company activity to the selected scope', async () => {
+test('keeps global totals while filtering expiring trials to the selected scope', async () => {
   useAuth.mockReturnValue({ activeCompanyId: 'one' });
+  const trialEndsAt = new Date(Date.now() + 86400000).toISOString();
   api.get.mockImplementation((path) => Promise.resolve({ data: path.endsWith('/overview')
     ? { companies_total: 2 }
     : { companies: [
-      { id: 'one', name: 'Eerste', online: true, billing_status: 'active' },
-      { id: 'two', name: 'Tweede', online: true, billing_status: 'active' },
+      { id: 'one', name: 'Eerste', billing_status: 'trial', trial_ends_at: trialEndsAt },
+      { id: 'two', name: 'Tweede', billing_status: 'trial', trial_ends_at: trialEndsAt },
     ] } }));
   await act(async () => root.render(<SaasOverview />));
   expect(host.querySelector('[data-testid="saas-platform-companies"]').textContent).toBe('2');
-  expect(host.querySelector('[data-testid="online-row-one"]')).not.toBeNull();
-  expect(host.querySelector('[data-testid="online-row-two"]')).toBeNull();
+  expect(host.querySelector('[data-testid="trial-expiring-section"]').textContent).toContain('Proefperiode verloopt binnen 3 dagen · 1');
+  expect(host.querySelector('[data-testid="trial-expiring-row-one"]').textContent).toContain('Eerste');
+  expect(host.querySelector('[data-testid="trial-expiring-row-two"]')).toBeNull();
   expect(host.querySelector('[data-testid="scope-global-overview-note"]')).not.toBeNull();
 });
 
@@ -77,6 +82,29 @@ test('shows an error and unavailable values if overview data cannot be loaded', 
   expect(host.querySelector('[data-testid="saas-overview-retry"]')).not.toBeNull();
   expect(host.textContent).toContain('Niet beschikbaar');
   expect(host.textContent).toContain('Niet vastgesteld');
+});
+
+test.each([
+  ['reachable', 'Website bereikbaar'],
+  ['unavailable', 'Websitecontrole mislukt'],
+  ['disabled', 'Uitgeschakeld'],
+  ['not_configured', 'Niet ingesteld'],
+])('shows the Uni5Pay website status: %s', async (status, label) => {
+  api.get.mockImplementation((path) => Promise.resolve({ data:
+    path === '/superadmin/uni5pay-health' ? { status } : path.endsWith('/overview') ? {} : { companies: [] },
+  }));
+  await act(async () => root.render(<SaasOverview />));
+  expect(host.textContent).toContain(label);
+  expect(host.textContent).toContain('niet de API-sleutel of betalingen');
+});
+
+test('does not claim the provider is reachable when the status request fails', async () => {
+  api.get.mockImplementation((path) => path === '/superadmin/uni5pay-health'
+    ? Promise.reject(new Error('niet beschikbaar'))
+    : Promise.resolve({ data: path.endsWith('/overview') ? {} : { companies: [] } }));
+  await act(async () => root.render(<SaasOverview />));
+  expect(host.textContent).toContain('Niet gecontroleerd');
+  expect(host.textContent).not.toContain('Website bereikbaar');
 });
 
 test('shows actual monthly amounts, balances and plan distribution per currency', async () => {

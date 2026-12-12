@@ -17,7 +17,7 @@ export default function KioskSettingsPage({ id, onBack, user }) {
     () => availableInstellingenSections(activeCompany?.limits),
     [activeCompany?.limits],
   );
-  const [sec, setSec] = useState(sections.some((s) => s.id === sectionId) ? sectionId : 'abonnement');
+  const [sec, setSec] = useState(sections.some((s) => s.id === sectionId) ? sectionId : 'bedrijf');
   const [visited, setVisited] = useState(() => new Set([sec]));
   const [query, setQuery] = useState('');
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
@@ -25,7 +25,7 @@ export default function KioskSettingsPage({ id, onBack, user }) {
     if (sections.some((s) => s.id === sectionId)) setSec(sectionId);
   }, [sectionId, sections]);
   useEffect(() => {
-    if (!sections.some((s) => s.id === sec)) setSec('abonnement');
+    if (!sections.some((s) => s.id === sec)) setSec('bedrijf');
   }, [sections, sec]);
   useEffect(() => {
     setVisited((v) => (v.has(sec) ? v : new Set(v).add(sec)));

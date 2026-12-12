@@ -53,6 +53,26 @@ beforeEach(() => {
   });
 });
 
+test('trial entry preselects the trial and still permits direct payment', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<RegisterModal open initialMode="trial" onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-mode-trial"]').checked).toBe(true);
+    expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(false);
+    await act(async () => host.querySelector('[data-testid="register-mode-paid"]').click());
+    expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(true);
+    await act(async () => root.render(<RegisterModal open={false} onClose={jest.fn()} />));
+    await act(async () => root.render(<RegisterModal open onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('preserves the registration language choice', async () => {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -145,6 +165,7 @@ test('continues from the registration form to payment in the same flow', async (
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
+
   };
   const next = async () => act(async () => host.querySelector('[data-testid="register-next"]').click());
   try {
@@ -178,6 +199,48 @@ test('continues from the registration form to payment in the same flow', async (
     expect(flow.querySelector('[data-testid="registration-desktop-brand"]')).not.toBeNull();
     expect(flow.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
     expect(flow.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('starts a 14-day trial without opening the payment flow', async () => {
+  register.mockResolvedValue({ company: { slug: 'testbedrijf', billing_status: 'trial' } });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const fill = async (testId, value) => {
+    const input = host.querySelector(`[data-testid="${testId}"]`);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const next = async () => act(async () => host.querySelector('[data-testid="register-next"]').click());
+  try {
+    await act(async () => root.render(<RegisterModal open initialPlan="starter" initialMode="trial" onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-mode-trial"]').checked).toBe(true);
+    expect(host.textContent).toContain('Stap 1 van 4');
+    expect(host.querySelector('[data-testid="registration-payment-brand"]').textContent).toContain('Gratis proberen');
+    await fill('register-company', 'Testbedrijf');
+    await next();
+    await fill('register-name', 'Test Gebruiker');
+    await next();
+    await fill('register-email', 'test@example.com');
+    await fill('register-password', 'password123');
+    await fill('register-personal-pin', '1234');
+    await fill('register-personal-pin-confirm', '1234');
+    await next();
+    expect(host.querySelector('[data-testid="register-next"]').textContent).toContain('Proefperiode starten');
+    await next();
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ registration_mode: 'trial' }));
+    expect(host.querySelector('[data-testid="register-trial-success"]').textContent).toContain('zonder bevestiging volgt geen factuur');
+    expect(host.querySelector('[data-testid="registration-payment-brand"]').textContent).toContain('Gratis proberen');
+    expect(host.querySelector('[data-testid="registration-payment-stripe-card"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
