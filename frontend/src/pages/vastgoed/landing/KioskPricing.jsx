@@ -1,13 +1,45 @@
 // Beheerderskiosk en prijsvergelijker voor de landing.
-import { useMemo, useState } from 'react';
-import { ArrowRight, Building2, Minus, Plus, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Building2, ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, Sparkles } from 'lucide-react';
 import { EditableText, EditableImage, useEditable } from '../../../lib/landing-editable';
 import { translateMarketingText } from '../../../lib/marketing-language';
 import { NAVY } from './LandingTop';
 
 export function KioskShowcase({ screens }) {
-  const { language } = useEditable();
+  const { language, editMode } = useEditable();
   const [main, ...details] = screens;
+  const [first, setFirst] = useState(0);
+  const [visible, setVisible] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024 ? 3 : typeof window !== 'undefined' && window.innerWidth >= 768 ? 2 : 1);
+  const [paused, setPaused] = useState(false);
+  const [interacting, setInteracting] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const last = Math.max(0, details.length - visible);
+  const stacked = editMode || visible === 1;
+
+  useEffect(() => {
+    const updateWidth = () => setVisible(window.innerWidth >= 1024 ? 3 : window.innerWidth >= 768 ? 2 : 1);
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const updateMotion = () => setReducedMotion(!!motion?.matches);
+    updateWidth();
+    updateMotion();
+    window.addEventListener('resize', updateWidth);
+    motion?.addEventListener?.('change', updateMotion);
+    return () => {
+      window.removeEventListener('resize', updateWidth);
+      motion?.removeEventListener?.('change', updateMotion);
+    };
+  }, []);
+
+  useEffect(() => { setFirst((current) => Math.min(current, last)); }, [last]);
+
+  useEffect(() => {
+    if (editMode || visible !== 3 || paused || interacting || reducedMotion || last === 0) return undefined;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setFirst((current) => current >= last ? 0 : current + 1);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [editMode, visible, paused, interacting, reducedMotion, last]);
+
   return (
     <section id="kiosk" className="relative bg-[#FBF8F5] py-16 lg:py-24 overflow-hidden" data-testid="kiosk-section">
       <div className="absolute -top-32 -right-32 w-[520px] h-[520px] rounded-full opacity-25 blur-3xl pointer-events-none" style={{ background: 'radial-gradient(circle, #FF8A3D, transparent 65%)' }} />
@@ -35,21 +67,45 @@ export function KioskShowcase({ screens }) {
               className="block w-full rounded-lg" />
           </div>
         </div>
-        <div className="mt-10 grid md:grid-cols-3 gap-5">
-          {details.map((screen, i) => (
-            <div key={screen.src} data-testid={`kiosk-screen-${i + 1}`}
-              className="bg-white rounded-xl p-4 shadow-[0_8px_24px_-14px_rgba(11,27,63,0.18)]">
-              <div className="rounded-lg overflow-hidden bg-slate-100">
-                <EditableImage path={`marketing.admin_kiosk.screens.${i + 1}.img`} fallback={screen.src}
-                  alt={translateMarketingText(screen.label, language)} label={`Startpagina · Beheerderskiosk afbeelding ${i + 2}`}
-                  className="block w-full" />
-              </div>
-              <div className="mt-4">
-                <EditableText path={`marketing.admin_kiosk.screens.${i + 1}.label`} fallback={screen.label} as="p" label={`Startpagina · Beheerderskiosk scherm ${i + 2}`} className="text-[17px] font-black" style={{ color: NAVY }} />
-                <EditableText path={`marketing.admin_kiosk.screens.${i + 1}.desc`} fallback={screen.desc} as="p" label={`Startpagina · Beheerderskiosk scherm ${i + 2} toelichting`} className="text-[13px] text-slate-500 mt-0.5" />
-              </div>
+        <div className="mt-10" onMouseEnter={() => setInteracting(true)} onMouseLeave={() => setInteracting(false)}
+          onFocus={() => setInteracting(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setInteracting(false); }}>
+          {!stacked && <div className="mb-4 flex items-center justify-end gap-2">
+            <button type="button" onClick={() => setPaused((value) => !value)} disabled={reducedMotion}
+              aria-label={translateMarketingText(paused ? 'Automatisch schuiven hervatten' : 'Automatisch schuiven pauzeren', language)}
+              className="hidden lg:inline-flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0B1B3F] disabled:opacity-40">
+              {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+            </button>
+            <span className="px-2 text-sm font-bold text-slate-500" data-testid="kiosk-carousel-position">{first + 1}–{Math.min(first + visible, details.length)} / {details.length}</span>
+            <button type="button" onClick={() => setFirst((current) => current <= 0 ? last : current - 1)}
+              aria-label={translateMarketingText('Vorig scherm', language)} className="h-10 w-10 rounded-full bg-white text-[#0B1B3F] inline-flex items-center justify-center">
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <button type="button" onClick={() => setFirst((current) => current >= last ? 0 : current + 1)}
+              aria-label={translateMarketingText('Volgend scherm', language)} className="h-10 w-10 rounded-full bg-white text-[#0B1B3F] inline-flex items-center justify-center">
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </div>}
+          <div className={stacked ? '' : 'overflow-hidden'}>
+            <div className={stacked ? 'grid md:grid-cols-3 gap-5' : 'flex motion-safe:transition-transform motion-safe:duration-500'}
+              style={stacked ? undefined : { transform: `translateX(-${first * 100 / visible}%)` }}>
+              {details.map((screen, i) => (
+                <div key={screen.src} data-testid={`kiosk-screen-${i + 1}`} aria-hidden={!stacked && (i < first || i >= first + visible) ? 'true' : undefined}
+                  className={stacked ? '' : 'w-full md:w-1/2 lg:w-1/3 shrink-0 px-2'}>
+                  <div className="h-full bg-white rounded-xl p-4 shadow-[0_8px_24px_-14px_rgba(11,27,63,0.18)]">
+                    <div className="aspect-[8/5] rounded-lg overflow-hidden bg-slate-100">
+                      <EditableImage path={`marketing.admin_kiosk.screens.${i + 1}.img`} fallback={screen.src}
+                        alt={translateMarketingText(screen.label, language)} label={`Startpagina · Beheerderskiosk afbeelding ${i + 2}`}
+                        className="block w-full h-full object-contain" wrapperClassName="block w-full h-full" />
+                    </div>
+                    <div className="mt-4">
+                      <EditableText path={`marketing.admin_kiosk.screens.${i + 1}.label`} fallback={screen.label} as="p" label={`Startpagina · Beheerderskiosk scherm ${i + 2}`} className="text-[17px] font-black" style={{ color: NAVY }} />
+                      <EditableText path={`marketing.admin_kiosk.screens.${i + 1}.desc`} fallback={screen.desc} as="p" label={`Startpagina · Beheerderskiosk scherm ${i + 2} toelichting`} className="text-[13px] text-slate-500 mt-0.5" />
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
+          </div>
         </div>
       </div>
     </section>

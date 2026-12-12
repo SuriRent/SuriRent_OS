@@ -87,6 +87,10 @@ const SHOTS = {
   kioskFinancieel: '/marketing/beheer-kiosk-financieel.png',
   kioskFacturen: '/marketing/beheer-kiosk-facturen.png',
   kioskGeschiedenis: '/marketing/beheer-kiosk-geschiedenis.png',
+  kioskBetaalmethoden: '/marketing/beheer-kiosk-betaalmethoden.png',
+  kioskRegeling: '/marketing/beheer-kiosk-regeling.png',
+  kioskOnderhoud: '/marketing/beheer-kiosk-onderhoud.png',
+  kioskVerhuizing: '/marketing/beheer-kiosk-verhuizing.png',
 };
 
 // =============================================================================
@@ -275,6 +279,10 @@ export function KioskSection() {
     { src: SHOTS.kioskFinancieel, label: 'Financieel overzicht', desc: 'Bekijk achterstand en openstaande huur per huurder.' },
     { src: SHOTS.kioskFacturen, label: 'Facturen selecteren', desc: 'Kies eenvoudig welke facturen u wilt betalen.' },
     { src: SHOTS.kioskGeschiedenis, label: 'Betalingsgeschiedenis', desc: 'Bekijk eerdere betalingen en kwitanties.' },
+    { src: SHOTS.kioskBetaalmethoden, label: 'Betaalmethoden', desc: 'Kies een beschikbare betaalmethode. Beschikbaarheid hangt af van uw instellingen.' },
+    { src: SHOTS.kioskRegeling, label: 'Regeling afspreken', desc: 'Spreek een betalingsregeling af voor openstaande facturen.' },
+    { src: SHOTS.kioskOnderhoud, label: 'Onderhoud melden', desc: 'Leg een onderhoudsmelding voor een woning vast.' },
+    { src: SHOTS.kioskVerhuizing, label: 'Verhuizing melden', desc: 'Registreer het vertrek en bekijk de eindafrekening.' },
   ];
   return <KioskShowcase screens={screens} />;
 }
