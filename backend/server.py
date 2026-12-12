@@ -17000,6 +17000,7 @@ async def create_invoice(body: InvoiceCreate, user=Depends(get_current_user)):
         "invoice_date": inv_date_iso,
         "due_date": due_date_iso,
         "status": "open",
+        "paid_amount": 0.0,
         "created_at": iso(now_utc()),
     }
     await db.invoices.insert_one(doc)
@@ -17057,6 +17058,7 @@ async def create_historical_invoice(body: HistoricalInvoiceCreate, user=Depends(
         "invoice_date": invoice_date_iso,
         "due_date": due_date_iso,
         "status": "open",
+        "paid_amount": 0.0,
         "created_at": iso(dt),
         "is_historical": True,
         "description": body.description.strip(),

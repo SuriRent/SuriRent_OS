@@ -2,6 +2,7 @@ import ast
 import asyncio
 import copy
 import hashlib
+import logging
 import math
 import re
 import uuid
@@ -24,6 +25,7 @@ _deps.get_kiosk_session = lambda: None
 _deps.get_tenant_session = lambda: None
 
 from routes import rent_checkout as checkout
+from messente_service import whatsapp_variables
 from models import PaymentIn
 
 METHODS = checkout._methods
@@ -241,10 +243,93 @@ def test_automatic_invoice_sms_combines_open_balances_and_refreshes_checkout(sto
     assert summary["amount"] == 80
 
 
-def test_automatic_invoice_does_not_guess_paid_legacy_invoice_with_fee(store):
+def test_automatic_invoice_uni5pay_payment_books_combined_balance_once(store, monkeypatch):
+    new_invoice = store.invoices.rows[0]
+    older_invoice = {**new_invoice, "id": "older", "invoice_number": "F2026-000",
+                     "amount": 70, "paid_amount": 10, "period_month": 11}
+    store.invoices.rows.append(older_invoice)
+    monkeypatch.setattr(checkout, "_methods", AsyncMock(return_value=[{"id": "uni5pay_link"}]))
+    create = AsyncMock(return_value={
+        "id": "provider-a", "payment_link": "https://payment.example.test/test", "mode": "test",
+    })
+    monkeypatch.setattr(checkout.uni5pay, "_create_request", create)
+    checkout._provider_tx.return_value = {"status": "paid", "original_amount": "160.00", "currency": "SRD"}
+    context = {
+        "db": store, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
+        "Optional": Optional, "List": List, "asyncio": asyncio,
+        "_next_receipt_number": AsyncMock(return_value="B001"), "new_id": lambda: "payment-a",
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+    }
+    for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
+                     "_create_payment_doc", "_book_rent_checkout"):
+        server_function(function, context)
+    monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(side_effect=context["_book_rent_checkout"]))
+
+    notify_context = {
+        "get_company_section": _deps.get_company_section,
+        "whatsapp_variables": whatsapp_variables,
+        "_brand_name_of": AsyncMock(return_value="Testbedrijf"),
+        "_public_url": lambda path: f"https://app.example.test{path}",
+        "_logging": logging,
+    }
+    notify = server_function("_notify_auto_invoice_sms", notify_context)
+    asyncio.run(notify(new_invoice, store.tenants.rows[0]))
+    message = _deps.send_company_sms.await_args.args[3]
+    assert "Nieuwe factuur F2026-001 open SRD 100.00. Overig open SRD 60.00. Totaal SRD 160.00." in message
+    token = message.split("/huur/")[1].split()[0]
+    assert asyncio.run(checkout.checkout(token, Response()))["amount"] == 160
+    pending = asyncio.run(checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response()))
+    assert pending["status"] == "pending"
+    assert create.await_args.args[0].amount == 160
+    result = asyncio.run(checkout.checkout(token, Response()))
+    assert result["status"] == "paid"
+    assert [row["paid_amount"] for row in store.invoices.rows] == [100, 70]
+    assert [row["status"] for row in store.invoices.rows] == ["paid", "paid"]
+    assert len(store.payments.rows) == 1
+    assert sum(row["amount"] for row in store.payments.rows[0]["allocations"]) == 160
+    assert asyncio.run(checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response()))["status"] == "paid"
+    assert len(store.payments.rows) == 1
+    create.assert_awaited_once()
+    checkout.uni5pay.consume_uni5pay_payment.assert_awaited_once()
+
+
+@pytest.mark.parametrize("provider_fields", [
+    {"original_amount": "99.99"},
+    {"original_amount": None},
+    {"currency": "USD"},
+    {"status": None},
+])
+def test_uni5pay_mismatched_confirmation_requires_review_without_booking(store, monkeypatch, provider_fields):
+    monkeypatch.setattr(checkout, "_methods", AsyncMock(return_value=[{"id": "uni5pay_link"}]))
+    create = AsyncMock(return_value={
+        "id": "provider-a", "payment_link": "https://payment.example.test/test", "mode": "test",
+    })
+    monkeypatch.setattr(checkout.uni5pay, "_create_request", create)
+    asyncio.run(send())
+    asyncio.run(start("uni5pay_link"))
+    checkout._provider_tx.return_value = {
+        "status": "paid", "original_amount": "100.00", "currency": "SRD", **provider_fields,
+    }
+
+    with pytest.raises(HTTPException, match="niet overeen"):
+        asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert store.rent_checkouts.rows[0]["status"] == "review"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
+    assert asyncio.run(start("uni5pay_link"))["status"] == "review"
+    create.assert_awaited_once()
+    checkout.uni5pay.consume_uni5pay_payment.assert_not_awaited()
+    _deps.book_rent_checkout.assert_not_awaited()
+
+
+@pytest.mark.parametrize("legacy", [
+    {"status": "paid", "amount_due": 120, "paid_amount": None},
+    {"status": "open", "paid_amount": None},
+])
+def test_automatic_invoice_does_not_guess_unknown_legacy_balance(store, legacy):
     store.invoices.rows.append({
-        **store.invoices.rows[0], "id": "legacy", "status": "paid",
-        "amount_due": 120, "paid_amount": None,
+        **store.invoices.rows[0], "id": "legacy", **legacy,
     })
     result = asyncio.run(checkout.send_automatic_invoice_checkout(
         store.invoices.rows[0], store.tenants.rows[0], purpose="Nieuwe factuur",
@@ -252,6 +337,44 @@ def test_automatic_invoice_does_not_guess_paid_legacy_invoice_with_fee(store):
     ))
     assert result is None
     _deps.send_company_sms.assert_not_awaited()
+
+
+@pytest.mark.parametrize("historical", [False, True])
+def test_new_manual_invoices_include_known_balance_in_automatic_checkout(store, historical):
+    store.apartments = Collection([{
+        "id": "apartment-a", "company_id": "company-a", "rent_amount": 2, "currency": "SRD",
+    }])
+    store.company_settings = Collection()
+    context = {
+        "db": store, "Depends": Depends, "get_current_user": lambda: None,
+        "InvoiceCreate": SimpleNamespace, "HistoricalInvoiceCreate": SimpleNamespace,
+        "HTTPException": HTTPException, "datetime": datetime, "timezone": timezone,
+        "timedelta": timedelta, "company_id_of": _deps.company_id_of,
+        "scope": lambda user: {"company_id": user["company_id"]},
+        "_next_seq": AsyncMock(return_value=1), "new_id": lambda: "older-invoice",
+        "now_utc": checkout._now, "iso": lambda date: date.isoformat(),
+        "_compute_invoice_dates": lambda month, year, cfg: ("2026-11-01", "2026-11-15"),
+        "_enrich_invoice": AsyncMock(side_effect=lambda doc: doc),
+        "_apply_tenant_credit_to_invoice": AsyncMock(return_value=0),
+        "_reconcile_power_after_payment": AsyncMock(),
+    }
+    if historical:
+        body = SimpleNamespace(tenant_id="tenant-a", amount=2, date="2026-11-01",
+                               description="Oude factuur", currency="SRD")
+        create = server_function("create_historical_invoice", context)
+    else:
+        body = SimpleNamespace(tenant_id="tenant-a", period_month=11, period_year=2026)
+        create = server_function("create_invoice", context)
+    invoice = asyncio.run(create(body, USER))
+    assert invoice["paid_amount"] == 0
+
+    result = asyncio.run(checkout.send_automatic_invoice_checkout(
+        store.invoices.rows[0], store.tenants.rows[0], purpose="Nieuwe factuur",
+        focus_label="Nieuwe factuur", whatsapp_fallback={"template_kind": "reminder", "variables": {}},
+    ))
+    assert result["channel"] == "sms"
+    assert set(store.rent_checkouts.rows[0]["invoice_ids"]) == {"invoice-a", "older-invoice"}
+    assert store.rent_checkouts.rows[0]["amount_cents"] == 10200
 
 
 def test_automatic_invoice_without_online_method_returns_no_link(store):
