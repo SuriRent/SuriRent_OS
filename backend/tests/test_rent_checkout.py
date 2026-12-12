@@ -57,6 +57,8 @@ def matches(row, query):
                     return False
                 if op == "$lte" and (actual is None or actual > expected):
                     return False
+                if op == "$gte" and (actual is None or actual < expected):
+                    return False
                 if op == "$lt" and (actual is None or actual >= expected):
                     return False
                 if op == "$regex" and (not isinstance(actual, str) or re.search(expected, actual) is None):
@@ -291,6 +293,51 @@ def test_automatic_invoice_uni5pay_payment_books_combined_balance_once(store, mo
     assert len(store.payments.rows) == 1
     assert sum(row["amount"] for row in store.payments.rows[0]["allocations"]) == 160
     assert asyncio.run(checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response()))["status"] == "paid"
+    assert len(store.payments.rows) == 1
+    create.assert_awaited_once()
+    checkout.uni5pay.consume_uni5pay_payment.assert_awaited_once()
+
+
+def test_scheduled_invoice_reminder_through_confirmed_uni5pay_payment(store, monkeypatch):
+    invoice = store.invoices.rows[0]
+    invoice["due_date"] = (datetime.now().date() + timedelta(days=1)).isoformat()
+    store.company_settings = Collection([{
+        "company_id": "company-a", "invoicing": {"reminder_days_before": 3},
+    }])
+    store.sent_upcoming_invoice_reminders = Collection()
+    checkout._methods.return_value = [{"id": "uni5pay_link"}]
+    create = AsyncMock(return_value={"id": "provider-a", "payment_link": "https://payment.example.test/test"})
+    monkeypatch.setattr(checkout.uni5pay, "_create_request", create)
+    context = {
+        "db": store, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
+        "Optional": Optional, "List": List, "asyncio": asyncio,
+        "_next_receipt_number": AsyncMock(return_value="B001"), "new_id": lambda: "payment-a",
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+        "get_company_section": AsyncMock(side_effect=lambda cid, section: {"enabled": section == "messente"}),
+        "whatsapp_variables": whatsapp_variables, "_public_url": lambda path: f"https://app.example.test{path}",
+        "_notify_tenant": AsyncMock(), "_notify_company_admins": AsyncMock(), "_messente_send": AsyncMock(),
+    }
+    for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
+                     "_create_payment_doc", "_book_rent_checkout"):
+        server_function(function, context)
+    monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(side_effect=context["_book_rent_checkout"]))
+    reminder = server_function("_send_upcoming_invoice_reminders", context)
+
+    asyncio.run(reminder("company-a"))
+    asyncio.run(reminder("company-a"))
+    _deps.send_company_sms.assert_awaited_once()
+    message = _deps.send_company_sms.await_args.args[3]
+    assert "Herinnering: vervalt" in message and f"/huur/{TOKEN}" in message
+    assert asyncio.run(checkout.checkout(TOKEN, Response()))["amount"] == 100
+    assert asyncio.run(start("uni5pay_link"))["status"] == "pending"
+    assert not store.payments.rows
+    checkout._provider_tx.return_value = {"status": "paid", "original_amount": "100.00", "currency": "SRD"}
+    assert asyncio.run(checkout.checkout(TOKEN, Response()))["status"] == "paid"
+    assert store.invoices.rows[0]["paid_amount"] == 100
+    assert len(store.payments.rows) == 1
+    assert asyncio.run(start("uni5pay_link"))["status"] == "paid"
     assert len(store.payments.rows) == 1
     create.assert_awaited_once()
     checkout.uni5pay.consume_uni5pay_payment.assert_awaited_once()
@@ -2472,6 +2519,9 @@ def test_installment_sms_without_online_method_falls_back_to_ordinary_reminder(i
 
 def test_scheduled_installment_reminder_sends_live_overdue_checkout(installment_store, monkeypatch):
     store = installment_store
+    checkout._methods.return_value = [{"id": "uni5pay_link"}]
+    create = AsyncMock(return_value={"id": "uni-tx", "payment_link": "https://pay.example.test/uni"})
+    monkeypatch.setattr(checkout.uni5pay, "_create_request", create)
     store.payment_plan_installments.aggregate = lambda pipeline: Cursor([{
         "_id": {"tenant_id": "tenant-a", "company_id": "company-a", "currency": "SRD"},
         "installment_ids": ["overdue"], "overdue_count": 1, "overdue_total": 30,
@@ -2493,6 +2543,18 @@ def test_scheduled_installment_reminder_sends_live_overdue_checkout(installment_
     assert "Achterstallige termijnen SRD 30.00" in message and f"/huur/{TOKEN}" in message
     assert store.rent_checkouts.rows[0]["installment_ids"] == ["overdue"]
     fallback.assert_not_awaited()
+    assert asyncio.run(checkout.checkout(TOKEN, Response()))["amount"] == 30
+    assert asyncio.run(start("uni5pay_link"))["status"] == "pending"
+    assert not store.payments.rows
+    checkout._provider_tx.return_value = {"status": "paid", "original_amount": "30.00", "currency": "SRD"}
+    assert asyncio.run(checkout.checkout(TOKEN, Response()))["status"] == "paid"
+    assert store.invoices.rows[0]["paid_amount"] == 30
+    assert [row["status"] for row in store.payment_plan_installments.rows] == ["paid", "pending"]
+    assert len(store.payments.rows) == 1
+    assert asyncio.run(start("uni5pay_link"))["status"] == "paid"
+    assert len(store.payments.rows) == 1
+    create.assert_awaited_once()
+    checkout.uni5pay.consume_uni5pay_payment.assert_awaited_once()
 
 
 def test_multiple_plans_checkout_is_scoped_and_books_only_due_items(installment_store):
