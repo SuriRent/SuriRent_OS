@@ -22855,6 +22855,7 @@ async def _test_messente_settings(cfg: dict, body: Optional[SettingsTestIn], bra
                 variables = {"1": "123456"}
             await send_whatsapp(cfg, target, test_msg, template_kind=template_kind, variables=variables)
         else:
+            test_msg = "Dit is een testbericht van uw Messente SMS-koppeling."
             if company_id:
                 await _send_company_sms(company_id, cfg, target, test_msg, "Testbericht")
             else:
