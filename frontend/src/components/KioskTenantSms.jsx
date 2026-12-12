@@ -29,6 +29,7 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
   const [action, setAction] = useState('message');
   const [documentId, setDocumentId] = useState('');
   const [message, setMessage] = useState('');
+  const [includePaymentLink, setIncludePaymentLink] = useState(true);
   const [error, setError] = useState('');
   const [sent, setSent] = useState('');
   const [sending, setSending] = useState(false);
@@ -56,6 +57,7 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
       await api.post(`/kiosk/tenants/${apartment.tenant_id}/sms`, {
         action, document_id: needsDocument ? documentId : null,
         message: action === 'message' ? message : '',
+        ...(action === 'reminder' ? { include_payment_link: includePaymentLink } : {}),
       });
       setSent('SMS aangenomen door Messente. De aflevering is nog niet bevestigd.');
       if (action === 'message') setMessage('');
@@ -121,7 +123,23 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
               <p className="mt-1 text-sm text-slate-500">De link blijft 30 dagen geldig.</p>
             </div>
           )}
-          {action === 'reminder' && <p className="text-sm text-slate-600">Verstuur een herinnering voor de openstaande facturen.</p>}
+          {action === 'reminder' && (
+            <div className="space-y-3">
+              <p className="text-sm text-slate-600">Verstuur een herinnering voor de openstaande facturen.</p>
+              <div className="rounded-xl border border-orange-200 bg-orange-50 p-3">
+                <label className="flex items-start gap-3 text-sm font-bold text-slate-900">
+                  <input type="checkbox" checked={includePaymentLink} disabled={sending}
+                    onChange={(event) => setIncludePaymentLink(event.target.checked)}
+                    className="mt-1" data-testid="tenant-sms-payment-link" />
+                  Persoonlijke betaallink toevoegen
+                </label>
+                <p className="mt-2 text-xs text-slate-600">
+                  De huurder kan direct online betalen met uw geactiveerde betaalmethoden.
+                  De link is zeven dagen geldig. Het bericht mag maximaal twee SMS-delen zijn.
+                </p>
+              </div>
+            </div>
+          )}
           {action === 'signature' && <p className="text-sm text-slate-600">Verstuur een eenmalige handtekeninglink die 24 uur geldig is.</p>}
           <button type="button" onClick={send} disabled={!canSend} data-testid="tenant-sms-send"
             className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 font-bold text-white disabled:opacity-50">

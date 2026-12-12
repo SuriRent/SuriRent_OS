@@ -291,6 +291,7 @@ async def consume_mope_payment(
     tenant_id: str,
     amount: float,
     currency: str,
+    before_consume=None,
 ) -> dict:
     tx = await _get_payment(payment_id, company_id=company_id, tenant_id=tenant_id)
     if tx["status"] != "paid":
@@ -300,6 +301,8 @@ async def consume_mope_payment(
     amount_cents = _amount_to_cents(amount)
     if amount_cents > tx["amount_cents"]:
         raise HTTPException(400, "Bedrag is hoger dan de Mopé-betaling")
+    if before_consume:
+        await before_consume()
     updated = await _deps.db.kiosk_mope_payments.find_one_and_update(
         {
             "payment_request_id": payment_id,

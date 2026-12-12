@@ -69,6 +69,19 @@ test.each([
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test('installment checkout shows only the overdue terms and their total', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, kind: 'termijnen', amount: 30, invoices: [],
+    installments: [{ sequence: 1, due_date: '2026-01-01', amount: 30 }],
+  } });
+  await render();
+  expect(host.textContent).toContain('Achterstallige termijnen betalen');
+  expect(host.textContent).toContain('toekomstige termijnen niet');
+  expect(host.textContent).toContain('Termijn 1');
+  expect(host.textContent).toContain('SRD 30');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
 test('only the backend can confirm payment and polling never creates another request', async () => {
   await render();
   await click(button('Creditcard'));

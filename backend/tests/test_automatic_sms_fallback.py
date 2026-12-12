@@ -311,7 +311,9 @@ def test_expired_code_and_concurrent_workers_do_not_duplicate_fallback(env):
     whatsapp.assert_awaited_once()
 
 
-def test_automatic_invoice_reminders_send_sms_first_and_keep_dedup(env):
+def test_automatic_invoice_reminders_send_sms_first_and_keep_dedup(env, monkeypatch):
+    from routes import rent_checkout
+    monkeypatch.setattr(rent_checkout, "send_automatic_invoice_checkout", AsyncMock(return_value=None))
     context, history, sms, whatsapp = env
     markers = []
     invoice = {"id": "invoice", "company_id": "company", "tenant_id": "tenant", "amount": 100,

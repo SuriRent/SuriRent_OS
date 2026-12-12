@@ -88,6 +88,7 @@ export default function RentCheckout() {
 
   const paid = data?.status === 'paid';
   const debt = data?.kind === 'restschuld';
+  const installments = data?.kind === 'termijnen';
   const inactive = ['failed', 'review', 'settled'].includes(data?.status);
   const paymentUrl = data?.payment?.url || data?.payment?.redirect_url;
 
@@ -104,6 +105,7 @@ export default function RentCheckout() {
             </p>
             <h1 className="text-2xl font-black text-slate-900">{debt
               ? paid ? 'Restschuldbetaling ontvangen' : 'Uw restschuld betalen'
+              : installments ? paid ? 'Termijnbetaling ontvangen' : 'Achterstallige termijnen betalen'
               : paid ? 'Huurbetaling ontvangen' : 'Uw huur betalen'}</h1>
             {data && <p className="mt-1 text-sm text-slate-600">U betaalt aan {data.company_name}.</p>}
           </header>
@@ -124,6 +126,15 @@ export default function RentCheckout() {
               </div>
               <div className="divide-y divide-slate-100">
                 {debt && <p className="py-3 text-sm text-slate-600">Restschuld na vertrek, inclusief de borgverrekening.</p>}
+                {installments && <p className="py-3 text-sm text-slate-600">Alleen achterstallige termijnen zijn opgenomen; toekomstige termijnen niet.</p>}
+                {(data.installments || []).map((item, index) => <div key={`${item.due_date}-${item.sequence}-${index}`}
+                  className="flex items-center justify-between gap-3 py-3 text-sm">
+                  <div>
+                    <p className="font-bold text-slate-900">Termijn {item.sequence}</p>
+                    <p className="text-slate-500">Vervaldatum {item.due_date}</p>
+                  </div>
+                  {!paid && <span className="whitespace-nowrap font-semibold">{fmtMoney(item.amount, data.currency)}</span>}
+                </div>)}
                 {data.invoices.map((invoice) => <div key={invoice.id} className="flex items-center justify-between gap-3 py-3 text-sm">
                   <div>
                     <p className="font-bold text-slate-900">{invoice.invoice_number}</p>
@@ -136,7 +147,9 @@ export default function RentCheckout() {
                 <CheckCircle className="mb-3 h-10 w-10" />
                 <h2 className="text-xl font-black">Betaling gelukt!</h2>
                 <p className="mt-2 text-sm">Uw betaling is bevestigd en verwerkt in uw huuradministratie.</p>
-                <p className="mt-2 font-bold">Bonnummer: {data.receipt_number}</p>
+                <p className="mt-2 font-bold">{data.receipt_numbers?.length > 1
+                  ? `Bonnummers: ${data.receipt_numbers.join(', ')}`
+                  : `Bonnummer: ${data.receipt_number}`}</p>
                 {data.paid_at && <p className="mt-1 text-sm">Betaald op: {new Date(data.paid_at).toLocaleString('nl-NL')}</p>}
                 <button type="button" onClick={() => window.print()} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-3 font-bold print:hidden">
                   <Printer className="h-4 w-4" /> Betaalbewijs afdrukken
@@ -144,6 +157,7 @@ export default function RentCheckout() {
               </div>}
               {data.status === 'settled' && <p role="status" className="rounded-2xl bg-emerald-50 p-4 text-emerald-900">
                 {debt ? 'Deze restschuld staat niet meer open. U hoeft via deze link niet opnieuw te betalen.'
+                  : installments ? 'Deze achterstallige termijnen staan niet meer open. U hoeft niet opnieuw te betalen.'
                   : 'Deze huurfacturen zijn inmiddels voldaan. U hoeft niet opnieuw te betalen.'}
               </p>}
               {data.status === 'review' && <p role="alert" className="rounded-2xl bg-amber-50 p-4 text-amber-900">

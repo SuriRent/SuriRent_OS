@@ -42,6 +42,8 @@ async def test_payment_overflow_allocates_to_next_invoice():
          "period_month": 4, "period_year": 2026, "status": "open",
          "created_at": "2026-04-01T00:00:00+00:00"},
     ])
+    payment_id = f"{test_tag}-payment"
+    await db.payments.insert_one({"id": payment_id, "tenant_id": test_tag})
 
     # Simuleer betaling van 15.000 — gebruik de helpers uit server.py direct
     import sys
@@ -60,7 +62,7 @@ async def test_payment_overflow_allocates_to_next_invoice():
     overflow = round(pay_amt - primary, 2)
 
     await srv._apply_payment_to_invoice(
-        matched["id"], primary, payment_id="test-pay-1",
+        matched["id"], primary, payment_id=payment_id,
         paid_at="2026-05-01T00:00:00+00:00", method="cash",
     )
     if overflow > 0:
@@ -73,7 +75,7 @@ async def test_payment_overflow_allocates_to_next_invoice():
         ).sort([("period_year", 1), ("period_month", 1)]):
             other_ids.append(inv["id"])
         await srv._allocate_payment_to_invoices(
-            other_ids, overflow, payment_id="test-pay-1",
+            other_ids, overflow, payment_id=payment_id,
             paid_at="2026-05-01T00:00:00+00:00", method="cash",
         )
 
