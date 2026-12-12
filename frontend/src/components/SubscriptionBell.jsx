@@ -117,8 +117,12 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
     out.push({ id: 'past-due', tone: 'red', icon: AlertTriangle, title: 'Abonnementsbetaling achterstallig', text: me.access_restricted
       ? 'Beheerfuncties zijn beperkt. Betaal alle achterstallige facturen om toegang te herstellen.'
       : `Betaal binnen ${me.grace_days_left} ${me.grace_days_left === 1 ? 'dag' : 'dagen'} om beperkte toegang te voorkomen.` });
-  } else if (me.status === 'trial' && me.days_left != null && me.days_left <= 7) {
-    out.push({ id: 'trial', tone: 'amber', icon: Clock, title: `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}`, text: me.trial_requires_consent && !me.trial_consent_recorded ? `Op ${fmtDate(me.trial_ends_at)}. Kies zelf of u wilt doorgaan.` : `Op ${fmtDate(me.trial_ends_at)}. Rond de eerste betaling af om door te gaan.` });
+  } else if (me.status === 'trial' && ((me.trial_requires_consent && !me.trial_consent_recorded)
+    || (me.days_left != null && me.days_left <= 7))) {
+    const trialDate = me.trial_ends_at ? `Op ${fmtDate(me.trial_ends_at)}. ` : '';
+    out.push({ id: 'trial', tone: 'amber', icon: Clock,
+      title: me.days_left != null ? `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}` : 'Uw proefperiode',
+      text: me.trial_requires_consent && !me.trial_consent_recorded ? `${trialDate}Kies zelf of u wilt doorgaan.` : `${trialDate}Rond de eerste betaling af om door te gaan.` });
   } else if (me.status === 'active' && nextInvoiceAt && new Date(nextInvoiceAt) - now < 7 * DAY) {
     out.push({ id: 'renew', tone: 'amber', icon: Clock, title: 'Volgende factuur binnenkort', text: `Factuurdatum: ${billingInvoiceDate(nextInvoiceAt)}.` });
   }
@@ -302,7 +306,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
         <TriggerIcon className={compact ? (checkoutInPopup ? 'w-4 h-4' : 'w-5 h-5') : 'w-6 h-6 md:w-7 md:h-7 landscape:w-5 landscape:h-5'} strokeWidth={count > 0 ? 2.4 : 2} />
         {count > 0 && (
           <>
-            <span className={`absolute -top-1 -right-1 ${compact ? 'min-w-[16px] h-[16px] px-1 text-[9px]' : 'min-w-[20px] h-[20px] px-1.5 text-[10px]'} rounded-full text-white font-black flex items-center justify-center ring-2 ring-[#F7F8FA] ${urgent ? 'bg-red-500' : 'bg-[#FF5C00]'}`}
+            <span className={`absolute -top-1 -right-1 ${compact ? 'min-w-[16px] h-[16px] px-1 text-[9px]' : 'min-w-[20px] h-[20px] px-1.5 text-[10px]'} rounded-full text-white font-black flex items-center justify-center ring-2 ring-[#F7F8FA] ${checkoutInPopup || urgent ? 'bg-red-500' : 'bg-[#FF5C00]'}`}
               data-testid="subscription-bell-count">{count > 9 ? '9+' : count}</span>
             {urgent && <span className={`absolute -top-1 -right-1 ${compact ? 'w-[16px] h-[16px]' : 'w-[20px] h-[20px]'} rounded-full bg-red-400 opacity-60 animate-ping`} />}
           </>
