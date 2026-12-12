@@ -169,6 +169,7 @@ def store(monkeypatch):
         tenants=Collection([{"id": "tenant-a", "company_id": "company-a", "phone": "+5978123456",
                              "name": "Private tenant", "apartment_id": "apartment-a"}]),
         companies=Collection([{"id": "company-a", "name": "Landlord A"}]),
+        apartments=Collection([{"id": "apartment-a", "company_id": "company-a", "number": "A-101"}]),
         kiosk_stripe_payments=Collection(),
     )
     async def enrich(rows):
@@ -487,6 +488,52 @@ def test_public_summary_has_no_tenant_pii_or_completed_payment_secrets(store):
     store.invoices.rows.clear()
     result = asyncio.run(checkout.checkout(TOKEN, Response()))
     assert result["receipt_number"] == "B001" and "payment" not in result
+
+
+def test_paid_receipt_details_use_only_the_scoped_payment_and_its_allocations(store):
+    asyncio.run(send())
+    store.rent_checkouts.rows[0].update({
+        "status": "paid", "attempt_id": "attempt-a", "payment_id": "payment-a",
+        "receipt_number": "B001", "method": "uni5pay_link", "provider_id": "private-provider-id",
+    })
+    store.payments.rows.append({
+        "id": "payment-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "rent_checkout_id": "attempt-a", "status": "approved", "apartment_id": "apartment-a",
+        "allocations": [{"invoice_id": "invoice-a", "amount": 75},
+                        {"invoice_id": "unrelated-invoice", "amount": 25}],
+        "client_secret": "private-secret",
+    })
+    response = Response()
+    result = asyncio.run(checkout.checkout(TOKEN, response))
+    assert result["receipt_details"] == {
+        "tenant_name": "Private tenant", "apartment_number": "A-101", "method": "Uni5Pay+",
+    }
+    assert result["invoices"][0]["paid_amount"] == 75
+    assert "private-secret" not in str(result) and "private-provider-id" not in str(result)
+    assert "+5978123456" not in str(result)
+    assert response.headers["Cache-Control"] == "no-store"
+
+    payment = store.payments.rows[0]
+    for key, wrong in (("tenant_id", "different-tenant"), ("company_id", "different-company"),
+                       ("rent_checkout_id", "different-attempt"), ("status", "pending")):
+        original = payment[key]
+        payment[key] = wrong
+        result = asyncio.run(checkout.checkout(TOKEN, Response()))
+        assert "apartment_number" not in result["receipt_details"]
+        assert "paid_amount" not in result["invoices"][0]
+        payment[key] = original
+
+    store.apartments.rows[0]["company_id"] = "different-company"
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert "apartment_number" not in result["receipt_details"]
+    assert result["invoices"][0]["paid_amount"] == 75
+
+
+def test_receipt_details_are_not_returned_for_an_unconfirmed_payment(store):
+    asyncio.run(send())
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert "receipt_details" not in result
+    assert "Private tenant" not in str(result)
 
 
 def test_start_uses_current_server_balance_and_resumes_one_request(store):

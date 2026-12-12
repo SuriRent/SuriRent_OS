@@ -533,6 +533,47 @@ async def _summary(link: dict):
         "previous_payments": [{key: item.get(key) for key in ("amount_cents", "receipt_number", "paid_at")}
                               for item in link.get("completed_payments", [])],
     }
+    if link["status"] == "paid":
+        tenant = await _deps.db.tenants.find_one(
+            {"id": link["tenant_id"], "company_id": link["company_id"]},
+            {"_id": 0, "name": 1},
+        ) or {}
+        result["receipt_details"] = {
+            "tenant_name": tenant.get("name"),
+            "method": {
+                "creditcard": "Creditcard", "ideal": "iDEAL",
+                "mope": "Mopé", "uni5pay_link": "Uni5Pay+",
+            }.get(link.get("method")),
+        }
+        if link.get("payment_id"):
+            payment_query = {
+                "id": link["payment_id"], "company_id": link["company_id"],
+                "tenant_id": link["tenant_id"], "status": "approved",
+            }
+            if installments:
+                payment_query["payment_claim_id"] = link["id"]
+            else:
+                payment_query["rent_checkout_id"] = link.get("attempt_id") or link["id"]
+            payment = await _deps.db.payments.find_one(
+                payment_query, {"_id": 0, "apartment_id": 1, "allocations": 1},
+            ) or {}
+            if payment.get("apartment_id"):
+                apartment = await _deps.db.apartments.find_one(
+                    {"id": payment["apartment_id"], "company_id": link["company_id"]},
+                    {"_id": 0, "number": 1},
+                ) or {}
+                if apartment.get("number"):
+                    result["receipt_details"]["apartment_number"] = apartment["number"]
+            if not debt and not installments:
+                allocations = {}
+                invoice_ids = {row["id"] for row in result["invoices"]}
+                for item in payment.get("allocations") or []:
+                    if item.get("invoice_id") in invoice_ids:
+                        invoice_id = item["invoice_id"]
+                        allocations[invoice_id] = allocations.get(invoice_id, 0) + mope._amount_to_cents(item["amount"])
+                for row in result["invoices"]:
+                    if row["id"] in allocations:
+                        row["paid_amount"] = float(Decimal(allocations[row["id"]]) / 100)
     if link["status"] == "open":
         cents = (_debt_cents(await _debt_tenant(link)) if debt else
                  sum(mope._amount_to_cents(row["amount"]) for row in installment_rows) if installments else
