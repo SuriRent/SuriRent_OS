@@ -99,6 +99,8 @@ class _Collection:
         return copy.deepcopy(matches[0]) if matches else None
 
     async def insert_one(self, document):
+        if "_id" in document and any(doc.get("_id") == document["_id"] for doc in self.documents):
+            raise DuplicateKeyError("duplicate _id")
         if document.get("charge_key") and any(
             doc.get("invoice_schema") == "period"
             and doc.get("company_id") == document["company_id"]
@@ -220,6 +222,361 @@ def test_trial_reminder_is_only_marked_sent_after_smtp_accepts_it(monkeypatch):
         assert "Zonder uw bevestiging wordt geen abonnement gefactureerd." in sent[0].get_body(preferencelist=("html",)).get_content()
         await server._send_trial_reminders()
         assert len(sent) == 1
+
+    asyncio.run(scenario())
+
+
+def test_invoice_reminder_retries_failed_email_and_uses_outstanding_balance():
+    from routes import _deps, superadmin
+
+    async def scenario():
+        db = _Database()
+        db.subscription_invoices.documents.append({
+            "id": "invoice-a", "company_id": "company-a", "status": "open",
+            "amount": 100, "paid_amount": 40, "currency": "SRD", "due_date": "2026-12-01",
+        })
+        db.companies.documents.append({"id": "company-a", "owner_email": "owner@example.test"})
+        send = AsyncMock(side_effect=[False, True])
+        send_sms = AsyncMock()
+        with patch.multiple(
+            _deps, create=True, db=db, saas_email=send,
+            send_platform_sms=send_sms,
+            now_utc=lambda: datetime(2026, 12, 12, tzinfo=timezone.utc),
+            iso=lambda value: value.isoformat(),
+        ):
+            await superadmin.check_invoice_reminders()
+            await superadmin.check_invoice_reminders()
+            await superadmin.check_invoice_reminders()
+        assert send.await_count == 2
+        assert send_sms.await_count == 2
+        assert "SRD 60.00" in send_sms.await_args.args[3]
+        assert "SRD 60.00" in send.await_args.kwargs["body_html"]
+        assert len(db.sent_invoice_reminders.documents) == 1
+        assert db.sent_invoice_reminders.documents[0]["sent_ok"] is True
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("phone", "enabled", "expected"), [
+    ("", True, "missing_number"),
+    ("123", True, "invalid_number"),
+    ("+5971234567", False, "disabled"),
+    ("+5971234567", True, "accepted"),
+])
+def test_platform_sms_records_status_and_deduplicates(monkeypatch, phone, enabled, expected):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.saas_settings.documents.append({
+            "id": server.SAAS_SETTINGS_ID, "messente": {"enabled": enabled},
+        })
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
+        send = AsyncMock()
+        monkeypatch.setattr(server, "_send_company_sms", send)
+        company = {"id": "company-a", "owner_email": "owner@example.test", "billing_sms_phone": phone}
+        for _ in range(2):
+            await server._send_platform_sms(
+                "invoice:one", "owner@example.test", "Factuurherinnering", "Uw factuur staat open.",
+                company=company,
+            )
+        assert len(db.platform_sms_events.documents) == 1
+        assert db.platform_sms_events.documents[0]["status"] == expected
+        assert send.await_count == (1 if expected == "accepted" else 0)
+        if expected == "accepted":
+            assert send.await_args.args[2] == phone
+            assert send.await_args.kwargs["record_id"] == db.platform_sms_events.documents[0]["_id"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("uncertain", "expected"), [(False, "failed"), (True, "unconfirmed")])
+def test_platform_sms_does_not_retry_failed_or_uncertain_delivery(monkeypatch, uncertain, expected):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    from messente_service import MessenteError
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.users.documents.append({"email": "admin@example.test", "phone": "+5971234567"})
+        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
+        send = AsyncMock(side_effect=MessenteError("Verzending mislukt", delivery_uncertain=uncertain))
+        monkeypatch.setattr(server, "_send_company_sms", send)
+        for _ in range(2):
+            await server._send_platform_sms("contact:one", "admin@example.test", "Websitecontact", "Nieuw bericht.")
+        assert send.await_count == 1
+        assert db.platform_sms_events.documents[0]["status"] == expected
+
+    asyncio.run(scenario())
+
+
+def test_platform_sms_does_not_use_other_company_owner_number(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        monkeypatch.setattr(server, "db", db)
+        send = AsyncMock()
+        monkeypatch.setattr(server, "_send_company_sms", send)
+        await server._send_platform_sms(
+            "cancel:one", "other@example.test", "Opzegging", "Bevestiging.",
+            company={"id": "company-a", "owner_email": "owner@example.test", "billing_sms_phone": "+5971234567"},
+        )
+        assert db.platform_sms_events.documents[0]["status"] == "missing_number"
+        send.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+def test_platform_sms_prefers_explicit_owner_number_over_account_number(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.users.documents.append({"email": "owner@example.test", "phone": "+5977654321"})
+        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
+        send = AsyncMock()
+        monkeypatch.setattr(server, "_send_company_sms", send)
+        await server._send_platform_sms(
+            "trial:one", "owner@example.test", "Proef", "Uw proef eindigt binnenkort.",
+            company={"id": "company-a", "owner_email": "owner@example.test", "billing_sms_phone": "+5971234567"},
+        )
+        assert send.await_args.args[2] == "+5971234567"
+
+    asyncio.run(scenario())
+
+
+def test_platform_sms_through_messente_records_provider_and_history_status(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    monkeypatch.setenv("APP_PUBLIC_URL", "http://localhost:3000")
+    import messente_service
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
+        provider = AsyncMock(return_value={
+            "omnimessage_id": "omni-1", "messages": [{"channel": "sms", "message_id": "sms-1"}],
+        })
+        monkeypatch.setattr(messente_service, "send_sms", provider)
+        await server._send_platform_sms(
+            "payment:invoice-a", "owner@example.test", "Abonnementsbetaling", "Betaling ontvangen.",
+            company={"id": "company-a", "owner_email": "owner@example.test", "billing_sms_phone": "+5971234567"},
+        )
+        provider.assert_awaited_once()
+        assert provider.await_args.args[1] == "+5971234567"
+        assert db.sms_history.documents[0]["status"] == "status_unavailable"
+        history = await server.platform_sms_history({"role": "superadmin"})
+        assert history[0]["status"] == "status_unavailable"
+        assert history[0]["email"] == "owner@example.test"
+
+    asyncio.run(scenario())
+
+
+def test_superadmin_phone_can_be_saved_and_invalid_numbers_are_rejected(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.users.documents.append({"id": "admin-a", "name": "Admin", "email": "admin@example.test"})
+        monkeypatch.setattr(server, "db", db)
+        result = await server.update_superadmin_account(
+            server.SuperadminAccountIn(phone="+597 123 4567"), {"id": "admin-a"},
+        )
+        assert result["phone"] == "+5971234567"
+        with pytest.raises(HTTPException) as error:
+            await server.update_superadmin_account(
+                server.SuperadminAccountIn(phone="123"), {"id": "admin-a"},
+            )
+        assert error.value.status_code == 400
+        assert db.users.documents[0]["phone"] == "+5971234567"
+
+    asyncio.run(scenario())
+
+
+def test_company_restore_does_not_replace_subscription_sms_number(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.companies.documents.append({
+            "id": "target", "name": "Target", "billing_sms_phone": "+5971234567",
+        })
+        monkeypatch.setattr(server, "db", db)
+        body = server.BackupRestoreRequest(
+            backup={"format_version": 2, "company_id": "source", "collections": {},
+                    "company": {"name": "Restored", "billing_sms_phone": "+5977654321"}},
+            target_company_id="target",
+        )
+        await server._restore_company_backup_impl(body, {"role": "superadmin"})
+        assert db.companies.documents[0]["name"] == "Restored"
+        assert db.companies.documents[0]["billing_sms_phone"] == "+5971234567"
+
+    asyncio.run(scenario())
+
+
+def test_repeated_cancellation_does_not_resend_platform_notifications(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.companies.documents.append({"id": "company-a", "billing_status": "active"})
+        db.users.documents.append({"role": "superadmin", "email": "super@example.test"})
+        monkeypatch.setattr(server, "db", db)
+        sms, email = AsyncMock(), AsyncMock(return_value=True)
+        monkeypatch.setattr(server, "_send_platform_sms", sms)
+        monkeypatch.setattr(server, "_saas_email", email)
+        user = {"id": "owner-a", "email": "owner@example.test"}
+        await server._do_self_cancel("company-a", user)
+        await server._do_self_cancel("company-a", user)
+        assert sms.await_count == 2
+        assert email.await_count == 2
+        assert {call.args[1] for call in sms.await_args_list} == {"super@example.test", "owner@example.test"}
+
+    asyncio.run(scenario())
+
+
+def test_trial_sms_is_not_repeated_when_email_fails(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import email_service
+    import server
+
+    async def scenario():
+        db = _Database()
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        db.companies.documents.append({
+            "id": "company-a", "name": "Bedrijf", "plan": "starter",
+            "billing_status": "trial", "trial_requires_consent": True,
+            "owner_email": "owner@example.test", "billing_sms_phone": "+5971234567",
+            "trial_ends_at": (now + timedelta(days=3)).isoformat(),
+        })
+        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "now_utc", lambda: now)
+        monkeypatch.setattr(server, "_plan_for_company", AsyncMock(return_value={
+            "name": "Starter", "amount": 310, "currency": "SRD", "interval": "month",
+        }))
+        monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
+        send = AsyncMock()
+        monkeypatch.setattr(server, "_send_company_sms", send)
+        monkeypatch.setattr(email_service, "get_platform_smtp_config", lambda: None)
+        await server._send_trial_reminders()
+        await server._send_trial_reminders()
+        assert send.await_count == 1
+        assert "zonder bevestiging" in send.await_args.args[3]
+        assert "reminders_sent" not in db.companies.documents[0]
+
+    asyncio.run(scenario())
+
+
+def test_password_reset_uses_saas_mail_and_missing_smtp_fails(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import email_service
+    import server
+
+    async def scenario():
+        monkeypatch.setattr(server, "db", _Database())
+        monkeypatch.setattr(email_service, "get_platform_smtp_config", lambda: None)
+        assert not await server._saas_email("owner@example.test", "Test", "<p>Test</p>")
+        smtp = {"enabled": True, "host": "smtp.example.test"}
+        server.db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "smtp": smtp})
+        send = AsyncMock()
+        monkeypatch.setattr(email_service, "send_email", send)
+        await server._send_password_reset_email("owner@example.test", "Beheerder", "123456")
+        assert "123456" in send.await_args.kwargs["body_text"]
+        assert send.await_args.kwargs["to"] == "owner@example.test"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("kind", ["contact", "enterprise"])
+def test_website_requests_notify_superadmin_through_saas_mail(monkeypatch, kind):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.users.documents.append({"role": "superadmin", "email": "admin@example.test"})
+        monkeypatch.setattr(server, "db", db)
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(server, "_saas_email", send)
+        if kind == "contact":
+            await server.submit_contact_message(server.ContactMessageIn(
+                name="Test", email="visitor@example.com", message="Vraag",
+            ))
+        else:
+            await server.submit_enterprise_lead(server.EnterpriseLeadIn(
+                name="Test", company="Bedrijf", email="visitor@example.test",
+            ))
+        assert send.await_args.kwargs["to_email"] == "admin@example.test"
+        assert db.platform_sms_events.documents[0]["email"] == "admin@example.test"
+        assert db.platform_sms_events.documents[0]["status"] == "missing_number"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("choice", "expected"), [
+    ({"trial_declined_at": "2026-12-01T00:00:00+00:00"}, "gekozen om niet door te gaan"),
+    ({"trial_consent": {"plan": "starter"}}, "Voltooi de betaling"),
+    ({}, "Kies in Mijn Abonnement"),
+])
+def test_trial_expiry_email_reflects_customer_choice(monkeypatch, choice, expected):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.companies.documents.append({
+            "id": "company-a", "name": "Bedrijf", "billing_status": "trial",
+            "trial_requires_consent": True, "trial_ends_at": "2020-01-01T00:00:00+00:00",
+            "owner_email": "owner@example.test", **choice,
+        })
+        monkeypatch.setattr(server, "db", db)
+        send = AsyncMock(return_value=True)
+        monkeypatch.setattr(server, "_saas_email", send)
+        sms = AsyncMock()
+        monkeypatch.setattr(server, "_send_platform_sms", sms)
+        monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
+        await server._enforce_billing_expirations()
+        assert expected in send.await_args.kwargs["body_html"]
+        assert sms.await_args.args[1] == "owner@example.test"
 
     asyncio.run(scenario())
 

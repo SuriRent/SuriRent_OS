@@ -54,6 +54,51 @@ function Toggle({ label, value, onChange, hint, testid }) {
   );
 }
 
+export function PlatformSmsHistory() {
+  const [items, setItems] = useState([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const load = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const { data } = await api.get('/superadmin/platform-sms-history');
+      setItems(data);
+    } catch (e) { setError(formatError(e)); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const labels = {
+    preparing: 'Wordt voorbereid', sending: 'Wordt verzonden',
+    accepted: 'Aangenomen door Messente', status_unavailable: 'Afleverstatus niet beschikbaar',
+    unconfirmed: 'Verzending niet bevestigd', missing_number: 'Geen sms-nummer',
+    invalid_number: 'Ongeldig sms-nummer', disabled: 'Platform-sms uitgeschakeld',
+    failed: 'Mislukt', rejected: 'Geweigerd', ACK: 'Onderweg', ACCEPTD: 'Onderweg',
+    DELIVRD: 'Afgeleverd', SEEN: 'Afgeleverd', UNDELIV: 'Niet afgeleverd',
+    FAILED: 'Mislukt', REJECTD: 'Geweigerd', EXPIRED: 'Verlopen', NACK: 'Geweigerd',
+    UNKNOWN: 'Status onbekend',
+  };
+  return <div className="space-y-2 border-t border-slate-100 pt-4" data-testid="platform-sms-history">
+    <div className="flex items-center justify-between gap-2">
+      <h4 className="text-sm font-bold text-slate-900">Platform-sms: laatste 100 gebeurtenissen</h4>
+      <button type="button" onClick={load} disabled={loading} className="text-xs font-bold text-orange-700">
+        {loading ? 'Laden...' : 'Vernieuwen'}
+      </button>
+    </div>
+    <p className="text-xs text-slate-500">
+      Overgeslagen of onbevestigde berichten worden niet automatisch opnieuw verstuurd.
+      Een sms aan de eigenaar gebruikt eerst het abonnementsnummer; anders het nummer van het account.
+    </p>
+    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    {!loading && !items.length && !error && <p className="text-xs text-slate-500">Nog geen platform-sms-gebeurtenissen.</p>}
+    <div className="max-h-80 overflow-y-auto space-y-2">
+      {items.map((item, index) => <div key={`${item.created_at}-${item.email}-${index}`} className="rounded-xl bg-slate-50 p-3 text-xs">
+        <p className="font-bold text-slate-800">{item.purpose} · {labels[item.status] || 'Status onbekend'}</p>
+        <p className="break-all text-slate-500">{item.email} · {new Date(item.created_at).toLocaleString('nl-NL')}</p>
+      </div>)}
+    </div>
+  </div>;
+}
+
 function StripeSection() {
   const [cfg, setCfg] = useState(null);
   const [mode, setMode] = useState('test');
@@ -268,6 +313,7 @@ export default function SaasSettings() {
   const [account, setAccount] = useState(null);
   const [accName, setAccName] = useState('');
   const [accEmail, setAccEmail] = useState('');
+  const [accPhone, setAccPhone] = useState('');
   const [accSaving, setAccSaving] = useState(false);
   const [accError, setAccError] = useState('');
   const [accSuccess, setAccSuccess] = useState('');
@@ -290,6 +336,7 @@ export default function SaasSettings() {
       setAccount(acc);
       setAccName(acc.name || '');
       setAccEmail(acc.email || '');
+      setAccPhone(acc.phone || '');
       setPinConfigured(!!pinStatus.has_pin);
     } catch (e) {
       setError(formatError(e));
@@ -348,6 +395,7 @@ export default function SaasSettings() {
       if (accEmail.toLowerCase() !== (account?.email || '').toLowerCase()) {
         payload.email = accEmail;
       }
+      if (accPhone !== (account?.phone || '')) payload.phone = accPhone;
       if (Object.keys(payload).length === 0) {
         setAccError('Geen wijzigingen om op te slaan.');
         setAccSaving(false);
@@ -357,6 +405,7 @@ export default function SaasSettings() {
       setAccount(r);
       setAccEmail(r.email);
       setAccName(r.name);
+      setAccPhone(r.phone || '');
       setAccSuccess('Account-instellingen opgeslagen.');
       setTimeout(() => setAccSuccess(''), 4000);
     } catch (e) {
@@ -468,6 +517,9 @@ export default function SaasSettings() {
             placeholder="bv. jij@bedrijf.sr"
             onChange={setAccEmail} testid="acc-email"
             hint="Accountcontactgegevens; aanmelden op het superadmin-portaal gebeurt uitsluitend met de pincode." />
+          <Field label="Sms-nummer" type="tel" value={accPhone} onChange={setAccPhone}
+            placeholder="+597..." testid="acc-phone"
+            hint="Voor platformmeldingen aan dit account. Gebruik een nummer met landcode." />
           {accError && (
             <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-2.5 text-xs flex items-center gap-2" data-testid="acc-error">
               <AlertCircle className="w-4 h-4 shrink-0" /> {accError}
@@ -537,6 +589,7 @@ export default function SaasSettings() {
 
         <Section title="WhatsApp & SMS (Messente)" icon={Smartphone}>
           <MessenteForm initial={data.messente} receiptMediaUrl={data.whatsapp_receipt_media_url} platform />
+          <PlatformSmsHistory />
         </Section>
 
         <Section title="Superadmin pushmeldingen" icon={Bell}>

@@ -675,6 +675,13 @@ function CompanyForm({ initial, onCancel, onSaved }) {
                 data-testid="company-phone"
                 className="w-full mt-1 h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
             </div>
+            <div>
+              <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Sms-nummer abonnement</label>
+              <input type="tel" value={form.billing_sms_phone || ''} onChange={(e) => setForm({ ...form, billing_sms_phone: e.target.value })}
+                placeholder="+597..." data-testid="company-billing-sms-phone"
+                className="w-full mt-1 h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+              <p className="mt-1 text-[11px] text-slate-500">Voor berichten aan de eigenaar. Gebruik een nummer met landcode.</p>
+            </div>
             <div className="sm:col-span-2">
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Adres</label>
               <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })}

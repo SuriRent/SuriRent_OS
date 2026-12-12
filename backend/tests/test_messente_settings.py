@@ -1428,6 +1428,28 @@ def test_forgot_password_sms_route_is_generic_and_uses_stored_contact(monkeypatc
         send_sms.assert_not_awaited()
 
 
+def test_forgot_password_email_does_not_send_sms(monkeypatch):
+    import server
+
+    send_sms, send_email = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(server, "_send_password_reset_sms", send_sms)
+    monkeypatch.setattr(server, "_send_password_reset_email", send_email)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        users=SimpleNamespace(find_one=AsyncMock(return_value={
+            "email": "user@example.com", "phone": "+5971234567",
+        })),
+        password_reset_tokens=SimpleNamespace(update_one=AsyncMock()),
+    ))
+
+    async def request():
+        async with AsyncClient(transport=ASGITransport(app=server.app), base_url="http://test") as client:
+            return await client.post("/api/auth/forgot-password", json={"email": "user@example.com", "channel": "email"})
+
+    assert asyncio.run(request()).status_code == 200
+    send_email.assert_awaited_once()
+    send_sms.assert_not_awaited()
+
+
 @pytest.mark.parametrize("channel", ["whatsapp", "sms"])
 def test_paid_installment_notification_uses_messente_and_supports_sms_only(monkeypatch, channel):
     import server

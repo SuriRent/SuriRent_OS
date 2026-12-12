@@ -1281,7 +1281,7 @@ async def email_invoice(inv_id: str, body: EmailInvoiceIn,
 async def check_invoice_reminders() -> list[dict]:
     """Stuur herinnering naar bedrijven van wie een factuur >=3 dagen
     vervallen is. Idempotent via `sent_invoice_reminders` collectie (dedup
-    per (invoice_id, days_bucket) — één herinnering per drempel-passage)."""
+    per factuur; mislukte verzendingen worden opnieuw geprobeerd."""
     db = _deps.db
     if db is None:
         return []
@@ -1319,21 +1319,27 @@ async def check_invoice_reminders() -> list[dict]:
 
         # Alleen 1 herinnering per factuur (voor nu)
         marker = await db.sent_invoice_reminders.find_one({"invoice_id": inv["id"]}, {"_id": 0})
-        if marker:
+        if marker and marker.get("sent_ok"):
             continue
 
         c = await db.companies.find_one({"id": inv["company_id"]}, {"_id": 0})
         if not c or not c.get("owner_email"):
             continue
 
+        balance = inv.get("balance_due")
+        if balance is None:
+            balance = float(inv.get("amount") or 0) - float(inv.get("paid_amount") or 0)
+        balance = max(0, float(balance))
+        if balance <= 0.005:
+            continue
         days_overdue = max(1, int((now - pe).total_seconds() // 86400))
         subject = f"Herinnering: factuur {days_overdue} dagen vervallen"
         body_html = (
             f"<p>Beste {c.get('owner_name') or 'beheerder'},</p>"
             f"<p>Uw SaaS-factuur voor <strong>{c.get('name', '')}</strong> is "
             f"<strong>{days_overdue} dagen vervallen</strong>.</p>"
-            f"<p>Bedrag: <strong>{inv.get('currency', 'SRD')} "
-            f"{float(inv.get('amount') or 0):.2f}</strong><br/>"
+            f"<p>Openstaand bedrag: <strong>{inv.get('currency', 'SRD')} "
+            f"{balance:.2f}</strong><br/>"
             f"Vervaldatum: {(due_display or pe.date()).strftime('%d-%m-%Y')}</p>"
             f"<p>Gelieve dit bedrag zo spoedig mogelijk te voldoen om onderbreking "
             f"te voorkomen.</p>"
@@ -1348,11 +1354,19 @@ async def check_invoice_reminders() -> list[dict]:
         except Exception:
             attachments = None
 
+        if _deps.send_platform_sms:
+            await _deps.send_platform_sms(
+                f"invoice-reminder:{inv['id']}", c["owner_email"], "Factuurherinnering",
+                f"SuriRent: uw abonnementsfactuur is vervallen. "
+                f"Openstaand: {inv.get('currency', 'SRD')} {balance:.2f}. "
+                "Bekijk uw factuur in Mijn Abonnement.",
+                company=c,
+            )
         ok = await _deps.saas_email(
             to_email=c["owner_email"], subject=subject, body_html=body_html,
             attachments=attachments,
         )
-        await db.sent_invoice_reminders.insert_one({
+        reminder = {
             "invoice_id": inv["id"],
             "company_id": c["id"],
             "company_name": c.get("name", ""),
@@ -1360,7 +1374,11 @@ async def check_invoice_reminders() -> list[dict]:
             "days_overdue": days_overdue,
             "sent_at": _deps.iso(now),
             "sent_ok": bool(ok),
-        })
+        }
+        if marker:
+            await db.sent_invoice_reminders.update_one({"invoice_id": inv["id"]}, {"$set": reminder})
+        else:
+            await db.sent_invoice_reminders.insert_one(reminder)
         # Markeer factuur als overdue (voor UI)
         if inv.get("status") == "open":
             await db.subscription_invoices.update_one(
