@@ -84,7 +84,7 @@ test('installment checkout shows only the overdue terms and their total', async 
 
 test('only the backend can confirm payment and polling never creates another request', async () => {
   await render();
-  await click(button('Creditcard'));
+  await click(button('Betalen met Creditcard'));
   expect(api.post).toHaveBeenCalledTimes(1);
   expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['invoice-a'] });
   api.get.mockResolvedValue({ data: pending });
@@ -105,7 +105,7 @@ test('selecting invoices changes the total and sends only the selected IDs', asy
   expect(host.textContent).toContain('SRD 150');
   await click(host.querySelector('input'));
   expect(host.textContent).toContain('SRD 50');
-  await click(button('Creditcard'));
+  await click(button('Betalen met Creditcard'));
   expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['invoice-b'] });
 });
 
@@ -142,11 +142,32 @@ test('an uncertain start is surfaced and its existing request is reloaded', asyn
   await render();
   api.post.mockRejectedValueOnce(new Error('Aanvraag niet bevestigd'));
   api.get.mockResolvedValue({ data: { ...open, status: 'review', methods: [] } });
-  await click(button('Creditcard'));
+  await click(button('Betalen met Creditcard'));
   expect(host.textContent).toContain('Aanvraag niet bevestigd');
   expect(host.textContent).toContain('Betaal niet opnieuw');
   expect(button('Creditcard')).toBeUndefined();
   expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test('choosing a payment method does not start payment until explicitly confirmed', async () => {
+  api.get.mockResolvedValue({ data: { ...open, methods: [
+    { id: 'creditcard', label: 'Creditcard', mode: 'test' },
+    { id: 'uni5pay_link', label: 'Uni5Pay+', mode: 'test' },
+  ] } });
+  await render();
+  await click(host.querySelector('[data-testid="rent-method-uni5pay_link"]'));
+  expect(api.post).not.toHaveBeenCalled();
+  expect(host.querySelector('[data-testid="rent-method-uni5pay_link"]').getAttribute('aria-pressed')).toBe('true');
+  await click(button('Betalen met Uni5Pay+'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'uni5pay_link', invoice_ids: ['invoice-a'] });
+});
+
+test('payment stays disabled until an open invoice is selected', async () => {
+  await render();
+  await click(host.querySelector('input[type="checkbox"]'));
+  expect(button('Betalen met Creditcard').disabled).toBe(true);
+  expect(host.textContent).toContain('Selecteer minimaal één openstaande factuur');
+  expect(api.post).not.toHaveBeenCalled();
 });
 
 test.each(['review', 'settled', 'failed'])('%s does not claim this checkout payment succeeded', async (status) => {
