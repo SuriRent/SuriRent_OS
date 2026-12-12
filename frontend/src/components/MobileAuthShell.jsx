@@ -307,6 +307,7 @@ export function useRegisterWizard({ onClose, initialPlan, onRegistered }) {
   const [confirmPersonalPin, setConfirmPersonalPin] = useState('');
   const [country, setCountry] = useState('SR');
   const [plan, setPlan] = useState(typeof initialPlan === 'string' && initialPlan ? initialPlan : 'starter');
+  const [registrationMode, setRegistrationMode] = useState('paid');
   const [plans, setPlans] = useState([]);
   const [plansLoading, setPlansLoading] = useState(false);
   const [plansError, setPlansError] = useState('');
@@ -401,8 +402,17 @@ export function useRegisterWizard({ onClose, initialPlan, onRegistered }) {
         country,
         slug: portalPreview.slug,
         personal_pin: personalPin,
+        registration_mode: registrationMode,
       });
       setRegistrationComplete(true);
+      if (registrationMode === 'trial') {
+        if (result?.company?.billing_status !== 'trial' || !result?.company?.slug) {
+          throw new Error('De proefperiode kon niet worden bevestigd. Neem contact op met support.');
+        }
+        setRegisteredSlug(result.company.slug);
+        setSuccess(true);
+        return;
+      }
       const invoiceId = result?.company?.pending_invoice_id;
       if (!invoiceId) throw new Error('De eerste factuur kon niet worden aangemaakt. Neem contact op met support.');
       saveRegistrationCredentials({
@@ -440,7 +450,7 @@ export function useRegisterWizard({ onClose, initialPlan, onRegistered }) {
     if (registeredSlug) window.location.assign(`/${registeredSlug}/admin`);
     else window.location.assign('/admin');
   };
-  return { step, companyName, setCompanyName, address, setAddress, name, setName, telefoon, setTelefoon, email, setEmail, password, setPassword, showPw, setShowPw, personalPin, setPersonalPin, confirmPersonalPin, setConfirmPersonalPin, country, setCountry, plan, setPlan, plans, plansLoading, plansError, retryPlans: () => setPlansAttempt((attempt) => attempt + 1), loading, error, success, chosenPlanName, portalPreview, slugStatus, stepValid, next, prev, goToPortal };
+  return { step, companyName, setCompanyName, address, setAddress, name, setName, telefoon, setTelefoon, email, setEmail, password, setPassword, showPw, setShowPw, personalPin, setPersonalPin, confirmPersonalPin, setConfirmPersonalPin, country, setCountry, plan, setPlan, registrationMode, setRegistrationMode, plans, plansLoading, plansError, retryPlans: () => setPlansAttempt((attempt) => attempt + 1), loading, error, success, chosenPlanName, portalPreview, slugStatus, stepValid, next, prev, goToPortal };
 }
 
 export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan }) {

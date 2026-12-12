@@ -12,14 +12,14 @@ const SUBTITLES = [
   'Vul de bedrijfsgegevens in om je SuriRent-account aan te maken.',
   'Wie is de contactpersoon van het bedrijf?',
   'Stel je e-mailadres, wachtwoord en persoonlijke PIN in.',
-  'Kies je land en pakket. Daarna ga je verder naar betalen.',
+  'Kies je land en pakket.',
 ];
 const EN_TITLES = ['What is your company called?', 'What should we call you?', 'Create your account', 'Choose your plan'];
 const EN_SUBTITLES = [
   'Enter your company details to create your SuriRent account.',
   'Who is the contact person for the company?',
   'Set your email, password and personal PIN.',
-  'Choose your country and plan, then continue to payment.',
+  'Choose your country and plan.',
 ];
 const STEP_ICONS = [Building2, User, Lock, Package];
 
@@ -57,12 +57,24 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
   const selectedPlan = w.plans.find((item) => item.id === w.plan);
   const money = (plan) => `${plan.currency || 'SRD'} ${Number(plan.amount).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const google = () => {
-    savePendingGoogleRegistration(w.plan);
+    savePendingGoogleRegistration(w.plan, w.registrationMode);
     window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(`${window.location.origin}/auth/callback`)}`;
   };
   const StepIcon = STEP_ICONS[w.step];
+  if (w.success) {
+    return (
+      <RegistrationShell phase="registration" lang={lang} onClose={onClose} trial>
+        <div className="mx-auto max-w-lg rounded-2xl bg-white p-8 text-center" data-testid="register-trial-success">
+          <Check className="mx-auto h-12 w-12 text-emerald-500" />
+          <h1 className="mt-4 text-2xl font-black text-slate-900">{tr('Je proefperiode is gestart', 'Your trial has started')}</h1>
+          <p className="mt-3 text-slate-600">{tr('Je kunt SuriRent 14 dagen proberen. Daarna kies je zelf of je wilt doorgaan; zonder bevestiging volgt geen factuur.', 'Try SuriRent for 14 days. Afterwards you decide whether to continue; no invoice is created without your confirmation.')}</p>
+          <button type="button" onClick={w.goToPortal} className="mt-6 rounded-xl bg-[#FF5C00] px-6 py-3 font-bold text-white" data-testid="register-success-continue">{tr('Naar mijn dashboard', 'Go to my dashboard')}</button>
+        </div>
+      </RegistrationShell>
+    );
+  }
   return (
-    <RegistrationShell phase="registration" step={w.step + 1} lang={lang} onLangChange={changeLang} onBack={w.prev} onClose={onClose} backLabel={w.step === 0 ? tr('Sluiten', 'Close') : tr('Vorige', 'Back')}>
+    <RegistrationShell phase="registration" step={w.step + 1} trial={w.registrationMode === 'trial'} lang={lang} onLangChange={changeLang} onBack={w.prev} onClose={onClose} backLabel={w.step === 0 ? tr('Sluiten', 'Close') : tr('Vorige', 'Back')}>
       <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.82fr),minmax(0,1.4fr)] lg:gap-4" data-testid="register-card">
         <aside className="registration-plan-preview order-2 hidden rounded-2xl bg-[#FFF9F5] p-4 sm:block sm:p-5 lg:order-1 lg:p-4">
           <h2 className="text-lg font-black text-slate-900">{tr('Jouw abonnement', 'Your subscription')}</h2>
@@ -82,13 +94,15 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
               <p className="text-sm text-slate-600">{tr('Kies je pakket bij stap 4.', 'Choose your plan in step 4.')}</p>
             )}
           </div>
-          <p className="mt-4 rounded-xl bg-orange-50 p-4 text-sm leading-relaxed text-orange-900">{tr('Vul je gegevens in. Na registratie kies je direct je betaalmethode.', 'Enter your details, then choose your payment method.')}</p>
+          <p className="mt-4 rounded-xl bg-orange-50 p-4 text-sm leading-relaxed text-orange-900">{w.registrationMode === 'trial'
+            ? tr('14 dagen proberen zonder vooraf te betalen. Daarna kies je zelf of je doorgaat.', 'Try for 14 days without paying upfront. Afterwards you decide whether to continue.')
+            : tr('Vul je gegevens in. Na registratie kies je direct je betaalmethode.', 'Enter your details, then choose your payment method.')}</p>
         </aside>
         <section className="registration-form-panel order-1 min-w-0 rounded-2xl bg-white p-4 sm:border sm:border-slate-100 sm:p-6 lg:order-2 lg:p-4">
           <div className="registration-form-heading">
             <span className="registration-step-icon hidden" aria-hidden="true"><StepIcon className="h-8 w-8" /></span>
             <div className="min-w-0 flex-1">
-              <span className="registration-step-badge hidden" data-testid="register-desktop-step-label">{tr(`Stap ${w.step + 1} van 6`, `Step ${w.step + 1} of 6`)}</span>
+              <span className="registration-step-badge hidden" data-testid="register-desktop-step-label">{tr(`Stap ${w.step + 1} van ${w.registrationMode === 'trial' ? 4 : 6}`, `Step ${w.step + 1} of ${w.registrationMode === 'trial' ? 4 : 6}`)}</span>
               <div className="flex items-start justify-between gap-3">
                 <h1 className="text-xl font-black text-slate-900 sm:text-2xl" data-testid="register-title">{(lang === 'en' ? EN_TITLES : TITLES)[w.step]}</h1>
                 <select aria-label="Language / taal" value={lang} data-testid="register-lang-toggle" onChange={(e) => changeLang(e.target.value)}
@@ -103,6 +117,17 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
           <div className="registration-fields mt-4 space-y-3 sm:mt-5 sm:space-y-4 lg:mt-3 lg:space-y-3">
             {w.step === 0 && (
               <>
+                <fieldset>
+                  <legend className="mb-2 text-sm font-bold text-slate-800">{tr('Hoe wil je starten?', 'How would you like to start?')}</legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {[['trial', tr('14 dagen proberen', 'Try for 14 days'), tr('Geen betaling vooraf; daarna kies je zelf.', 'No payment upfront; you decide afterwards.')], ['paid', tr('Direct betalen', 'Pay now'), tr('Start na betaling met je abonnement.', 'Start your subscription after payment.')]].map(([value, title, description]) => (
+                      <label key={value} className={`flex cursor-pointer gap-3 rounded-xl border-2 p-3 ${w.registrationMode === value ? 'border-[#FF5C00] bg-orange-50' : 'border-slate-200'}`}>
+                        <input type="radio" name="registration-mode" value={value} checked={w.registrationMode === value} onChange={() => w.setRegistrationMode(value)} data-testid={`register-mode-${value}`} />
+                        <span><span className="block text-sm font-bold">{title}</span><span className="block text-xs text-slate-600">{description}</span></span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <button type="button" onClick={google} data-testid="register-google-btn"
                   className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-800 hover:border-orange-300">
                   <span className="text-lg font-black text-[#4285F4] lg:hidden">G</span>
@@ -188,7 +213,7 @@ function Registration({ onClose, initialPlan, onRegistered, scrollRef }) {
             </button>
             <button type="button" onClick={w.next} disabled={!w.stepValid || w.loading} data-testid="register-next"
               className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] disabled:cursor-not-allowed disabled:opacity-50 sm:mt-6 sm:h-14 lg:mt-4 lg:h-12">
-              {w.loading ? <><Loader2 className="h-5 w-5 animate-spin" /> {tr('Account aanmaken...', 'Creating account...')}</> : <>{w.step < 3 ? tr('Volgende', 'Next') : tr('Account aanmaken & betalen', 'Create account & pay')} <ArrowRight className="h-5 w-5" /></>}
+              {w.loading ? <><Loader2 className="h-5 w-5 animate-spin" /> {tr('Account aanmaken...', 'Creating account...')}</> : <>{w.step < 3 ? tr('Volgende', 'Next') : w.registrationMode === 'trial' ? tr('Proefperiode starten', 'Start trial') : tr('Account aanmaken & betalen', 'Create account & pay')} <ArrowRight className="h-5 w-5" /></>}
             </button>
           </div>
         </section>

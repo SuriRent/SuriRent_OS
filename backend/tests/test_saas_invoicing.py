@@ -4,6 +4,7 @@ import copy
 import sys
 import unittest
 from pathlib import Path
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -180,6 +181,163 @@ class _Database:
 
     def __getattr__(self, name):
         return self.collections.setdefault(name, _Collection())
+
+
+@pytest.mark.parametrize("mode", ["trial", "paid"])
+def test_self_service_registration_trial_or_paid(monkeypatch, mode):
+    import email_service
+    import server
+    from routes import saas_stripe
+    from models import RegisterIn
+
+    @asynccontextmanager
+    async def invoice_operation(invoices):
+        yield
+
+    async def scenario():
+        db = _Database()
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "now_utc", lambda: now)
+        monkeypatch.setattr(server, "_seed_plan_catalog", AsyncMock())
+        monkeypatch.setattr(server, "_fetch_plan_by_id", AsyncMock(return_value={
+            "id": "starter", "name": "Starter", "amount": 100, "currency": "SRD",
+        }))
+        payment = AsyncMock()
+        monkeypatch.setattr(server, "_require_registration_payment_method", payment)
+        create_invoice = AsyncMock(return_value={"id": "invoice-a"})
+        monkeypatch.setattr(server, "_ensure_open_invoice_for_company", create_invoice)
+        monkeypatch.setattr(server, "register_invoice_financial_activity", AsyncMock())
+        monkeypatch.setattr(saas_stripe, "_invoice_operation", invoice_operation)
+        monkeypatch.setattr(server, "_resolve_company_limits", AsyncMock(return_value={}))
+        monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
+        monkeypatch.setattr(server, "_invalidate_prior_sessions", AsyncMock())
+        monkeypatch.setattr(server, "_set_access_cookie", lambda *args: None)
+        monkeypatch.setattr(server, "_send_platform_sms", AsyncMock())
+        monkeypatch.setattr(server, "_make_qr_png", lambda *args, **kwargs: b"qr")
+        pdf = unittest.mock.Mock(return_value=b"pdf")
+        monkeypatch.setattr(server, "onboarding_pdf", pdf)
+        email = AsyncMock()
+        monkeypatch.setattr(email_service, "send_platform_email", email)
+        body = RegisterIn(
+            name="Tester", email="test@example.com", password="password",
+            company_name="Testbedrijf", slug="testbedrijf", country="SR", registration_mode=mode,
+        )
+        result = await server.register(body, None, None)
+
+        company = db.companies.documents[0]
+        assert pdf.call_args.kwargs["trial"] is (mode == "trial")
+        if mode == "trial":
+            assert result["company"]["billing_status"] == "trial"
+            assert company["trial_requires_consent"] is True
+            assert datetime.fromisoformat(company["trial_ends_at"]) - datetime.fromisoformat(company["trial_started_at"]) == timedelta(days=14)
+            assert db.subscription_invoices.documents == []
+            assert "pending_invoice_id" not in company
+            payment.assert_not_awaited()
+            create_invoice.assert_not_awaited()
+            assert "zonder uw bevestiging volgt geen abonnementsfactuur" in email.await_args.kwargs["body_html"]
+            assert "proefperiode" in server._send_platform_sms.await_args.args[3]
+        else:
+            assert result["company"]["billing_status"] == "pending_payment"
+            assert result["company"]["pending_invoice_id"] == "invoice-a"
+            payment.assert_awaited_once()
+            create_invoice.assert_awaited_once()
+            assert "Voltooi de eerste betaling" in email.await_args.kwargs["body_html"]
+            assert "eerste betaling" in server._send_platform_sms.await_args.args[3]
+        with pytest.raises(HTTPException) as error:
+            await server.register(body, None, None)
+        assert error.value.status_code == 400
+
+    asyncio.run(scenario())
+
+
+def test_google_trial_skips_payment_and_invoice(monkeypatch):
+    import server
+
+    async def scenario():
+        db = _Database()
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_seed_plan_catalog", AsyncMock())
+        monkeypatch.setattr(server, "_fetch_plan_by_id", AsyncMock(return_value={
+            "id": "starter", "amount": 100, "currency": "SRD",
+        }))
+        payment = AsyncMock()
+        monkeypatch.setattr(server, "_require_registration_payment_method", payment)
+        company = await server._create_google_pending_company("Tester", "test@example.com", "tester", "starter", "trial")
+        assert company["billing_status"] == "trial"
+        assert company["trial_requires_consent"] is True
+        assert datetime.fromisoformat(company["trial_ends_at"]) - datetime.fromisoformat(company["trial_started_at"]) == timedelta(days=14)
+        assert db.subscription_invoices.documents == []
+        payment.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("existing", ["new", "existing", "orphan", "insert_failure"])
+def test_google_trial_callback_preserves_existing_accounts(monkeypatch, existing):
+    import httpx
+    import server
+    from fastapi import Response
+
+    class OAuthClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, *args, **kwargs):
+            return SimpleNamespace(status_code=200, json=lambda: {
+                "email": "test@example.com", "name": "Tester", "session_token": "session",
+            })
+
+    async def scenario():
+        db = _Database()
+        # A missing Google ID must not match an unrelated user without user_id.
+        db.users.documents.append({"id": "other", "email": "other@example.com"})
+        if existing in ("existing", "orphan"):
+            db.users.documents.append({"id": "user-a", "email": "test@example.com", "company_id": "company-a"})
+        if existing == "existing":
+            db.companies.documents.append({"id": "company-a", "slug": "existing", "billing_status": "active"})
+        if existing == "insert_failure":
+            db.users.insert_one = AsyncMock(side_effect=RuntimeError("user insert failed"))
+        db.users.update_one = AsyncMock()
+        db.user_sessions.update_one = AsyncMock()
+        monkeypatch.setattr(httpx, "AsyncClient", OAuthClient)
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_seed_plan_catalog", AsyncMock())
+        monkeypatch.setattr(server, "_fetch_plan_by_id", AsyncMock(return_value={
+            "id": "starter", "amount": 100, "currency": "SRD",
+        }))
+        payment = AsyncMock()
+        monkeypatch.setattr(server, "_require_registration_payment_method", payment)
+        monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
+        monkeypatch.setattr(server, "_invalidate_prior_sessions", AsyncMock())
+        body = server.GoogleCallbackIn(session_id="test", plan="starter", registration_mode="trial")
+        request = SimpleNamespace(cookies={})
+        if existing == "orphan":
+            with pytest.raises(HTTPException) as error:
+                await server.google_auth_callback(body, request, Response())
+            assert error.value.status_code == 409
+            assert db.companies.documents == []
+        elif existing == "insert_failure":
+            with pytest.raises(RuntimeError, match="user insert failed"):
+                await server.google_auth_callback(body, request, Response())
+            assert db.companies.documents == []
+        else:
+            result = await server.google_auth_callback(body, request, Response())
+            assert result["company"]["billing_status"] == ("active" if existing == "existing" else "trial")
+            assert len(db.companies.documents) == 1
+            if existing == "new":
+                assert result["email"] == "test@example.com"
+                assert db.companies.documents[0]["trial_requires_consent"] is True
+        assert db.subscription_invoices.documents == []
+        payment.assert_not_awaited()
+
+    asyncio.run(scenario())
 
 
 def test_trial_reminder_is_only_marked_sent_after_smtp_accepts_it(monkeypatch):
@@ -577,6 +735,7 @@ def test_trial_expiry_email_reflects_customer_choice(monkeypatch, choice, expect
         await server._enforce_billing_expirations()
         assert expected in send.await_args.kwargs["body_html"]
         assert sms.await_args.args[1] == "owner@example.test"
+        assert db.subscription_invoices.documents == []
 
     asyncio.run(scenario())
 

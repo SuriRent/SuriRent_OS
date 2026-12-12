@@ -1625,7 +1625,8 @@ async def register(body: RegisterIn, request: Request, response: Response):
             raise HTTPException(status_code=400, detail="Kies een betaald abonnement om te registreren.")
         if (selected_plan.get("currency") or "SRD").upper() != "SRD":
             raise HTTPException(status_code=400, detail="Nieuwe registraties zijn momenteel alleen beschikbaar in SRD.")
-        await _require_registration_payment_method()
+        if body.registration_mode == "paid":
+            await _require_registration_payment_method()
         # Slug moet expliciet worden opgegeven — geen auto-generatie meer op
         # basis van bedrijfsnaam. Frontend valideert al maar backend valideert
         # opnieuw zodat een direct-API-call niet omzeild kan worden.
@@ -1671,7 +1672,7 @@ async def register(body: RegisterIn, request: Request, response: Response):
             "name": body.company_name.strip(),
             "slug": slug,
             "plan": body.plan or "starter",  # selected package
-            "billing_status": "pending_payment",
+            "billing_status": "trial" if body.registration_mode == "trial" else "pending_payment",
             "telefoon": (body.telefoon or "").strip(),
             "billing_sms_phone": (body.telefoon or "").strip(),
             "address": (body.address or "").strip(),
@@ -1680,27 +1681,34 @@ async def register(body: RegisterIn, request: Request, response: Response):
             "currency": currency,
             "created_at": iso(now),
         }
+        if body.registration_mode == "trial":
+            c.update({
+                "trial_requires_consent": True,
+                "trial_started_at": iso(now),
+                "trial_ends_at": iso(now + timedelta(days=14)),
+            })
         await db.companies.insert_one(c)
         company_id = c["id"]
         self_serve_company = True
-        from routes.saas_stripe import _invoice_operation
-        try:
-            registration_invoice = await _ensure_open_invoice_for_company(c, email)
-            async with _invoice_operation([registration_invoice]):
-                await register_invoice_financial_activity(db, [registration_invoice["id"]])
-                await db.companies.update_one(
-                    {"id": company_id},
-                    {"$set": {"pending_invoice_id": registration_invoice["id"]}},
-                )
-        except ValueError as exc:
-            await db.companies.delete_one({"id": company_id})
-            raise HTTPException(status_code=409, detail=str(exc))
-        except Exception:
-            await db.companies.delete_one({"id": company_id})
-            raise
-        c["pending_invoice_id"] = registration_invoice["id"]
+        if body.registration_mode == "paid":
+            from routes.saas_stripe import _invoice_operation
+            try:
+                registration_invoice = await _ensure_open_invoice_for_company(c, email)
+                async with _invoice_operation([registration_invoice]):
+                    await register_invoice_financial_activity(db, [registration_invoice["id"]])
+                    await db.companies.update_one(
+                        {"id": company_id},
+                        {"$set": {"pending_invoice_id": registration_invoice["id"]}},
+                    )
+            except ValueError as exc:
+                await db.companies.delete_one({"id": company_id})
+                raise HTTPException(status_code=409, detail=str(exc))
+            except Exception:
+                await db.companies.delete_one({"id": company_id})
+                raise
+            c["pending_invoice_id"] = registration_invoice["id"]
         company_payload = {
-            k: c[k] for k in ("id", "slug", "name", "plan", "billing_status", "pending_invoice_id")
+            k: c[k] for k in ("id", "slug", "name", "plan", "billing_status", "pending_invoice_id", "trial_ends_at") if k in c
         }
 
     if company_payload and company_id:
@@ -1727,11 +1735,12 @@ async def register(body: RegisterIn, request: Request, response: Response):
         await db.users.insert_one(user_doc)
     except Exception:
         if self_serve_company:
-            await db.subscription_invoices.delete_one({
-                "id": registration_invoice["id"],
-                "company_id": company_id,
-                "status": "open",
-            })
+            if registration_invoice:
+                await db.subscription_invoices.delete_one({
+                    "id": registration_invoice["id"],
+                    "company_id": company_id,
+                    "status": "open",
+                })
             await db.companies.delete_one({"id": company_id})
         raise
     if self_serve_company:
@@ -1753,7 +1762,9 @@ async def register(body: RegisterIn, request: Request, response: Response):
     if company_payload:
         await _send_platform_sms(
             f"registration:{company_id}", email, "Welkom",
-            "SuriRent: uw omgeving is aangemaakt. Voltooi de eerste betaling om uw abonnement te activeren.",
+            ("SuriRent: uw proefperiode van 14 dagen is gestart. U kiest zelf of u daarna doorgaat."
+             if body.registration_mode == "trial" else
+             "SuriRent: uw omgeving is aangemaakt. Voltooi de eerste betaling om uw abonnement te activeren."),
             company=c,
         )
         try:
@@ -1791,13 +1802,19 @@ async def register(body: RegisterIn, request: Request, response: Response):
                     subdomain_url=None,
                     kiosk_pin=None,
                     primary_hex=primary_hex,
+                    trial=body.registration_mode == "trial",
                 )
             except Exception:
                 onboarding_pdf_bytes = None
+            activation_text = (
+                "Uw proefperiode van 14 dagen is gestart. U kiest zelf of u daarna doorgaat; zonder uw bevestiging volgt geen abonnementsfactuur."
+                if body.registration_mode == "trial" else
+                "Voltooi de eerste betaling om het abonnement en de beheerfuncties te activeren."
+            )
             content = f"""
                 <h1>Welkom bij SuriRent!</h1>
                 <p>Uw SuriRent-omgeving is aangemaakt voor
-                  <strong>{company_payload['name']}</strong>. Voltooi de eerste Uni5Pay+-betaling om het abonnement en de beheerfuncties te activeren:</p>
+                  <strong>{company_payload['name']}</strong>. {activation_text}</p>
                 <p><a href="{login_query_url}" style="display:inline-block;background:#FF5C00;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;">Open mijn omgeving</a></p>
                 <p style="font-size:12px;color:#64748b;word-break:break-all;">{login_query_url}</p>
                 {qr_block}
@@ -1814,7 +1831,7 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 <table class="kv">
                   <tr><td>Pakket</td><td>{plan_info['name']}</td></tr>
                   <tr><td>Prijs</td><td>{plan_info['currency']} {int(plan_info['amount']):,} / {_plan_interval_label(plan_info)}</td></tr>
-                  <tr><td>Activering</td><td>Voltooi de Uni5Pay+-betaling om uw abonnement te activeren.</td></tr>
+                  <tr><td>Activering</td><td>{activation_text}</td></tr>
                 </table>
 
                 <p style="margin-top:18px;">📎 <strong>Bijgevoegd</strong>: een PDF welkomstpakket met alle inloggegevens, QR-code en installatie-instructies voor iOS en Android. Print of bewaar 'm voor uw administratie.</p>
@@ -2570,30 +2587,41 @@ class GoogleCallbackIn(BaseModel):
     session_id: str
     company_slug: Optional[str] = None  # scope naar deze company als opgegeven
     plan: Optional[str] = None
+    registration_mode: Literal["paid", "trial"] = "paid"
 
 
-async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str) -> dict:
+async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str, registration_mode: str = "paid") -> dict:
     await _seed_plan_catalog()
     plan = await _fetch_plan_by_id(plan_id)
     if not plan or plan.get("active") is False:
         raise HTTPException(status_code=400, detail="Gekozen abonnement is niet beschikbaar")
     if float(plan.get("amount") or 0) <= 0 or (plan.get("currency") or "SRD").upper() != "SRD":
         raise HTTPException(status_code=400, detail="Google-registratie vereist een betaald SRD-abonnement.")
-    await _require_registration_payment_method()
+    if registration_mode == "paid":
+        await _require_registration_payment_method()
 
+    now = now_utc()
     company = {
         "id": new_id(),
         "slug": slug,
         "name": name,
         "plan": plan_id,
-        "billing_status": "pending_payment",
+        "billing_status": "trial" if registration_mode == "trial" else "pending_payment",
         "owner_email": email,
         "country": "SR",
         "currency": "SRD",
         "needs_onboarding": True,
-        "created_at": iso(now_utc()),
+        "created_at": iso(now),
     }
+    if registration_mode == "trial":
+        company.update({
+            "trial_requires_consent": True,
+            "trial_started_at": iso(now),
+            "trial_ends_at": iso(now + timedelta(days=14)),
+        })
     await db.companies.insert_one(company)
+    if registration_mode == "trial":
+        return company
     from routes.saas_stripe import _invoice_operation
     try:
         invoice = await _ensure_open_invoice_for_company(company, email)
@@ -2641,10 +2669,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
     # Zoek bestaande user (op email OF user_id). Voorkeur: match op email
     # zodat een bestaande JWT-user zijn account behoudt bij eerste Google
     # login.
-    existing = await db.users.find_one(
-        {"$or": [{"email": email}, {"user_id": data.get("id")}]},
-        {"_id": 0},
-    )
+    user_matches = [{"email": email}]
+    if data.get("id"):
+        user_matches.append({"user_id": data["id"]})
+    existing = await db.users.find_one({"$or": user_matches}, {"_id": 0})
     if existing:
         user_id = existing.get("user_id") or existing.get("id") or f"user_{uuid.uuid4().hex[:12]}"
         # Verifieer dat het bedrijf van deze user nog bestaat. Als het is
@@ -2668,6 +2696,8 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         # Superadmins hebben geen company nodig — sla company-heruitrol over.
         role = existing.get("role") or "admin"
         if role != "superadmin" and not company_still_exists:
+            if body.registration_mode == "trial":
+                raise HTTPException(status_code=409, detail="Voor een bestaand account kan niet opnieuw een proefperiode worden gestart.")
             base_slug = _slugify(name or email.split("@")[0])[:30] or "user"
             slug = base_slug
             suffix = 1
@@ -2675,7 +2705,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
             company = await _create_google_pending_company(
-                name, email, slug, body.plan or "starter",
+                name, email, slug, body.plan or "starter", body.registration_mode,
             )
             new_company_id = company["id"]
             await _notify_superadmins(
@@ -2690,6 +2720,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         # Nieuwe user — auto-create company (slug uit company_slug of
         # afgeleid van email-domein) zodat multi-tenant scope werkt.
         company_id = None
+        created_trial_company = False
         if body.company_slug:
             co = await db.companies.find_one({"slug": body.company_slug.lower()},
                                               {"_id": 0, "id": 1})
@@ -2705,9 +2736,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
             company = await _create_google_pending_company(
-                name, email, slug, body.plan or "starter",
+                name, email, slug, body.plan or "starter", body.registration_mode,
             )
             company_id = company["id"]
+            created_trial_company = body.registration_mode == "trial"
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
                 f"{name or email} heeft zich aangemeld via Google.",
@@ -2726,7 +2758,12 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
             "created_at": iso(now_utc()),
             "last_login_at": iso(now_utc()),
         }
-        await db.users.insert_one(user_doc)
+        try:
+            await db.users.insert_one(user_doc)
+        except Exception:
+            if created_trial_company:
+                await db.companies.delete_one({"id": company_id})
+            raise
 
     # De login-session wordt beëindigd door /auth/logout, niet door een timer.
     # Wis EERST alle stale sessies op dit apparaat:

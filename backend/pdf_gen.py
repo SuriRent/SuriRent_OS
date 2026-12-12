@@ -2269,7 +2269,7 @@ def onboarding_pdf(*, company_name: str, contact_name: str, email: str,
                    plan_name: str, plan_price_text: str,
                    login_url: str, subdomain_url: str | None,
                    kiosk_pin: str | None,
-                   primary_hex: str = "#FF5C00") -> bytes:
+                   primary_hex: str = "#FF5C00", trial: bool = True) -> bytes:
     """Premium onboarding PDF — login info + QR code + iOS/Android install steps.
     Sent as attachment to the welcome email."""
     from reportlab.platypus import Image as RLImage
@@ -2301,7 +2301,8 @@ def onboarding_pdf(*, company_name: str, contact_name: str, email: str,
         info_rows.append(["Kiosk PIN", kiosk_pin])
     info_rows.append(["Pakket", plan_name])
     info_rows.append(["Prijs", plan_price_text])
-    info_rows.append(["Proefperiode", "14 dagen gratis"])
+    if trial:
+        info_rows.append(["Proefperiode", "14 dagen gratis"])
 
     info_table = Table(info_rows, colWidths=[35 * mm, 75 * mm])
     info_table.setStyle(TableStyle([

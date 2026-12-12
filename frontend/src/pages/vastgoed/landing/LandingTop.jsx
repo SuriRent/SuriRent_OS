@@ -8,6 +8,7 @@ import {
 import { EditableText, EditableImage, EditableLink, getPath, useEditable } from '../../../lib/landing-editable';
 import { MARKETING_HERO_BACKGROUND } from '../../../lib/marketing-assets';
 import { translateMarketingText } from '../../../lib/marketing-language';
+import { MarketingTrialRequest } from '../../../components/MarketingWhatsAppButton';
 
 export const NAVY = '#0B1B3F';
 const APK_URL = `${process.env.REACT_APP_BACKEND_URL || ''}/api/public/apk/download`;
@@ -267,13 +268,16 @@ export function LandingHero({ onDemo, apk }) {
           <EditableText path="v3.hero.subtitle" multiline as="p"
             fallback="Huuradministratie, betalingen, contracten, herinneringen en rapportage – allemaal in één systeem."
             className="mt-6 xl:mt-5 2xl:mt-6 text-lg lg:text-[19px] xl:text-[19px] 2xl:text-[20px] font-semibold text-slate-500 max-w-[480px] xl:max-w-[540px] leading-snug" />
-          <div className="mt-7 xl:mt-6 2xl:mt-7 flex flex-col sm:flex-row gap-4">
+          <div className="mt-7 xl:mt-6 2xl:mt-7 flex flex-col sm:flex-row sm:flex-wrap gap-4">
             <button onClick={onDemo} data-testid="hero-cta-action"
               className="inline-flex items-center justify-center gap-3 h-[56px] xl:h-[54px] 2xl:h-[58px] px-10 xl:px-10 2xl:px-12 whitespace-nowrap rounded-xl bg-[#FF5C00] hover:bg-[#E65300] text-white text-[17px] xl:text-[16px] 2xl:text-[18px] font-black shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition-colors">
               <EditableText path="v3.hero.cta_primary" fallback="Bekijk de demo" as="span" /><ArrowRight className="w-5 h-5" />
             </button>
+            <MarketingTrialRequest />
             <ApkCard rel={apk} />
           </div>
+          <EditableText path="marketing.trial_request.description" fallback="Vraag uw proefaccount aan via WhatsApp. Wij maken het account voor u aan." as="p"
+            className="mt-3 text-sm text-slate-600" label="Startpagina · Proefaccount toelichting" />
           <div className="mt-9 xl:mt-8 2xl:mt-9 grid sm:grid-cols-3 gap-y-4">
             {TRUST.map(([I, t, s], i) => (
               <div key={t} className={`flex items-center gap-3 pr-3 ${i ? 'sm:pl-4 sm:border-l border-slate-200' : ''}`} data-testid={`hero-trust-${i}`}>

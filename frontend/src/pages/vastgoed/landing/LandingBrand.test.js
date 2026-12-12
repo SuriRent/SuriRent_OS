@@ -3,11 +3,18 @@ import { createRoot } from 'react-dom/client';
 import { EditableProvider } from '../../../lib/landing-editable';
 import { RegistrationSidePanel } from '../../../components/DesktopRegisterWizard';
 import { LandingHeader, LandingHero } from './LandingTop';
+import { api } from '../../../lib/api';
+
+jest.mock('../../../lib/api', () => ({ api: { get: jest.fn() } }));
 
 jest.mock('react-router-dom', () => ({
   useLocation: () => ({ pathname: '/', search: '', hash: '' }),
   useNavigate: () => jest.fn(),
 }));
+
+beforeEach(() => {
+  api.get.mockResolvedValue({ data: { whatsapp: '' } });
+});
 
 test.each([
   [{}, '/kiosk-icons/kioskapp-512.png'],
