@@ -104,6 +104,12 @@ PAYLOAD = {"body": "WhatsApp herinnering", "template_kind": "reminder",
 
 @pytest.fixture
 def env(monkeypatch):
+    from routes import _deps
+
+    monkeypatch.setattr(_deps, "require_role", lambda role: lambda: None)
+    monkeypatch.setattr(_deps, "get_current_user", lambda: None)
+    monkeypatch.setattr(_deps, "get_kiosk_session", lambda: None)
+    monkeypatch.setattr(_deps, "get_tenant_session", lambda: None)
     history = History()
     sms = AsyncMock(return_value={
         "omnimessage_id": "omni-1", "messages": [{"channel": "sms", "message_id": "sms-1"}],
@@ -353,6 +359,58 @@ def test_automatic_invoice_reminders_send_sms_first_and_keep_dedup(env, monkeypa
     assert markers[0]["sms_ok"] is True
     assert markers[0]["wa_ok"] is False
     assert "SRD 75.00" in sms.await_args.args[2]
+
+
+def test_admin_reminder_run_only_sends_for_active_company(env, monkeypatch):
+    from routes import rent_checkout
+
+    monkeypatch.setattr(rent_checkout, "send_automatic_invoice_checkout", AsyncMock(return_value=None))
+    context, history, sms, _ = env
+    settings = [{"company_id": cid, "invoicing": {"reminder_days_before": 3}}
+                for cid in ("company-a", "company-b")]
+    invoices = [{
+        "id": f"invoice-{cid}", "company_id": cid, "tenant_id": f"tenant-{cid}",
+        "status": "open", "amount": 100, "paid_amount": 0, "invoice_number": "F-1",
+        "due_date": (date.today() + timedelta(days=1)).isoformat(),
+    } for cid in ("company-a", "company-b")]
+    tenants = {f"tenant-{cid}": {"id": f"tenant-{cid}", "name": "Test",
+                                "phone": f"+597812345{index}"}
+               for index, cid in enumerate(("company-a", "company-b"))}
+
+    async def section(_cid, name):
+        return CFG if name == "messente" else {"enabled": False}
+
+    context.update({
+        "db": SimpleNamespace(
+            sms_history=history,
+            company_settings=SimpleNamespace(find=lambda query, *args: Cursor([
+                row for row in settings if matches(row, query)
+            ])),
+            invoices=SimpleNamespace(find=lambda query, *args: Cursor([
+                row for row in invoices if row["company_id"] == query["company_id"]
+            ])),
+            tenants=SimpleNamespace(find_one=AsyncMock(side_effect=lambda query, *args: tenants[query["id"]])),
+            companies=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Bedrijf"})),
+            sent_upcoming_invoice_reminders=SimpleNamespace(
+                find_one=AsyncMock(return_value=None), insert_one=AsyncMock(),
+            ),
+        ),
+        "get_company_section": section, "whatsapp_variables": messente_service.whatsapp_variables,
+        "_public_url": lambda path: f"https://example.com{path}",
+        "_notify_tenant": AsyncMock(), "_notify_company_admins": AsyncMock(),
+        "company_id_of": lambda user: user.get("company_id"), "get_current_user": lambda: None,
+    })
+    load_server_functions("admin_run_upcoming_invoice_reminders", namespace=context)
+    asyncio.run(context["admin_run_upcoming_invoice_reminders"](
+        user={"role": "admin", "company_id": "company-a"},
+    ))
+    sms.assert_awaited_once()
+    assert sms.await_args.args[1] == tenants["tenant-company-a"]["phone"]
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(context["admin_run_upcoming_invoice_reminders"](user={"role": "admin"}))
+    assert error.value.status_code == 400
+    sms.assert_awaited_once()
 
 
 @pytest.mark.parametrize("channel,expected", [("sms", "accepted"), ("whatsapp", "whatsapp_accepted")])

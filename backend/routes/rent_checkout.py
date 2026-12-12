@@ -7,6 +7,7 @@ import logging
 import re
 import secrets
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
@@ -34,6 +35,7 @@ class CheckoutIn(BaseModel):
 class StartIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     method: METHODS
+    invoice_ids: list[str] | None = Field(default=None, min_length=1, max_length=60)
 
 
 def _now():
@@ -83,6 +85,11 @@ async def _invoices(ids: list[str], company_id: str, tenant_id: str | None = Non
 
 def _total(rows: list[dict]) -> int:
     return sum(mope._amount_to_cents(row["remaining_amount"]) for row in rows if row["remaining_amount"] > 0)
+
+
+def _check_currency(rows: list[dict], currency: str):
+    if any((row.get("currency") or "SRD") != currency for row in rows):
+        raise HTTPException(409, "De factuurvaluta is gewijzigd. Vraag uw verhuurder om een nieuwe betaallink.")
 
 
 def _invoice_summary(rows: list[dict]):
@@ -352,7 +359,7 @@ async def _release_invoices(link: dict):
         )
         return
     await _deps.db.invoices.update_many(
-        {"company_id": link["company_id"], "rent_checkout_reservation": link["id"]},
+        {"company_id": link["company_id"], "rent_checkout_reservation": link.get("attempt_id") or link["id"]},
         {"$unset": {"rent_checkout_reservation": ""}},
     )
 
@@ -363,7 +370,8 @@ async def _publish_paid(link: dict):
             link["company_id"], {"type": "change", "path": "/api/payments", "method": "POST"},
         )
         await _deps.db.rent_checkouts.update_one(
-            {"id": link["id"], "status": "paid"}, {"$set": {"live_update_sent": True}},
+            {"id": link["id"], "status": "paid", "attempt_id": link.get("attempt_id")},
+            {"$set": {"live_update_sent": True}},
         )
         link["live_update_sent"] = True
     except Exception:
@@ -372,7 +380,8 @@ async def _publish_paid(link: dict):
 
 async def _mark_provider_mismatch(link: dict):
     await _deps.db.rent_checkouts.update_one(
-        {"id": link["id"], "status": "pending"}, {"$set": {"status": "review"}},
+        {"id": link["id"], "status": "pending", "attempt_id": link.get("attempt_id")},
+        {"$set": {"status": "review"}},
     )
     log.error("Betaalgegevens komen niet overeen; controle vereist: checkout %s", link["id"])
 
@@ -381,7 +390,7 @@ async def _sync(link: dict):
     if link["status"] not in {"pending", "paid"} or (link["status"] == "paid" and link.get("live_update_sent")):
         return link
     claim = await _deps.db.rent_checkouts.update_one(
-        {"id": link["id"], "status": link["status"], "$or": [
+        {"id": link["id"], "status": link["status"], "attempt_id": link.get("attempt_id"), "$or": [
             {"last_checked": {"$exists": False}}, {"last_checked": {"$lte": time.time() - 4}},
         ]}, {"$set": {"last_checked": time.time()}},
     )
@@ -407,15 +416,30 @@ async def _sync(link: dict):
         await _mark_provider_mismatch(link)
         raise HTTPException(502, "De betaling komt niet overeen met deze huur-checkout. Betaal niet opnieuw en neem contact op met uw verhuurder.")
     if tx["status"] in {"cancelled", "canceled", "expired", "failed"}:
-        await _release_invoices(link)
-        await _deps.db.rent_checkouts.update_one(
-            {"id": link["id"], "status": "pending"}, {"$set": {"status": "failed"}},
+        claim = await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "status": "pending", "attempt_id": link.get("attempt_id")},
+            {"$set": {"status": "processing", "attempted_at": _now()}},
         )
+        if not claim.modified_count:
+            return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
+        try:
+            await _release_invoices(link)
+            await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "status": "processing", "attempt_id": link.get("attempt_id")},
+                {"$set": {"status": "failed"}},
+            )
+        except Exception:
+            await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "status": "processing", "attempt_id": link.get("attempt_id")},
+                {"$set": {"status": "review"}},
+            )
+            raise
         return {**link, "status": "failed"}
     if tx["status"] != "paid":
-        return link
+        return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
     claim = await _deps.db.rent_checkouts.update_one(
-        {"id": link["id"], "status": "pending"}, {"$set": {"status": "processing", "attempted_at": _now()}},
+        {"id": link["id"], "status": "pending", "attempt_id": link.get("attempt_id")},
+        {"$set": {"status": "processing", "attempted_at": _now()}},
     )
     if not claim.modified_count:
         return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
@@ -453,20 +477,24 @@ async def _sync(link: dict):
             from .installment_checkout import book
             payment = await book(link, installment_rows, installment_plans)
         elif link.get("kind") != "restschuld":
-            payment = await _deps.book_rent_checkout(link)
+            payment = await _deps.book_rent_checkout({
+                **link, "invoice_ids": link.get("selected_invoice_ids") or link["invoice_ids"],
+            })
         await _release_invoices(link)
         result = {"status": "paid", "payment_id": payment["id"], "receipt_number": payment["receipt_number"],
                   "paid_at": _now(), "live_update_sent": False}
         if link.get("kind") == "termijnen":
             result["receipt_numbers"] = payment["receipt_numbers"]
         saved = await _deps.db.rent_checkouts.update_one(
-            {"id": link["id"], "status": "processing"}, {"$set": result},
+            {"id": link["id"], "status": "processing", "attempt_id": link.get("attempt_id")},
+            {"$set": result},
         )
         if not saved.modified_count:
             raise HTTPException(409, "De checkoutstatus is tijdens de verwerking gewijzigd.")
     except Exception:
         await _deps.db.rent_checkouts.update_one(
-            {"id": link["id"]}, {"$set": {"status": "review"}},
+            {"id": link["id"], "status": "processing", "attempt_id": link.get("attempt_id")},
+            {"$set": {"status": "review"}},
         )
         log.exception("Ontvangen huurbetaling vereist controle: checkout %s", link["id"])
         raise HTTPException(502, "De betaling is ontvangen, maar de verwerking vereist controle. Betaal niet opnieuw en neem contact op met uw verhuurder.")
@@ -483,6 +511,8 @@ async def _summary(link: dict):
     installments = link.get("kind") == "termijnen"
     rows = (await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
             if link["status"] == "open" and not debt and not installments else link["invoice_snapshot"])
+    if link["status"] == "open" and not debt and not installments:
+        _check_currency(rows, link["currency"])
     installment_rows = link.get("installment_snapshot") or []
     if installments and link["status"] == "open":
         from .installment_checkout import current_installments
@@ -499,6 +529,9 @@ async def _summary(link: dict):
                          for row in installment_rows] if installments else [],
         "kind": link.get("kind") or "huur",
         "methods": await _methods(link["company_id"], link["currency"]) if link["status"] == "open" else [],
+        "can_continue": bool(link["status"] == "paid" and link.get("remaining_invoice_ids")),
+        "previous_payments": [{key: item.get(key) for key in ("amount_cents", "receipt_number", "paid_at")}
+                              for item in link.get("completed_payments", [])],
     }
     if link["status"] == "open":
         cents = (_debt_cents(await _debt_tenant(link)) if debt else
@@ -528,8 +561,22 @@ async def start_payment(token: str, body: StartIn, response: Response):
         raise HTTPException(400, "Deze betaalmethode is niet beschikbaar.")
     debt = link.get("kind") == "restschuld"
     installments = link.get("kind") == "termijnen"
+    if (debt or installments) and body.invoice_ids is not None:
+        raise HTTPException(400, "Factuurselectie is niet beschikbaar voor deze betaallink.")
     tenant = await _debt_tenant(link) if debt else None
-    rows = [] if debt or installments else await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
+    all_rows = [] if debt or installments else await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
+    _check_currency(all_rows, link["currency"])
+    selected_ids = body.invoice_ids if body.invoice_ids is not None else [
+        row["id"] for row in all_rows if row["remaining_amount"] > 0
+    ]
+    if not debt and not installments:
+        if len(set(selected_ids)) != len(selected_ids) or not set(selected_ids).issubset(link["invoice_ids"]):
+            raise HTTPException(400, "Selecteer alleen facturen uit deze betaallink.")
+        if body.invoice_ids is not None and any(
+            row["id"] in selected_ids and row["remaining_amount"] <= 0 for row in all_rows
+        ):
+            raise HTTPException(409, "Een geselecteerde factuur staat niet meer open.")
+    rows = [row for row in all_rows if row["id"] in selected_ids]
     installment_rows, installment_plans = [], []
     installment_balances = []
     if installments:
@@ -540,14 +587,19 @@ async def start_payment(token: str, body: StartIn, response: Response):
              _total(rows))
     if not cents:
         raise HTTPException(409, "Deze restschuld staat niet meer open." if debt else "Deze huurfacturen zijn inmiddels voldaan.")
+    attempt_id = str(uuid.uuid4()) if not debt and not installments else None
     claimed = await _deps.db.rent_checkouts.update_one(
-        {"id": link["id"], "status": "open"},
+        {"id": link["id"], "status": "open", "attempt_id": link.get("attempt_id")},
         {"$set": {"status": "creating", "method": body.method, "amount_cents": cents,
-                  "attempted_at": _now()}},
+                  "attempted_at": _now(), "attempt_id": attempt_id,
+                  "selected_invoice_ids": selected_ids,
+                  "remaining_invoice_ids": [row["id"] for row in all_rows
+                                            if row["id"] not in selected_ids and row["remaining_amount"] > 0]}},
     )
     if not claimed.modified_count:
         current = await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
         return await _summary(current)
+    link = {**link, "attempt_id": attempt_id}
     if installments:
         from .installment_checkout import invoice_balances, reserve
         reserved = False
@@ -584,7 +636,7 @@ async def start_payment(token: str, body: StartIn, response: Response):
         }, {"$set": {"debt_checkout_reservation": link["id"]}})
         if not reserved:
             await _deps.db.rent_checkouts.update_one(
-                {"id": link["id"], "status": "creating"}, {"$set": {"status": "open"}},
+                {"id": link["id"], "status": "creating", "attempt_id": attempt_id}, {"$set": {"status": "open"}},
             )
             raise HTTPException(409, "De restschuld is gewijzigd of er loopt al een betaling. Betaal niet opnieuw.")
     for row in rows:
@@ -593,15 +645,28 @@ async def start_payment(token: str, body: StartIn, response: Response):
         reserved = await _deps.db.invoices.find_one_and_update(
             {"id": row["id"], "company_id": link["company_id"], "tenant_id": link["tenant_id"],
              "$or": [{"rent_checkout_reservation": {"$exists": False}},
-                     {"rent_checkout_reservation": link["id"]}]},
-            {"$set": {"rent_checkout_reservation": link["id"]}},
+                     {"rent_checkout_reservation": attempt_id}]},
+            {"$set": {"rent_checkout_reservation": attempt_id}},
         )
         if not reserved:
             await _release_invoices(link)
             await _deps.db.rent_checkouts.update_one(
-                {"id": link["id"], "status": "creating"}, {"$set": {"status": "open"}},
+                {"id": link["id"], "status": "creating", "attempt_id": attempt_id}, {"$set": {"status": "open"}},
             )
             raise HTTPException(409, "Voor deze huurfacturen loopt al een betaling. Gebruik de bestaande betaallink en betaal niet opnieuw.")
+    if rows:
+        try:
+            current_rows = await _invoices(selected_ids, link["company_id"], link["tenant_id"])
+            _check_currency(current_rows, link["currency"])
+            if _total(current_rows) != cents or _invoice_summary(current_rows) != _invoice_summary(rows):
+                raise HTTPException(409, "De facturen zijn gewijzigd. Open de betaallink opnieuw.")
+        except Exception:
+            await _release_invoices(link)
+            await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "status": "creating", "attempt_id": attempt_id},
+                {"$set": {"status": "open"}},
+            )
+            raise
     return_url = f"{_origin()}/huur/{token}"
     amount = float(Decimal(cents) / 100)
     cid, tid = link["company_id"], link["tenant_id"]
@@ -631,19 +696,50 @@ async def start_payment(token: str, body: StartIn, response: Response):
             updates["installment_snapshot"] = installment_rows
             updates["installment_invoice_snapshot"] = installment_balances
         saved = await _deps.db.rent_checkouts.update_one(
-            {"id": link["id"], "status": "creating"}, {"$set": updates},
+            {"id": link["id"], "status": "creating", "attempt_id": attempt_id}, {"$set": updates},
         )
         if not saved.modified_count:
             await _deps.db.rent_checkouts.update_one(
-                {"id": link["id"], "status": "review", "provider_id": {"$exists": False}},
+                {"id": link["id"], "status": "review", "attempt_id": attempt_id, "provider_id": {"$exists": False}},
                 {"$set": {"provider_id": provider_id}},
             )
             raise HTTPException(409, "De betaalpoging staat op controle.")
-        return await _summary({**link, "method": body.method, "amount_cents": cents, **updates})
+        return await _summary({**link, "method": body.method, "amount_cents": cents, "attempt_id": attempt_id,
+                               "selected_invoice_ids": selected_ids, **updates})
     except Exception:
-        await _deps.db.rent_checkouts.update_one({"id": link["id"]}, {"$set": {"status": "review"}})
+        await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "status": "creating", "attempt_id": attempt_id}, {"$set": {"status": "review"}},
+        )
         log.exception("Aanmaken huurbetaling niet bevestigd: checkout %s", link["id"])
         raise HTTPException(502, "Het starten van de betaling is niet bevestigd. Start geen tweede betaling en neem contact op met uw verhuurder.")
+
+
+@router.post("/public/rent-checkouts/{token}/continue")
+async def continue_checkout(token: str, response: Response):
+    _private(response)
+    link = await _sync(await _load(token))
+    if (link["status"] != "paid" or not link.get("live_update_sent")
+            or not link.get("remaining_invoice_ids") or link.get("kind") in {"restschuld", "termijnen"}):
+        return await _summary(await _sync(link))
+    rows = await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
+    _check_currency(rows, link["currency"])
+    if not _total(rows):
+        raise HTTPException(409, "Deze huurfacturen zijn inmiddels voldaan.")
+    completed = {key: link.get(key) for key in (
+        "attempt_id", "provider_id", "method", "amount_cents", "selected_invoice_ids",
+        "invoice_snapshot", "payment_id", "receipt_number", "paid_at",
+    )}
+    result = await _deps.db.rent_checkouts.update_one(
+        {"id": link["id"], "status": "paid", "attempt_id": link.get("attempt_id"),
+         "payment_id": link.get("payment_id"), "live_update_sent": True},
+        {"$set": {"status": "open"}, "$push": {"completed_payments": completed},
+         "$unset": {key: "" for key in (
+             "provider_id", "payment", "payment_id", "receipt_number", "paid_at",
+             "selected_invoice_ids", "remaining_invoice_ids", "live_update_sent", "last_checked",
+         )}},
+    )
+    current = await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
+    return await _summary(current if result.modified_count else await _sync(current))
 
 
 async def poll_pending():

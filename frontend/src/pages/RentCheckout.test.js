@@ -86,7 +86,7 @@ test('only the backend can confirm payment and polling never creates another req
   await render();
   await click(button('Creditcard'));
   expect(api.post).toHaveBeenCalledTimes(1);
-  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard' });
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['invoice-a'] });
   api.get.mockResolvedValue({ data: pending });
   await click(button('Provider zegt betaald'));
   expect(host.textContent).not.toContain('Betaling gelukt!');
@@ -96,6 +96,27 @@ test('only the backend can confirm payment and polling never creates another req
   expect(host.textContent).toContain('Bonnummer: B001');
   expect(button('Betaalbewijs afdrukken')).toBeDefined();
   expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test('selecting invoices changes the total and sends only the selected IDs', async () => {
+  api.get.mockResolvedValue({ data: { ...open, amount: 150,
+    invoices: [invoice, { ...invoice, id: 'invoice-b', invoice_number: 'F002', remaining_amount: 50 }] } });
+  await render();
+  expect(host.textContent).toContain('SRD 150');
+  await click(host.querySelector('input'));
+  expect(host.textContent).toContain('SRD 50');
+  await click(button('Creditcard'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['invoice-b'] });
+});
+
+test('a confirmed partial payment allows returning to remaining invoices', async () => {
+  api.get.mockResolvedValue({ data: { ...open, status: 'paid', can_continue: true, receipt_number: 'B001' } });
+  api.post.mockResolvedValue({ data: open });
+  await render();
+  expect(host.textContent).toContain('Bonnummer: B001');
+  await click(button('Overige facturen betalen'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/continue`);
+  expect(host.textContent).toContain('Kies de facturen');
 });
 
 test('returning to an existing link payment resumes it without creating or redirecting automatically', async () => {

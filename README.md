@@ -542,6 +542,9 @@ De persoonlijke `/huur/<token>`-link is zeven dagen geldig en vereist geen login
 Hij biedt de bedrijfseigen Mopé-, Uni5Pay+-betaallink-, creditcard- en
 iDEAL-koppelingen aan, voor zover geactiveerd. Stripe rekent om naar EUR volgens
 de bestaande bedrijfskoppeling; de huurfactuur behoudt haar oorspronkelijke valuta.
+De huurder kan alle of één of meer openstaande facturen uit deze link kiezen.
+Na een bevestigde deelbetaling blijven de overige oorspronkelijke facturen binnen
+de geldigheidsduur via dezelfde link beschikbaar; nieuwe facturen worden niet toegevoegd.
 Directe Uni5Pay-QR wordt hier niet aangeboden zolang volledige verificatie ontbreekt.
 De SaaS-betaalaccounts van de superadmin worden niet gebruikt.
 

@@ -316,7 +316,7 @@ def test_uni5pay_mismatched_confirmation_requires_review_without_booking(store, 
     with pytest.raises(HTTPException, match="niet overeen"):
         asyncio.run(checkout.checkout(TOKEN, Response()))
     assert store.rent_checkouts.rows[0]["status"] == "review"
-    assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
     assert asyncio.run(start("uni5pay_link"))["status"] == "review"
     create.assert_awaited_once()
     checkout.uni5pay.consume_uni5pay_payment.assert_not_awaited()
@@ -505,6 +505,179 @@ def test_start_uses_current_server_balance_and_resumes_one_request(store):
     _deps.broadcast_company_event.assert_not_awaited()
 
 
+@pytest.mark.parametrize("ids", [["outside"], ["invoice-a", "invoice-a"]])
+def test_checkout_rejects_invoice_selection_outside_link_or_duplicates(store, ids):
+    asyncio.run(send())
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=ids), Response()))
+    assert store.rent_checkouts.rows[0]["status"] == "open"
+    checkout.mope._create_request.assert_not_awaited()
+
+
+def test_selection_rechecks_balances_after_reservation(store, monkeypatch):
+    asyncio.run(send())
+    original = store.invoices.find_one_and_update
+
+    async def reserve_then_change(query, update, **kwargs):
+        result = await original(query, update, **kwargs)
+        store.invoices.rows[0]["paid_amount"] = 20
+        return result
+
+    monkeypatch.setattr(store.invoices, "find_one_and_update", reserve_then_change)
+    with pytest.raises(HTTPException, match="gewijzigd"):
+        asyncio.run(start())
+    assert store.rent_checkouts.rows[0]["status"] == "open"
+    assert "rent_checkout_reservation" not in store.invoices.rows[0]
+    checkout.mope._create_request.assert_not_awaited()
+
+
+@pytest.mark.parametrize("change", ["missing", "currency", "paid"])
+def test_changed_invoice_cannot_start_selected_payment(store, change):
+    asyncio.run(send())
+    if change == "missing":
+        store.invoices.rows.clear()
+    elif change == "currency":
+        store.invoices.rows[0]["currency"] = "USD"
+    else:
+        store.invoices.rows[0]["paid_amount"] = 100
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-a"]), Response()))
+    assert store.rent_checkouts.rows[0]["status"] == "open"
+    checkout.mope._create_request.assert_not_awaited()
+
+
+def test_currency_change_after_provider_start_requires_review(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    store.invoices.rows[0]["currency"] = "USD"
+    book = server_function("_book_rent_checkout", {"db": store, "HTTPException": HTTPException})
+    monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(side_effect=book))
+    checkout._provider_tx.return_value["status"] = "paid"
+    with pytest.raises(HTTPException, match="controle"):
+        asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
+    assert store.rent_checkouts.rows[0]["status"] == "review"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
+    assert not store.payments.rows
+
+
+def test_concurrent_selections_start_only_one_provider_request(store):
+    first = store.invoices.rows[0]
+    store.invoices.rows.append({**first, "id": "invoice-b"})
+    asyncio.run(checkout.send_checkout(checkout.CheckoutIn(invoice_ids=["invoice-a", "invoice-b"]), USER))
+
+    async def scenario():
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def create(*args, **kwargs):
+            started.set()
+            await finish.wait()
+            return {"payment_id": "provider-a", "url": "https://pay.example.test/a"}
+
+        checkout.mope._create_request.side_effect = create
+        first_call = asyncio.create_task(checkout.start_payment(
+            TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-a"]), Response(),
+        ))
+        await started.wait()
+        other = await checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-b"]), Response())
+        assert other["status"] == "creating"
+        finish.set()
+        assert (await first_call)["status"] == "pending"
+
+    asyncio.run(scenario())
+    checkout.mope._create_request.assert_awaited_once()
+    assert first["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
+    assert "rent_checkout_reservation" not in store.invoices.rows[1]
+
+
+def test_slow_provider_status_does_not_return_old_attempt_link(store):
+    asyncio.run(send())
+    asyncio.run(start())
+    old_attempt = copy.deepcopy(store.rent_checkouts.rows[0])
+
+    async def delayed_status(link):
+        store.rent_checkouts.rows[0].update(
+            attempt_id="new-attempt", provider_id="provider-b", payment={"url": "https://pay.example.test/b"},
+        )
+        return {"status": "pending", "amount_cents": 10000, "currency": "SRD"}
+
+    checkout._provider_tx.side_effect = delayed_status
+    result = asyncio.run(checkout._sync(old_attempt))
+    assert result["attempt_id"] == "new-attempt"
+    assert result["payment"]["url"] == "https://pay.example.test/b"
+
+
+@pytest.mark.parametrize("status", ["pending", "processing", "review", "failed"])
+def test_continue_never_reopens_unconfirmed_attempt(store, status):
+    asyncio.run(send())
+    asyncio.run(start())
+    store.rent_checkouts.rows[0]["status"] = status
+    result = asyncio.run(checkout.continue_checkout(TOKEN, Response()))
+    assert result["status"] == status
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
+    checkout.mope._create_request.assert_awaited_once()
+
+
+def test_selected_payments_reuse_link_without_reusing_booking_identity(store, monkeypatch):
+    first = store.invoices.rows[0]
+    first.update(amount=40, period_month=11)
+    store.invoices.rows.extend([
+        {**first, "id": "invoice-b", "amount": 60, "period_month": 12},
+        {**first, "id": "outside", "amount": 500},
+    ])
+    asyncio.run(checkout.send_checkout(checkout.CheckoutIn(invoice_ids=["invoice-a", "invoice-b"]), USER))
+    ids = iter(["payment-a", "payment-b"])
+    context = {
+        "db": store, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
+        "Optional": Optional, "List": List, "asyncio": asyncio,
+        "_next_receipt_number": AsyncMock(side_effect=["B001", "B002"]), "new_id": lambda: next(ids),
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+    }
+    for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
+                     "_create_payment_doc", "_book_rent_checkout"):
+        server_function(function, context)
+    monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(side_effect=context["_book_rent_checkout"]))
+    checkout.mope._create_request.side_effect = [
+        {"payment_id": "provider-a", "url": "https://pay.example.test/a"},
+        {"payment_id": "provider-b", "url": "https://pay.example.test/b"},
+    ]
+
+    async def paid_provider(link):
+        return {"status": "paid", "amount_cents": link["amount_cents"], "currency": "SRD"}
+
+    checkout._provider_tx.side_effect = paid_provider
+    result = asyncio.run(checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-b"]), Response()))
+    assert result["amount"] == 60
+    assert "rent_checkout_reservation" not in first
+    assert store.invoices.rows[1]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
+    old_pending = copy.deepcopy(store.rent_checkouts.rows[0])
+    paid = asyncio.run(checkout._sync(copy.deepcopy(old_pending)))
+    assert asyncio.run(checkout._summary(paid))["can_continue"] is True
+    assert first["paid_amount"] == 0 and store.invoices.rows[1]["paid_amount"] == 60
+    reopened = asyncio.run(checkout.continue_checkout(TOKEN, Response()))
+    assert reopened["status"] == "open" and reopened["amount"] == 40
+    assert store.rent_checkouts.rows[0]["completed_payments"][0]["receipt_number"] == "B001"
+
+    second = asyncio.run(checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-a"]), Response()))
+    assert second["amount"] == 40
+    current_attempt = store.rent_checkouts.rows[0]["attempt_id"]
+    assert current_attempt != old_pending["attempt_id"]
+    assert asyncio.run(checkout._sync(old_pending))["status"] == "pending"
+    assert store.rent_checkouts.rows[0]["attempt_id"] == current_attempt
+    assert first["rent_checkout_reservation"] == current_attempt
+    asyncio.run(checkout._release_invoices(old_pending))
+    assert first["rent_checkout_reservation"] == current_attempt
+    final = asyncio.run(checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0])))
+    assert final["status"] == "paid"
+    assert first["paid_amount"] == 40 and store.invoices.rows[2]["paid_amount"] == 0
+    assert [payment["receipt_number"] for payment in store.payments.rows] == ["B001", "B002"]
+    assert len({payment["rent_checkout_id"] for payment in store.payments.rows}) == 2
+    assert all(payment["rent_checkout_link_id"] == "checkout-0" for payment in store.payments.rows)
+    assert [payment["allocations"][0]["invoice_id"] for payment in store.payments.rows] == ["invoice-b", "invoice-a"]
+
+
 def test_overlapping_links_cannot_start_second_provider_payment(store):
     asyncio.run(send())
     asyncio.run(start())
@@ -515,7 +688,7 @@ def test_overlapping_links_cannot_start_second_provider_payment(store):
         asyncio.run(checkout.start_payment("b" * 32, checkout.StartIn(method="mope"), Response()))
     assert conflict.value.status_code == 409
     checkout.mope._create_request.assert_awaited_once()
-    assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
 
 
 def test_uncertain_creation_blocks_retries(store):
@@ -543,7 +716,7 @@ def test_late_provider_response_does_not_expose_link_after_checkout_enters_revie
     assert link["status"] == "review"
     assert link["provider_id"] == "provider-late"
     assert "payment" not in link
-    assert store.invoices.rows[0]["rent_checkout_reservation"] == link["id"]
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
     result = asyncio.run(start())
     assert result["status"] == "review"
     assert "payment" not in result
@@ -582,7 +755,7 @@ def test_mismatched_provider_data_never_books(store, change):
     with pytest.raises(HTTPException, match="niet overeen"):
         asyncio.run(checkout._sync(store.rent_checkouts.rows[0]))
     assert store.rent_checkouts.rows[0]["status"] == "review"
-    assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
     assert asyncio.run(start())["status"] == "review"
     _deps.book_rent_checkout.assert_not_awaited()
     checkout.mope.consume_mope_payment.assert_not_awaited()
@@ -598,7 +771,7 @@ def test_provider_connection_failure_keeps_pending_checkout_for_retry(store):
         asyncio.run(checkout._sync(store.rent_checkouts.rows[0]))
 
     assert store.rent_checkouts.rows[0]["status"] == "pending"
-    assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
     _deps.book_rent_checkout.assert_not_awaited()
 
 
@@ -611,7 +784,7 @@ def test_stripe_verification_mismatch_marks_checkout_for_review(store):
         asyncio.run(checkout._sync(store.rent_checkouts.rows[0]))
 
     assert store.rent_checkouts.rows[0]["status"] == "review"
-    assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
     _deps.book_rent_checkout.assert_not_awaited()
 
 
@@ -623,7 +796,7 @@ def test_booking_failure_keeps_reservation_and_requires_review(store):
     with pytest.raises(HTTPException, match="Betaal niet opnieuw"):
         asyncio.run(checkout._sync(store.rent_checkouts.rows[0]))
     assert store.rent_checkouts.rows[0]["status"] == "review"
-    assert store.invoices.rows[0]["rent_checkout_reservation"] == "checkout-0"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
     asyncio.run(start())
     _deps.book_rent_checkout.assert_awaited_once()
     _deps.broadcast_company_event.assert_not_awaited()

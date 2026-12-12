@@ -11656,16 +11656,20 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
 
 
 async def _book_rent_checkout(checkout: dict) -> dict:
-    from routes.rent_checkout import _invoices
+    from routes.rent_checkout import _check_currency, _invoices
 
+    attempt_id = checkout.get("attempt_id") or checkout["id"]
     existing = await db.payments.find_one(
-        {"rent_checkout_id": checkout["id"], "company_id": checkout["company_id"]}, {"_id": 0},
+        {"rent_checkout_id": attempt_id, "company_id": checkout["company_id"]}, {"_id": 0},
     )
     if existing:
         raise HTTPException(409, "Deze online huurbetaling vereist controle voordat zij opnieuw wordt verwerkt.")
     invoices = await _invoices(checkout["invoice_ids"], checkout["company_id"], checkout["tenant_id"])
+    _check_currency(invoices, checkout["currency"])
     amount = checkout["amount_cents"] / 100
-    metadata = {"rent_checkout_id": checkout["id"]}
+    metadata = {"rent_checkout_id": attempt_id}
+    if checkout.get("attempt_id"):
+        metadata["rent_checkout_link_id"] = checkout["id"]
     if not any(row["remaining_amount"] > 0 for row in invoices):
         metadata.update({"credit_remaining": amount, "credit_origin": "overflow"})
     method = checkout["method"]
@@ -25193,7 +25197,7 @@ async def kiosk_payment_plan_pdf(plan_id: str):
 
 
 # ---------- Background — Achterstallige termijnen WhatsApp/Email ----------
-async def _send_upcoming_invoice_reminders():
+async def _send_upcoming_invoice_reminders(company_id: Optional[str] = None):
     """1× per dag per huurder: stuur een herinnering voor facturen waarvan
     de vervaldatum binnen `invoicing.reminder_days_before` dagen valt.
 
@@ -25206,7 +25210,8 @@ async def _send_upcoming_invoice_reminders():
 
     # Doorloop per company zodat we de correcte reminder_days_before + kanalen
     # kunnen ophalen.
-    async for cs in db.company_settings.find({}, {"_id": 0, "company_id": 1, "invoicing": 1}):
+    company_filter = {"company_id": company_id} if company_id is not None else {}
+    async for cs in db.company_settings.find(company_filter, {"_id": 0, "company_id": 1, "invoicing": 1}):
         cid = cs.get("company_id")
         if not cid:
             continue
@@ -25478,7 +25483,10 @@ async def admin_run_upcoming_invoice_reminders(user=Depends(get_current_user)):
     """
     if (user.get("role") or "") not in ("admin", "employee", "superadmin"):
         raise HTTPException(status_code=403, detail="Onvoldoende rechten")
-    await _send_upcoming_invoice_reminders()
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    await _send_upcoming_invoice_reminders(company_id=cid)
     return {"ok": True}
 
 
