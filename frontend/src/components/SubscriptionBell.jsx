@@ -109,14 +109,16 @@ function buildAlerts(me, invoices, stripeOn, bankOn) {
   if (!me) return out;
   const now = Date.now();
   const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
-  if (me.status === 'expired') {
+  if (me.status === 'expired' && me.trial_requires_consent) {
+    out.push({ id: 'expired-trial', tone: 'red', icon: AlertTriangle, title: 'Proefperiode afgelopen', text: 'Kies of u wilt doorgaan. Zonder bevestiging wordt geen abonnement gefactureerd.' });
+  } else if (me.status === 'expired') {
     out.push({ id: 'expired', tone: 'red', icon: AlertTriangle, title: 'Abonnement verlopen', text: 'Betaal alle achterstallige facturen om uw abonnement te heractiveren.' });
   } else if (me.status === 'past_due') {
     out.push({ id: 'past-due', tone: 'red', icon: AlertTriangle, title: 'Abonnementsbetaling achterstallig', text: me.access_restricted
       ? 'Beheerfuncties zijn beperkt. Betaal alle achterstallige facturen om toegang te herstellen.'
       : `Betaal binnen ${me.grace_days_left} ${me.grace_days_left === 1 ? 'dag' : 'dagen'} om beperkte toegang te voorkomen.` });
   } else if (me.status === 'trial' && me.days_left != null && me.days_left <= 7) {
-    out.push({ id: 'trial', tone: 'amber', icon: Clock, title: `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}`, text: `Op ${fmtDate(me.trial_ends_at)}. Rond de eerste betaling af om door te gaan.` });
+    out.push({ id: 'trial', tone: 'amber', icon: Clock, title: `Proefperiode eindigt over ${me.days_left} ${me.days_left === 1 ? 'dag' : 'dagen'}`, text: me.trial_requires_consent ? `Op ${fmtDate(me.trial_ends_at)}. Kies zelf of u wilt doorgaan.` : `Op ${fmtDate(me.trial_ends_at)}. Rond de eerste betaling af om door te gaan.` });
   } else if (me.status === 'active' && nextInvoiceAt && new Date(nextInvoiceAt) - now < 7 * DAY) {
     out.push({ id: 'renew', tone: 'amber', icon: Clock, title: 'Volgende factuur binnenkort', text: `Factuurdatum: ${billingInvoiceDate(nextInvoiceAt)}.` });
   }
@@ -324,10 +326,10 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
                       ? `Gaat in op ${billingInvoiceDate(me.pending_plan_effective_at)}. Tot die tijd houdt u uw huidige pakket.`
                       : 'Nog niet actief. Uw pakket verandert na volledige betaling van de pakketwijzigingsfactuur.'}</p>
                   </div>}
-                  <button type="button" onClick={() => { setOpen(false); setPlansOpen(true); }} data-testid="subscription-change-plan"
+                  {!me?.trial_requires_consent && <button type="button" onClick={() => { setOpen(false); setPlansOpen(true); }} data-testid="subscription-change-plan"
                     className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-50 px-3 py-2 text-sm font-black text-[#FF5C00] transition-colors hover:bg-orange-100">
                     <ArrowUpDown className="h-4 w-4 shrink-0" /> Pakket upgraden of downgraden
-                  </button>
+                  </button>}
                 </div>
               )}
               {checkoutError && <p role="alert" className="px-4 py-3 text-sm text-red-700">{checkoutError}</p>}

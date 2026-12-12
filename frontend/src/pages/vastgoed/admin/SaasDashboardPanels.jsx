@@ -81,7 +81,7 @@ const statusNames = {
   pending_payment: 'Betaling open', past_due: 'Betaling open',
 };
 
-export default function SaasDashboardPanels({ overview, overviewReachable, currency }) {
+export default function SaasDashboardPanels({ overview, overviewReachable, currency, uni5payHealth }) {
   const available = overview !== null;
   const data = overview || {};
   const months = data.monthly_payments || [];
@@ -140,7 +140,13 @@ export default function SaasDashboardPanels({ overview, overviewReachable, curre
             <div className="saas-dashboard-heading"><h2><CheckCircle2 /> Systeemstatus</h2></div>
             <div className="saas-dashboard-system-row"><span>API</span><strong className={overviewReachable ? 'ok' : ''}>{overviewReachable === null ? 'Niet gecontroleerd' : overviewReachable ? 'Bereikbaar' : 'Niet beschikbaar'}</strong></div>
             <div className="saas-dashboard-system-row"><span>Database</span><strong className={overviewReachable ? 'ok' : ''}>{overviewReachable ? 'Bereikbaar' : 'Niet vastgesteld'}</strong></div>
-            <div className="saas-dashboard-system-row"><span>Betaalprovider</span><strong>Niet gecontroleerd</strong></div>
+            <div className="saas-dashboard-system-row"><span>Uni5Pay+ (platform)</span>
+              <strong className={uni5payHealth?.status === 'reachable' ? 'ok' : ''}>
+                {{ reachable: 'Website bereikbaar', unavailable: 'Websitecontrole mislukt',
+                  disabled: 'Uitgeschakeld', not_configured: 'Niet ingesteld' }[uni5payHealth?.status] || 'Niet gecontroleerd'}
+              </strong>
+            </div>
+            <p className="saas-dashboard-caption">Alleen de website wordt gecontroleerd, niet de API-sleutel of betalingen.</p>
           </section>
           <section className="saas-dashboard-card">
             <div className="saas-dashboard-heading"><h2><AlertCircle /> Te ondernemen acties</h2></div>

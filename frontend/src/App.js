@@ -160,7 +160,7 @@ function BrandedRouteTree() {
   );
 }
 
-function Protected({ children }) {
+export function Protected({ children }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   // Hide de HTML PWA splash zodra auth klaar is (user of niet — we
@@ -186,9 +186,11 @@ function Protected({ children }) {
   const pendingPayment = user._billing_status === 'pending_payment'
     || user.active_company?.billing_status === 'pending_payment'
     || user.company?.billing_status === 'pending_payment';
+  const trialExpired = user._billing_trial_choice === true && !user.staff;
   const isPaymentRoute = /\/saas\/(?:registration-payment|checkout|uni5pay|bank-checkout)\//.test(location.pathname);
-  const isSubscriptionRoute = /\/admin\/mijn_abonnement(?:\/|$)/.test(location.pathname);
-  if (pendingPayment && !isPaymentRoute && !isSubscriptionRoute) {
+  const isSubscriptionRoute = /\/admin\/mijn_abonnement(?:\/|$)/.test(location.pathname)
+    || (/\/admin\/instellingen\/?$/.test(location.pathname) && location.hash === '#abonnement');
+  if ((pendingPayment || trialExpired) && !isPaymentRoute && !isSubscriptionRoute) {
     const invoiceId = user.active_company?.pending_invoice_id || user.company?.pending_invoice_id;
     return <Navigate to={invoiceId
       ? `/saas/checkout/${encodeURIComponent(invoiceId)}?retry=1`

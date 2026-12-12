@@ -490,6 +490,8 @@ export default function MijnAbonnement({ plansOnly = false }) {
   const [tab, setTab] = useState('invoices');
   const [autopay, setAutopay] = useState(() => readSeed('/billing/me/autopay') || null);
   const [apBusy, setApBusy] = useState(false);
+  const [trialOffer, setTrialOffer] = useState(null);
+  const [trialOfferError, setTrialOfferError] = useState('');
   const navigate = useNavigate();
   const location = useLocation();
   const { refresh: refreshAuth } = useAuth();
@@ -549,6 +551,42 @@ export default function MijnAbonnement({ plansOnly = false }) {
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(load);
 
+  useEffect(() => {
+    if (!me?.trial_requires_consent) return undefined;
+    let active = true;
+    api.get('/billing/me/trial-offer').then(({ data }) => {
+      if (active) { setTrialOffer(data); setTrialOfferError(''); }
+    }).catch((error) => {
+      if (active) setTrialOfferError(formatError(error));
+    });
+    return () => { active = false; };
+  }, [me?.trial_requires_consent, me?.trial_consent_recorded]);
+
+  const chooseTrial = async (choice) => {
+    if (choice === 'continue' && !trialOffer) return;
+    if (choice === 'decline' && !window.confirm('Wilt u niet doorgaan na de proefperiode? Er wordt geen factuur voor een abonnement aangemaakt.')) return;
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      if (choice === 'continue') {
+        await api.post('/billing/me/trial-continue', { offer: trialOffer });
+        setMsg('Uw keuze is bevestigd. Betaal de factuur om uw abonnement te activeren.');
+      } else {
+        await api.post('/billing/me/trial-decline');
+        setMsg('U heeft gekozen niet door te gaan. Er wordt geen abonnement gefactureerd; u kunt later alsnog kiezen om door te gaan.');
+      }
+      await load();
+    } catch (error) {
+      setErr(formatError(error));
+      if (choice === 'continue') {
+        try {
+          const { data } = await api.get('/billing/me/trial-offer');
+          setTrialOffer(data);
+          setTrialOfferError('');
+        } catch (offerError) { setTrialOfferError(formatError(offerError)); }
+      }
+    } finally { setBusy(false); }
+  };
+
   const changePlan = async (plan) => {
     const word = plan.amount > (me?.monthly_amount || 0) ? 'opwaarderen' : 'downgraden';
     if (!window.confirm(`Pakket ${word} naar ${plan.name} (${fmt(plan.amount, plan.currency)} / ${intervalLabel(plan.interval)})?`)) return;
@@ -595,11 +633,13 @@ export default function MijnAbonnement({ plansOnly = false }) {
   const sortedOpen = [...openInvoices].sort((a, b) => String(a.period_start || a.created_at).localeCompare(String(b.period_start || b.created_at)));
   const oldestOpen = sortedOpen[0];
   const showBank = !!bank?.enabled && (me.currency || 'SRD') === 'SRD';
+  const needsTrialChoice = me.trial_requires_consent && sortedOpen.length === 0;
   const notices = <>
     {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm" data-testid="my-sub-error">{err}</div>}
     {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl p-3 text-sm" data-testid="my-sub-msg">{msg}</div>}
   </>;
   const planOptions = (
+    me.trial_requires_consent ? <p className="p-5 text-sm text-slate-600">Tijdens deze proefperiode is het door de superadmin gekozen pakket van toepassing. Kies eerst of u na de proefperiode wilt doorgaan.</p> :
     <div className={plansOnly ? '' : 'p-5'}>
       <div className={`grid grid-cols-1 gap-4 ${plansOnly ? 'md:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'}`}>
         {plans.map((p) => <PlanCard key={p.id} plan={p} currentPlanId={me.plan_id} pendingPlanId={me.pending_plan_id} pendingEffectiveAt={me.pending_plan_effective_at} onSelect={changePlan} busy={busy} kiosk={plansOnly} />)}
@@ -634,10 +674,42 @@ export default function MijnAbonnement({ plansOnly = false }) {
     <div className="space-y-6" data-testid="mijn-abonnement">
       {notices}
 
+      {needsTrialChoice && (
+        <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 space-y-3" data-testid="trial-choice">
+          <h2 className="text-lg font-black text-slate-900">
+            {me.status === 'expired' ? 'Uw proefperiode is afgelopen' : 'Kies of u doorgaat na uw proefperiode'}
+          </h2>
+          <p className="text-sm text-slate-700">
+            Zonder uw bevestiging wordt geen abonnement gefactureerd. Uw gegevens blijven bewaard.
+          </p>
+          {trialOfferError && <p role="alert" className="text-sm text-red-700">{trialOfferError}</p>}
+          {trialOffer && <>
+            <p className="text-sm text-slate-800" data-testid="trial-offer">
+              {trialOffer.plan_name} · {fmt(trialOffer.amount, trialOffer.currency)} · {billingInvoiceDate(trialOffer.period_start)}
+              {trialOffer.period_end && ` t/m ${billingInvoiceDate(trialOffer.period_end)}`} · betalen uiterlijk {billingInvoiceDate(trialOffer.due_date)}
+            </p>
+            {!['once', 'lifetime'].includes(trialOffer.interval) && <p className="text-xs text-slate-600">Daarna: {fmt(trialOffer.regular_amount, trialOffer.currency)} / {intervalLabel(trialOffer.interval)}.</p>}
+            <p className="text-xs text-slate-600">Door te bevestigen vraagt u deze factuur aan. Volledige beheerstoegang wordt na bevestigde betaling hersteld.</p>
+          </>}
+          <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy || !trialOffer} onClick={() => chooseTrial('continue')} data-testid="trial-continue"
+                className="rounded-xl bg-[#FF5C00] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">
+                {me.trial_consent_recorded ? 'Factuur opnieuw ophalen' : 'Bevestig en ga door'}
+              </button>
+              {!me.trial_consent_recorded && <button type="button" disabled={busy} onClick={() => chooseTrial('decline')} data-testid="trial-decline"
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">
+                Niet doorgaan
+              </button>}
+          </div>
+          {me.trial_declined && !me.trial_consent_recorded && <p className="text-xs text-slate-600">U heeft gekozen niet door te gaan. U kunt die keuze hier later wijzigen.</p>}
+        </section>
+      )}
+
       <section aria-label="Betalingen en facturen" className={`grid grid-cols-1 gap-4 [&>*]:min-w-0 ${stripeOn ? 'xl:grid-cols-5' : ''}`}>
         <div className={stripeOn ? 'xl:col-span-3' : ''}>
-          <PayBanner me={me} openInvoices={sortedOpen} stripeOn={stripeOn} uni5payOn={uni5payOn} bankOn={showBank}
+          {!needsTrialChoice && <PayBanner me={me} openInvoices={sortedOpen} stripeOn={stripeOn} uni5payOn={uni5payOn} bankOn={showBank}
             onPayMany={payMany} onUni5PayMany={payUni5PayMany} onBankPay={goBankPay} />
+          }
         </div>
         {stripeOn && (
           <div className="xl:col-span-2">

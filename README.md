@@ -60,7 +60,7 @@ Bij een upgrade wordt alleen het prijsverschil voor de resterende kalenderdagen
 betaling van de wijzigingsfactuur; de oorspronkelijke abonnementsfactuur blijft staan.
 Een downgrade wordt ingepland op de eerste dag van de volgende maand en maakt geen
 extra factuur aan. Dit geldt ook voor een downgrade naar een gratis maandpakket.
-Tijdens de proefperiode verandert een maandpakket direct, zonder wijzigingsfactuur.
+Tijdens een bestaande proefperiode verandert een maandpakket direct, zonder wijzigingsfactuur. Voor nieuwe proefperiodes met klantkeuze is pakketwijziging door de klant pas na betaling beschikbaar.
 De dagelijkse factuurtaak en het abonnementsoverzicht verwerken ingegane downgrades.
 Andere factuurintervallen behouden hun bestaande betaalgestuurde wijzigingsproces.
 
@@ -202,7 +202,13 @@ Superadmins kunnen een open of betaalde SaaS-factuur **samen met alle gekoppelde
 
 De bevestiging waarschuwt expliciet voor gedeelde betaalgegevens van andere SaaS-facturen. Zonder `delete_shared_payments=true` weigert de API het verwijderen van gedeelde gegevens nog steeds; zonder `delete_payments=true` blijft de eerdere conservatieve API-beveiliging gelden. Factuurverwijdering en financiële schrijfacties gebruiken per-factuur databasevergrendelingen, ook over meerdere app-workers en voor andere facturen waarvan gedeelde betaalgegevens worden verwijderd. Tijdens een lopende verwerking moet de superadmin het daarna opnieuw proberen. Een gedeeltelijk mislukte verwijdering bewaart de identificaties voor herhaalbare opschoning en blokkeert nieuwe betaalverwerking op de betrokken facturen tot de opschoning voltooid is. Bij een achtergebleven vergrendeling na procesuitval moet een beheerder eerst vaststellen dat de betreffende verwerking niet meer loopt. De verwijderpoging en de aantallen verwijderde registraties worden gelogd, zonder de volledige betaalgegevens als archief te bewaren.
 
-Het superadminmenu bevat een **Dashboard** met platformtotalen, inkomsten per valuta, openstaande facturen en bedrijfsactiviteit. De cijfers vernieuwen automatisch elke 15 seconden. Bij een geselecteerde bedrijfsscope blijven de platformtotalen globaal; de activiteitslijsten tonen alleen het geselecteerde bedrijf. De bestaande startpagina **Bedrijven** blijft ongewijzigd.
+Het superadminmenu bevat een **Dashboard** met platformtotalen, inkomsten per valuta, openstaande facturen en aflopende proefperiodes. De cijfers vernieuwen automatisch elke 15 seconden. Bij een geselecteerde bedrijfsscope blijven de platformtotalen globaal; het proefperiodeoverzicht toont alleen het geselecteerde bedrijf. De bestaande startpagina **Bedrijven** blijft ongewijzigd.
+
+De Uni5Pay+-status op het dashboard geldt voor de platforminstelling en controleert elke twee minuten of de openbare website bereikbaar is. Dit controleert niet of de API-sleutel geldig is of betalingen werken. Een uitgeschakelde of onvolledig ingestelde provider wordt apart weergegeven.
+
+Wanneer een superadmin een nieuw bedrijf met een betaald pakket aanmaakt, krijgt het 14 dagen gratis proefperiode zonder automatische abonnementsfactuur. De klant kan in **Mijn abonnement** doorgaan of niet doorgaan; pas na bevestiging van pakket, prijs en periode wordt een factuur aangemaakt. Bij maandpakketten wordt de eerste periode vanaf de bevestiging (of na het einde van de proefperiode, als dat later is) tot de maandultimo naar rato berekend. Daarna geldt de bestaande maandfacturatie. Na afloop van de proefperiode zijn beheerfuncties beperkt totdat de betaling bevestigd is; de huurderkiosk en bestaande huurbetalingen blijven beschikbaar. Gegevens worden niet automatisch verwijderd. Bestaande proefbedrijven blijven hun eerdere regeling behouden.
+
+Voor proefherinneringen is een contact-e-mailadres of een e-mailadres van de eerste bedrijfsbeheerder en een werkende e-mailconfiguratie nodig. Een klant die niet doorgaat krijgt geen abonnementsfactuur en kan later alsnog kiezen om door te gaan. De weergegeven eerste periode begint op de bevestigingsdag, ook als de betaling later wordt bevestigd. Bij bevestiging vóór afloop begint de eerste periode na de proefperiode; als die gedurende een dag afloopt, begint de berekende periode de volgende kalenderdag (Surinaamse tijd).
 
 Op brede schermen staan de superadminpagina's in een inklapbare zijbalk; overige beheerfuncties staan onder **Meer beheer**. Op mobiel blijft de onderste navigatie beschikbaar. De zoekbalk op het dashboard opent het bedrijvenoverzicht met de ingevoerde zoektekst.
 

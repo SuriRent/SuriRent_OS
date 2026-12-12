@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+from fastapi import HTTPException
 from pymongo.errors import DuplicateKeyError
 
 from saas_invoicing import (
@@ -176,6 +178,183 @@ class _Database:
 
     def __getattr__(self, name):
         return self.collections.setdefault(name, _Collection())
+
+
+def test_trial_reminder_is_only_marked_sent_after_smtp_accepts_it(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import email_service
+    import server
+
+    async def scenario():
+        db = _Database()
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        db.companies.documents.append({
+            "id": "company-a", "name": "Testbedrijf", "plan": "starter",
+            "billing_status": "trial", "trial_requires_consent": True,
+            "owner_email": "test@example.invalid", "trial_ends_at": (now + timedelta(days=3)).isoformat(),
+        })
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "now_utc", lambda: now)
+        monkeypatch.setattr(server, "_plan_for_company", AsyncMock(return_value={
+            "name": "Starter", "amount": 310, "currency": "SRD", "interval": "month",
+        }))
+        monkeypatch.setattr(email_service, "get_platform_smtp_config", lambda: None)
+        await server._send_trial_reminders()
+        assert "reminders_sent" not in db.companies.documents[0]
+
+        config = {"enabled": True, "host": "test", "from_email": "test@example.invalid"}
+        monkeypatch.setattr(email_service, "get_platform_smtp_config", lambda: config)
+        def fail_send(*args):
+            raise email_service.EmailError("SMTP failure")
+        monkeypatch.setattr(email_service, "_send_sync", fail_send)
+        await server._send_trial_reminders()
+        assert "reminders_sent" not in db.companies.documents[0]
+
+        sent = []
+        monkeypatch.setattr(email_service, "_send_sync", lambda cfg, message: sent.append(message))
+        await server._send_trial_reminders()
+        assert db.companies.documents[0]["reminders_sent"] == ["3d"]
+        assert len(sent) == 1
+        assert "Zonder uw bevestiging wordt geen abonnement gefactureerd." in sent[0].get_body(preferencelist=("html",)).get_content()
+        await server._send_trial_reminders()
+        assert len(sent) == 1
+
+    asyncio.run(scenario())
+
+
+def test_new_trial_requires_explicit_consent_before_prorated_invoice(monkeypatch):
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.companies.documents.append({
+            "id": "company-a", "name": "Bedrijf", "plan": "starter",
+            "billing_status": "expired", "trial_requires_consent": True,
+            "trial_ends_at": "2026-12-14T12:00:00+00:00",
+        })
+        user = {"id": "admin-a", "role": "admin", "active_company_id": "company-a"}
+        now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "now_utc", lambda: now)
+        monkeypatch.setattr(server, "new_id", lambda: "invoice-a")
+        monkeypatch.setattr(server, "_plan_for_company", AsyncMock(return_value={
+            "name": "Starter", "amount": 310, "currency": "SRD", "interval": "month",
+        }))
+
+        with pytest.raises(HTTPException) as error:
+            await server._ensure_open_invoice_for_company(db.companies.documents[0], "")
+        assert error.value.status_code == 409
+        monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 12, 1, 12, tzinfo=timezone.utc))
+        early_offer = await server.billing_trial_offer(user)
+        assert early_offer["period_start"].startswith("2026-12-15")
+        assert early_offer["amount"] == 170
+        monkeypatch.setattr(server, "now_utc", lambda: datetime(2027, 1, 1, 1, tzinfo=timezone.utc))
+        local_offer = await server.billing_trial_offer(user)
+        assert local_offer["period_start"].startswith("2026-12-31")
+        assert local_offer["amount"] == 10
+        monkeypatch.setattr(server, "now_utc", lambda: now)
+        offer = await server.billing_trial_offer(user)
+        assert offer["amount"] == 170
+        assert offer["period_start"].startswith("2026-12-15")
+        assert offer["period_end"].startswith("2026-12-31")
+        assert offer["due_date"] == "2027-01-10"
+        await server.billing_trial_decline(user)
+        assert db.subscription_invoices.documents == []
+        with pytest.raises(HTTPException):
+            await server.billing_trial_continue(server.TrialConsentIn(offer={**offer, "amount": 1}), user)
+        assert db.subscription_invoices.documents == []
+        append_charge = server.append_company_invoice_charge
+        monkeypatch.setattr(server, "append_company_invoice_charge", AsyncMock(side_effect=RuntimeError("database unavailable")))
+        with pytest.raises(RuntimeError, match="database unavailable"):
+            await server.billing_trial_continue(server.TrialConsentIn(offer=offer), user)
+        assert db.companies.documents[0]["trial_consent"] == offer
+        assert db.subscription_invoices.documents == []
+        monkeypatch.setattr(server, "append_company_invoice_charge", append_charge)
+        invoice = await server.billing_trial_continue(server.TrialConsentIn(offer=offer), user)
+        assert invoice["amount"] == 170
+        assert invoice["period_start"].startswith("2026-12-15")
+        assert len(db.subscription_invoices.documents) == 1
+        again = await server.billing_trial_continue(server.TrialConsentIn(offer=offer), user)
+        assert again["id"] == invoice["id"]
+        assert len(db.subscription_invoices.documents) == 1
+        with pytest.raises(HTTPException):
+            await server.billing_trial_decline(user)
+        db.subscription_invoices.documents[0].update({"status": "paid", "paid_amount": 170, "balance_due": 0})
+        await activate_company_after_saas_payment(
+            db, "company-a", now, AsyncMock(return_value={"interval": "month"}), invoice=invoice,
+        )
+        from billing_access import company_billing_access
+        access = await company_billing_access(db, db.companies.documents[0], now)
+        assert access["status"] == "active"
+        assert not access["access_restricted"]
+
+    asyncio.run(scenario())
+
+
+def test_auto_billing_skips_unconfirmed_new_trials():
+    from routes import _deps, superadmin
+
+    async def scenario():
+        db = _Database()
+        db.companies.documents.append({
+            "id": "company-a", "plan": "starter", "billing_status": "expired",
+            "trial_requires_consent": True, "trial_ends_at": "2026-12-01",
+        })
+        get_plan = AsyncMock()
+        with patch.multiple(_deps, db=db, now_utc=lambda: datetime(2026, 12, 15, tzinfo=timezone.utc),
+                            get_plan=get_plan):
+            assert await superadmin.saas_auto_invoice_tick() == []
+            with pytest.raises(HTTPException) as error:
+                await superadmin.create_subscription_invoice(
+                    superadmin.NewInvoiceIn(company_id="company-a", amount=100), {"role": "superadmin"},
+                )
+            assert error.value.status_code == 409
+            with pytest.raises(HTTPException) as error:
+                await superadmin.create_saas_payment_plan(
+                    superadmin.SaasPlanIn(company_id="company-a", total_amount=100, installments=2),
+                    {"role": "superadmin"},
+                )
+            assert error.value.status_code == 409
+        assert db.subscription_invoices.documents == []
+        get_plan.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+def test_new_trial_restricts_management_but_permits_kiosk_payments(monkeypatch):
+    from starlette.requests import Request
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
+    monkeypatch.setenv("DB_NAME", "test_no_connection")
+    monkeypatch.setenv("JWT_SECRET", "test-only")
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.companies.documents.append({
+            "id": "company-a", "plan": "starter", "billing_status": "trial",
+            "trial_requires_consent": True, "trial_ends_at": "2026-12-14T12:00:00+00:00",
+        })
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 12, 15, tzinfo=timezone.utc))
+        monkeypatch.setattr(server, "_plan_for_company", AsyncMock(return_value={"amount": 100}))
+        user = {"role": "admin", "active_company_id": "company-a"}
+        request = lambda method, path: Request({"type": "http", "method": method, "path": path, "headers": []})
+        with pytest.raises(HTTPException) as error:
+            await server._enforce_user_billing_access(user.copy(), request("GET", "/api/apartments"))
+        assert error.value.status_code == 402
+        allowed = await server._enforce_user_billing_access(user.copy(), request("POST", "/api/billing/me/trial-continue"))
+        assert allowed["_billing_trial_choice"] is True
+        kiosk = await server._enforce_user_billing_access(
+            {**user, "staff": True}, request("POST", "/api/kiosk/payments"),
+        )
+        assert kiosk["_billing_access_restricted"] is True
+
+    asyncio.run(scenario())
 
 
 def _plan_change_handler(db, now):

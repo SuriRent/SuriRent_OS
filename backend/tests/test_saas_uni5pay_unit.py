@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import httpx
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from routes import _deps
 from settings_service import merge_section, reveal_section
@@ -16,6 +16,52 @@ _deps.get_current_user = lambda: None
 
 from routes import saas_uni5pay
 from routes.saas_uni5pay import _merchant_order_no, _payment_amount, _verify_amount
+
+
+@pytest.mark.parametrize(("config", "expected"), [
+    ({"enabled": False, "mode": "test"}, "disabled"),
+    ({"enabled": True, "mode": "test"}, "not_configured"),
+])
+def test_health_does_not_contact_provider_without_active_configuration(monkeypatch, config, expected):
+    monkeypatch.setattr(saas_uni5pay, "_config", AsyncMock(return_value=config))
+    client = AsyncMock()
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient", client)
+    response = Response()
+    assert asyncio.run(saas_uni5pay.uni5pay_health(response, {}))["status"] == expected
+    assert response.headers["Cache-Control"] == "no-store"
+    client.assert_not_called()
+
+
+@pytest.mark.parametrize(("provider_status", "expected"), [(200, "reachable"), (503, "unavailable")])
+def test_health_checks_only_public_site_without_sending_api_key(monkeypatch, provider_status, expected):
+    monkeypatch.setattr(saas_uni5pay, "_config", AsyncMock(return_value={
+        "enabled": True, "mode": "test", "test_api_key": "test-secret",
+    }))
+    requests = []
+    def handle(request):
+        requests.append(request)
+        assert request.method == "GET"
+        assert str(request.url) == "https://payment.uni5pay.sr/"
+        assert "apikey" not in request.headers
+        assert not request.content
+        return httpx.Response(provider_status)
+    client = httpx.AsyncClient
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient",
+                        lambda **kwargs: client(transport=httpx.MockTransport(handle), **kwargs))
+    assert asyncio.run(saas_uni5pay.uni5pay_health(Response(), {})) == {"status": expected, "mode": "test"}
+    assert len(requests) == 1
+
+
+def test_health_reports_provider_connection_failure(monkeypatch):
+    monkeypatch.setattr(saas_uni5pay, "_config", AsyncMock(return_value={
+        "enabled": True, "mode": "live", "live_api_key": "test-secret",
+    }))
+    def handle(request):
+        raise httpx.ConnectError("unavailable", request=request)
+    client = httpx.AsyncClient
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient",
+                        lambda **kwargs: client(transport=httpx.MockTransport(handle), **kwargs))
+    assert asyncio.run(saas_uni5pay.uni5pay_health(Response(), {})) == {"status": "unavailable", "mode": "live"}
 
 
 @pytest.mark.parametrize("enabled", [True, False])

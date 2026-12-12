@@ -587,6 +587,8 @@ async def create_subscription_invoice(body: NewInvoiceIn,
     c = await db.companies.find_one({"id": body.company_id}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+        raise HTTPException(status_code=409, detail="De eerste factuur wordt aangemaakt nadat de klant het abonnement bevestigt.")
     now = _deps.now_utc()
     plan_id = body.plan or c.get("plan", "starter")
     plan = await _deps.get_plan(plan_id)
@@ -747,6 +749,8 @@ async def saas_auto_invoice_tick() -> list[dict]:
     )
     async for c in cursor:
         c = await apply_scheduled_plan_change(db, c, now)
+        if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+            continue
         # Gebruik dezelfde plan-catalogus als pakkettenbeheer en registratie.
         plan_id = c.get("plan") or "starter"
         plan = await _deps.get_plan(plan_id)
@@ -943,7 +947,9 @@ async def superadmin_kasregister(user: dict = Depends(_superadmin)):
             status = "open"
         elif summary["billing_status"] == "trial":
             status = "trial"
-        elif summary["billing_status"] in {"expired", "past_due"}:
+        elif summary["billing_status"] in {"expired", "past_due"} and not (
+            c.get("trial_requires_consent") and not c.get("subscription_started_at")
+        ):
             status = "overdue"
         elif not invs:
             status = "unbilled"
@@ -1007,6 +1013,10 @@ async def create_saas_payment_plan(body: SaasPlanIn,
     c = await db.companies.find_one({"id": body.company_id}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at") and not c.get("trial_consent"):
+        raise HTTPException(status_code=409, detail="De klant moet eerst bevestigen dat het abonnement gewenst is.")
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at") and not body.invoice_id:
+        raise HTTPException(status_code=409, detail="Kies de bevestigde abonnementsfactuur voor deze betalingsregeling.")
     source_invoice = None
     if body.invoice_id:
         source_invoice = await db.subscription_invoices.find_one(

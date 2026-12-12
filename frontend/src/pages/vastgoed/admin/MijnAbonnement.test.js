@@ -10,7 +10,7 @@ jest.mock('react-router-dom', () => {
   return jest.requireActual('react-router');
 });
 jest.mock('../../../lib/api', () => ({
-  api: { get: jest.fn(), put: jest.fn() },
+  api: { get: jest.fn(), put: jest.fn(), post: jest.fn() },
   formatError: (error) => error.message,
 }));
 jest.mock('../../../lib/auth', () => ({ useAuth: jest.fn() }));
@@ -62,6 +62,40 @@ async function setup(plansOnly = true) {
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   } };
 }
+
+test.each(['continue', 'decline'])('trial choice %s does not create an invoice before a decision', async (choice) => {
+  const offer = {
+    plan_id: 'pro', plan_name: 'Professional', interval: 'month', regular_amount: 310,
+    amount: 170, currency: 'SRD', period_start: '2026-12-15T00:00:00+00:00',
+    period_end: '2026-12-31T00:00:00+00:00', due_date: '2027-01-10', next_invoice_at: '2027-01-28T00:00:00+00:00',
+  };
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me/trial-offer') return Promise.resolve({ data: offer });
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      plan_id: 'pro', monthly_amount: 310, currency: 'SRD', status: 'expired',
+      trial_requires_consent: true, trial_consent_recorded: false,
+    } });
+    return get(path);
+  });
+  api.post.mockResolvedValue({ data: { ok: true } });
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const { host, cleanup } = await setup(false);
+  try {
+    expect(api.post).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="trial-offer"]').textContent).toContain('SRD 170');
+    expect(host.querySelector('[data-testid="trial-offer"]').textContent).toContain('15 dec 2026');
+    expect(host.textContent).toContain('SRD 310');
+    expect(host.textContent).not.toContain('Alles is betaald');
+    await act(async () => host.querySelector(`[data-testid="trial-${choice}"]`).click());
+    if (choice === 'continue') {
+      expect(api.post).toHaveBeenCalledWith('/billing/me/trial-continue', { offer });
+    } else {
+      expect(api.post).toHaveBeenCalledWith('/billing/me/trial-decline');
+      expect(api.post).not.toHaveBeenCalledWith('/billing/me/trial-continue', expect.anything());
+    }
+  } finally { await cleanup(); }
+});
 
 test.each([
   ['enterprise', 'immediately', 'opwaarderen', true],

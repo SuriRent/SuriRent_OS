@@ -667,6 +667,7 @@ function CompanyForm({ initial, onCancel, onSaved }) {
               <input type="email" value={form.contact_email} onChange={(e) => setForm({ ...form, contact_email: e.target.value })}
                 data-testid="company-email"
                 className="w-full mt-1 h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+              {!isEdit && <p className="mt-1 text-[11px] text-slate-500">Voor proefherinneringen is een contact-e-mail of e-mailadres van de eerste admin nodig.</p>}
             </div>
             <div>
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Contact telefoon</label>

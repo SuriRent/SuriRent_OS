@@ -25,6 +25,21 @@ def test_trial_end_date_infers_trial_status_when_status_is_missing():
     assert state["access_restricted"] is False
 
 
+def test_opt_in_trial_expires_without_grace_but_legacy_trials_are_unchanged():
+    end = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+    company = {"billing_status": "trial", "trial_ends_at": end.isoformat(), "trial_requires_consent": True}
+    assert billing_access_state(company, end - timedelta(seconds=1))["status"] == "trial"
+    expired = billing_access_state(company, end)
+    assert expired["status"] == "expired"
+    assert expired["trial_choice_required"] is True
+    assert expired["access_restricted"] is True
+    assert expired["restricted_at"] == end.isoformat()
+    company["billing_status"] = "expired"
+    assert billing_access_state(company, end + timedelta(days=1))["trial_choice_required"] is True
+    company["subscription_started_at"] = end.isoformat()
+    assert billing_access_state(company, end + timedelta(days=1))["status"] == "active"
+
+
 def test_expired_trial_keeps_full_access_during_seven_day_grace():
     now = datetime(2026, 11, 1, tzinfo=timezone.utc)
     ended = now - timedelta(days=3)
