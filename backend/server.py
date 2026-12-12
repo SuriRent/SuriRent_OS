@@ -164,6 +164,8 @@ async def _bootstrap_superadmin_pin(user_id: str, pin: Optional[str]) -> bool:
 def _billing_restriction_detail(access: dict) -> dict:
     if access["status"] == "pending_payment":
         message = "Betaal de eerste factuur om uw abonnement en beheerfuncties te activeren."
+    elif access.get("trial_choice_required"):
+        message = "De proefperiode is afgelopen. Kies of u wilt doorgaan met een abonnement."
     else:
         message = "De toegang is beperkt. Betaal de achterstallige abonnementsfacturen om beheerfuncties te hervatten."
     return {
@@ -225,7 +227,8 @@ async def _company_billing_access(company_id: str) -> dict:
     company = await db.companies.find_one(
         {"id": company_id},
         {"_id": 0, "billing_status": 1, "trial_ends_at": 1, "expired_at": 1,
-         "subscription_started_at": 1, "billing_overdue_restricted_at": 1, "plan": 1},
+         "subscription_started_at": 1, "billing_overdue_restricted_at": 1, "plan": 1,
+         "trial_requires_consent": 1},
     ) or {}
     if company.get("plan"):
         plan = await _plan_for_company(company["plan"], company)
@@ -247,6 +250,7 @@ async def _enforce_user_billing_access(user: dict, request: Request) -> dict:
     access = await _company_billing_access(company_id)
     user["_billing_status"] = access["status"]
     user["_billing_access_restricted"] = access["access_restricted"]
+    user["_billing_trial_choice"] = bool(access.get("trial_choice_required"))
     user["_billing_grace_days_left"] = access["grace_days_left"]
     user["_billing_restricted_at"] = access["restricted_at"]
     kiosk_allowed = user.get("staff") and _kiosk_billing_request_is_allowed(request)
@@ -553,7 +557,9 @@ BACKUP_GLOBAL_KEY_COLLECTIONS = {"company_landings", "landing_assets", "kiosk_id
 # Worden in 'replace'-modus nooit gewist (gedeelde, onveranderlijke foto's/logo's).
 BACKUP_NEVER_DELETE = {"landing_assets"}
 BACKUP_COMPANY_KEEP = {"id", "slug", "billing_status", "plan_id", "plan", "next_billing_date",
-                       "trial_started_at", "trial_ends_at", "pending_invoice_id"}
+                       "trial_started_at", "trial_ends_at", "pending_invoice_id",
+                       "trial_requires_consent", "trial_consent", "trial_consent_at",
+                       "trial_consent_by", "trial_declined_at", "billing_sms_phone"}
 
 
 async def payment_review_needed(response: Response, user=Depends(get_current_user)):
@@ -657,6 +663,7 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index("receipt_number", unique=True)
     await db.payments.create_index([("company_id", 1), ("paid_at", -1)])
     await db.sms_history.create_index([("company_id", 1), ("created_at", -1)])
+    await db.platform_sms_events.create_index([("created_at", -1)])
     await db.sms_receipt_links.create_index("expires_at", expireAfterSeconds=0)
     await db.tenant_kiosk_pairings.create_index("expires_at", expireAfterSeconds=0)
     await db.payments.create_index([("tenant_id", 1), ("paid_at", -1)])
@@ -1091,6 +1098,7 @@ async def _send_trial_reminders():
     try:
         companies = await db.companies.find({"billing_status": "trial"}, {"_id": 0}).to_list(2000)
     except Exception:
+        _logging.getLogger("uvicorn.error").exception("Proefherinneringen konden niet worden opgehaald")
         return
     from email_service import send_email as _smtp_send, send_platform_email, wrap_template, EmailError
     saas = await db.saas_settings.find_one({"id": SAAS_SETTINGS_ID}, {"_id": 0}) or {}
@@ -1098,6 +1106,8 @@ async def _send_trial_reminders():
     app_url = (os.environ.get("APP_PUBLIC_URL") or "https://app.surirent.sr").rstrip("/")
     for c in companies:
         if not c.get("owner_email") or not c.get("trial_ends_at"):
+            continue
+        if c.get("trial_requires_consent") and (c.get("trial_declined_at") or c.get("trial_consent")):
             continue
         try:
             end = datetime.fromisoformat(c["trial_ends_at"].replace("Z", "+00:00"))
@@ -1120,12 +1130,18 @@ async def _send_trial_reminders():
         sent = c.get("reminders_sent", []) or []
         if threshold in sent:
             continue
-        plan = PLAN_PRICES.get(c.get("plan", "starter"), PLAN_PRICES["starter"])
+        plan = await _plan_for_company(c.get("plan", "starter"), c) if c.get("trial_requires_consent") else PLAN_PRICES.get(c.get("plan", "starter"), PLAN_PRICES["starter"])
         if threshold == "expired":
             subject = "Uw proefperiode is verlopen — activeer nu"
             headline = "Uw proefperiode is verlopen"
             body_msg = "Uw bedrijfsomgeving blijft nog 7 dagen volledig beschikbaar. Daarna worden beheerfuncties tijdelijk beperkt; de huurderkiosk en betalingen blijven beschikbaar."
             cta_color = "#EF4444"
+        elif c.get("trial_requires_consent"):
+            human = {"7d": "7 dagen", "3d": "3 dagen", "1d": "morgen"}[threshold]
+            subject = f"Nog {human} gratis proefperiode"
+            headline = f"Uw proefperiode loopt over {human} af"
+            body_msg = "Kies zelf of u wilt doorgaan. Zonder uw bevestiging wordt geen abonnement gefactureerd."
+            cta_color = "#FF5C00"
         else:
             human = {"7d": "7 dagen", "3d": "3 dagen", "1d": "morgen"}[threshold]
             subject = f"Nog {human} proefperiode — voltooi uw abonnement"
@@ -1141,23 +1157,35 @@ async def _send_trial_reminders():
               <tr><td>Bedrag</td><td>{plan['currency']} {int(plan['amount']):,} / {_plan_interval_label(plan)}</td></tr>
               <tr><td>Verloopdatum</td><td>{end.strftime("%d %b %Y")}</td></tr>
             </table>
-            <p style="margin-top:14px;"><a href="{app_url}/admin" style="display:inline-block;background:{cta_color};color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:700;">Open dashboard om te betalen</a></p>
-            <p style="font-size:12px;color:#888;margin-top:10px;">In het dashboard ziet u onder "Mijn Abonnement" de bankgegevens en betaalinstructies.</p>
+            <p style="margin-top:14px;"><a href="{app_url}/admin/mijn_abonnement" style="display:inline-block;background:{cta_color};color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:700;">Bekijk uw abonnement</a></p>
+            <p style="font-size:12px;color:#888;margin-top:10px;">In het dashboard ziet u onder "Mijn Abonnement" uw mogelijkheden.</p>
         """.replace(",", ".")
         body_html = wrap_template(content, footer=f"SuriRent · {app_url}")
+        trial_action = (
+            "Kies zelf of u wilt doorgaan; zonder bevestiging volgt geen factuur."
+            if c.get("trial_requires_consent") else
+            "Voltooi de eerste betaling om uw abonnement te activeren."
+        )
+        await _send_platform_sms(
+            f"trial-reminder:{c['id']}:{c['trial_ends_at']}:{threshold}",
+            c["owner_email"], "Proefherinnering",
+            f"SuriRent: uw proefperiode eindigt op {end.strftime('%d-%m-%Y')}. {trial_action}",
+            company=c,
+        )
         try:
             if smtp.get("enabled") and smtp.get("host"):
                 try:
                     await _smtp_send(smtp, to=c["owner_email"], subject=subject, body_html=body_html)
                 except EmailError:
-                    await send_platform_email(to=c["owner_email"], subject=subject, body_html=body_html)
+                    await send_platform_email(to=c["owner_email"], subject=subject, body_html=body_html, strict=True)
             else:
-                await send_platform_email(to=c["owner_email"], subject=subject, body_html=body_html)
+                await send_platform_email(to=c["owner_email"], subject=subject, body_html=body_html, strict=True)
             await db.companies.update_one(
                 {"id": c["id"]},
                 {"$addToSet": {"reminders_sent": threshold}, "$set": {"last_reminder_at": iso(now_utc())}},
             )
         except Exception:
+            _logging.getLogger("uvicorn.error").exception("Proefherinnering voor bedrijf %s kon niet worden verzonden", c.get("id"))
             continue
 
 
@@ -1597,7 +1625,8 @@ async def register(body: RegisterIn, request: Request, response: Response):
             raise HTTPException(status_code=400, detail="Kies een betaald abonnement om te registreren.")
         if (selected_plan.get("currency") or "SRD").upper() != "SRD":
             raise HTTPException(status_code=400, detail="Nieuwe registraties zijn momenteel alleen beschikbaar in SRD.")
-        await _require_registration_payment_method()
+        if body.registration_mode == "paid":
+            await _require_registration_payment_method()
         # Slug moet expliciet worden opgegeven — geen auto-generatie meer op
         # basis van bedrijfsnaam. Frontend valideert al maar backend valideert
         # opnieuw zodat een direct-API-call niet omzeild kan worden.
@@ -1643,35 +1672,43 @@ async def register(body: RegisterIn, request: Request, response: Response):
             "name": body.company_name.strip(),
             "slug": slug,
             "plan": body.plan or "starter",  # selected package
-            "billing_status": "pending_payment",
+            "billing_status": "trial" if body.registration_mode == "trial" else "pending_payment",
             "telefoon": (body.telefoon or "").strip(),
+            "billing_sms_phone": (body.telefoon or "").strip(),
             "address": (body.address or "").strip(),
             "owner_email": email,
             "country": country,
             "currency": currency,
             "created_at": iso(now),
         }
+        if body.registration_mode == "trial":
+            c.update({
+                "trial_requires_consent": True,
+                "trial_started_at": iso(now),
+                "trial_ends_at": iso(now + timedelta(days=14)),
+            })
         await db.companies.insert_one(c)
         company_id = c["id"]
         self_serve_company = True
-        from routes.saas_stripe import _invoice_operation
-        try:
-            registration_invoice = await _ensure_open_invoice_for_company(c, email)
-            async with _invoice_operation([registration_invoice]):
-                await register_invoice_financial_activity(db, [registration_invoice["id"]])
-                await db.companies.update_one(
-                    {"id": company_id},
-                    {"$set": {"pending_invoice_id": registration_invoice["id"]}},
-                )
-        except ValueError as exc:
-            await db.companies.delete_one({"id": company_id})
-            raise HTTPException(status_code=409, detail=str(exc))
-        except Exception:
-            await db.companies.delete_one({"id": company_id})
-            raise
-        c["pending_invoice_id"] = registration_invoice["id"]
+        if body.registration_mode == "paid":
+            from routes.saas_stripe import _invoice_operation
+            try:
+                registration_invoice = await _ensure_open_invoice_for_company(c, email)
+                async with _invoice_operation([registration_invoice]):
+                    await register_invoice_financial_activity(db, [registration_invoice["id"]])
+                    await db.companies.update_one(
+                        {"id": company_id},
+                        {"$set": {"pending_invoice_id": registration_invoice["id"]}},
+                    )
+            except ValueError as exc:
+                await db.companies.delete_one({"id": company_id})
+                raise HTTPException(status_code=409, detail=str(exc))
+            except Exception:
+                await db.companies.delete_one({"id": company_id})
+                raise
+            c["pending_invoice_id"] = registration_invoice["id"]
         company_payload = {
-            k: c[k] for k in ("id", "slug", "name", "plan", "billing_status", "pending_invoice_id")
+            k: c[k] for k in ("id", "slug", "name", "plan", "billing_status", "pending_invoice_id", "trial_ends_at") if k in c
         }
 
     if company_payload and company_id:
@@ -1698,11 +1735,12 @@ async def register(body: RegisterIn, request: Request, response: Response):
         await db.users.insert_one(user_doc)
     except Exception:
         if self_serve_company:
-            await db.subscription_invoices.delete_one({
-                "id": registration_invoice["id"],
-                "company_id": company_id,
-                "status": "open",
-            })
+            if registration_invoice:
+                await db.subscription_invoices.delete_one({
+                    "id": registration_invoice["id"],
+                    "company_id": company_id,
+                    "status": "open",
+                })
             await db.companies.delete_one({"id": company_id})
         raise
     if self_serve_company:
@@ -1722,6 +1760,13 @@ async def register(body: RegisterIn, request: Request, response: Response):
 
     # Welcome email — best-effort, never fails registration
     if company_payload:
+        await _send_platform_sms(
+            f"registration:{company_id}", email, "Welkom",
+            ("SuriRent: uw proefperiode van 14 dagen is gestart. U kiest zelf of u daarna doorgaat."
+             if body.registration_mode == "trial" else
+             "SuriRent: uw omgeving is aangemaakt. Voltooi de eerste betaling om uw abonnement te activeren."),
+            company=c,
+        )
         try:
             c = await db.companies.find_one({"id": company_id}, {"_id": 0}) or {}
             from email_service import send_email as _send_smtp, send_platform_email, wrap_template
@@ -1757,13 +1802,19 @@ async def register(body: RegisterIn, request: Request, response: Response):
                     subdomain_url=None,
                     kiosk_pin=None,
                     primary_hex=primary_hex,
+                    trial=body.registration_mode == "trial",
                 )
             except Exception:
                 onboarding_pdf_bytes = None
+            activation_text = (
+                "Uw proefperiode van 14 dagen is gestart. U kiest zelf of u daarna doorgaat; zonder uw bevestiging volgt geen abonnementsfactuur."
+                if body.registration_mode == "trial" else
+                "Voltooi de eerste betaling om het abonnement en de beheerfuncties te activeren."
+            )
             content = f"""
                 <h1>Welkom bij SuriRent!</h1>
                 <p>Uw SuriRent-omgeving is aangemaakt voor
-                  <strong>{company_payload['name']}</strong>. Voltooi de eerste Uni5Pay+-betaling om het abonnement en de beheerfuncties te activeren:</p>
+                  <strong>{company_payload['name']}</strong>. {activation_text}</p>
                 <p><a href="{login_query_url}" style="display:inline-block;background:#FF5C00;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;">Open mijn omgeving</a></p>
                 <p style="font-size:12px;color:#64748b;word-break:break-all;">{login_query_url}</p>
                 {qr_block}
@@ -1780,7 +1831,7 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 <table class="kv">
                   <tr><td>Pakket</td><td>{plan_info['name']}</td></tr>
                   <tr><td>Prijs</td><td>{plan_info['currency']} {int(plan_info['amount']):,} / {_plan_interval_label(plan_info)}</td></tr>
-                  <tr><td>Activering</td><td>Voltooi de Uni5Pay+-betaling om uw abonnement te activeren.</td></tr>
+                  <tr><td>Activering</td><td>{activation_text}</td></tr>
                 </table>
 
                 <p style="margin-top:18px;">📎 <strong>Bijgevoegd</strong>: een PDF welkomstpakket met alle inloggegevens, QR-code en installatie-instructies voor iOS en Android. Print of bewaar 'm voor uw administratie.</p>
@@ -2466,16 +2517,12 @@ async def reset_password(body: ResetPasswordIn):
 
 
 async def _send_password_reset_email(email: str, name: str, code: str):
-    """Verstuur reset-code via SMTP. Gebruikt company.smtp_settings indien
-    aanwezig, anders globale SMTP fallback uit env."""
+    """Verstuur de herstelcode via de platformmailinstellingen."""
     subject = "Herstel je wachtwoord — SuriRent"
     body_text = (
         f"Beste {name or 'gebruiker'},\n\n"
-        f"Je hebt een wachtwoord-reset aangevraagd. Je herstelcode is:\n\n"
-        f"        {code}\n\n"
-        f"Deze code is 15 minuten geldig.\n\n"
-        f"Heb je dit niet aangevraagd? Negeer dan deze e-mail.\n\n"
-        f"— SuriRent"
+        f"Je herstelcode is {code}. Deze code is 15 minuten geldig.\n"
+        "Heb je dit niet aangevraagd? Negeer dan deze e-mail."
     )
     body_html = (
         f"<p>Beste {name or 'gebruiker'},</p>"
@@ -2484,9 +2531,8 @@ async def _send_password_reset_email(email: str, name: str, code: str):
         f"<p>Deze code is <b>15 minuten</b> geldig.</p>"
         f"<p style='color:#94a3b8;font-size:12px'>Heb je dit niet aangevraagd? Negeer dan deze e-mail.</p>"
     )
-    # Gebruik bestaande send_platform_email helper (env-SMTP)
-    from email_service import send_platform_email
-    await send_platform_email(to=email, subject=subject, body_html=body_html, body_text=body_text)
+    if not await _saas_email(to_email=email, subject=subject, body_html=body_html, body_text=body_text):
+        raise RuntimeError("Wachtwoordherstel-e-mail kon niet worden verzonden")
 
 
 async def _send_password_reset_sms(phone: str, name: str, code: str, company_id: Optional[str] = None):
@@ -2541,30 +2587,41 @@ class GoogleCallbackIn(BaseModel):
     session_id: str
     company_slug: Optional[str] = None  # scope naar deze company als opgegeven
     plan: Optional[str] = None
+    registration_mode: Literal["paid", "trial"] = "paid"
 
 
-async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str) -> dict:
+async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str, registration_mode: str = "paid") -> dict:
     await _seed_plan_catalog()
     plan = await _fetch_plan_by_id(plan_id)
     if not plan or plan.get("active") is False:
         raise HTTPException(status_code=400, detail="Gekozen abonnement is niet beschikbaar")
     if float(plan.get("amount") or 0) <= 0 or (plan.get("currency") or "SRD").upper() != "SRD":
         raise HTTPException(status_code=400, detail="Google-registratie vereist een betaald SRD-abonnement.")
-    await _require_registration_payment_method()
+    if registration_mode == "paid":
+        await _require_registration_payment_method()
 
+    now = now_utc()
     company = {
         "id": new_id(),
         "slug": slug,
         "name": name,
         "plan": plan_id,
-        "billing_status": "pending_payment",
+        "billing_status": "trial" if registration_mode == "trial" else "pending_payment",
         "owner_email": email,
         "country": "SR",
         "currency": "SRD",
         "needs_onboarding": True,
-        "created_at": iso(now_utc()),
+        "created_at": iso(now),
     }
+    if registration_mode == "trial":
+        company.update({
+            "trial_requires_consent": True,
+            "trial_started_at": iso(now),
+            "trial_ends_at": iso(now + timedelta(days=14)),
+        })
     await db.companies.insert_one(company)
+    if registration_mode == "trial":
+        return company
     from routes.saas_stripe import _invoice_operation
     try:
         invoice = await _ensure_open_invoice_for_company(company, email)
@@ -2612,10 +2669,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
     # Zoek bestaande user (op email OF user_id). Voorkeur: match op email
     # zodat een bestaande JWT-user zijn account behoudt bij eerste Google
     # login.
-    existing = await db.users.find_one(
-        {"$or": [{"email": email}, {"user_id": data.get("id")}]},
-        {"_id": 0},
-    )
+    user_matches = [{"email": email}]
+    if data.get("id"):
+        user_matches.append({"user_id": data["id"]})
+    existing = await db.users.find_one({"$or": user_matches}, {"_id": 0})
     if existing:
         user_id = existing.get("user_id") or existing.get("id") or f"user_{uuid.uuid4().hex[:12]}"
         # Verifieer dat het bedrijf van deze user nog bestaat. Als het is
@@ -2639,6 +2696,8 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         # Superadmins hebben geen company nodig — sla company-heruitrol over.
         role = existing.get("role") or "admin"
         if role != "superadmin" and not company_still_exists:
+            if body.registration_mode == "trial":
+                raise HTTPException(status_code=409, detail="Voor een bestaand account kan niet opnieuw een proefperiode worden gestart.")
             base_slug = _slugify(name or email.split("@")[0])[:30] or "user"
             slug = base_slug
             suffix = 1
@@ -2646,7 +2705,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
             company = await _create_google_pending_company(
-                name, email, slug, body.plan or "starter",
+                name, email, slug, body.plan or "starter", body.registration_mode,
             )
             new_company_id = company["id"]
             await _notify_superadmins(
@@ -2661,6 +2720,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         # Nieuwe user — auto-create company (slug uit company_slug of
         # afgeleid van email-domein) zodat multi-tenant scope werkt.
         company_id = None
+        created_trial_company = False
         if body.company_slug:
             co = await db.companies.find_one({"slug": body.company_slug.lower()},
                                               {"_id": 0, "id": 1})
@@ -2676,9 +2736,10 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
             company = await _create_google_pending_company(
-                name, email, slug, body.plan or "starter",
+                name, email, slug, body.plan or "starter", body.registration_mode,
             )
             company_id = company["id"]
+            created_trial_company = body.registration_mode == "trial"
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
                 f"{name or email} heeft zich aangemeld via Google.",
@@ -2697,7 +2758,12 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
             "created_at": iso(now_utc()),
             "last_login_at": iso(now_utc()),
         }
-        await db.users.insert_one(user_doc)
+        try:
+            await db.users.insert_one(user_doc)
+        except Exception:
+            if created_trial_company:
+                await db.companies.delete_one({"id": company_id})
+            raise
 
     # De login-session wordt beëindigd door /auth/logout, niet door een timer.
     # Wis EERST alle stale sessies op dit apparaat:
@@ -3373,6 +3439,9 @@ async def billing_me(user=Depends(get_current_user)):
         "plan": plan,
         "trial_started_at": c.get("trial_started_at"),
         "trial_ends_at": trial_ends,
+        "trial_requires_consent": bool(c.get("trial_requires_consent") and not c.get("subscription_started_at")),
+        "trial_consent_recorded": bool(c.get("trial_consent")),
+        "trial_declined": bool(c.get("trial_declined_at")),
         "days_left": days_left,
         "monthly_amount": plan["amount"],
         "currency": plan["currency"],
@@ -3443,6 +3512,8 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+        raise HTTPException(status_code=409, detail="Kies eerst of u na de proefperiode wilt doorgaan.")
     c = await apply_scheduled_plan_change(db, c, now_utc())
     old = c.get("plan", "starter")
     new_plan = body.plan
@@ -3821,6 +3892,11 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
     Invoice is denominated in the company's display currency (SRD for SR, EUR for NL)."""
     cid = c["id"]
     c = await apply_scheduled_plan_change(db, c, now_utc())
+    trial_offer = None
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+        trial_offer = c.get("trial_consent")
+        if not trial_offer:
+            raise HTTPException(status_code=409, detail="Bevestig eerst dat u wilt doorgaan na de proefperiode.")
     inv = await find_open_company_invoice(db, cid)
     if inv and inv.get("status") in {"open", "overdue"}:
         return inv
@@ -3829,7 +3905,16 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
     now = now_utc()
     interval = str((plan or {}).get("interval") or "month").lower()
     next_invoice_at = None
-    if interval == "month":
+    if trial_offer:
+        plan_id = trial_offer["plan_id"]
+        period_start_dt = datetime.fromisoformat(trial_offer["period_start"])
+        period_end_dt = datetime.fromisoformat(trial_offer["period_end"]) if trial_offer["period_end"] else None
+        due_date = trial_offer["due_date"]
+        amount = trial_offer["amount"]
+        next_invoice_at = datetime.fromisoformat(trial_offer["next_invoice_at"]) if trial_offer["next_invoice_at"] else None
+        plan = {**plan, "currency": trial_offer["currency"], "interval": trial_offer["interval"]}
+        interval = trial_offer["interval"]
+    elif interval == "month":
         if c.get("billing_status") == "pending_payment" and not c.get("subscription_started_at"):
             period_start_dt, period_end_dt, next_invoice_at = _immediate_monthly_invoice_period(now)
         elif c.get("trial_ends_at") and not c.get("subscription_started_at"):
@@ -3921,6 +4006,100 @@ async def _ensure_open_invoice_for_company(c: dict, user_email: str) -> dict:
             {"$set": {"subscription_renews_at": iso(next_invoice_at)}},
         )
     return inv
+
+
+async def _trial_subscription_offer(company: dict) -> dict:
+    if not company.get("trial_requires_consent") or company.get("subscription_started_at"):
+        raise HTTPException(status_code=409, detail="Deze proefperiode kan niet worden bevestigd.")
+    if company.get("trial_consent"):
+        return company["trial_consent"]
+    try:
+        trial_end = datetime.fromisoformat(str(company["trial_ends_at"]).replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=409, detail="De einddatum van de proefperiode is ongeldig.")
+    if trial_end.tzinfo is None:
+        trial_end = trial_end.replace(tzinfo=timezone.utc)
+    now = now_utc()
+    suriname = timezone(timedelta(hours=-3))
+    local_trial_end = trial_end.astimezone(suriname)
+    start = max(now, trial_end).astimezone(suriname).replace(hour=0, minute=0, second=0, microsecond=0)
+    if now < trial_end and local_trial_end > start:
+        start += timedelta(days=1)
+    plan_id = company.get("plan") or "starter"
+    plan = await _plan_for_company(plan_id, company)
+    interval = str(plan.get("interval") or "month").lower()
+    end = _plan_period_end(plan, start)
+    amount = _saas_invoice_amount(plan, float(plan.get("amount") or 0), start, end)
+    if amount <= 0:
+        raise HTTPException(status_code=409, detail="Voor dit pakket kan geen betaalde proefaanbieding worden gemaakt.")
+    next_invoice = _fixed_monthly_invoice_date(end, include_current=False) if interval == "month" else None
+    due = _saas_invoice_due_date(end + timedelta(days=1) if interval == "month" else now.astimezone(suriname))
+    return {
+        "plan_id": plan_id, "plan_name": plan.get("name") or plan_id,
+        "interval": interval, "amount": amount, "currency": plan["currency"],
+        "regular_amount": float(plan["amount"]),
+        "period_start": iso(start), "period_end": iso(end) if end else None,
+        "due_date": due, "next_invoice_at": iso(next_invoice) if next_invoice else None,
+    }
+
+
+async def _trial_choice_company(user: dict) -> dict:
+    if user.get("role") != "admin" or user.get("staff") or user.get("original_user_id"):
+        raise HTTPException(status_code=403, detail="Alleen de bedrijfsbeheerder kan deze keuze maken.")
+    cid = company_id_of(user)
+    company = await db.companies.find_one({"id": cid}, {"_id": 0}) if cid else None
+    if (not company or not company.get("trial_requires_consent")
+            or company.get("subscription_started_at") or company.get("billing_status") not in {"trial", "expired"}):
+        raise HTTPException(status_code=409, detail="Deze proefperiode kan niet worden bevestigd.")
+    return company
+
+
+@api.get("/billing/me/trial-offer")
+async def billing_trial_offer(user=Depends(get_current_user)):
+    company = await _trial_choice_company(user)
+    return await _trial_subscription_offer(company)
+
+
+class TrialConsentIn(BaseModel):
+    offer: dict
+
+
+@api.post("/billing/me/trial-continue")
+async def billing_trial_continue(body: TrialConsentIn, user=Depends(get_current_user)):
+    company = await _trial_choice_company(user)
+    offer = await _trial_subscription_offer(company)
+    if body.offer != offer:
+        raise HTTPException(status_code=409, detail="De aanbieding is gewijzigd. Bekijk de nieuwe prijs en periode voordat u bevestigt.")
+    if not company.get("trial_consent"):
+        result = await db.companies.update_one(
+            {"id": company["id"], "plan": offer["plan_id"], "trial_requires_consent": True,
+             "billing_status": {"$in": ["trial", "expired"]},
+             "trial_ends_at": company.get("trial_ends_at"),
+             "trial_declined_at": company["trial_declined_at"] if "trial_declined_at" in company else {"$exists": False},
+             "subscription_started_at": {"$exists": False}, "trial_consent": {"$exists": False}},
+            {"$set": {"trial_consent": offer, "trial_consent_at": iso(now_utc()),
+                      "trial_consent_by": user.get("id")}, "$unset": {"trial_declined_at": ""}},
+        )
+        if not result.matched_count:
+            company = await _trial_choice_company(user)
+            if company.get("trial_consent") != offer:
+                raise HTTPException(status_code=409, detail="Uw keuze is gewijzigd. Vernieuw de aanbieding.")
+    company = await db.companies.find_one({"id": company["id"]}, {"_id": 0})
+    return await _ensure_open_invoice_for_company(company, user.get("email", ""))
+
+
+@api.post("/billing/me/trial-decline")
+async def billing_trial_decline(user=Depends(get_current_user)):
+    company = await _trial_choice_company(user)
+    result = await db.companies.update_one(
+        {"id": company["id"], "trial_requires_consent": True,
+         "billing_status": {"$in": ["trial", "expired"]},
+         "subscription_started_at": {"$exists": False}, "trial_consent": {"$exists": False}},
+        {"$set": {"trial_declined_at": iso(now_utc())}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=409, detail="Er is al een abonnement bevestigd. Neem contact op met SuriRent.")
+    return {"ok": True}
 
 
 @api.post("/billing/me/bank-invoice")
@@ -4282,6 +4461,11 @@ async def _activate_company_after_saas_payment(
 async def _send_saas_payment_email(company: dict, amount: float, currency: str, method: str, invoice_id: str):
     if not company.get("owner_email"):
         return
+    await _send_platform_sms(
+        f"payment:{invoice_id}", company["owner_email"], "Abonnementsbetaling",
+        f"SuriRent: betaling van {currency} {amount:.2f} ontvangen. "
+        f"Factuur {invoice_id[:8].upper()}.", company=company,
+    )
     try:
         from email_service import send_email as _send_smtp, send_platform_email, wrap_template
         saas = await _saas_settings_doc()
@@ -5297,21 +5481,22 @@ async def submit_contact_message(body: ContactMessageIn):
 
     try:
         from html import escape
-        from email_service import send_platform_email, wrap_template
-
-        html = wrap_template(
+        html = (
             "<h1>Nieuw contactbericht</h1>"
             f"<p><strong>Naam:</strong> {escape(doc['name'])}</p>"
             f"<p><strong>E-mail:</strong> {escape(doc['email'])}</p>"
             f"<p><strong>Telefoon:</strong> {escape(doc['phone'] or '—')}</p>"
-            f"<p style='white-space:pre-wrap'>{escape(doc['message'])}</p>",
-            footer="SuriRent · Website contact",
+            f"<p style='white-space:pre-wrap'>{escape(doc['message'])}</p>"
         )
         admins = await db.users.find({"role": "superadmin"}, {"_id": 0, "email": 1}).to_list(20)
         for admin in admins:
             if admin.get("email"):
-                await send_platform_email(
-                    to=admin["email"],
+                await _send_platform_sms(
+                    f"contact:{doc['id']}", admin["email"], "Websitecontact",
+                    "SuriRent: er is een nieuw websitecontactbericht. Bekijk het in superadmin.",
+                )
+                await _saas_email(
+                    to_email=admin["email"],
                     subject=f"Nieuw contactbericht — {doc['name'][:80]}",
                     body_html=html,
                 )
@@ -5346,7 +5531,6 @@ async def submit_enterprise_lead(body: EnterpriseLeadIn):
     await db.enterprise_leads.insert_one(doc)
     # Best-effort e-mail naar SaaS-superadmins zodat ze meteen kunnen bellen.
     try:
-        from email_service import send_platform_email, wrap_template
         summary_rows = "".join(
             f"<tr><td>{lbl}</td><td>{val}</td></tr>"
             for lbl, val in [
@@ -5358,16 +5542,19 @@ async def submit_enterprise_lead(body: EnterpriseLeadIn):
                 ("Medewerkers", doc["wanted_employees"] or "—"),
             ]
         )
-        html = wrap_template(
+        html = (
             f"<h1>Nieuwe Enterprise aanvraag</h1>"
             f"<table class='kv'>{summary_rows}</table>"
-            + (f"<p style='margin-top:12px'>{doc['message']}</p>" if doc["message"] else ""),
-            footer="SuriRent SaaS · Enterprise Lead"
+            + (f"<p style='margin-top:12px'>{doc['message']}</p>" if doc["message"] else "")
         )
         supers = await db.users.find({"role": "superadmin"}, {"_id": 0, "email": 1}).to_list(20)
         for s in supers:
             if s.get("email"):
-                await send_platform_email(to=s["email"],
+                await _send_platform_sms(
+                    f"enterprise:{doc['id']}", s["email"], "Enterprise-aanvraag",
+                    "SuriRent: er is een nieuwe Enterprise-aanvraag. Bekijk deze in superadmin.",
+                )
+                await _saas_email(to_email=s["email"],
                     subject=f"Enterprise aanvraag — {doc['company']}", body_html=html)
     except Exception as _e:
         print(f"[enterprise-lead] mail warn: {_e}")
@@ -6205,6 +6392,7 @@ class CompanyIn(BaseModel):
     slug: str
     contact_email: Optional[str] = ""
     contact_phone: Optional[str] = ""
+    billing_sms_phone: Optional[str] = None
     address: Optional[str] = ""
     plan: str = "starter"
     active: bool = True
@@ -6223,6 +6411,8 @@ class CompanyOut(CompanyIn):
     monthly_amount: Optional[float] = None
     currency: Optional[str] = None
     plan_interval: Optional[str] = None
+    trial_requires_consent: Optional[bool] = None
+    trial_consent_recorded: Optional[bool] = None
     stats: Optional[dict] = None
 
 
@@ -6248,6 +6438,8 @@ async def _billing_summary(c: dict) -> dict:
         access["access_restricted"] = False
     return {
         "billing_status": status,
+        "trial_requires_consent": bool(c.get("trial_requires_consent") and not c.get("subscription_started_at")),
+        "trial_consent_recorded": bool(c.get("trial_consent")),
         "access_restricted": access["access_restricted"],
         "grace_period_days": access["grace_period_days"],
         "grace_days_left": access["grace_days_left"],
@@ -6307,6 +6499,8 @@ async def extend_trial(cid: str, body: ExtendTrialIn, user=Depends(require_role(
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    if c.get("trial_requires_consent") and c.get("trial_consent") and not c.get("subscription_started_at"):
+        raise HTTPException(status_code=409, detail="De klant heeft de abonnementsfactuur al bevestigd; verlengen kan nu niet.")
     base = c.get("trial_ends_at")
     try:
         cur_end = datetime.fromisoformat(base.replace("Z", "+00:00")) if base else now_utc()
@@ -6315,9 +6509,15 @@ async def extend_trial(cid: str, body: ExtendTrialIn, user=Depends(require_role(
     if cur_end < now_utc():
         cur_end = now_utc()
     new_end = cur_end + timedelta(days=int(body.days))
-    await db.companies.update_one({"id": cid}, {"$set": {
+    query = {"id": cid}
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+        query["trial_consent"] = {"$exists": False}
+        query["trial_ends_at"] = c.get("trial_ends_at")
+    result = await db.companies.update_one(query, {"$set": {
         "trial_ends_at": iso(new_end), "billing_status": "trial",
     }})
+    if not result.matched_count:
+        raise HTTPException(status_code=409, detail="De proefperiode is gewijzigd. Vernieuw het overzicht.")
     return {"ok": True, "trial_ends_at": iso(new_end)}
 
 
@@ -6328,6 +6528,8 @@ async def activate_subscription(cid: str, user=Depends(require_role("superadmin"
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at") and not c.get("trial_consent"):
+        raise HTTPException(status_code=409, detail="De klant moet eerst bevestigen dat het abonnement gewenst is.")
     plan_id = c.get("pending_plan") or c.get("plan", "starter")
     plan = await _fetch_plan_by_id(plan_id)
     if not plan:
@@ -6358,7 +6560,10 @@ async def activate_subscription(cid: str, user=Depends(require_role("superadmin"
         period_end = _plan_period_end(plan, period_start)
         amount = _saas_invoice_amount(plan, amount, period_start, period_end)
         due_date = _saas_invoice_due_date(now)
-    inv = None
+    inv = (
+        await _ensure_open_invoice_for_company(c, user.get("email", ""))
+        if c.get("trial_requires_consent") and not c.get("subscription_started_at") else None
+    )
     pending_invoice_id = c.get("pending_invoice_id")
     if pending_invoice_id:
         inv = await db.subscription_invoices.find_one(
@@ -6460,6 +6665,8 @@ async def cancel_subscription(cid: str, user=Depends(get_current_user)):
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+        raise HTTPException(status_code=409, detail="Gebruik de proefperiodekeuze om niet door te gaan.")
     await db.companies.update_one({"id": cid}, {"$set": {"billing_status": "cancelled"}})
     return {"ok": True}
 
@@ -6470,16 +6677,25 @@ async def _do_self_cancel(cid: str, user: dict) -> dict:
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
-    await db.companies.update_one({"id": cid}, {"$set": {
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+        raise HTTPException(status_code=409, detail="Gebruik de proefperiodekeuze om niet door te gaan.")
+    cancelled_at = now_utc_iso()
+    result = await db.companies.update_one({"id": cid, "billing_status": {"$ne": "cancelled"}}, {"$set": {
         "billing_status": "cancelled",
-        "cancelled_at": now_utc_iso(),
+        "cancelled_at": cancelled_at,
         "cancelled_by_user_id": user.get("id"),
     }})
+    if not result.modified_count:
+        return {"ok": True, "billing_status": "cancelled"}
     try:
         superadmins = await db.users.find({"role": "superadmin"}, {"_id": 0, "email": 1}).to_list(20)
         for sa in superadmins:
             if not sa.get("email"):
                 continue
+            await _send_platform_sms(
+                f"cancel:{cid}:{cancelled_at}", sa["email"], "Opzegging klant",
+                "SuriRent: een klant heeft het abonnement opgezegd. Bekijk dit in superadmin.",
+            )
             await _saas_email(
                 to_email=sa["email"],
                 subject=f"Opzegging: {c.get('name', cid)}",
@@ -6487,6 +6703,11 @@ async def _do_self_cancel(cid: str, user: dict) -> dict:
                           f"<p>Beheerder: {user.get('email')}<br/>Opzeg-tijdstip: {now_utc_iso()}</p>",
             )
         if user.get("email"):
+            await _send_platform_sms(
+                f"cancel:{cid}:{cancelled_at}", user["email"], "Opzegging",
+                "SuriRent: uw abonnement is opgezegd. Neem contact op met support voor heractivering.",
+                company=c,
+            )
             await _saas_email(
                 to_email=user["email"],
                 subject="Bevestiging opzegging SuriRent",
@@ -6504,7 +6725,8 @@ async def _do_self_cancel(cid: str, user: dict) -> dict:
 
 
 async def _saas_email(to_email: str, subject: str, body_html: str,
-                       attachments: list[tuple[str, bytes, str]] | None = None) -> bool:
+                       attachments: list[tuple[str, bytes, str]] | None = None,
+                       body_text: str | None = None) -> bool:
     """Centrale helper om SaaS-platform mails te versturen via de SaaS SMTP
     instellingen (db.saas_settings). Stilt fouten af — return False ipv raise.
     `attachments` is een lijst van (filename, bytes, mime_type) tuples."""
@@ -6516,20 +6738,113 @@ async def _saas_email(to_email: str, subject: str, body_html: str,
         smtp = saas.get("smtp") or {}
         wrapped = wrap_template(body_html, brand_name="SuriRent")
         if smtp.get("enabled") and smtp.get("host"):
-            await _smtp_send(smtp, to=to_email, subject=subject, body_html=wrapped,
+            await _smtp_send(smtp, to=to_email, subject=subject, body_html=wrapped, body_text=body_text,
                               attachments=attachments)
             return True
         # Platform fallback (Resend) als die geconfigureerd is.
         try:
             await send_platform_email(to=to_email, subject=subject, body_html=wrapped,
-                                       attachments=attachments)
+                                       body_text=body_text, attachments=attachments, strict=True)
             return True
         except Exception:
+            _logging.getLogger("uvicorn.error").exception("Platformmail kon niet worden verzonden")
             return False
     except Exception as e:
-        import logging as _logging
         _logging.getLogger("uvicorn.error").warning(f"_saas_email failed for {to_email}: {e}")
         return False
+
+
+async def _send_platform_sms(event: str, email: str, purpose: str, message: str,
+                             *, company: dict | None = None) -> None:
+    """Attempt a platform SMS once per event and recipient, independently of email."""
+    from messente_service import MessenteError, _validate_number
+
+    recipient = (email or "").strip().lower()
+    if not recipient:
+        _logging.getLogger("uvicorn.error").warning("Platform-sms %s zonder ontvanger", purpose)
+        return
+    event_id = hashlib.sha256(f"{event}\0{recipient}".encode()).hexdigest()
+    record = {
+        "_id": event_id, "email": recipient, "purpose": purpose,
+        "company_id": (company or {}).get("id"), "created_at": iso(now_utc()),
+        "status": "preparing",
+    }
+    try:
+        await db.platform_sms_events.insert_one(record)
+    except DuplicateKeyError:
+        return
+    except Exception:
+        _logging.getLogger("uvicorn.error").exception("Platform-sms kon niet worden geregistreerd")
+        return
+
+    status = "failed"
+    try:
+        phone = ""
+        if company and (company.get("owner_email") or "").strip().lower() == recipient:
+            phone = (company.get("billing_sms_phone") or "").strip()
+        if not phone:
+            user = await db.users.find_one({"email": recipient}, {"_id": 0, "phone": 1}) or {}
+            phone = (user.get("phone") or "").strip()
+        if not phone:
+            status = "missing_number"
+        else:
+            try:
+                phone = _validate_number(phone)
+            except MessenteError:
+                status = "invalid_number"
+            else:
+                settings = await db.saas_settings.find_one(
+                    {"id": SAAS_SETTINGS_ID}, {"_id": 0, "messente": 1},
+                ) or {}
+                cfg = _reveal_section("messente", settings.get("messente") or {})
+                if not cfg.get("enabled"):
+                    status = "disabled"
+                else:
+                    await db.platform_sms_events.update_one(
+                        {"_id": event_id}, {"$set": {"status": "sending", "sms_record_id": event_id}},
+                    )
+                    try:
+                        await _send_company_sms(None, cfg, phone, message, purpose, max_segments=2,
+                                                record_id=event_id)
+                        status = "accepted"
+                    except MessenteError as exc:
+                        status = "unconfirmed" if exc.delivery_uncertain else "failed"
+                        _logging.getLogger("uvicorn.error").warning("Platform-sms %s mislukt: %s", purpose, exc)
+    except Exception:
+        status = "unconfirmed"
+        _logging.getLogger("uvicorn.error").exception("Platform-sms %s kon niet worden verwerkt", purpose)
+    try:
+        await db.platform_sms_events.update_one(
+            {"_id": event_id}, {"$set": {"status": status, "updated_at": iso(now_utc())}},
+        )
+    except Exception:
+        _logging.getLogger("uvicorn.error").exception("Status van platform-sms kon niet worden opgeslagen")
+
+
+@api.get("/superadmin/platform-sms-history")
+async def platform_sms_history(user=Depends(require_role("superadmin"))):
+    events = await db.platform_sms_events.find(
+        {}, {"_id": 0, "email": 1, "purpose": 1, "company_id": 1, "created_at": 1,
+             "status": 1, "sms_record_id": 1},
+    ).sort("created_at", -1).to_list(100)
+    ids = [event["sms_record_id"] for event in events if event.get("sms_record_id")]
+    reports = await db.sms_history.find(
+        {"_id": {"$in": ids}}, {"_id": 1, "status": 1, "status_at": 1},
+    ).to_list(len(ids)) if ids else []
+    by_id = {report["_id"]: report for report in reports}
+    for event in events:
+        report = by_id.get(event.pop("sms_record_id", None))
+        if report and event["status"] in ("sending", "accepted", "unconfirmed"):
+            event["status"] = report.get("status", event["status"])
+            event["status_at"] = report.get("status_at")
+        if event["status"] in ("preparing", "sending"):
+            try:
+                created = datetime.fromisoformat(event["created_at"].replace("Z", "+00:00"))
+                if now_utc() - created > timedelta(minutes=5):
+                    event["status"] = "unconfirmed"
+            except (KeyError, TypeError, ValueError):
+                event["status"] = "unconfirmed"
+    return events
 
 
 @api.post("/companies/{cid}/reactivate-subscription")
@@ -6538,6 +6853,8 @@ async def reactivate_subscription(cid: str, user=Depends(require_role("superadmi
     c = await db.companies.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
+    if c.get("trial_requires_consent") and not c.get("subscription_started_at"):
+        raise HTTPException(status_code=409, detail="De klant moet het abonnement bevestigen en betalen om toegang te herstellen.")
     update = {"billing_status": "active", "reactivated_at": now_utc_iso()}
     # Als trial nooit afliep maar gewoon opgezegd was, schenk een nieuwe maand.
     if c.get("billing_status") in ("cancelled", "expired"):
@@ -6546,6 +6863,10 @@ async def reactivate_subscription(cid: str, user=Depends(require_role("superadmi
     # Notificeer de bedrijfsadmin (best-effort).
     try:
         if c.get("owner_email"):
+            await _send_platform_sms(
+                f"reactivate:{cid}:{update['reactivated_at']}", c["owner_email"], "Heractivering",
+                "SuriRent: uw abonnement is geheractiveerd. U kunt weer inloggen.", company=c,
+            )
             await _saas_email(
                 to_email=c["owner_email"],
                 subject="Uw SuriRent abonnement is geheractiveerd",
@@ -7377,6 +7698,7 @@ async def test_saas_smtp(user=Depends(require_role("superadmin"))):
 class SuperadminAccountIn(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
+    phone: Optional[str] = None
 
 
 @api.get("/superadmin/account")
@@ -7388,6 +7710,7 @@ async def get_superadmin_account(user=Depends(require_role("superadmin"))):
         "id": me.get("id"),
         "email": me.get("email", ""),
         "name": me.get("name", ""),
+        "phone": me.get("phone", ""),
         "role": me.get("role"),
     }
 
@@ -7417,6 +7740,16 @@ async def update_superadmin_account(
             raise HTTPException(status_code=400, detail="E-mailadres is al in gebruik")
         update["email"] = new_email
 
+    if body.phone is not None:
+        phone = body.phone.strip()
+        if phone:
+            from messente_service import _validate_number, MessenteError
+            try:
+                phone = _validate_number(phone)
+            except MessenteError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+        update["phone"] = phone
+
     if not update:
         raise HTTPException(status_code=400, detail="Geen wijzigingen ontvangen")
 
@@ -7428,6 +7761,7 @@ async def update_superadmin_account(
         "ok": True,
         "email": (me or {}).get("email"),
         "name": (me or {}).get("name"),
+        "phone": (me or {}).get("phone", ""),
     }
 
 
@@ -7442,6 +7776,12 @@ async def create_company(body: CompanyIn, user=Depends(require_role("superadmin"
         raise HTTPException(status_code=400, detail=f"Onbekend pakket '{body.plan}'")
     now = now_utc()
     starts_trial = float(plan.get("amount") or 0) > 0
+    if body.billing_sms_phone:
+        from messente_service import _validate_number, MessenteError
+        try:
+            body.billing_sms_phone = _validate_number(body.billing_sms_phone)
+        except MessenteError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     doc = {
         "id": new_id(),
         **body.model_dump(),
@@ -7450,6 +7790,9 @@ async def create_company(body: CompanyIn, user=Depends(require_role("superadmin"
         "created_at": iso(now),
     }
     if starts_trial:
+        doc["trial_requires_consent"] = True
+        if body.contact_email:
+            doc["owner_email"] = body.contact_email.strip()
         doc["trial_started_at"] = iso(now)
         doc["trial_ends_at"] = iso(now + timedelta(days=14))
     await db.companies.insert_one(doc)
@@ -7461,6 +7804,18 @@ async def create_company(body: CompanyIn, user=Depends(require_role("superadmin"
 async def update_company(cid: str, body: CompanyIn, user=Depends(require_role("superadmin"))):
     from pymongo import ReturnDocument
     payload = body.model_dump()
+    if "billing_sms_phone" not in body.model_fields_set:
+        payload.pop("billing_sms_phone", None)
+    elif payload.get("billing_sms_phone"):
+        from messente_service import _validate_number, MessenteError
+        try:
+            payload["billing_sms_phone"] = _validate_number(payload["billing_sms_phone"])
+        except MessenteError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    existing = await db.companies.find_one({"id": cid}, {"_id": 0})
+    if (existing and existing.get("trial_requires_consent") and existing.get("trial_consent")
+            and not existing.get("subscription_started_at") and payload.get("plan") != existing.get("plan")):
+        raise HTTPException(status_code=409, detail="Het bevestigde pakket kan niet worden gewijzigd zolang de eerste factuur openstaat.")
     new_slug = _validate_slug_or_raise(payload["slug"])
     # Check of nieuwe slug niet al door een ander bedrijf in gebruik is.
     clash = await db.companies.find_one({"slug": new_slug, "id": {"$ne": cid}}, {"_id": 0, "id": 1})
@@ -7478,11 +7833,16 @@ async def update_company(cid: str, body: CompanyIn, user=Depends(require_role("s
                 status_code=400,
                 detail=f"Onbekend pakket '{payload['plan']}' — beschikbaar in SaaS Pakketten catalog?",
             )
+    query = {"id": cid}
+    if existing and existing.get("trial_requires_consent") and not existing.get("subscription_started_at") and payload.get("plan") != existing.get("plan"):
+        query.update({"plan": existing.get("plan"), "trial_consent": {"$exists": False}})
     res = await db.companies.find_one_and_update(
-        {"id": cid}, {"$set": payload},
+        query, {"$set": payload},
         projection={"_id": 0}, return_document=ReturnDocument.AFTER,
     )
     if not res:
+        if existing:
+            raise HTTPException(status_code=409, detail="Het bedrijf of de abonnementskeuze is gewijzigd. Vernieuw het overzicht.")
         raise HTTPException(status_code=404, detail="Bedrijf niet gevonden")
     # Neem billing_summary mee zodat de UI direct het nieuwe monthly_amount /
     # currency ziet zonder de lijst opnieuw te fetchen.
@@ -7522,6 +7882,11 @@ async def seed_company_admin(cid: str, body: RegisterIn, user=Depends(require_ro
         "created_at": iso(now_utc()),
     }
     await db.users.insert_one(udoc)
+    if c.get("trial_requires_consent") and not c.get("owner_email"):
+        await db.companies.update_one(
+            {"id": cid, "owner_email": {"$in": [None, ""]}},
+            {"$set": {"owner_email": email}},
+        )
     udoc.pop("_id", None)
     udoc.pop("password_hash", None)
     return udoc
@@ -10614,7 +10979,7 @@ async def _ocr_id_card(file: UploadFile, company_id: str | None):
         "Als het document GEEN ID/paspoort/rijbewijs is, zet confidence=0. "
         "Als een veld onduidelijk is: null."
     )
-    models = [m for m in (os.getenv("GEMINI_MODEL"), "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash") if m]
+    models = [m for m in (os.getenv("GEMINI_MODEL"), "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash") if m]
     payload = {
         "systemInstruction": {"parts": [{"text": "Je bent een OCR-engine die uitsluitend geldig JSON terug geeft."}]},
         "contents": [{"parts": [
@@ -10633,8 +10998,11 @@ async def _ocr_id_card(file: UploadFile, company_id: str | None):
                 )
                 if resp.status_code != 404:
                     break
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="OCR-dienst niet bereikbaar")
+    except httpx.HTTPError as error:
+        _logging.getLogger("uvicorn.error").warning(
+            "ID-scan Gemini verbindingsfout: %s", type(error).__name__
+        )
+        raise HTTPException(status_code=502, detail="OCR-dienst niet bereikbaar. Probeer opnieuw of vul de gegevens handmatig in.")
     if resp.status_code != 200:
         try:
             gmsg = resp.json().get("error", {}).get("message", "")
@@ -22527,6 +22895,7 @@ async def _test_messente_settings(cfg: dict, body: Optional[SettingsTestIn], bra
                 variables = {"1": "123456"}
             await send_whatsapp(cfg, target, test_msg, template_kind=template_kind, variables=variables)
         else:
+            test_msg = "Dit is een testbericht van uw Messente SMS-koppeling."
             if company_id:
                 await _send_company_sms(company_id, cfg, target, test_msg, "Testbericht")
             else:
@@ -23447,8 +23816,9 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
         )
 
 
-async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purpose: str,
-                            *, max_segments: int = 1, whatsapp_fallback: Optional[dict] = None):
+async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body: str, purpose: str,
+                            *, max_segments: int = 1, whatsapp_fallback: Optional[dict] = None,
+                            record_id: Optional[str] = None):
     from urllib.parse import urlsplit
     from messente_service import send_sms, _validate_number, validate_sms_body
     from settings_service import encrypt
@@ -23456,7 +23826,7 @@ async def _send_company_sms(company_id: str, cfg: dict, to: str, body: str, purp
     recipient = _validate_number(to)
     if whatsapp_fallback is None:
         validate_sms_body(body, max_segments=max_segments)
-    record_id = secrets.token_urlsafe(24)
+    record_id = record_id or secrets.token_urlsafe(24)
     base = (os.environ.get("APP_PUBLIC_URL") or "").rstrip("/")
     parsed = urlsplit(base)
     callback = f"{base}/api/public/messente/sms-status/{record_id}" if (
@@ -24191,13 +24561,46 @@ async def _enforce_billing_expirations():
             )
             if c.get("owner_email"):
                 try:
+                    if c.get("trial_requires_consent") and c.get("trial_declined_at"):
+                        trial_message = (
+                            "U heeft gekozen om niet door te gaan. Uw beheerfuncties zijn beperkt; "
+                            "er wordt geen abonnement gefactureerd en uw gegevens blijven bewaard."
+                        )
+                    elif c.get("trial_requires_consent") and c.get("trial_consent"):
+                        trial_message = (
+                            "Uw beheerfuncties zijn beperkt. Voltooi de betaling in Mijn Abonnement "
+                            "om uw abonnement te activeren."
+                        )
+                    elif c.get("trial_requires_consent"):
+                        trial_message = (
+                            "Uw beheerfuncties zijn beperkt. Kies in Mijn Abonnement of u wilt doorgaan. "
+                            "Zonder uw bevestiging wordt geen abonnement gefactureerd; uw gegevens blijven bewaard."
+                        )
+                    else:
+                        trial_message = (
+                            "U behoudt nog 7 dagen volledige toegang. Daarna worden beheerfuncties tijdelijk beperkt; "
+                            "de huurderkiosk en betalingen blijven beschikbaar. Activeer uw abonnement om volledige toegang te behouden."
+                        )
+                    sms_text = (
+                        "Uw keuze om niet door te gaan is vastgelegd; er volgt geen abonnementsfactuur."
+                        if c.get("trial_requires_consent") and c.get("trial_declined_at") else
+                        "Voltooi de betaling om uw abonnement te activeren."
+                        if c.get("trial_requires_consent") and c.get("trial_consent") else
+                        "Kies zelf of u wilt doorgaan; zonder bevestiging volgt geen factuur."
+                        if c.get("trial_requires_consent") else
+                        "U behoudt nog 7 dagen volledige toegang. Activeer uw abonnement om door te gaan."
+                    )
+                    await _send_platform_sms(
+                        f"trial-expired:{c['id']}:{end.isoformat()}", c["owner_email"],
+                        "Proefperiode verlopen", f"SuriRent: uw proefperiode is verlopen. {sms_text}",
+                        company=c,
+                    )
                     await _saas_email(
                         to_email=c["owner_email"],
                         subject="Uw proefperiode is verlopen",
                         body_html=f"<p>Beste {c.get('owner_name', 'beheerder')},</p>"
                                   f"<p>De proefperiode van uw <strong>{c.get('name')}</strong> omgeving is verlopen. "
-                                  f"U behoudt nog 7 dagen volledige toegang. Daarna worden beheerfuncties tijdelijk beperkt; "
-                                  f"de huurderkiosk en betalingen blijven beschikbaar. Activeer uw abonnement om volledige toegang te behouden.</p>",
+                                  f"{trial_message}</p>",
                     )
                 except Exception:
                     pass
@@ -24312,6 +24715,7 @@ _route_deps.company_id_of = company_id_of
 _route_deps.scope = scope
 _route_deps.require_role = require_role
 _route_deps.saas_email = _saas_email
+_route_deps.send_platform_sms = _send_platform_sms
 _route_deps.iso = iso
 _route_deps.now_utc = now_utc
 _route_deps.new_id = new_id

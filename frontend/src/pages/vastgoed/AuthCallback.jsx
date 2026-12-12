@@ -25,11 +25,15 @@ export default function AuthCallback() {
     if (!m) { nav('/login', { replace: true }); return; }
     const sessionId = decodeURIComponent(m[1]);
     let registrationPlan = '';
+    let registrationMode = 'paid';
     try {
-      registrationPlan = sessionStorage.getItem('pending_google_registration_plan')
+      const sessionPlan = sessionStorage.getItem('pending_google_registration_plan');
+      registrationPlan = sessionPlan
         || localStorage.getItem('pending_google_registration_plan') || '';
+      registrationMode = sessionPlan && sessionStorage.getItem('pending_google_registration_mode') === 'trial' ? 'trial' : 'paid';
       sessionStorage.removeItem('pending_google_registration_plan');
       localStorage.removeItem('pending_google_registration_plan');
+      sessionStorage.removeItem('pending_google_registration_mode');
     } catch { /* ignore */ }
     // Wis de fragment direct zodat een refresh 'm niet herhaalt.
     try { window.history.replaceState(null, '', window.location.pathname); } catch { /* noop */ }
@@ -39,7 +43,7 @@ export default function AuthCallback() {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: sessionId, ...(registrationPlan ? { plan: registrationPlan } : {}) }),
+      body: JSON.stringify({ session_id: sessionId, ...(registrationPlan ? { plan: registrationPlan, registration_mode: registrationMode } : {}) }),
     })
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);

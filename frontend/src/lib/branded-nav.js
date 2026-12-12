@@ -40,10 +40,11 @@ export function buildBrandedPath(target, slug) {
   // Externe links / hash / queries zonder pad-wijziging laten we met rust.
   if (target.startsWith('http://') || target.startsWith('https://') || target.startsWith('mailto:')) return target;
   if (!target.startsWith('/')) return target;            // relatief — niet aanraken
-  if (target.startsWith(`/${slug}/`) || target === `/${slug}`) return target; // al geprefixed
+  const pathname = target.split(/[?#]/, 1)[0];
+  if (pathname.startsWith(`/${slug}/`) || pathname === `/${slug}`) return target; // al geprefixed
   if (target.startsWith('/c/')) return target;           // legacy branded pad — laat staan
   // Check: wijst de eerste segment naar een andere bedrijfsslug? Laat staan.
-  const firstSeg = target.split('/')[1] || '';
+  const firstSeg = pathname.split('/')[1] || '';
   if (firstSeg && !RESERVED_SLUGS.has(firstSeg) && firstSeg !== slug) {
     // Het is een ander bedrijfspad — niet kapen.
     // (Dit gebeurt vrijwel nooit; defensieve check.)

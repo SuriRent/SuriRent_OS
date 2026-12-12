@@ -160,7 +160,7 @@ function BrandedRouteTree() {
   );
 }
 
-function Protected({ children }) {
+export function Protected({ children }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   // Hide de HTML PWA splash zodra auth klaar is (user of niet — we
@@ -186,9 +186,11 @@ function Protected({ children }) {
   const pendingPayment = user._billing_status === 'pending_payment'
     || user.active_company?.billing_status === 'pending_payment'
     || user.company?.billing_status === 'pending_payment';
+  const trialExpired = user._billing_trial_choice === true && !user.staff;
   const isPaymentRoute = /\/saas\/(?:registration-payment|checkout|uni5pay|bank-checkout)\//.test(location.pathname);
-  const isSubscriptionRoute = /\/admin\/mijn_abonnement(?:\/|$)/.test(location.pathname);
-  if (pendingPayment && !isPaymentRoute && !isSubscriptionRoute) {
+  const isSubscriptionRoute = /\/admin\/mijn_abonnement(?:\/|$)/.test(location.pathname)
+    || (/\/admin\/instellingen\/?$/.test(location.pathname) && location.hash === '#abonnement');
+  if ((pendingPayment || trialExpired) && !isPaymentRoute && !isSubscriptionRoute) {
     const invoiceId = user.active_company?.pending_invoice_id || user.company?.pending_invoice_id;
     return <Navigate to={invoiceId
       ? `/saas/checkout/${encodeURIComponent(invoiceId)}?retry=1`
@@ -220,7 +222,6 @@ const KIOSK_ADMIN_DESTINATIONS = {
   instellingen: 'instellingen',
   settings: 'instellingen',
   branding: 'instellingen',
-  mijn_abonnement: 'instellingen',
   mijn_landing: 'instellingen',
   setup_wizard: 'instellingen',
   business_info: 'instellingen',
@@ -229,7 +230,6 @@ const KIOSK_ADMIN_DESTINATIONS = {
 };
 
 const KIOSK_ADMIN_SECTIONS = {
-  mijn_abonnement: 'abonnement',
   mijn_landing: 'landing',
   setup_wizard: 'setup',
   business_info: 'bedrijf',
@@ -249,7 +249,9 @@ export function AdminRoute() {
   const segments = location.pathname.split('/').filter(Boolean);
   const adminIndex = segments.indexOf('admin');
   const legacyTab = adminIndex >= 0 ? segments[adminIndex + 1] : '';
-  const destination = KIOSK_ADMIN_DESTINATIONS[legacyTab] || '';
+  const subscriptionLink = legacyTab === 'mijn_abonnement'
+    || (legacyTab === 'instellingen' && location.hash === '#abonnement');
+  const destination = subscriptionLink ? '' : KIOSK_ADMIN_DESTINATIONS[legacyTab] || '';
   const legacySection = KIOSK_ADMIN_SECTIONS[legacyTab];
 
   useEffect(() => {
@@ -267,13 +269,15 @@ export function AdminRoute() {
           localStorage.setItem('kiosk_token', data.token);
           localStorage.setItem('kiosk_company', JSON.stringify(data.company || {}));
           localStorage.setItem('pwa_preferred_role', 'kiosk');
+          if (!localStorage.getItem('admin_token')) localStorage.setItem('kiosk_admin_cookie', '1');
         }
         if (cancelled) return;
         const params = new URLSearchParams(location.search);
+        if (subscriptionLink) params.set('subscription', '1');
         if (destination) params.set('admin', destination);
         else params.delete('admin');
         const query = params.toString();
-        const hash = location.hash || (legacySection ? `#${legacySection}` : '');
+        const hash = subscriptionLink ? '' : location.hash || (legacySection ? `#${legacySection}` : '');
         navigate(`/kiosk${query ? `?${query}` : ''}${hash}`, { replace: true });
       } catch (e) {
         if (!cancelled) {
@@ -284,7 +288,7 @@ export function AdminRoute() {
     })();
 
     return () => { cancelled = true; };
-  }, [user, destination, legacySection, location.search, location.hash, navigate, attempt]);
+  }, [user, destination, legacySection, subscriptionLink, location.search, location.hash, navigate, attempt]);
 
   const openLogin = async () => {
     setOpeningLogin(true);

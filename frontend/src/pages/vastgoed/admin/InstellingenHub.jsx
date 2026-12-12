@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useBrandedNavigate } from '../../../lib/branded-nav';
 import { useAuth } from '../../../lib/auth';
-import MijnAbonnement from './MijnAbonnement';
 import BusinessInfo from './BusinessInfo';
 import Branding from './Branding';
 import BackupRestore from './BackupRestore';
@@ -63,7 +62,6 @@ function PaymentMethodsSettings() {
 // Navigatie tussen onderdelen gebeurt via de Instellingen-dropdown in het
 // zijmenu (desktop) of de mobiele sheet; de sectie volgt de URL-hash.
 export const RENDER = {
-  abonnement: () => <MijnAbonnement />,
   bedrijf: () => <BusinessInfo />,
   branding: () => <Branding />,
   smtp: () => <SettingsPage initialSection="smtp" hideSubNav />,
@@ -91,7 +89,7 @@ export default function InstellingenHub({ embedded = false, section = null, visi
     [activeCompany?.limits],
   );
   const requestedSection = embedded ? (section || sec) : activeInstellingenSection(location.hash, activeCompany?.limits);
-  const active = sections.some((s) => s.id === requestedSection) ? requestedSection : 'abonnement';
+  const active = sections.some((s) => s.id === requestedSection) ? requestedSection : 'bedrijf';
   const current = sections.find((s) => s.id === active) || sections[0];
   const Icon = current.icon;
 

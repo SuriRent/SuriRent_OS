@@ -25,6 +25,7 @@ class RegisterIn(BaseModel):
     personal_pin: Optional[str] = None  # 4 digits — personal login PIN
     kiosk_pin: Optional[str] = None  # 4 digits — set the kiosk PIN at registration
     country: Optional[Literal["SR", "NL"]] = None  # Explicit override; falls back to phone-based detection
+    registration_mode: Literal["paid", "trial"] = "paid"
 
 
 class LoginIn(BaseModel):

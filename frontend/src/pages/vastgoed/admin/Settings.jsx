@@ -190,10 +190,10 @@ export function MessenteForm({ initial, receiptMediaUrl, platform = false }) {
   return (
     <SectionShell msg={s.msg} err={s.err}>
       {platform && <p className="text-sm text-slate-600">
-        Dit platformaccount wordt gebruikt voor SMS-wachtwoordherstel wanneer het bedrijf geen eigen
-        Messente-koppeling heeft ingeschakeld, of als het account niet aan een bedrijf is gekoppeld.
-        Bonnen en huurdersberichten blijven de eigen bedrijfsinstellingen gebruiken.
-        Bewaar deze koppeling met de eigen Bewaar-knop hieronder.
+        Dit platformaccount verstuurt automatische SMS-meldingen over het abonnement en
+        platformgebeurtenissen. Het wordt ook gebruikt voor SMS-wachtwoordherstel als er geen
+        eigen bedrijfsaccount actief is. Bonnen en huurdersberichten gebruiken de bedrijfsinstellingen.
+        Activeren kan kosten veroorzaken. Bewaar deze koppeling met de eigen Bewaar-knop hieronder.
       </p>}
       <SwitchField label="Ingeschakeld" testid="messente-enabled"
         value={d.enabled} onChange={(v) => s.onField('enabled', v)}
@@ -208,7 +208,9 @@ export function MessenteForm({ initial, receiptMediaUrl, platform = false }) {
           placeholder="Afzender uit Messente" helper="Neem de geregistreerde WhatsApp-afzender exact over uit Messente, zonder whatsapp:-prefix." />
         <TextField label="SMS afzender" testid="messente-sms-from" value={d.sms_from} onChange={(v) => s.onField('sms_from', v)}
           placeholder="SuriRent" helper="Een door Messente toegestane afzendernaam of telefoonnummer." />
-        <p className="text-sm text-muted-foreground">SMS-berichten worden beperkt tot één segment: 160 GSM-tekens (sommige tekens tellen dubbel) of 70 Unicode-tekens. Bon- en factuurlinks zijn 30 dagen geldig. Bij automatisch aangemaakte huurfacturen wordt direct een SMS geprobeerd.</p>
+        <p className="text-sm text-muted-foreground">{platform
+          ? 'Platformmeldingen kunnen maximaal twee SMS-delen gebruiken; Messente kan per deel kosten rekenen.'
+          : 'SMS-berichten worden beperkt tot één segment: 160 GSM-tekens (sommige tekens tellen dubbel) of 70 Unicode-tekens. Bon- en factuurlinks zijn 30 dagen geldig. Bij automatisch aangemaakte huurfacturen wordt direct een SMS geprobeerd.'}</p>
       </div>
       <div className="space-y-3 rounded-xl border border-slate-200 p-4">
         <p className="text-sm font-bold text-slate-900">Goedgekeurde WhatsApp-templates</p>

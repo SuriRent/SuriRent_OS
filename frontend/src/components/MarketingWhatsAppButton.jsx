@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { EditableText, useEditable } from '../lib/landing-editable';
 
-export default function MarketingWhatsAppButton() {
+function useMarketingWhatsApp() {
   const [number, setNumber] = useState('');
 
   useEffect(() => {
@@ -15,7 +16,40 @@ export default function MarketingWhatsAppButton() {
   }, []);
 
   const digits = number.replace(/[\s()+.-]/g, '').replace(/^00/, '');
-  if (!/^[1-9]\d{6,14}$/.test(digits)) return null;
+  return { digits: /^[1-9]\d{6,14}$/.test(digits) ? digits : '' };
+}
+
+export function MarketingHelpLink() {
+  const { digits } = useMarketingWhatsApp();
+  const { editMode, language } = useEditable();
+  const message = language === 'en'
+    ? 'Hello, I need help with SuriRent.'
+    : 'Hallo, ik heb hulp nodig met SuriRent.';
+
+  if (editMode) {
+    return <span className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline">
+      <EditableText path="marketing.help.whatsapp" fallback="Hulp nodig? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
+    </span>;
+  }
+  if (!digits) {
+    return (
+      <a href="/contact" className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline" data-testid="marketing-help-contact">
+        <EditableText path="marketing.help.contact" fallback="Hulp nodig? Neem contact met ons op." as="span" label="Startpagina · Contact hulp" />
+      </a>
+    );
+  }
+  return (
+    <a href={`https://wa.me/${digits}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"
+      data-testid="marketing-help-whatsapp"
+      className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline">
+      <EditableText path="marketing.help.whatsapp" fallback="Hulp nodig? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
+    </a>
+  );
+}
+
+export default function MarketingWhatsAppButton() {
+  const { digits } = useMarketingWhatsApp();
+  if (!digits) return null;
 
   return (
     <a href={`https://wa.me/${digits}`} target="_blank" rel="noopener noreferrer"

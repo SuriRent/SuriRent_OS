@@ -29,6 +29,10 @@ jest.mock('../pages/vastgoed/admin/MijnAbonnement', () => ({
   __esModule: true,
   default: (props) => {
     mockPlanProps(props);
+    if (props.trialOnly) return <div data-testid="mock-trial-choice">
+      Proefkeuze <button onClick={props.onTrialChoice}>Bevestig en ga door</button>
+    </div>;
+    if (!props.plansOnly) return <div data-testid="mock-subscription-details">Volledig abonnement</div>;
     return <div data-testid="mock-plan-picker">Beschikbare pakketten</div>;
   },
 }));
@@ -408,6 +412,100 @@ test('package changes stay available when there are no unpaid invoices', async (
     expect(find('mock-plan-picker')).not.toBeNull();
     expect(find('location').textContent).toBe('/kiosk?terminal=1#beheer');
     expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('trial choice is shown in the crown and a confirmed invoice is immediately payable', async () => {
+  const get = api.get.getMockImplementation();
+  let confirmed = false;
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      currency: 'SRD', status: confirmed ? 'expired' : 'trial', trial_requires_consent: true,
+      trial_consent_recorded: confirmed,
+      plan: { name: 'Starter' }, monthly_amount: 100,
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: confirmed
+      ? [{ id: 'new-invoice', amount: 100, currency: 'SRD', status: 'open' }] : [] });
+    return get(path);
+  });
+  const { cleanup } = await setup();
+  try {
+    await click(find('subscription-bell-btn'));
+    expect(find('mock-trial-choice')).not.toBeNull();
+    expect(find('subscription-alert-trial').textContent).toContain('Kies zelf of u wilt doorgaan');
+    confirmed = true;
+    await click(find('mock-trial-choice').querySelector('button'));
+    expect(find('mock-trial-choice')).toBeNull();
+    expect(find('subscription-pay-new-invoice')).not.toBeNull();
+    expect(find('subscription-panel').textContent).not.toContain('Kies of u wilt doorgaan');
+  } finally { await cleanup(); }
+});
+
+test.each([14, 7, null])('the crown shows a red notification for a pending trial choice with %s days left', async (daysLeft) => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      currency: 'SRD', status: 'trial', days_left: daysLeft,
+      trial_requires_consent: true, trial_consent_recorded: false,
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [] });
+    return get(path);
+  });
+  const { cleanup } = await setup();
+  try {
+    const badge = find('subscription-bell-count');
+    expect(badge.textContent).toBe('1');
+    expect(badge.classList.contains('bg-red-500')).toBe(true);
+    expect(find('subscription-bell-btn').getAttribute('aria-label')).toContain('1 melding');
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-alert-trial').textContent).toContain('Kies zelf of u wilt doorgaan');
+    expect(find('mock-trial-choice')).not.toBeNull();
+  } finally { await cleanup(); }
+});
+
+test('the crown has no badge when a trial choice was already made and no other notification exists', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      currency: 'SRD', status: 'trial', days_left: 14,
+      trial_requires_consent: true, trial_consent_recorded: true,
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [] });
+    return get(path);
+  });
+  const { cleanup } = await setup();
+  try { expect(find('subscription-bell-count')).toBeNull(); } finally { await cleanup(); }
+});
+
+test('an open invoice also gives the crown a red notification badge', async () => {
+  const { cleanup } = await setup();
+  try {
+    expect(find('subscription-bell-count').textContent).toBe('1');
+    expect(find('subscription-bell-count').classList.contains('bg-red-500')).toBe(true);
+    await click(find('subscription-bell-btn'));
+    expect(find('subscription-alert-invoice-123')).not.toBeNull();
+  } finally { await cleanup(); }
+});
+
+test.each([
+  ['/c/test/kiosk?terminal=1&subscription=1#beheer', '/c/test/kiosk?terminal=1#beheer'],
+  ['/kiosk?terminal=1&admin=instellingen#abonnement', '/kiosk?terminal=1'],
+])('subscription link %s opens the crown and preserves other navigation state', async (path, expected) => {
+  const { cleanup } = await setup({ path });
+  try {
+    expect(find('subscription-panel')).not.toBeNull();
+    const url = new URL(expected, 'https://example.test');
+    url.searchParams.set('subscription', '1');
+    expect(find('location').textContent).toBe(`${url.pathname}${url.search}${url.hash}`);
+    await click(find('subscription-manage'));
+    expect(find('mock-subscription-details')).not.toBeNull();
+    expect(mockPlanProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      returnTo: `${url.pathname}${url.search}${url.hash}`,
+    }));
+    await click(document.querySelector('[aria-label="Abonnementsbeheer sluiten"]'));
+    expect(find('subscription-panel')).not.toBeNull();
+    await click(find('subscription-panel-close'));
+    expect(find('location').textContent).toBe(expected);
   } finally { await cleanup(); }
 });
 

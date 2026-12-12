@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from './lib/api';
-import { AdminRoute } from './App';
+import { AdminRoute, Protected } from './App';
 
 const mockNavigate = jest.fn();
 const mockLogout = jest.fn();
@@ -11,6 +11,7 @@ const mockLocation = { pathname: '/c/bedrijf/admin/payments', search: '?filter=o
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
   useLocation: () => mockLocation,
+  Navigate: ({ to }) => require('react').createElement('span', { 'data-testid': 'redirect' }, to),
 }));
 jest.mock('./lib/auth', () => ({
   useAuth: () => ({ user: mockUser, logout: mockLogout }),
@@ -71,7 +72,8 @@ test('temporary kiosk startup errors still retry without logging out and preserv
     expect(mockLogout).not.toHaveBeenCalled();
     expect(api.post).toHaveBeenCalledTimes(2);
     expect(localStorage.getItem('kiosk_token')).toBe('kiosk-session');
-    expect(mockNavigate).toHaveBeenCalledWith('/kiosk?filter=open&admin=betalingen#invoice-123', { replace: true });
+    expect(localStorage.getItem('kiosk_admin_cookie')).toBe('1');
+    expect(mockNavigate).toHaveBeenCalledWith('/bedrijf/kiosk?filter=open&admin=betalingen#invoice-123', { replace: true });
   } finally { await cleanup(); }
 });
 
@@ -89,4 +91,68 @@ test('a sign-in action failure remains visible and allows another deliberate att
     expect(mockNavigate).toHaveBeenCalledWith('/bedrijf/login', { replace: true });
     expect(api.post).toHaveBeenCalledTimes(1);
   } finally { await cleanup(); }
+});
+
+test('an expired trial can reach subscription settings without a redirect loop', async () => {
+  const previous = { ...mockUser };
+  const previousLocation = { ...mockLocation };
+  Object.assign(mockUser, { staff: false, _billing_trial_choice: true });
+  Object.assign(mockLocation, { pathname: '/admin/instellingen', hash: '#abonnement' });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<Protected><span>Abonnement</span></Protected>));
+    expect(host.textContent).toBe('Abonnement');
+    mockLocation.hash = '#bedrijf';
+    await act(async () => root.render(<Protected><span>Beheer</span></Protected>));
+    expect(host.querySelector('[data-testid="redirect"]').textContent).toBe('/admin/mijn_abonnement');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
+    Object.assign(mockUser, previous);
+    delete mockUser._billing_trial_choice;
+    Object.assign(mockLocation, previousLocation);
+  }
+});
+
+test.each([
+  ['/c/bedrijf/admin/mijn_abonnement', '?filter=open', '#old', '/bedrijf/kiosk?filter=open&subscription=1'],
+  ['/c/bedrijf/admin/instellingen', '?filter=open', '#abonnement', '/bedrijf/kiosk?filter=open&subscription=1'],
+])('old subscription route %s opens the kiosk crown', async (pathname, search, hash, expected) => {
+  const previous = { ...mockUser };
+  const previousLocation = { ...mockLocation };
+  Object.assign(mockUser, { staff: false, _billing_trial_choice: true });
+  Object.assign(mockLocation, { pathname, search, hash });
+  api.post.mockResolvedValue({ data: { token: 'kiosk-session', company: { id: 'company-a' } } });
+  const { cleanup } = await setup();
+  try {
+    expect(mockNavigate).toHaveBeenCalledWith(expected, { replace: true });
+  } finally {
+    await cleanup();
+    Object.assign(mockUser, previous);
+    delete mockUser._billing_trial_choice;
+    Object.assign(mockLocation, previousLocation);
+  }
+});
+
+test('an employee can still reach the kiosk redirect when the trial expires', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockUser._billing_trial_choice = true;
+  try {
+    await act(async () => root.render(<Protected><span>Kiosk</span></Protected>));
+    expect(host.textContent).toBe('Kiosk');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
+    delete mockUser._billing_trial_choice;
+  }
 });

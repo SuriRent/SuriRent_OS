@@ -257,6 +257,30 @@ def test_messente_settings_test_accepts_recipient_in_http_body(monkeypatch):
     assert send.await_args.args[1] == "+5971234567"
 
 
+@pytest.mark.parametrize("company_id", [None, "company-1"])
+def test_sms_test_message_fits_one_segment_for_any_brand(monkeypatch, company_id):
+    import server
+    import messente_service
+
+    send = AsyncMock()
+    if company_id:
+        monkeypatch.setattr(server, "_send_company_sms", send)
+    else:
+        monkeypatch.setattr(messente_service, "send_sms", send)
+
+    result = asyncio.run(server._test_messente_settings(
+        {"enabled": True, "sms_from": "SuriRent"},
+        server.SettingsTestIn(to="+5971234567", channel="sms"),
+        "Een zeer lange bedrijfsnaam " * 20,
+        company_id=company_id,
+    ))
+
+    assert result["ok"] is True
+    send.assert_awaited_once()
+    body = send.await_args.args[3 if company_id else 2]
+    messente_service.validate_sms_body(body, max_segments=1)
+
+
 @pytest.mark.parametrize("number", [None, "", "5971234567", "+123"])
 def test_messente_settings_test_rejects_missing_or_invalid_number(monkeypatch, number):
     import server
@@ -1426,6 +1450,28 @@ def test_forgot_password_sms_route_is_generic_and_uses_stored_contact(monkeypatc
         assert send_sms.await_args.args[3] == "company-1"
     else:
         send_sms.assert_not_awaited()
+
+
+def test_forgot_password_email_does_not_send_sms(monkeypatch):
+    import server
+
+    send_sms, send_email = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(server, "_send_password_reset_sms", send_sms)
+    monkeypatch.setattr(server, "_send_password_reset_email", send_email)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        users=SimpleNamespace(find_one=AsyncMock(return_value={
+            "email": "user@example.com", "phone": "+5971234567",
+        })),
+        password_reset_tokens=SimpleNamespace(update_one=AsyncMock()),
+    ))
+
+    async def request():
+        async with AsyncClient(transport=ASGITransport(app=server.app), base_url="http://test") as client:
+            return await client.post("/api/auth/forgot-password", json={"email": "user@example.com", "channel": "email"})
+
+    assert asyncio.run(request()).status_code == 200
+    send_email.assert_awaited_once()
+    send_sms.assert_not_awaited()
 
 
 @pytest.mark.parametrize("channel", ["whatsapp", "sms"])

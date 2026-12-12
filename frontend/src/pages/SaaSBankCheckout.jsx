@@ -47,7 +47,7 @@ export default function SaaSBankCheckout({ invoiceId: suppliedInvoiceId, onBack,
   const backParam = params.get('back');
   const back = backParam && backParam.startsWith('/') && !backParam.startsWith('//')
     ? backParam
-    : '/admin/instellingen#abonnement';
+    : '/admin/mijn_abonnement';
   const payment = useMemo(() => invoice ? paymentFor(invoice) : null, [invoice]);
   const reference = invoice
     ? `ABONNEMENT — ${data?.me?.company_name || 'UW BEDRIJF'} — ${invoice.invoice_number || invoice.id.slice(0, 8).toUpperCase()}`

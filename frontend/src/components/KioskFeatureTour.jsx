@@ -4,9 +4,9 @@ import { AlertCircle, ArrowLeft, ArrowRight, Check, Loader2, MousePointer2, Spar
 const TOUR_STEPS = [
   {
     title: 'Mijn abonnement',
-    description: 'Bekijk je huidige plan, betaalgegevens en abonnementsfacturen. Kies hier een ander plan als je wilt uitbreiden.',
-    route: { type: 'settings', id: 'abonnement' },
-    target: 'kiosk-popup-inst-abonnement-title',
+    description: 'Via de kroon bekijk je je pakket, abonnementsfacturen en betaalgegevens.',
+    route: { type: 'home' },
+    target: 'kiosk-subscription-bell',
   },
   {
     title: 'Bedrijfsgegevens',
