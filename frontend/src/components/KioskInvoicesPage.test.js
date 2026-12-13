@@ -13,7 +13,12 @@ jest.mock('./KioskFx', () => ({
   FxTabs: () => null,
   FxSearch: () => null,
 }));
-jest.mock('../pages/vastgoed/admin/invoices/InvoiceForm', () => () => <div>Factuurformulier</div>);
+jest.mock('../pages/vastgoed/admin/invoices/InvoiceForm', () => ({ onCancel, portalToBody, inline, initialTenantId }) => {
+  const form = <div data-testid="mock-invoice-form" data-inline={String(!!inline)} data-tenant={initialTenantId}>
+    Factuurformulier<button type="button" onClick={onCancel}>Formulier sluiten</button>
+  </div>;
+  return portalToBody ? require('react-dom').createPortal(form, globalThis.document.body) : form;
+});
 jest.mock('../pages/vastgoed/admin/invoices/QuickPayModal', () => ({ invoice, onClose }) => <button onClick={onClose}>Betaal {invoice.invoice_number}</button>);
 jest.mock('../pages/vastgoed/admin/invoices/ReminderModal', () => ({ onClose }) => <button onClick={onClose}>Herinnering sluiten</button>);
 jest.mock('../pages/vastgoed/admin/invoices/PaidHistorySection', () => () => <div>Betalingen</div>);
@@ -36,7 +41,7 @@ test('desktop invoice rows open a separate detail view and retain invoice action
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
   const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data:
-    url === '/invoices/grouped' ? { invoices, tenant_ids: [7], has_more: false, summary: { allCount: 1 } } : [{ id: 7, name: 'Ada' }],
+    url === '/invoices/grouped' ? { invoices, tenant_ids: [7], has_more: false, summary: { allCount: 1 } } : [{ id: 7, name: 'Ada', avatar_url: '/api/avatar-7' }],
   }));
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -49,7 +54,9 @@ test('desktop invoice rows open a separate detail view and retain invoice action
     expect(host.textContent).not.toContain('Te laat');
     expect(host.querySelectorAll('[data-testid^="kiosk-inv-tile-"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('F2');
-    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('Betaald');
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"] [data-testid="kiosk-inv-avatar-7"]').getAttribute('src')).toBe('/api/avatar-7');
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('1 maand achter');
+    expect(host.querySelector('[data-testid="kiosk-inv-total-7"]').textContent).toContain('40');
     expect(host.querySelector('[data-testid="kiosk-inv-pay-7"]')).toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-remind-7"]')).toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-summary"]')).toBeNull();
@@ -65,7 +72,7 @@ test('desktop invoice rows open a separate detail view and retain invoice action
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(get).toHaveBeenCalledWith('/invoices/grouped', { params: { tab: 'all', severity: 'all', q: '', offset: 0, limit: 100, include_receipts: true } });
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('F1');
-    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('Gedeeltelijk');
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('1 maand achter');
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('40');
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('100');
 
@@ -73,6 +80,7 @@ test('desktop invoice rows open a separate detail view and retain invoice action
     expect(host.querySelector('[data-testid="kiosk-inv-table"]')).toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-detail"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-detail-table"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-line-1"] [data-testid="kiosk-inv-avatar-7"]')).not.toBeNull();
     expect([...host.querySelectorAll('[data-testid="kiosk-inv-detail-table"] th')].map((cell) => cell.textContent))
       .toEqual(['Factuur Nr.', 'Huurder', 'Appartement', 'Periode', 'Status', 'Bedrag', 'Openstaand', 'Acties']);
     expect(host.querySelector('[data-testid="kiosk-inv-detail-pay"]')).toBeNull();
@@ -108,7 +116,73 @@ test('desktop invoice rows open a separate detail view and retain invoice action
     expect(host.textContent).toContain('Betalingen');
     await click('kiosk-inv-detail-back');
     await click('kiosk-inv-new');
-    expect(host.textContent).toContain('Factuurformulier');
+    expect(document.querySelector('[data-testid="mock-invoice-form"]').parentElement).toBe(document.body);
+    expect(host.querySelector('[data-testid="kiosk-inv-table"]')).not.toBeNull();
+    await act(async () => document.querySelector('[data-testid="mock-invoice-form"] button').click());
+    expect(document.querySelector('[data-testid="mock-invoice-form"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('desktop toont het openstaande totaal per huurder zoals in de details', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const tenantInvoices = [
+    invoices[0],
+    { ...invoices[0], id: 3, invoice_number: 'F3', amount: 200, remaining_amount: 150, bucket: 'current', period_month: 3 },
+    { ...invoices[0], id: 4, invoice_number: 'F4', amount: 300, remaining_amount: 300, bucket: 'future', period_month: 4 },
+    { ...invoices[1], id: 5, tenant_id: 8, tenant_name: 'Bo', invoice_number: 'F5' },
+  ];
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data:
+    url === '/invoices/grouped' ? { invoices: tenantInvoices, tenant_ids: [7, 8], has_more: false } : [],
+  }));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<KioskInvoicesPage embedded />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    const total = host.querySelector('[data-testid="kiosk-inv-total-7"]').textContent;
+    expect(total).toContain('190');
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('F4');
+    expect(host.querySelector('[data-testid="kiosk-inv-total-8"]').textContent).toContain('0');
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-8"]').textContent).toContain('Alles betaald');
+    await act(async () => host.querySelector('[data-testid="kiosk-inv-open-7"]').click());
+    expect(host.querySelector('[data-testid="kiosk-inv-detail-total"]').textContent).toBe(total);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('desktop facturen toont initialen bij ontbrekende of onbruikbare huurdersfoto', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data:
+    url === '/invoices/grouped' ? { invoices, tenant_ids: [7], has_more: false } : [{ id: 7, name: 'Ada', avatar_url: '/stuk.png', id_photo_url: '/identiteitsbewijs.png' }],
+  }));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<KioskInvoicesPage embedded />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    const row = host.querySelector('[data-testid="kiosk-inv-tile-7"]');
+    await act(async () => row.querySelector('[data-testid="kiosk-inv-avatar-7"]').dispatchEvent(new Event('error')));
+    expect(row.querySelector('[data-testid="kiosk-inv-initials-7"]').textContent).toBe('A');
+    expect(row.querySelector('img')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -383,6 +457,10 @@ test('embedded mobile invoices retain their existing list', async () => {
     expect(host.querySelector('[data-testid="kiosk-inv-detail-pay"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-detail-new"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-detail-header"] [data-testid="kiosk-inv-detail-summary"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="kiosk-inv-detail-new"]').click());
+    const form = host.querySelector('[data-testid="mock-invoice-form"]');
+    expect(form.getAttribute('data-inline')).toBe('true');
+    expect(form.getAttribute('data-tenant')).toBe('7');
   } finally {
     await act(async () => root.unmount());
     host.remove();

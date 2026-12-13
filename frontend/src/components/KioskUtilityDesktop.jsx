@@ -21,9 +21,9 @@ function SearchBox({ value, onChange, label, placeholder }) {
   </label>;
 }
 
-export function UtilityTable({ children, testId, minWidth = 'md:min-w-[750px]' }) {
+export function UtilityTable({ children, testId, minWidth = 'md:min-w-[750px]', layout = 'table-fixed' }) {
   return <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid={testId}>
-    <table className={`block w-full table-fixed text-left md:table ${minWidth}`}>{children}</table>
+    <table className={`block w-full ${layout} text-left md:table ${minWidth}`}>{children}</table>
   </div>;
 }
 

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Zap, Home, Power, Check, Loader2, X, AlertCircle, Search } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 
@@ -63,7 +64,7 @@ function Rocker({ on, busy, onToggle, orangeMode = false, offline = false }) {
   );
 }
 
-function SwitchDialog({ dev, onClose, onChanged, orangeMode = false }) {
+function SwitchDialog({ dev, onClose, onChanged, orangeMode = false, portalToBody = false }) {
   const [on, setOn] = useState(dev.on);
   const [st, setSt] = useState(() => (dev.online == null ? null : { online: dev.online }));
   const [busy, setBusy] = useState(false);
@@ -96,7 +97,7 @@ function SwitchDialog({ dev, onClose, onChanged, orangeMode = false }) {
       setOn(next); onChanged();
     } catch (e) { setErr(formatError(e)); } finally { setBusy(false); }
   };
-  return (
+  const dialog = (
     <div className="fixed inset-0 z-[200] bg-black/50 flex items-center justify-center p-4" onClick={onClose} data-testid="power-dialog">
       <div className="kiosk-standard-form bg-white rounded-3xl shadow-2xl w-full max-w-sm p-6 text-center relative" onClick={(e) => e.stopPropagation()}>
         <button type="button" onClick={onClose} aria-label="Sluiten" className="absolute right-4 top-4 w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center">
@@ -116,6 +117,7 @@ function SwitchDialog({ dev, onClose, onChanged, orangeMode = false }) {
       </div>
     </div>
   );
+  return portalToBody ? createPortal(dialog, document.body) : dialog;
 }
 
 // Stroomschakelaar van één appartement (kiosk, gekozen huurder).
@@ -155,7 +157,7 @@ export function ApartmentPower({ apartmentId, onClose, orangeMode = false }) {
 }
 
 // Stroom bedienen per appartement: kies een tegel, zet de schakelaar aan of uit.
-export default function PowerControl({ kiosk = false, embedded = false, orangeMode = false }) {
+export default function PowerControl({ kiosk = false, embedded = false, orangeMode = false, portalToBody = false, lightBackground = false }) {
   const [devices, setDevices] = useState([]);
   const connectivityCache = useRef(new Map());
   const [apts, setApts] = useState([]);
@@ -213,9 +215,10 @@ export default function PowerControl({ kiosk = false, embedded = false, orangeMo
 
   const linked = new Set(devices.map((d) => d.apartment_id));
   const free = apts.filter((a) => !linked.has(a.id));
-  const light = kiosk ? 'text-white' : 'text-slate-900';
+  const darkBackground = kiosk && !lightBackground;
+  const light = darkBackground ? 'text-white' : 'text-slate-900';
 
-  if (loading) return <div className="py-16 flex justify-center"><Loader2 className={`w-8 h-8 animate-spin ${kiosk ? 'text-white' : 'text-orange-500'}`} /></div>;
+  if (loading) return <div className="py-16 flex justify-center"><Loader2 className={`w-8 h-8 animate-spin ${darkBackground ? 'text-white' : 'text-orange-500'}`} /></div>;
   if (embedded) {
     const activeCount = devices.filter((d) => d.on === true).length;
     const offCount = devices.filter((d) => d.on === false).length;
@@ -330,7 +333,7 @@ export default function PowerControl({ kiosk = false, embedded = false, orangeMo
         {devices.map((d) => (
           <button key={d.id} type="button" onClick={() => setOpen(d)} data-testid={`power-tile-${d.id}`}
             aria-label={`${d.apartment_number}, ${d.tenant_name || 'Geen huurder'}, stroom ${d.on === true ? 'aan' : d.on === false ? 'uit' : 'onbekend'}. Open bediening.`}
-            className="rounded-2xl border-0 bg-transparent p-0 text-left shadow-none transition active:scale-[0.98] hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+            className={`rounded-2xl border-0 bg-transparent p-0 text-left shadow-none transition active:scale-[0.98] hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${darkBackground ? 'focus-visible:outline-white' : 'focus-visible:outline-orange-500'}`}>
             <PowerTile device={d} />
           </button>
         ))}
@@ -342,9 +345,9 @@ export default function PowerControl({ kiosk = false, embedded = false, orangeMo
       </div>
       {devices.length === 0 && free.length === 0 && <p className={`text-sm ${light}`}>Geen appartementen gevonden.</p>}
       {devices.length === 0 && free.length > 0 && (
-        <p className={`mt-4 text-sm ${kiosk ? 'text-white/90' : 'text-slate-500'}`}>Koppel eerst een schakelaar per appartement via Instellingen → Stroom.</p>
+        <p className={`mt-4 text-sm ${darkBackground ? 'text-white/90' : 'text-slate-500'}`}>Koppel eerst een schakelaar per appartement via Instellingen → Stroom.</p>
       )}
-      {open && <SwitchDialog dev={open} onClose={() => setOpen(null)} onChanged={load} orangeMode={orangeMode} />}
+      {open && <SwitchDialog dev={open} onClose={() => setOpen(null)} onChanged={load} orangeMode={orangeMode} portalToBody={portalToBody} />}
     </div>
   );
 }

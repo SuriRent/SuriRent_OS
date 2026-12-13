@@ -21,7 +21,7 @@ function PageHeader({ title, subtitle, action }) {
   );
 }
 
-function MaintenanceForm({ apartments, onCancel, onSaved }) {
+function MaintenanceForm({ apartments, onCancel, onSaved, portalToBody = false }) {
   const [data, setData] = useState({
     apartment_id: '', title: '', description: '', priority: 'medium', cost: 0, currency: 'SRD',
   });
@@ -36,11 +36,11 @@ function MaintenanceForm({ apartments, onCancel, onSaved }) {
     finally { setLoading(false); }
   };
   return (
-    <KeyboardSafeModal onClose={onCancel} testId="maint-modal" maxWidthClass="sm:max-w-lg">
+    <KeyboardSafeModal onClose={onCancel} testId="maint-modal" maxWidthClass="sm:max-w-lg" portalToBody={portalToBody}>
       <KeyboardSafeModal.Header>
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-black text-slate-900">Nieuw onderhoudsticket</h3>
-          <button onClick={onCancel} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={onCancel} aria-label="Sluiten" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
         </div>
       </KeyboardSafeModal.Header>
       <KeyboardSafeModal.Body>
@@ -208,7 +208,7 @@ export default function Maintenance({ embedded = false, onDetailNavigationChange
         onSelect={setSelectedApartment} onBack={closeDetail} showBackButton={!onDetailNavigationChange}
         page={page} setPage={setPage} detailPage={detailPage} setDetailPage={setDetailPage}
         onNew={() => setCreating(true)} onStatus={updateStatus} onDelete={del} />
-      {creating && <MaintenanceForm apartments={apartments} onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
+      {creating && <MaintenanceForm apartments={apartments} portalToBody onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
     </div>;
   }
 

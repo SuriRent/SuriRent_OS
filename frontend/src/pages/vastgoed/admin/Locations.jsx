@@ -9,8 +9,10 @@ import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { useApiSWR } from '../../../lib/swr';
 import PhotoUpload from '../../../components/PhotoUpload';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
+import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
+import { UtilityCell, UtilityTable, utilityRowClass } from '../../../components/KioskUtilityDesktop';
 
-function LocationForm({ initial, onCancel, onSaved }) {
+function LocationForm({ initial, onCancel, onSaved, popup = false }) {
   const [data, setData] = useState(initial || { name: '', address: '', photo_url: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -37,7 +39,7 @@ function LocationForm({ initial, onCancel, onSaved }) {
   };
 
   return (
-    <KeyboardSafeModal onClose={onCancel}>
+    <KeyboardSafeModal onClose={onCancel} portalToBody={popup} testId="loc-form-modal">
       <KeyboardSafeModal.Header>
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-black text-slate-900">{initial?.id ? 'Locatie bewerken' : 'Nieuwe locatie'}</h3>
@@ -82,10 +84,10 @@ function LocationForm({ initial, onCancel, onSaved }) {
   );
 }
 
-export default function Locations({ embedded = false, kioskLayout = false, ui = false, page = false, onBack }) {
+export default function Locations({ embedded = false, kioskLayout = false, ui = false, page = false, onBack, desktopPopup = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded || kioskLayout);
   // SWR cache — tabwissel toont instant vanuit cache
-  const { data: itemsRaw, mutate: refetch, isLoading } = useApiSWR('/locations');
+  const { data: itemsRaw, error: locationsError, mutate: refetch, isLoading } = useApiSWR('/locations');
   const { data: apartmentsRaw, error: apartmentsError, isLoading: apartmentsLoading } = useApiSWR('/apartments');
   const items = itemsRaw || [];
   const apartments = apartmentsRaw || [];
@@ -94,7 +96,16 @@ export default function Locations({ embedded = false, kioskLayout = false, ui = 
   const [detailId, setDetailId] = useState(null);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all'); // all | active | empty
+  const [tablePage, setTablePage] = useState(1);
+  const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  const desktopKiosk = embedded && desktopPopup && desktopViewport && !kioskLayout && !ui;
   const loading = isLoading && items.length === 0;
+
+  useEffect(() => {
+    const update = () => setDesktopViewport(window.innerWidth >= 768);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
 
   const load = useCallback(async () => { await refetch(); }, [refetch]);
   // POLLING VERWIJDERD (2026-02-28): SWR + SSE dekken updates.
@@ -117,7 +128,7 @@ export default function Locations({ embedded = false, kioskLayout = false, ui = 
   const sharedModals = (
     <>
       {(creating || editing) && (
-        <LocationForm initial={editing} onCancel={() => { setCreating(false); setEditing(null); }}
+        <LocationForm initial={editing} popup={desktopKiosk && creating && !editing} onCancel={() => { setCreating(false); setEditing(null); }}
           onSaved={() => { setCreating(false); setEditing(null); load(); }} />
       )}
       {confirmNode}
@@ -152,6 +163,73 @@ export default function Locations({ embedded = false, kioskLayout = false, ui = 
     active: bySearch.filter((l) => (l.apartments_total || 0) > 0).length,
     empty: bySearch.filter((l) => (l.apartments_total || 0) === 0).length,
   };
+
+  if (desktopKiosk) {
+    const currentPage = Math.min(tablePage, Math.max(1, Math.ceil(filtered.length / KIOSK_TABLE_PAGE_SIZE)));
+    const visible = filtered.slice((currentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentPage * KIOSK_TABLE_PAGE_SIZE);
+    return (
+      <section className="space-y-4" data-testid="locations-page">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex min-h-14 min-w-0 basis-full flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-[#FF5C00] md:min-w-[220px] md:basis-auto">
+            <Search className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true" />
+            <input value={q} onChange={(event) => { setQ(event.target.value); setTablePage(1); }}
+              aria-label="Zoek locatie of adres" placeholder="Zoek locatie of adres…" data-testid="loc-search"
+              className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
+            {q && <button type="button" onClick={() => { setQ(''); setTablePage(1); }} aria-label="Zoekopdracht wissen"
+              className="flex h-11 w-11 shrink-0 items-center justify-center"><X className="h-4 w-4 text-slate-400" /></button>}
+          </label>
+          <button type="button" onClick={() => setCreating(true)} data-testid="loc-new-btn"
+            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white hover:bg-[#E05200]">
+            <Plus className="h-4 w-4" /> Nieuwe locatie
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Locatiestatus" data-testid="loc-desktop-filters">
+          {[['all', 'Alle', counts.all], ['active', 'Actief', counts.active], ['empty', 'Leeg', counts.empty]].map(([value, label, count]) => (
+            <button key={value} type="button" role="tab" aria-selected={filter === value} data-testid={`loc-filter-${value}`}
+              onClick={() => { setFilter(value); setTablePage(1); }}
+              className={`min-h-12 rounded-xl px-4 text-sm font-bold transition ${filter === value ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              {label} ({count})
+            </button>
+          ))}
+        </div>
+        {locationsError ? (
+          <p role="alert" className="rounded-xl bg-red-50 p-3 font-semibold text-red-700">{formatError(locationsError, 'Locaties laden mislukt.')}</p>
+        ) : loading ? (
+          <ListSkeleton rows={5} testid="locs-skeleton" />
+        ) : (
+          <>
+            <UtilityTable testId="kiosk-locations-table">
+              <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
+                <th scope="col" className="w-[23%] border-r border-slate-200 px-3 py-4">Locatie</th>
+                <th scope="col" className="w-[27%] border-r border-slate-200 px-3 py-4">Adres</th>
+                <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Appartementen</th>
+                <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Bezet</th>
+                <th scope="col" className="w-[11%] border-r border-slate-200 px-3 py-4">Status</th>
+                <th scope="col" className="w-[12%] px-3 py-4">Acties</th>
+              </tr></thead>
+              <tbody className="block md:table-row-group">{visible.map((location) => {
+                const active = (location.apartments_total || 0) > 0;
+                return <tr key={location.id} className={utilityRowClass} data-testid={`loc-row-${location.id}`}>
+                  <UtilityCell label="Locatie" className="font-bold">{location.name}</UtilityCell>
+                  <UtilityCell label="Adres">{location.address || '—'}</UtilityCell>
+                  <UtilityCell label="Appartementen">{location.apartments_total || 0}</UtilityCell>
+                  <UtilityCell label="Bezet">{location.apartments_occupied || 0}</UtilityCell>
+                  <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{active ? 'Actief' : 'Leeg'}</span></UtilityCell>
+                  <UtilityCell label="Acties" className="md:border-r-0">
+                    <button type="button" onClick={() => setDetailId(location.id)} aria-label={`Bekijk ${location.name}`}
+                      className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk</button>
+                  </UtilityCell>
+                </tr>;
+              })}</tbody>
+            </UtilityTable>
+            {!filtered.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="loc-empty">Geen locaties gevonden.</p>}
+            <KioskTablePagination count={filtered.length} page={currentPage} setPage={setTablePage} unit="locaties" label="Pagina's locaties" />
+          </>
+        )}
+        {sharedModals}
+      </section>
+    );
+  }
 
   if (kioskLayout) {
     const totalApts = items.reduce((sum, location) => sum + (location.apartments_total || 0), 0);

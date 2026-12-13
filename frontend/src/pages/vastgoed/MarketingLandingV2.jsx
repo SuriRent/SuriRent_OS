@@ -78,11 +78,11 @@ function ApkDownloadButton({ rel, variant, testid, type = 'apk', compact = false
 }
 
 const SHOTS = {
-  overzicht:     '/marketing/overzicht.png',
-  locaties:      '/marketing/locaties.png',
-  appartementen: '/marketing/appartementen.png',
-  betalingen:    '/marketing/betalingen.png',
-  facturen:      '/marketing/facturen.png',
+  overzicht:     '/marketing/beheer-actueel-overzicht.png',
+  locaties:      '/marketing/beheer-actueel-locaties.png',
+  appartementen: '/marketing/beheer-actueel-appartementen.png',
+  betalingen:    '/marketing/beheer-actueel-betalingen.png',
+  facturen:      '/marketing/beheer-actueel-facturen.png',
   kioskWoningen: '/marketing/beheer-kiosk-woningen.png',
   kioskFinancieel: '/marketing/beheer-kiosk-financieel.png',
   kioskFacturen: '/marketing/beheer-kiosk-facturen.png',
@@ -98,9 +98,9 @@ const SHOTS = {
 // =============================================================================
 const FEATURE_ROWS = [
   { id: 'feature-0', icon: LayoutDashboard, eyebrow: 'Beheer Suite',
-    title: 'Eén dashboard. Alle vastgoed-data.',
-    desc: 'Realtime kas saldo, openstaande facturen, achterstand en activiteit in één strak overzicht. Multi-currency voor SRD, EUR en USD.',
-    bullets: ['Live kas saldo per valuta', 'Achterstand & openstaand overzicht', 'Quick actions binnen handbereik'],
+    title: 'Uw woningen. Direct overzicht.',
+    desc: 'Bekijk uw woningen en betaalstatus in Kiosk Beheer en open de administratie vanuit dezelfde omgeving.',
+    bullets: ['Woningen en huurders in beeld', 'Betaalstatus per woning', 'Beheerfuncties binnen handbereik'],
     img: SHOTS.overzicht },
   { id: 'feature-1', icon: MapPin, eyebrow: 'Locaties',
     title: 'Groepeer per vestiging of complex.',
@@ -123,6 +123,131 @@ const FEATURE_ROWS = [
     bullets: ['Achterstand · lopend · vooruit', 'Auto-generate maandelijks', 'Betalingsregelingen ondersteund'],
     img: SHOTS.facturen },
 ];
+
+const FEATURE_CATALOG = [
+  {
+    id: 'beheerapp', title: 'Beheerapp', icon: LayoutDashboard,
+    description: 'Van uw vastgoedportefeuille tot de dagelijkse administratie: beheer alles vanuit één omgeving.',
+    features: [
+      'Dashboard, bezetting en achterstanden',
+      'Locaties, woningen en huurders',
+      'Contracten, documenten en borg',
+      'Facturen, betalingen en kwitanties',
+      'Bankafschriften controleren en afstemmen',
+      'Betalingsregelingen en kasgeld',
+      'Onderhoud en stroombeheer',
+      'Werknemers, meldingen en SMS-status',
+      'NFC en instellingen',
+    ],
+    screens: [],
+  },
+  {
+    id: 'beheerderskiosk', title: 'Beheerderskiosk', icon: Monitor,
+    description: 'Help huurders aan de balie met een overzichtelijke kiosk voor uw dagelijkse werkzaamheden.',
+    features: [
+      'Woningen en huurders opzoeken',
+      'Openstaande huur en facturen bekijken',
+      'Facturen selecteren en betalingen verwerken',
+      'Betaalmethoden en betaalbewijzen',
+      'Betalingsgeschiedenis en kwitanties',
+      'Betalingsregeling afspreken',
+      'Onderhoud en verhuizing melden',
+    ],
+    screens: [
+      ['Woningen en betaalstatus', SHOTS.kioskWoningen],
+      ['Financieel overzicht', SHOTS.kioskFinancieel],
+      ['Facturen selecteren', SHOTS.kioskFacturen],
+      ['Betalingsgeschiedenis', SHOTS.kioskGeschiedenis],
+      ['Betaalmethoden', SHOTS.kioskBetaalmethoden],
+      ['Regeling afspreken', SHOTS.kioskRegeling],
+      ['Onderhoud melden', SHOTS.kioskOnderhoud],
+      ['Verhuizing melden', SHOTS.kioskVerhuizing],
+    ],
+  },
+  {
+    id: 'huurderskiosk', title: 'Huurderskiosk', icon: Smartphone,
+    description: 'Laat huurders hun eigen huurzaken bekijken en regelen via een persoonlijk toegankelijke kiosk.',
+    features: [
+      'Woning kiezen en persoonlijk aanmelden',
+      'Maandhuur en openstaand saldo bekijken',
+      'Facturen kiezen en een bedrag invoeren',
+      'Betalen met beschikbare betaalmethoden',
+      'Betalingsgeschiedenis bekijken',
+      'Onderhoud melden',
+      'Eigen gegevens en contact bekijken',
+    ],
+    screens: [
+      ['Huuroverzicht', '/marketing/huurder-kiosk-overzicht.png'],
+      ['Facturen selecteren', '/marketing/huurder-kiosk-facturen.png'],
+    ],
+  },
+  {
+    id: 'klantenscherm', title: 'Klantenscherm', icon: Users,
+    description: 'Een extra scherm dat met de medewerkerskiosk is gekoppeld, zodat de klant tijdens de betaling kan meekijken.',
+    features: [
+      'Welkom en gegevens van de geselecteerde huurder',
+      'Actueel overzicht van facturen en bedragen',
+      'Geselecteerde betaling direct in beeld',
+      'Beschikbare betaalmethode kiezen',
+      'Betaalinstructies en ontvangstbevestiging',
+    ],
+    screens: [
+      ['Financieel overzicht', '/marketing/klantenscherm-overzicht.png'],
+      ['Betaalmethoden', '/marketing/klantenscherm-betaalmethoden.png'],
+    ],
+  },
+];
+
+export function FeatureCatalog() {
+  return (
+    <div data-testid="feature-catalog">
+      {FEATURE_CATALOG.map((group, index) => {
+        const Icon = group.icon;
+        const path = `marketing.feature_catalog.${group.id}`;
+        return (
+          <section key={group.id} id={group.id} className={`scroll-mt-20 ${index % 2 ? 'bg-[#FBF8F5]' : 'bg-white'}`}>
+            <div className="mx-auto max-w-[1440px] px-5 py-16 sm:px-8 lg:px-10 lg:py-20 2xl:px-[70px]">
+              <div className="grid gap-8 lg:grid-cols-[1fr,1.2fr] lg:gap-16">
+                <div>
+                  <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#FF5C00]"><Icon className="h-7 w-7" /></span>
+                  <EditableText path={`${path}.title`} fallback={group.title} as="h2" label={`${group.title} · Titel`}
+                    className="mt-5 text-3xl font-black tracking-tight text-[#0B1B3F] sm:text-4xl" />
+                  <EditableText path={`${path}.description`} fallback={group.description} as="p" multiline label={`${group.title} · Toelichting`}
+                    className="mt-4 max-w-xl text-base leading-relaxed text-slate-600" />
+                </div>
+                <ul className="grid content-center gap-3 sm:grid-cols-2">
+                  {group.features.map((feature, featureIndex) => (
+                    <li key={featureIndex} className="flex items-start gap-3 rounded-xl border border-slate-100 bg-white p-3.5 text-sm font-bold text-[#0B1B3F]">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      <EditableText path={`${path}.features.${featureIndex}`} fallback={feature} as="span" label={`${group.title} · Functie ${featureIndex + 1}`} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {group.screens.length > 0 && (
+                <div className="mt-10 grid gap-5 md:grid-cols-2">
+                  {group.screens.map(([label, image], screenIndex) => (
+                    <figure key={screenIndex} className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-sm sm:p-3">
+                      <EditableImage path={`${path}.screens.${screenIndex}.image`} fallback={image} alt={`${group.title}: ${label}`}
+                        label={`${group.title} · Afbeelding ${screenIndex + 1}`} className="block aspect-[16/10] w-full rounded-xl bg-slate-50 object-contain" />
+                      <EditableText path={`${path}.screens.${screenIndex}.label`} fallback={label} as="figcaption"
+                        label={`${group.title} · Scherm ${screenIndex + 1}`} className="px-2 py-3 text-sm font-black text-[#0B1B3F]" />
+                    </figure>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })}
+      <p className="bg-white px-5 pb-12 text-center text-sm text-slate-500">
+        <EditableText path="marketing.feature_catalog.note"
+          fallback="Schermafbeeldingen met fictieve voorbeeldgegevens. Functies en betaalmethoden zijn afhankelijk van uw pakket, rechten en instellingen."
+          as="span" label="Functies · Beschikbaarheid" />
+      </p>
+    </div>
+  );
+}
 
 function FeatureDetailsPage({ onDemo, onRegister }) {
   const location = useLocation();
@@ -174,11 +299,11 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
                 <span className="h-2.5 w-2.5 rounded-full bg-[#FF5F57]" />
                 <span className="h-2.5 w-2.5 rounded-full bg-[#FEBC2E]" />
                 <span className="h-2.5 w-2.5 rounded-full bg-[#28C840]" />
-                <EditableText path="marketing.features.hero.preview_caption" fallback="app.surirent.sr · Dashboard" as="span" label="Functies · Dashboard voorbeeld"
+                <EditableText path="marketing.feature_catalog.hero_caption" fallback="Kiosk Beheer · Woningen" as="span" label="Functies · Voorbeeld"
                   className="ml-3 flex h-5 max-w-xs flex-1 items-center rounded-md border border-slate-100 bg-white px-3 text-[9px] font-medium text-slate-400" />
               </div>
-              <EditableImage path="v2.features.rows.0.img" fallback={FEATURE_ROWS[0].img}
-                alt="SuriRent dashboard met vastgoedoverzicht" className="block aspect-[16/10] w-full rounded-b-xl bg-slate-50 object-contain object-center" />
+              <EditableImage path="marketing.feature_catalog.management_screens.0" fallback={FEATURE_ROWS[0].img}
+                alt="Kiosk Beheer met woningen en betaalstatus" className="block aspect-[16/10] w-full rounded-b-xl bg-slate-50 object-contain object-center" />
             </div>
             <div className="absolute -bottom-5 -left-2 flex items-center gap-3 rounded-2xl border border-white bg-white/95 p-3.5 shadow-[0_18px_42px_-22px_rgba(11,27,63,0.35)] backdrop-blur sm:-left-5 sm:p-4">
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50"><Check className="h-5 w-5 text-emerald-600" /></span>
@@ -208,9 +333,20 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
         </div>
       </section>
 
+      <nav aria-label="Onderdelen van SuriRent" className="border-b border-slate-100 bg-white">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap gap-2 px-5 py-5 sm:px-8 lg:px-10 2xl:px-[70px]">
+          {FEATURE_CATALOG.map((group) => (
+            <a key={group.id} href={`#${group.id}`} className="rounded-full border border-orange-100 bg-orange-50 px-4 py-2 text-sm font-bold text-[#B84400] hover:bg-orange-100">
+              <EditableText path={`marketing.feature_catalog.${group.id}.nav`} fallback={group.title} as="span" label={`${group.title} · Navigatie`} />
+            </a>
+          ))}
+        </div>
+      </nav>
+
       {FEATURE_ROWS.map((feature, index) => {
         const Icon = feature.icon;
         const reverse = index % 2 === 1;
+        const textPath = index === 0 ? 'marketing.feature_catalog.main_overview' : `v2.features.rows.${index}`;
         return (
           <section key={feature.id} id={feature.id}
             className={index % 2 === 0 ? 'scroll-mt-20 bg-[#FBF8F5]' : 'scroll-mt-20 bg-white'}
@@ -221,11 +357,11 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
                   <Icon className="h-6 w-6" strokeWidth={1.9} />
                 </div>
                 <p className="mt-6 text-xs font-black uppercase tracking-[0.22em] text-[#FF5C00]">
-                  {String(index + 1).padStart(2, '0')} · <EditableText path={`v2.features.rows.${index}.eyebrow`} fallback={feature.eyebrow} as="span" label={`Functies · Sectie ${index + 1} label`} />
+                  {String(index + 1).padStart(2, '0')} · <EditableText path={`${textPath}.eyebrow`} fallback={feature.eyebrow} as="span" label={`Functies · Sectie ${index + 1} label`} />
                 </p>
-                <EditableText path={`v2.features.rows.${index}.title`} fallback={feature.title}
+                <EditableText path={`${textPath}.title`} fallback={feature.title}
                 as="h2" label={`Functies · Sectie ${index + 1} titel`} className="mt-3 max-w-xl text-3xl font-black leading-[1.08] tracking-tight text-[#0B1B3F] lg:text-[42px]" />
-                <EditableText path={`v2.features.rows.${index}.desc`} fallback={feature.desc}
+                <EditableText path={`${textPath}.desc`} fallback={feature.desc}
                 as="p" multiline label={`Functies · Sectie ${index + 1} toelichting`} className="mt-4 max-w-xl text-base leading-relaxed text-slate-600" />
                 <ul className="mt-6 space-y-3">
                   {feature.bullets.map((bullet, bulletIndex) => (
@@ -233,7 +369,7 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
                       <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-50">
                         <Check className="h-3 w-3 text-emerald-600" strokeWidth={3} />
                       </span>
-                      <EditableText path={`v2.features.rows.${index}.bullets.${bulletIndex}`} fallback={bullet} as="span" label={`Functies · Sectie ${index + 1} voordeel ${bulletIndex + 1}`} />
+                      <EditableText path={`${textPath}.bullets.${bulletIndex}`} fallback={bullet} as="span" label={`Functies · Sectie ${index + 1} voordeel ${bulletIndex + 1}`} />
                     </li>
                   ))}
                 </ul>
@@ -246,7 +382,7 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
                     <span className="h-2.5 w-2.5 rounded-full bg-[#28C840]" />
                     <span className="ml-3 h-4 flex-1 rounded bg-slate-50" />
                   </div>
-                  <EditableImage path={`v2.features.rows.${index}.img`} fallback={feature.img}
+                  <EditableImage path={`marketing.feature_catalog.management_screens.${index}`} fallback={feature.img}
                     alt={feature.title} label={`Functies · Sectie ${index + 1} afbeelding`} className="block aspect-[16/10] w-full rounded-b-xl bg-slate-50 object-contain object-center" />
                 </div>
               </div>
@@ -254,6 +390,8 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
           </section>
         );
       })}
+
+      <FeatureCatalog />
 
       <section className="bg-[#0B1B3F] px-5 py-14 text-white sm:px-8 lg:px-10 lg:py-16 2xl:px-[70px]">
         <div className="mx-auto flex max-w-[1200px] xl:max-w-[1260px] 2xl:max-w-[1340px] flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
