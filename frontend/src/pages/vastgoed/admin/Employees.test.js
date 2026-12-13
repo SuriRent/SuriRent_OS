@@ -31,6 +31,73 @@ afterEach(() => {
   window.matchMedia = originalMatchMedia;
 });
 
+test('nieuwe werknemer opent op desktop boven de personeelslijst', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const width = window.innerWidth;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { id: 'new-employee' } });
+  try {
+    await act(async () => root.render(<ModalHostContext.Provider value={host}><Employees embedded /></ModalHostContext.Provider>));
+    await act(async () => host.querySelector('[data-testid="emp-new-btn"]').click());
+    const popup = document.querySelector('[data-testid="employee-modal"]');
+    expect(popup.parentElement).toBe(document.body);
+    expect(host.querySelector('[data-testid="employee-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="emp-row-e0"]')).not.toBeNull();
+    expect(popup.querySelector('[data-testid="emp-save"]').disabled).toBe(true);
+    const setInput = async (id, value) => act(async () => {
+      const input = popup.querySelector(`[data-testid="${id}"]`);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await setInput('emp-name', 'Test werknemer');
+    await act(async () => popup.querySelector('[data-testid="emp-save"]').click());
+    expect(popup.textContent).toContain('PIN is verplicht');
+    expect(post).not.toHaveBeenCalled();
+    await setInput('emp-pin', '1234');
+    await act(async () => popup.querySelector('[data-testid="emp-approle-kiosk"]').click());
+    await act(async () => popup.querySelector('[data-testid="emp-save"]').click());
+    expect(post).toHaveBeenCalledWith('/employees', expect.objectContaining({ name: 'Test werknemer', pin: '1234', app_role: 'kiosk' }));
+    expect(document.querySelector('[data-testid="employee-modal"]')).toBeNull();
+    expect(mockRefetch).toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="emp-new-btn"]').click());
+    await act(async () => document.querySelector('[data-testid="employee-modal"] [aria-label="Sluiten"]').click());
+    expect(document.querySelector('[data-testid="employee-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="emp-row-e0"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="emp-edit-e0"]').click());
+    expect(host.querySelector('[data-testid="employee-modal"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    post.mockRestore();
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('mobiel behoudt het ingebedde formulier voor een nieuwe werknemer', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const width = window.innerWidth;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ModalHostContext.Provider value={host}><Employees embedded /></ModalHostContext.Provider>));
+    await act(async () => window.dispatchEvent(new Event('kiosk-emp-new')));
+    expect(host.querySelector('[data-testid="employee-modal"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('salarisbon via WhatsApp wordt niet als aangeboden SMS getoond', async () => {
   const host = document.createElement('div');
   const root = createRoot(host);

@@ -1,6 +1,9 @@
 import { useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { FxRow, FxEmpty } from '../../../components/KioskFx';
 import { ModalHostContext } from '../../../components/KeyboardSafeModal';
+import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
+import { UtilityCell, UtilityTable, utilityRowClass } from '../../../components/KioskUtilityDesktop';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
 import { useDeepLink } from '../../../lib/deep-link';
 import { Loader2, Plus, X, ArrowLeft, Check, Calendar, AlertCircle, CheckCircle2, XCircle, Clock, Trash2, FileText, Search, CalendarClock } from 'lucide-react';
@@ -18,11 +21,19 @@ const cachedGet = (cache, key) => {
   return hit ? Promise.resolve({ data: hit }) : api.get(key);
 };
 
-export default function PaymentPlans({ embedded = false, kioskLayout = false, onBack }) {
+export default function PaymentPlans({ embedded = false, kioskLayout = false, onBack, desktopPopup = false, onDetailNavigationChange }) {
   const [statusFilter, setStatusFilter] = useState('active');
   const [creating, setCreating] = useState(false);
   const [detail, setDetail] = useState(null); // plan in detail-view
   const [fxQ, setFxQ] = useState('');
+  const [tablePage, setTablePage] = useState(1);
+  const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  const desktopKiosk = embedded && desktopPopup && desktopViewport && !kioskLayout;
+  useEffect(() => {
+    const update = () => setDesktopViewport(window.innerWidth >= 768);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
   useDeepLink('plan', (id) => {
     api.get(`/payment-plans/${id}`).then(({ data }) => setDetail(data)).catch(() => {});
   });
@@ -38,6 +49,12 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
   const loading = swrLoading && !plansData;
   const err = swrErr ? formatError(swrErr) : '';
   const load = useCallback(async () => { await reloadPlans(); }, [reloadPlans]);
+  const closeDetail = useCallback(() => { setDetail(null); load(); }, [load]);
+  useEffect(() => {
+    if (!onDetailNavigationChange) return undefined;
+    onDetailNavigationChange(desktopKiosk && detail ? closeDetail : null);
+    return () => onDetailNavigationChange(null);
+  }, [onDetailNavigationChange, desktopKiosk, detail, closeDetail]);
 
   // Open direct de detail-pagina wanneer we hier komen via een klik op de
   // REGELING-badge in Facturen. Twee triggers:
@@ -86,13 +103,89 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
           <div className="flex-1 min-h-0 overflow-y-auto py-3">
             <div className="mx-auto flex min-h-full max-w-7xl flex-col gap-3">
               <PlanDetail kioskLayout planId={detail.id} initial={detail}
-                onBack={() => { setDetail(null); load(); }} />
+                onBack={closeDetail} />
             </div>
           </div>
         </div>
       );
     }
-    return <PlanDetail embedded={embedded} planId={detail.id} initial={detail} onBack={() => { setDetail(null); load(); }} />;
+    return <PlanDetail embedded={embedded} desktopPopup={desktopKiosk} planId={detail.id} initial={detail} onBack={closeDetail}
+      showBackButton={!desktopKiosk || !onDetailNavigationChange} />;
+  }
+
+  if (desktopKiosk) {
+    const n = fxQ.trim().toLowerCase();
+    const rows = plans.filter((p) => !n || `${p.tenant_name || ''} ${p.apartment_number || ''}`.toLowerCase().includes(n));
+    const currentPage = Math.min(tablePage, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE)));
+    const pageRows = rows.slice((currentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentPage * KIOSK_TABLE_PAGE_SIZE);
+    const statuses = {
+      active: ['Actief', 'bg-orange-50 text-orange-700'],
+      completed: ['Voltooid', 'bg-emerald-50 text-emerald-700'],
+      cancelled: ['Geannuleerd', 'bg-slate-100 text-slate-600'],
+    };
+    return (
+      <section className="space-y-4" data-testid="payment-plans-page">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex min-h-14 min-w-0 basis-full flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-[#FF5C00] md:min-w-[220px] md:basis-auto">
+            <Search className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true" />
+            <input value={fxQ} onChange={(event) => { setFxQ(event.target.value); setTablePage(1); }}
+              aria-label="Zoek huurder of appartement" placeholder="Zoek huurder of appartement…" data-testid="plan-search"
+              className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
+            {fxQ && <button type="button" onClick={() => { setFxQ(''); setTablePage(1); }} aria-label="Zoekopdracht wissen"
+              className="flex h-11 w-11 shrink-0 items-center justify-center"><X className="h-4 w-4 text-slate-400" /></button>}
+          </label>
+          <button type="button" onClick={() => setCreating(true)} data-testid="plan-new-btn"
+            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white hover:bg-[#E05200]">
+            <Plus className="h-4 w-4" /> Nieuwe regeling
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter betalingsregelingen" data-testid="plan-filter-bar">
+          {[['active', 'Actief'], ['completed', 'Voltooid'], ['cancelled', 'Geannuleerd'], ['all', 'Alles']].map(([value, label]) => (
+            <button key={value} type="button" onClick={() => { setStatusFilter(value); setTablePage(1); }}
+              data-testid={`plan-filter-${value}`} aria-pressed={statusFilter === value}
+              className={`min-h-12 rounded-xl px-4 text-sm font-bold transition ${statusFilter === value ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {err && <p role="alert" className="rounded-xl bg-red-50 p-3 font-semibold text-red-700" data-testid="plan-error">{err}</p>}
+        {loading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-[#FF5C00]" /></div>
+          : err && !plansData ? null : (
+            <>
+              <UtilityTable testId="kiosk-plans-table">
+                <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
+                  <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Appartement</th>
+                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Huurder</th>
+                  <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Termijnen</th>
+                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Betaald / totaal</th>
+                  <th scope="col" className="w-[13%] border-r border-slate-200 px-3 py-4">Resterend</th>
+                  <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Status</th>
+                  <th scope="col" className="w-[8%] px-3 py-4">Actie</th>
+                </tr></thead>
+                <tbody className="block md:table-row-group">{pageRows.map((plan) => {
+                  const [label, style] = statuses[plan.status] || [plan.status, 'bg-slate-100 text-slate-600'];
+                  const overdue = plan.status === 'active' && plan.overdue_count > 0;
+                  return <tr key={plan.id} className={utilityRowClass} data-testid={`plan-row-${plan.id}`}>
+                    <UtilityCell label="Appartement" className="font-bold">{plan.apartment_number || 'Geen appartement'}</UtilityCell>
+                    <UtilityCell label="Huurder">{plan.tenant_name || 'Onbekende huurder'}</UtilityCell>
+                    <UtilityCell label="Termijnen">{plan.installments.length}</UtilityCell>
+                    <UtilityCell label="Betaald / totaal">{fmtMoney(plan.paid_amount, plan.currency)} / {fmtMoney(plan.total_amount, plan.currency)}</UtilityCell>
+                    <UtilityCell label="Resterend">{fmtMoney(plan.remaining_amount, plan.currency)}</UtilityCell>
+                    <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${overdue ? 'bg-red-100 text-red-700' : style}`}>{overdue ? `${plan.overdue_count} achterstallig` : label}</span></UtilityCell>
+                    <UtilityCell label="Actie" className="md:border-r-0">
+                      <button type="button" onClick={() => setDetail(plan)} aria-label={`Bekijk regeling van ${plan.tenant_name || 'onbekende huurder'}`}
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk</button>
+                    </UtilityCell>
+                  </tr>;
+                })}</tbody>
+              </UtilityTable>
+              {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="plans-empty">Geen betalingsregelingen gevonden.</p>}
+              <KioskTablePagination count={rows.length} page={currentPage} setPage={setTablePage} unit="regelingen" label="Pagina's betalingsregelingen" />
+            </>
+          )}
+        {creating && <CreatePlanSheet popup onClose={() => setCreating(false)} onCreated={(p) => { setCreating(false); setDetail(p); load(); }} />}
+      </section>
+    );
   }
 
   if (embedded) {
@@ -366,8 +459,8 @@ function PlanRow({ plan, onClick }) {
 // =====================================================================
 // Create plan — bottom sheet: kies huurder, totaal, # termijnen, freq
 // =====================================================================
-function CreatePlanSheet({ onClose, onCreated }) {
-  const hosted = !!useContext(ModalHostContext);
+function CreatePlanSheet({ onClose, onCreated, popup = false }) {
+  const hosted = !!useContext(ModalHostContext) && !popup;
   useEffect(() => { playSwoosh(); }, []);
   const [tenants, setTenants] = useState([]);
   const [tenantId, setTenantId] = useState('');
@@ -484,8 +577,8 @@ function CreatePlanSheet({ onClose, onCreated }) {
     // eslint-disable-next-line
   }, [customMode]);
 
-  return (
-    <div className={hosted ? 'kiosk-standard-form absolute inset-0 z-[60] bg-white !m-0' : 'fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4'}
+  const sheet = (
+    <div className={hosted ? 'kiosk-standard-form absolute inset-0 z-[60] bg-white !m-0' : `fixed inset-0 ${popup ? 'z-[9999]' : 'z-[100]'} bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4`}
       data-testid="create-plan-sheet" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()}
         className={hosted ? 'w-full h-full bg-white overflow-y-auto' : 'w-full sm:max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] overflow-y-auto'}
@@ -667,18 +760,22 @@ function CreatePlanSheet({ onClose, onCreated }) {
       </div>
     </div>
   );
+  return popup ? createPortal(sheet, document.body) : sheet;
 }
 
 // =====================================================================
 // Plan detail — installments + pay-button per termijn + cancel
 // =====================================================================
-function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = false }) {
+function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = false, desktopPopup = false, showBackButton = true }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const [plan, setPlan] = useState(initial || null);
   const [detailTab, setDetailTab] = useState('overzicht');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [linkedInvoices, setLinkedInvoices] = useState([]);
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [installmentPage, setInstallmentPage] = useState(1);
+  const kioskDetail = kioskLayout || desktopPopup;
 
   const load = useCallback(async () => {
     try {
@@ -700,7 +797,11 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
   }, [planId]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setDetailTab('overzicht'); }, [planId]);
+  useEffect(() => {
+    setDetailTab('overzicht');
+    setInvoicePage(1);
+    setInstallmentPage(1);
+  }, [planId]);
 
   // Live-refresh: wanneer een betaling/factuur elders wordt geregistreerd
   // (bijv. via Facturen-pagina op een ander tabblad OF door dezelfde
@@ -752,12 +853,15 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
   const statusLabel = plan.status === 'active' ? 'Actief'
     : plan.status === 'completed' ? 'Voltooid'
       : plan.status === 'cancelled' ? 'Geannuleerd' : plan.status;
+  const currentInvoicePage = Math.min(invoicePage, Math.max(1, Math.ceil(linkedInvoices.length / KIOSK_TABLE_PAGE_SIZE)));
+  const currentInstallmentPage = Math.min(installmentPage, Math.max(1, Math.ceil(plan.installments.length / KIOSK_TABLE_PAGE_SIZE)));
+  const firstPendingIdx = plan.installments.findIndex((item) => item.status === 'pending');
 
   return (
-    <div className={kioskLayout ? 'flex min-h-full flex-col gap-3 pb-3' : `space-y-4 ${embedded ? '' : 'pb-24 sm:pb-6'}`}
+    <div className={kioskDetail ? 'flex min-h-full flex-col gap-3 pb-3' : `space-y-4 ${embedded ? '' : 'pb-24 sm:pb-6'}`}
       data-testid="plan-detail-page">
       {confirmNode}
-      {kioskLayout ? (
+      {kioskDetail ? (
         <>
           <section className="flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm lg:flex-row lg:items-center lg:p-4">
             <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -767,10 +871,10 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-black uppercase tracking-widest text-[#FF5C00]">Betalingsregeling</p>
                 <h1 className="mt-0.5 truncate text-xl font-black tracking-tight text-slate-900 sm:text-2xl">
-                  {plan.apartment_number || 'Regeling'}
+                  {desktopPopup ? (plan.tenant_name || 'Onbekende huurder') : (plan.apartment_number || 'Regeling')}
                 </h1>
                 <p className="truncate text-sm font-semibold text-slate-500">
-                  {plan.tenant_name || 'Onbekende huurder'} · {fmtMoney(plan.remaining_amount, plan.currency)} resterend
+                  {desktopPopup ? (plan.apartment_number || 'Geen appartement') : (plan.tenant_name || 'Onbekende huurder')} · {fmtMoney(plan.remaining_amount, plan.currency)} resterend
                 </p>
               </div>
               <span className={`hidden shrink-0 rounded-full px-3 py-1 text-xs font-black sm:inline-flex ${
@@ -780,10 +884,10 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
               }`}>{statusLabel}</span>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <button onClick={onBack} data-testid="plan-detail-back"
+              {showBackButton && <button onClick={onBack} data-testid="plan-detail-back"
                 className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
                 <ArrowLeft className="h-4 w-4" /> Terug
-              </button>
+              </button>}
               {plan.status === 'active' && (
                 <button onClick={cancelPlan} disabled={busy} data-testid="plan-cancel-btn"
                   className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-red-50 px-3 text-sm font-bold text-red-600 hover:bg-red-100 disabled:opacity-50">
@@ -824,7 +928,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
         </>
       )}
 
-      {(!kioskLayout || detailTab === 'overzicht') && (
+      {(!kioskDetail || detailTab === 'overzicht') && (
         <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm" data-testid="plan-detail-overview">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-base font-black text-slate-900">Regelingsoverzicht</h2>
@@ -851,20 +955,46 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
         </section>
       )}
 
-      {(!kioskLayout || detailTab === 'overzicht') && plan.notes && (
+      {(!kioskDetail || detailTab === 'overzicht') && plan.notes && (
         <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
           <h2 className="text-base font-black text-slate-900">Notitie</h2>
           <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{plan.notes}</p>
         </section>
       )}
 
-      {(!kioskLayout || detailTab === 'facturen') && linkedInvoices.length > 0 && (
+      {(!kioskDetail || detailTab === 'facturen') && linkedInvoices.length > 0 && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden" data-testid="plan-linked-invoices">
           <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
             <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Gekoppelde facturen</h2>
             <span className="text-[10px] font-bold text-slate-400">{linkedInvoices.length} factu{linkedInvoices.length === 1 ? 'ur' : 'ren'}</span>
           </div>
-          <div className="divide-y divide-slate-100">
+          {desktopPopup ? (
+            <div className="space-y-4 p-4">
+              <UtilityTable testId="plan-linked-invoices-table">
+                <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
+                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Factuur</th>
+                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Periode</th>
+                  <th scope="col" className="w-[25%] border-r border-slate-200 px-3 py-4">Betaald / totaal</th>
+                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Resterend</th>
+                  <th scope="col" className="w-[15%] px-3 py-4">Status</th>
+                </tr></thead>
+                <tbody className="block md:table-row-group">
+                  {linkedInvoices.slice((currentInvoicePage - 1) * KIOSK_TABLE_PAGE_SIZE, currentInvoicePage * KIOSK_TABLE_PAGE_SIZE).map((inv) => {
+                    const status = (inv.status || '').toLowerCase();
+                    const label = { paid: 'Voldaan', unpaid: 'Open', partial: 'Deels betaald', overdue: 'Achterstallig', cancelled: 'Geannuleerd' }[status] || inv.status || 'Onbekend';
+                    return <tr key={inv.id} className={utilityRowClass} data-testid={`plan-linked-inv-${inv.id}`}>
+                      <UtilityCell label="Factuur" className="font-bold">{inv.invoice_number || '—'}</UtilityCell>
+                      <UtilityCell label="Periode">{MONTHS_NL[(inv.period_month || 1) - 1]} {inv.period_year || ''}</UtilityCell>
+                      <UtilityCell label="Betaald / totaal">{fmtMoney(Number(inv.paid_amount || 0), inv.currency)} / {fmtMoney(Number(inv.amount || 0), inv.currency)}</UtilityCell>
+                      <UtilityCell label="Resterend">{fmtMoney(Number(inv.remaining_amount || 0), inv.currency)}</UtilityCell>
+                      <UtilityCell label="Status" className="md:border-r-0"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${status === 'paid' ? 'bg-emerald-50 text-emerald-700' : 'bg-orange-50 text-orange-700'}`}>{label}</span></UtilityCell>
+                    </tr>;
+                  })}
+                </tbody>
+              </UtilityTable>
+              <KioskTablePagination count={linkedInvoices.length} page={currentInvoicePage} setPage={setInvoicePage} unit="facturen" label="Pagina's gekoppelde facturen" />
+            </div>
+          ) : <div className="divide-y divide-slate-100">
             {linkedInvoices.map((inv) => {
               const paid = Number(inv.paid_amount || 0);
               const total = Number(inv.amount || 0);
@@ -904,26 +1034,57 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                 </div>
               );
             })}
-          </div>
+          </div>}
         </div>
       )}
 
-      {(!kioskLayout || detailTab === 'termijnen') && (
+      {(!kioskDetail || detailTab === 'termijnen') && (
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
           <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Termijnen</h2>
-          {!kioskLayout && plan.status === 'active' && (
+          {!kioskDetail && plan.status === 'active' && (
             <button onClick={cancelPlan} disabled={busy} data-testid="plan-cancel-btn"
               className="text-xs font-bold text-red-600 hover:text-red-700">Annuleren</button>
           )}
         </div>
-        <div className="divide-y divide-slate-100">
+        {desktopPopup ? (
+          <div className="space-y-4 p-4">
+            <UtilityTable testId="plan-installments-table">
+              <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
+                <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Termijn</th>
+                <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Vervaldatum</th>
+                <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Bedrag</th>
+                <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Status</th>
+                <th scope="col" className="w-[25%] px-3 py-4">Actie</th>
+              </tr></thead>
+              <tbody className="block md:table-row-group">
+                {plan.installments.slice((currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentInstallmentPage * KIOSK_TABLE_PAGE_SIZE).map((item, index) => {
+                  const isOverdue = item.status === 'pending' && item.due_date < new Date().toISOString().slice(0, 10);
+                  const isNext = (currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE + index === firstPendingIdx;
+                  const amount = isNext && plan.next_due_amount != null ? plan.next_due_amount : item.amount;
+                  const label = item.status === 'paid' ? 'Betaald' : item.status === 'cancelled' ? 'Geannuleerd' : isOverdue ? 'Achterstallig' : item.status === 'pending' ? 'Openstaand' : (item.status || 'Onbekend');
+                  const style = item.status === 'paid' ? 'bg-emerald-50 text-emerald-700' : item.status === 'cancelled' ? 'bg-slate-100 text-slate-600' : isOverdue ? 'bg-red-100 text-red-700' : 'bg-orange-50 text-orange-700';
+                  return <tr key={item.sequence} className={utilityRowClass} data-testid={`plan-inst-row-${item.sequence}`}>
+                    <UtilityCell label="Termijn" className="font-bold">{item.sequence}</UtilityCell>
+                    <UtilityCell label="Vervaldatum">{item.due_date}</UtilityCell>
+                    <UtilityCell label="Bedrag">{fmtMoney(amount, plan.currency)}</UtilityCell>
+                    <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${style}`}>{label}</span>{item.paid_at && <span className="ml-2 text-xs text-slate-500">{new Date(item.paid_at).toLocaleDateString('nl-NL')}</span>}</UtilityCell>
+                    <UtilityCell label="Actie" className="md:border-r-0">{item.status === 'pending' && plan.status === 'active' ? (
+                      <button type="button" onClick={() => payTermijn(item.sequence)} disabled={busy} data-testid={`plan-pay-${item.sequence}`}
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50 disabled:opacity-50">Markeer betaald</button>
+                    ) : '—'}</UtilityCell>
+                  </tr>;
+                })}
+              </tbody>
+            </UtilityTable>
+            <KioskTablePagination count={plan.installments.length} page={currentInstallmentPage} setPage={setInstallmentPage} unit="termijnen" label="Pagina's termijnen" />
+          </div>
+        ) : <div className="divide-y divide-slate-100">
           {plan.installments.map((i, idx) => {
             const today = new Date().toISOString().slice(0, 10);
             const isOverdue = i.status === 'pending' && i.due_date < today;
             // Bepaal de eerst-openstaande termijn; alleen die krijgt de
             // effectieve (gecapte) bedrag-weergave.
-            const firstPendingIdx = plan.installments.findIndex((x) => x.status === 'pending');
             const isNext = idx === firstPendingIdx;
             const effAmount = isNext && plan.next_due_amount != null
               ? plan.next_due_amount : i.amount;
@@ -960,7 +1121,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
               </div>
             );
           })}
-        </div>
+        </div>}
       </div>
       )}
     </div>

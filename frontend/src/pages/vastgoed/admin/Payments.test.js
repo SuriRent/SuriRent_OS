@@ -36,9 +36,10 @@ jest.mock('../../../components/KioskFx', () => ({
   FxRow: ({ testId, onClick, title, status }) => <button data-testid={testId} onClick={onClick}>{title} {status}</button>,
 }));
 jest.mock('../../../components/KeyboardSafeModal', () => {
-  const Modal = ({ children, testId }) => <div data-testid={testId}>{children}</div>;
+  const Modal = ({ children, testId, portalToBody }) => <div data-testid={testId} data-portal-to-body={String(!!portalToBody)}>{children}</div>;
   Modal.Header = ({ children }) => <div>{children}</div>;
   Modal.Body = ({ children }) => <div>{children}</div>;
+  Modal.Footer = ({ children }) => <div>{children}</div>;
   return Modal;
 });
 
@@ -47,6 +48,44 @@ const payments = [
   { id: 'b', tenant_id: 'ada', tenant_name: 'Ada', apartment_number: 'A1', receipt_number: 'KW-102', amount: 50, currency: 'SRD', status: 'approved', method: 'bank', paid_at: '2026-12-04T12:00:00Z' },
   { id: 'c', tenant_id: 'bo', tenant_name: 'Bo', apartment_number: 'B1', receipt_number: 'KW-103', amount: 30, currency: 'USD', status: 'rejected', method: 'bank', paid_at: '2026-12-03T12:00:00Z' },
 ];
+
+test.each([[1280, 'true'], [400, 'false']])(
+  'new payment uses the desktop popup only at width %i and keeps invoice details',
+  async (width, popup) => {
+    const previousWidth = window.innerWidth;
+    const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({
+      data: url === '/payments/paged' ? { items: [], has_more: false } : [],
+    }));
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Payments embedded />));
+      if (width >= 768) {
+        await act(async () => host.querySelector('[data-testid="kiosk-pay-new"]').click());
+        expect(host.querySelector('[data-testid="payment-modal"]').dataset.portalToBody).toBe(popup);
+        await act(async () => host.querySelector('[data-testid="payment-modal"] button').click());
+      }
+      await act(async () => window.dispatchEvent(new CustomEvent('quick-pay-open', { detail: {
+        invoice: { tenant_id: 'ada', amount: 125, invoice_number: 'INV-1', period_month: 1, period_year: 2026 },
+      } })));
+      const modal = host.querySelector('[data-testid="payment-modal"]');
+      expect(modal.dataset.portalToBody).toBe(popup);
+      expect(modal.querySelector('[data-testid="pay-amount"]').textContent).toBe('125');
+      await act(async () => modal.querySelector('button').click());
+      expect(host.querySelector('[data-testid="payment-modal"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      get.mockRestore();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
+      globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
+    }
+  },
+);
 
 test('desktop payments group all pages by tenant and retain individual payment actions', async () => {
   const width = window.innerWidth;

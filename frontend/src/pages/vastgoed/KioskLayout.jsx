@@ -15,8 +15,8 @@ import {
   User, UserRound, Settings as SettingsIcon, Hash, CheckCircle, Calendar,
   MessageCircle, StickyNote, Trash2, Pencil, Plus, Mic, ChevronLeft, ChevronRight,
   UserPlus, Wrench, Nfc, Camera, Upload, ArrowUpRight, ArrowDownLeft, ChevronDown,
-  Landmark as LandmarkIcon, Users, Database, FileSignature,   Sparkles, Zap,
-  BookOpen, SlidersHorizontal, LayoutGrid, Monitor,
+  Landmark as LandmarkIcon, Users, Database, FileSignature, Zap,
+  SlidersHorizontal, LayoutGrid, Monitor,
 } from 'lucide-react';
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
@@ -6529,11 +6529,10 @@ function AddMaintenanceModal({ onClose, onSaved, initialApartmentId = '' }) {
 // Uniform Kiosk-oranje kleurenpalet: witte tegels met oranje icoon-vak
 // en donkere titeltekst. Vervangt de multi-kleur pastel-tegels.
 // =====================================================================
-function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess = false, isDesktop = false, desktopRole }) {
+export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess = false, isDesktop = false, desktopRole }) {
   const mobileRole = useAdminRole(hasAdminAccess && !isDesktop);
   const role = isDesktop ? desktopRole.role : mobileRole;
   const tiles = [
-    { key: 'manual',       label: 'Handleiding',       Icon: BookOpen },
     { key: 'customer-display', label: 'Klantenscherm', Icon: Monitor },
     { key: 'tenant',      label: 'Nieuwe huurder',    Icon: UserPlus },
     { key: 'apartment',   label: 'Nieuw appartement', Icon: Home },
@@ -6555,7 +6554,6 @@ function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowerAccess
       .map((id) => ({
         key: `admin:${id}`, label: KIOSK_ADMIN_PAGES[id].label, Icon: KIOSK_ADMIN_PAGES[id].Icon,
       })),
-    ...(role === 'admin' ? [{ key: 'tour', label: 'Rondleiding starten', Icon: Sparkles }] : []),
   ] : [];
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -6896,8 +6894,6 @@ export default function KioskLayout() {
       else if (key === 'scanid') setPhoneScanOpen(true);
       else if (key === 'nfc') setNfcLink({ uid: '' });
       else if (key === 'settings') window.dispatchEvent(new CustomEvent('kiosk-open-menu', { detail: 'settings' }));
-      else if (key === 'manual') setManualOpen(true);
-      else if (key === 'tour') window.dispatchEvent(new CustomEvent('kiosk-tour-start'));
       else if (key === 'admin') { if (localStorage.getItem('admin_token') || localStorage.getItem('kiosk_admin_cookie') === '1') window.dispatchEvent(new CustomEvent('kiosk-open-menu', { detail: 'admin' })); else adminRef.current?.(); }
       else if (key === 'exit') exitRef.current?.();
     }, 100);
@@ -7673,6 +7669,12 @@ export default function KioskLayout() {
           {step === 'stroom' && hasAdminAccess && hasPowerAccess && (
             isMobileViewport && isUi ? (
               <KioskUiAdminStep id="stroom" onBack={goBack}><PowerControl embedded /></KioskUiAdminStep>
+            ) : !isMobileViewport ? (
+              <KioskModalShell title="Stroom" Icon={Zap} testId="kiosk-popup-stroom" onClose={goBack} wide xwide tall fullscreenMobile>
+                <div className="h-full overflow-y-auto bg-white kiosk-admin-skin" data-testid="kiosk-stroom">
+                  <PowerControl kiosk portalToBody lightBackground />
+                </div>
+              </KioskModalShell>
             ) : (
             <div className="h-full overflow-y-auto bg-orange-500 kiosk-admin-skin" data-testid="kiosk-stroom">
               <PowerControl kiosk />

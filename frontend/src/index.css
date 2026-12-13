@@ -758,7 +758,7 @@ body:is(.kiosk-admin-active, .kiosk-popup-active) .ksm-root label { font-size: 0
   :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-werknemers-form"]) .kiosk-modal-footer { display: none; }
 }
 @media (min-width: 1024px) {
-  body :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-sms-form"], [data-testid="kiosk-popup-werknemers-form"]) {
+  body :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-borg-form"], [data-testid="kiosk-popup-stroom-form"], [data-testid="kiosk-popup-contracten-form"], [data-testid="kiosk-popup-locaties-form"], [data-testid="kiosk-popup-appartementen-form"], [data-testid="kiosk-popup-huurders-form"], [data-testid="kiosk-utility-orders-form"], [data-testid="kiosk-popup-bankreconciliatie-form"], [data-testid="kiosk-popup-regelingen-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-sms-form"], [data-testid="kiosk-popup-werknemers-form"]) {
     width: 96vw;
     max-width: 1400px;
     height: 94dvh;

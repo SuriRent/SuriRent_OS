@@ -1,0 +1,187 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import Contracts from './Contracts';
+import { api } from '../../../lib/api';
+import { useApiSWR } from '../../../lib/swr';
+import { ModalHostContext } from '../../../components/KeyboardSafeModal';
+
+jest.mock('../../../lib/swr', () => ({ useApiSWR: jest.fn() }));
+jest.mock('../../../components/EmailDialog', () => ({
+  EmailDialog: () => null,
+  SendDialog: ({ documentId, onClose }) => <div data-testid="send-dialog">{documentId}<button onClick={onClose}>Sluiten</button></div>,
+}));
+
+const contracts = Array.from({ length: 17 }, (_, index) => ({
+  id: `contract-${index + 1}`,
+  tenant_id: `tenant-${index + 1}`,
+  tenant_name: `Huurder ${index + 1}`,
+  apartment_number: `Huis ${index + 1}`,
+  contract_number: `C-${index + 1}`,
+  start_date: '2026-01-01',
+  signed_at: index % 2 ? '2026-01-02' : null,
+  sign_token: 'token',
+}));
+const refresh = jest.fn().mockResolvedValue(undefined);
+
+function setValue(input, value) {
+  const prototype = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, 'value').set.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+describe('contracts in the desktop kiosk popup', () => {
+  let host;
+  let root;
+  let previousAct;
+  let previousWidth;
+  let previousMatchMedia;
+
+  beforeEach(() => {
+    previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+    previousWidth = window.innerWidth;
+    previousMatchMedia = window.matchMedia;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    window.innerWidth = 1280;
+    window.matchMedia = () => ({ matches: window.innerWidth >= 640 });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data: url === '/contracts/template'
+      ? { version: 'standaard', articles: [{ title: 'Artikel 1', paragraphs: ['Oude regel voor {{adres}}'] }] }
+      : [] }));
+    jest.spyOn(api, 'put').mockResolvedValue({});
+    jest.spyOn(api, 'delete').mockResolvedValue({});
+    useApiSWR.mockImplementation((key) => ({
+      data: key === '/contracts' ? contracts : key === '/tenants' ? [
+        { id: 'tenant-1', avatar_url: '/api/landing/asset/portrait-1' },
+        { id: 'tenant-2', id_photo_url: '/api/landing/asset/id-card-2' },
+      ] : [],
+      mutate: refresh, isLoading: false,
+    }));
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    window.innerWidth = previousWidth;
+    window.matchMedia = previousMatchMedia;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  const renderPage = () => root.render(<Contracts embedded desktopPopup />);
+
+  test('shows the tenant portrait, or initials when no portrait exists', async () => {
+    await act(async () => renderPage());
+    const first = host.querySelector('[data-testid="contract-row-contract-1"]');
+    const second = host.querySelector('[data-testid="contract-row-contract-2"]');
+    expect(first.querySelector('[data-testid="contract-tenant-avatar-contract-1"]').getAttribute('src')).toBe('/api/landing/asset/portrait-1');
+    expect(second.querySelector('img')).toBeNull();
+    expect(second.textContent).toContain('H2');
+  });
+
+  test('shows an unconfirmed delivery without claiming it was delivered', async () => {
+    useApiSWR.mockImplementation((key) => ({
+      data: key === '/contracts' ? [{ ...contracts[1], delivery: { status: 'unconfirmed', reason: 'Controleer verzending' } }] : [],
+      mutate: refresh, isLoading: false,
+    }));
+    await act(async () => renderPage());
+    const row = host.querySelector('[data-testid="contract-row-contract-2"]');
+    expect(row.textContent).toContain('Verzending onbevestigd');
+    expect(row.querySelector('[title="Controleer verzending"]')).not.toBeNull();
+  });
+
+  test('edits and saves the company contract template', async () => {
+    await act(async () => renderPage());
+    await act(async () => host.querySelector('[data-testid="contract-template-edit"]').click());
+    const paragraph = document.querySelector('[aria-label="Artikel 1, alinea 1"]');
+    expect(paragraph.value).toBe('Oude regel voor {{adres}}');
+    await act(async () => setValue(paragraph, 'Nieuwe regel voor {{adres}}'));
+    await act(async () => document.querySelector('[data-testid="contract-template-save"]').click());
+    expect(api.put).toHaveBeenCalledWith('/contracts/template', {
+      version: 'standaard', articles: [{ title: 'Artikel 1', paragraphs: ['Nieuwe regel voor {{adres}}'] }],
+    });
+    expect(document.querySelector('[data-testid="contract-template-modal"]')).toBeNull();
+  });
+
+  test('paginates and resets the page when searching or filtering', async () => {
+    await act(async () => renderPage());
+    const table = () => host.querySelector('[data-testid="kiosk-contracts-table"]');
+    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    await act(async () => host.querySelector('[aria-label="Pagina 3"]').click());
+    expect(table().textContent).toContain('Huurder 17');
+    await act(async () => host.querySelector('[data-testid="contract-filter-signed"]').click());
+    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().textContent).toContain('Huurder 2');
+    await act(async () => setValue(host.querySelector('[data-testid="contract-search"]'), 'C-10'));
+    expect(table().querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(table().textContent).toContain('Huurder 10');
+    await act(async () => setValue(host.querySelector('[data-testid="contract-search"]'), 'onbekend'));
+    expect(host.querySelector('[data-testid="contracts-empty"]')).not.toBeNull();
+  });
+
+  test('keeps PDF, sending, signature link, deletion and creation actions', async () => {
+    await act(async () => renderPage());
+    expect(host.querySelector('[data-testid="contract-pdf-contract-1"]').getAttribute('href')).toContain('/api/contracts/contract-1/pdf');
+    expect(host.querySelector('[data-testid="contract-link-contract-1"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="contract-link-contract-2"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="contract-email-contract-1"]').click());
+    expect(document.querySelector('[data-testid="send-dialog"]').textContent).toContain('contract-1');
+    await act(async () => document.querySelector('[data-testid="send-dialog"] button').click());
+    await act(async () => host.querySelector('[data-testid="contract-delete-contract-1"]').click());
+    expect(host.querySelector('[data-testid="embed-confirm"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="embed-confirm-ok"]').click());
+    expect(api.delete).toHaveBeenCalledWith('/contracts/contract-1');
+    await act(async () => host.querySelector('[data-testid="contract-new-btn"]').click());
+    expect(document.querySelector('[data-testid="contract-tenant"]')).not.toBeNull();
+  });
+
+  test('opens the new contract form above the desktop overview', async () => {
+    const modalHost = document.createElement('div');
+    document.body.appendChild(modalHost);
+    await act(async () => root.render(
+      <ModalHostContext.Provider value={modalHost}><Contracts embedded desktopPopup /></ModalHostContext.Provider>
+    ));
+    await act(async () => host.querySelector('[data-testid="contract-new-btn"]').click());
+    const modal = document.querySelector('[data-testid="contract-modal"]');
+    expect(modal.parentElement).toBe(document.body);
+    expect(modal.querySelector('[data-testid="contract-tenant"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-contracts-table"]')).not.toBeNull();
+    await act(async () => modal.querySelector('.ksm-header button').click());
+    expect(document.querySelector('[data-testid="contract-modal"]')).toBeNull();
+    modalHost.remove();
+  });
+
+  test('keeps the hosted new contract form on mobile', async () => {
+    window.innerWidth = 375;
+    const modalHost = document.createElement('div');
+    document.body.appendChild(modalHost);
+    await act(async () => root.render(
+      <ModalHostContext.Provider value={modalHost}><Contracts embedded desktopPopup /></ModalHostContext.Provider>
+    ));
+    await act(async () => window.dispatchEvent(new CustomEvent('kiosk-contract-new')));
+    expect(modalHost.querySelector('[data-testid="contract-modal"]')).not.toBeNull();
+    await act(async () => modalHost.querySelector('.ksm-header button').click());
+    modalHost.remove();
+  });
+
+  test('keeps the existing mobile list when the viewport changes', async () => {
+    await act(async () => renderPage());
+    await act(async () => {
+      window.innerWidth = 375;
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(host.querySelector('[data-testid="kiosk-contracts-table"]')).toBeNull();
+    expect(host.querySelector('[data-testid="contract-list-panel"]')).not.toBeNull();
+  });
+
+  test('reports contract loading errors without claiming there are no contracts', async () => {
+    useApiSWR.mockImplementation((key) => key === '/contracts'
+      ? { error: new Error('Contracten niet bereikbaar'), mutate: refresh }
+      : { data: [], mutate: refresh });
+    await act(async () => renderPage());
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Contracten niet bereikbaar');
+    expect(host.querySelector('[data-testid="contracts-empty"]')).toBeNull();
+  });
+});

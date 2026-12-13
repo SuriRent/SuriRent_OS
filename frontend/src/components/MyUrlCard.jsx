@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Copy, Check, Globe, Loader2, AlertCircle, ExternalLink, RefreshCw, Share2, QrCode, Printer } from 'lucide-react';
-import { api, formatError, openAuthedPdf } from '../lib/api';
+import { Copy, Check, Globe, Loader2, AlertCircle, ExternalLink, RefreshCw, Share2, QrCode } from 'lucide-react';
+import { api, formatError } from '../lib/api';
 import QrCodeModal from './QrCodeModal';
 
 function CopyButton({ value, testid }) {
@@ -26,7 +26,7 @@ function CopyButton({ value, testid }) {
 /** Reusable card showing the company's login URLs + live DNS status.
  *  `compact` = smaller version for dashboard overview. */
 
-function KioskUrlPill({ label, url, testid, onQr, onPrint }) {
+function KioskUrlPill({ label, url, testid, onQr }) {
   const [copied, setCopied] = useState(false);
   if (!url) return null;
   const copy = () => {
@@ -42,13 +42,6 @@ function KioskUrlPill({ label, url, testid, onQr, onPrint }) {
         <p className="text-[9px] uppercase tracking-widest font-black text-white/60">{label}</p>
         <p className="font-mono text-[10px] text-white truncate">{url.replace(/^https?:\/\//, '')}</p>
       </div>
-      {onPrint && (
-        <button type="button" onClick={onPrint} title="Print A6 huurportaal-poster"
-          data-testid={`${testid}-print`}
-          className="shrink-0 w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition">
-          <Printer className="w-3.5 h-3.5" />
-        </button>
-      )}
       {onQr && (
         <button type="button" onClick={onQr} title="Toon QR-code"
           data-testid={`${testid}-qr`}
@@ -219,12 +212,11 @@ export default function MyUrlCard({ compact = false }) {
           </div>
         )}
 
-        {/* Mijn Huurportaal — speciale "share" rij met print A6 poster */}
+        {/* Mijn Huurportaal */}
         {!compact && info.tenant_portal_url && (
           <KioskUrlPill label="Mijn Huurportaal · deel met huurders"
             url={info.tenant_portal_url} testid="my-url-tenant-portal"
             onQr={() => setQr({ kind: 'tenant_portal', label: 'Mijn Huurportaal', url: info.tenant_portal_url })}
-            onPrint={() => openAuthedPdf('/companies/me/portal-poster.pdf', { filename: 'huurportaal.pdf' })}
           />
         )}
 

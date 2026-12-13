@@ -22,7 +22,7 @@ import { setIosStatusBar } from '../lib/ios-status-bar';
 // Binnen een host (bv. kiosk-popup) opent het venster ín die popup i.p.v. over het hele scherm.
 export const ModalHostContext = createContext(null);
 
-export default function KeyboardSafeModal({ onClose, testId, children, className = '', maxWidthClass = 'sm:max-w-md', bottomSheet = false }) {
+export default function KeyboardSafeModal({ onClose, testId, children, className = '', maxWidthClass = 'sm:max-w-md', bottomSheet = false, portalToBody = false }) {
   const host = useContext(ModalHostContext);
   const kioskForm = Boolean(host || (typeof document !== 'undefined' && (
     document.body.classList.contains('kiosk-mode')
@@ -61,7 +61,7 @@ export default function KeyboardSafeModal({ onClose, testId, children, className
     };
   }, []);
 
-  if (host) {
+  if (host && !portalToBody) {
     return createPortal((
       <div className={`ksm-root ${kioskForm ? 'kiosk-form' : ''} absolute inset-0 z-[60] bg-white flex flex-col overflow-hidden ${className}`} data-testid={testId || 'ksm-modal'}>
         {children}

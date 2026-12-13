@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Check, CheckCircle2, FileSignature, Loader2, PenLine, QrCode } from 'lucide-react';
+import { Check, CheckCircle2, FileSignature, FileText, Loader2, PenLine, QrCode } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../lib/api';
 import SignaturePad from './SignaturePad';
 
@@ -39,6 +39,10 @@ function SignHere({ info, onSigned }) {
   };
   return (
     <div className="space-y-3">
+      <a href={`${process.env.REACT_APP_BACKEND_URL || ''}/api/contracts/sign/${encodeURIComponent(info.contract.sign_token)}/pdf`}
+        target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-bold text-[#FF5C00]">
+        <FileText className="w-4 h-4" /> Bekijk volledig contract (PDF)
+      </a>
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Volledige naam huurder" data-testid="contract-sign-name"
         className="w-full h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-orange-500 outline-none text-base" />
       <div data-testid="contract-sign-pad"><SignaturePad height={160} onChange={(url, has) => setSig(has ? url : '')} /></div>
@@ -100,6 +104,8 @@ export function KioskContractSignModal({ Shell, tenantId, onClose }) {
           <CheckCircle2 className="w-14 h-14 text-emerald-500 mx-auto" />
           <p className="text-lg font-black text-slate-900">Contract ondertekend</p>
           <p className="text-sm text-slate-500">{info.contract.contract_number} is nu actief.</p>
+          <div className="inline-block rounded-xl bg-white p-2"><QRCodeSVG value={signUrl(info.contract.sign_token)} size={140} level="M" /></div>
+          <p className="text-sm text-slate-500">Scan de QR-code om het ondertekende contract te downloaden.</p>
         </div>
       )}
       {info && !done && (

@@ -43,7 +43,7 @@ function ResultBox({ net, cur }) {
   );
 }
 
-export function TenantMoveOutModal({ tenant, onClose, onDone }) {
+export function TenantMoveOutModal({ tenant, onClose, onDone, portalToBody = false }) {
   const [date, setDate] = useState(today());
   const [preview, setPreview] = useState(null);
   const [items, setItems] = useState([{ description: '', amount: '' }]);
@@ -80,11 +80,11 @@ export function TenantMoveOutModal({ tenant, onClose, onDone }) {
           ...tenant,
           outstanding_after_move_out: done.amount_due,
           currency_at_move_out: done.currency,
-        }} onClose={() => setStep('receipt')} onDone={onDone} />
+        }} onClose={() => setStep('receipt')} onDone={onDone} portalToBody={portalToBody} />
       );
     }
     return (
-      <KeyboardSafeModal onClose={onDone} testId="moveout-receipt-modal">
+      <KeyboardSafeModal onClose={onDone} testId="moveout-receipt-modal" portalToBody={portalToBody}>
         <KeyboardSafeModal.Body>
           <DepositReceiptScreen deposit={done} onDone={onDone} autoPrint={step !== 'receipt'} />
           <p className="text-xs text-center text-slate-500 mt-3" data-testid="moveout-archived-note">Appartement staat weer op beschikbaar · huurder is gearchiveerd</p>
@@ -101,11 +101,11 @@ export function TenantMoveOutModal({ tenant, onClose, onDone }) {
     );
   }
   return (
-    <KeyboardSafeModal onClose={onClose} testId="moveout-modal">
+    <KeyboardSafeModal onClose={onClose} testId="moveout-modal" portalToBody={portalToBody} maxWidthClass={portalToBody ? 'sm:max-w-lg' : undefined}>
       <KeyboardSafeModal.Header>
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-black text-slate-900">Uitgang huurder</h3>
-          <button onClick={onClose} data-testid="moveout-close" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={onClose} aria-label="Sluiten" data-testid="moveout-close" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
         </div>
         <p className="text-sm text-slate-500 mt-1">
           {tenant.apartment_number ? `Appt. ${tenant.apartment_number} — ` : 'Geen appartement — '}{tenant.name}
@@ -211,7 +211,7 @@ function ReactivateModal({ tenant, onClose, onDone }) {
 
 const MONTHS = ['', 'jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 
-function SettleDebtModal({ tenant, onClose, onDone }) {
+function SettleDebtModal({ tenant, onClose, onDone, portalToBody = false }) {
   const due = tenant.outstanding_after_move_out || 0;
   const cur = tenant.currency_at_move_out || 'SRD';
   const [method, setMethod] = useState('contant');
@@ -270,7 +270,7 @@ function SettleDebtModal({ tenant, onClose, onDone }) {
   };
   if (paid) {
     return (
-      <KeyboardSafeModal onClose={onDone} testId="settle-debt-receipt">
+      <KeyboardSafeModal onClose={onDone} testId="settle-debt-receipt" portalToBody={portalToBody}>
         <KeyboardSafeModal.Body>
           <div className="flex flex-col items-center gap-3 text-center">
             <p className="text-lg font-black text-slate-900">Restschuld betaald</p>
@@ -289,7 +289,7 @@ function SettleDebtModal({ tenant, onClose, onDone }) {
     );
   }
   return (
-    <KeyboardSafeModal onClose={busy ? undefined : onClose} testId="settle-debt-modal">
+    <KeyboardSafeModal onClose={busy ? undefined : onClose} testId="settle-debt-modal" portalToBody={portalToBody}>
       <KeyboardSafeModal.Header><h3 className="text-xl font-black text-slate-900">Restschuld innen</h3><p className="text-sm text-slate-500">{tenant.name}</p></KeyboardSafeModal.Header>
       <KeyboardSafeModal.Body>
         {err && <div className="mb-3 p-2.5 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm" data-testid="settle-debt-error">{err}</div>}

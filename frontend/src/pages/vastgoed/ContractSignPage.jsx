@@ -57,7 +57,8 @@ export default function ContractSignPage() {
     );
   }
   const { contract, tenant, apartment } = info;
-  const apiBase = `${process.env.REACT_APP_BACKEND_URL}/api`;
+  const apiBase = `${process.env.REACT_APP_BACKEND_URL || ''}/api`;
+  const contractPdf = `${apiBase}/contracts/sign/${encodeURIComponent(token)}/pdf`;
 
   if (done) {
     return (
@@ -68,7 +69,7 @@ export default function ContractSignPage() {
           </div>
           <h1 className="text-3xl font-black text-slate-900 mb-2">Bedankt!</h1>
           <p className="text-slate-500 mb-6">Het contract is succesvol ondertekend.</p>
-          <a href={`${apiBase}/contracts/${contract.id}/pdf`} target="_blank" rel="noreferrer"
+          <a href={contractPdf} target="_blank" rel="noreferrer"
             data-testid="sign-download"
             className="inline-flex items-center gap-2 px-6 py-3 bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold rounded-xl">
             <FileText className="w-4 h-4" /> Download contract (PDF)
@@ -124,7 +125,7 @@ export default function ContractSignPage() {
           </div>
 
           <div className="mb-6">
-            <a href={`${apiBase}/contracts/${contract.id}/pdf`} target="_blank" rel="noreferrer"
+            <a href={contractPdf} target="_blank" rel="noreferrer"
               data-testid="sign-preview-pdf"
               className="inline-flex items-center gap-2 text-sm text-[#FF5C00] font-bold hover:underline">
               <FileText className="w-4 h-4" /> Bekijk volledig contract (PDF)
