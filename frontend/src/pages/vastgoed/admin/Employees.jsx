@@ -50,7 +50,7 @@ function PageHeader({ title, subtitle, action, hideTitle = false }) {
   );
 }
 
-function EmployeeForm({ initial, onCancel, onSaved }) {
+function EmployeeForm({ initial, onCancel, onSaved, portalToBody = false }) {
   const isStaff = localStorage.getItem('kiosk_staff') === '1';
   const protectedAdmin = isStaff && initial && (initial.app_role || 'admin') === 'admin';
   const [data, setData] = useState(() => ({
@@ -87,11 +87,11 @@ function EmployeeForm({ initial, onCancel, onSaved }) {
     { value: 'kiosk', label: 'Kiosk medewerker', desc: 'Toegang tot de kiosk behalve instellingen; betalingen direct geboekt' },
   ];
   return (
-    <KeyboardSafeModal onClose={onCancel} testId="employee-modal" maxWidthClass="sm:max-w-lg">
+    <KeyboardSafeModal onClose={onCancel} testId="employee-modal" maxWidthClass="sm:max-w-lg" portalToBody={portalToBody}>
       <KeyboardSafeModal.Header>
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-black text-slate-900">{initial ? 'Werknemer bewerken' : 'Nieuwe werknemer'}</h3>
-          <button onClick={onCancel} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={onCancel} aria-label="Sluiten" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
         </div>
       </KeyboardSafeModal.Header>
       <KeyboardSafeModal.Body>
@@ -351,7 +351,7 @@ export default function Employees({ embedded = false }) {
         onPin={setPinFor} onEdit={setEditing} onDelete={delEmp}
         payroll={payroll} payrollControls={payrollControls} onPayout={setPayoutFor} />
       {payoutModal}
-      {(editing || creatingEmp) && <EmployeeForm initial={editing}
+      {(editing || creatingEmp) && <EmployeeForm initial={editing} portalToBody={!editing}
         onCancel={() => { setEditing(null); setCreatingEmp(false); }}
         onSaved={() => { setEditing(null); setCreatingEmp(false); load(); }} />}
       {pinFor && <KioskPinModal employee={pinFor} onCancel={() => setPinFor(null)} onSaved={() => { setPinFor(null); load(); }} />}

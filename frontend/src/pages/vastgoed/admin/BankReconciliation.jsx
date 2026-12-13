@@ -105,7 +105,7 @@ async function renderPdfPages(file, worker) {
   return pages.join('\n');
 }
 
-function BankReconciliation({ kioskLayout = false, embedded = false }) {
+function BankReconciliation({ kioskLayout = false, embedded = false, desktopPopup = false }) {
   const [tenants, setTenants] = useState([]);
   const [tenantsError, setTenantsError] = useState('');
   const [rows, setRows] = useState([]);
@@ -394,7 +394,7 @@ function BankReconciliation({ kioskLayout = false, embedded = false }) {
 
   return (
     <div className={containerClass} data-testid="bank-reconciliation-page">
-      <div className="mx-auto w-full max-w-6xl space-y-4">
+      <div className={`mx-auto w-full max-w-6xl space-y-4 ${desktopPopup ? 'lg:max-w-none' : ''}`}>
         {!embedded && (
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">

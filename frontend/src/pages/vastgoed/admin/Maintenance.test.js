@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../../lib/api';
 import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
+import { ModalHostContext } from '../../../components/KeyboardSafeModal';
 import Maintenance from './Maintenance';
 
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
@@ -22,13 +23,7 @@ jest.mock('../../../components/KioskFx', () => ({
   FxRow: ({ testId, title, actions }) => <div data-testid={testId}>{title}{actions}</div>,
   FxIconBtn: ({ children, onClick, testId }) => <button data-testid={testId} onClick={onClick}>{children}</button>,
 }));
-jest.mock('../../../components/KeyboardSafeModal', () => {
-  const Modal = ({ children, testId }) => <div data-testid={testId}>{children}</div>;
-  Modal.Header = ({ children }) => <div>{children}</div>;
-  Modal.Body = ({ children }) => <div>{children}</div>;
-  Modal.Footer = ({ children }) => <div>{children}</div>;
-  return Modal;
-});
+jest.mock('../../../lib/use-visual-viewport-position', () => () => {});
 
 const tickets = [
   ...Array.from({ length: 10 }, (_, index) => ({
@@ -44,6 +39,50 @@ const tickets = [
 const apartments = [{ id: 'a', number: 'A1', tenant_name: 'Ada' }];
 
 beforeEach(() => { mockItems = tickets; mockApartments = apartments; mockError = null; });
+
+test('desktop opent een apart ticketvenster en behoudt het overzicht', async () => {
+  const width = window.innerWidth;
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const host = document.createElement('div');
+  const modalHost = document.createElement('div');
+  document.body.append(host, modalHost);
+  const root = createRoot(host);
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { id: 'new-ticket' } });
+  try {
+    await act(async () => root.render(<ModalHostContext.Provider value={modalHost}><Maintenance embedded /></ModalHostContext.Provider>));
+    await act(async () => host.querySelector('[data-testid="maint-new-btn"]').click());
+    const modal = document.querySelector('[data-testid="maint-modal"]');
+    expect(modal.parentElement).toBe(document.body);
+    expect(modalHost.querySelector('[data-testid="maint-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-maint-table"]')).not.toBeNull();
+    expect(modal.querySelector('[data-testid="maint-save"]').disabled).toBe(true);
+    await act(async () => {
+      const apartment = modal.querySelector('[data-testid="maint-apt"]');
+      apartment.value = 'a';
+      apartment.dispatchEvent(new Event('change', { bubbles: true }));
+      const title = modal.querySelector('[data-testid="maint-title"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(title, 'Lekkende kraan');
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => modal.querySelector('[data-testid="maint-save"]').click());
+    expect(post).toHaveBeenCalledWith('/maintenance', expect.objectContaining({ apartment_id: 'a', title: 'Lekkende kraan' }));
+    expect(document.querySelector('[data-testid="maint-modal"]')).toBeNull();
+    expect(mockRefetch).toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="maint-new-btn"]').click());
+    await act(async () => document.querySelector('[data-testid="maint-modal"] [aria-label="Sluiten"]').click());
+    expect(document.querySelector('[data-testid="maint-modal"]')).toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-maint-table"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    post.mockRestore();
+    host.remove();
+    modalHost.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
 
 test('desktop groups by apartment, searches tickets and keeps ticket actions in details', async () => {
   const width = window.innerWidth;
@@ -102,16 +141,20 @@ test('mobile embedded maintenance keeps the ticket list', async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
   const host = document.createElement('div');
-  document.body.appendChild(host);
+  const modalHost = document.createElement('div');
+  document.body.append(host, modalHost);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<Maintenance embedded />));
+    await act(async () => root.render(<ModalHostContext.Provider value={modalHost}><Maintenance embedded /></ModalHostContext.Provider>));
     expect(host.querySelector('[data-testid="maint-card-a0"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kiosk-maint-table"]')).toBeNull();
     expect(host.querySelector('[data-testid="maint-start-a0"]')).not.toBeNull();
+    await act(async () => window.dispatchEvent(new Event('kiosk-maint-new')));
+    expect(modalHost.querySelector('[data-testid="maint-modal"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    modalHost.remove();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }

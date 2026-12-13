@@ -9,7 +9,9 @@ dezelfde visuele taal.
 import io
 import hashlib
 import base64
+import html
 import os
+import re
 from datetime import datetime
 from invoice_payments import with_invoice_fine_label
 from reportlab.lib.pagesizes import A4, A6
@@ -1534,97 +1536,7 @@ def receipt_pdf(payment: dict) -> bytes:
 
 
 # ============== Contract PDF ==============
-def contract_pdf(contract: dict, tenant: dict, apartment: dict,
-                 id_photo_bytes: bytes | None = None,
-                 id_photo_back_bytes: bytes | None = None,
-                 signature_bytes: bytes | None = None,
-                 landlord_signature_bytes: bytes | None = None) -> bytes:
-    """Officiële HUUROVEREENKOMST — Surinaams recht.
-
-    Volgt de door de opdrachtgever vastgestelde structuur met 10 artikelen.
-    Missende gegevens (geboortedatum, ID-nummers) worden als invulregel
-    weergegeven zodat de PDF met pen kan worden aangevuld en dubbel worden
-    ondertekend.
-
-    Handtekeningen (`signature_bytes` voor huurder, `landlord_signature_bytes`
-    voor verhuurder) worden inline op de contract-pagina zelf gerenderd
-    boven de "Handtekening:" tekst. NIET meer als aparte bijlage.
-
-    `id_photo_bytes` (voorkant) en `id_photo_back_bytes` (achterkant)
-    komen als Bijlage 1 en 2 aan het eind van het document.
-    """
-    s = _styles()
-    el = []
-    _brand_header(el, contract)
-
-    # === Titel ===
-    title_style = ParagraphStyle(
-        name="ContractTitle", parent=s["Normal"],
-        fontName="Helvetica-Bold", fontSize=18, textColor=DARK,
-        leading=22, alignment=1, spaceBefore=6, spaceAfter=14,
-    )
-    el.append(Paragraph("HUUROVEREENKOMST", title_style))
-
-    # === Body & artikel stijlen ===
-    body = ParagraphStyle(
-        name="ContractBody", parent=s["Normal"],
-        fontName="Helvetica", fontSize=10, textColor=DARK,
-        leading=14, spaceAfter=6, alignment=0,
-    )
-    art = ParagraphStyle(
-        name="ContractArticle", parent=s["Normal"],
-        fontName="Helvetica-Bold", fontSize=11, textColor=DARK,
-        leading=14, spaceBefore=10, spaceAfter=4,
-    )
-    small = ParagraphStyle(
-        name="ContractSmall", parent=s["Normal"],
-        fontName="Helvetica", fontSize=9, textColor=MUTED, leading=12,
-    )
-
-    # Placeholder voor missende gegevens — user vult met pen aan bij ondertekenen
-    UNSET = "____________________"
-
-    landlord_name = contract.get("landlord") or contract.get("company_name") or UNSET
-    landlord_dob = contract.get("landlord_dob") or UNSET
-    landlord_id = contract.get("landlord_id") or UNSET
-
-    tenant_name = tenant.get("name") or UNSET
-    tenant_dob = tenant.get("birth_date") or tenant.get("dob") or UNSET
-    tenant_id = tenant.get("id_number") or tenant.get("id_no") or UNSET
-
-    apt_number = apartment.get("number") or UNSET
-    apt_address = apartment.get("address") or contract.get("company_address") or UNSET
-    cur = apartment.get("currency", "SRD")
-    rent_amount = _fmt_money(apartment.get("rent_amount", 0), cur)
-    # "Zegge" — huurprijs in woorden voor extra juridische zekerheid
-    rent_words = number_to_nl_words(apartment.get("rent_amount", 0))
-    cur_word = {"SRD": "Surinaamse dollars", "USD": "Amerikaanse dollars",
-                "EUR": "euro"}.get(cur, cur)
-    rent_zegge = f"zegge: {rent_words} {cur_word}"
-    start_date = contract.get("start_date") or UNSET
-
-    # === Ondergetekenden ===
-    el.append(Paragraph("<b>Ondergetekenden</b>", body))
-    el.append(Paragraph(
-        f"De heer/mevrouw <b>{landlord_name}</b>,<br/>"
-        f"Geboren op: {landlord_dob},<br/>"
-        f"ID-nummer: {landlord_id},<br/>"
-        "hierna te noemen: &quot;<b>Verhuurder</b>&quot;,",
-        body,
-    ))
-    el.append(Paragraph("en", body))
-    el.append(Paragraph(
-        f"<b>{tenant_name}</b>,<br/>"
-        f"geboren op: {tenant_dob},<br/>"
-        f"ID-nummer: {tenant_id},<br/>"
-        "hierna te noemen: &quot;<b>Huurder</b>&quot;,",
-        body,
-    ))
-    el.append(Paragraph(
-        "verklaren met elkaar de volgende huurovereenkomst te zijn aangegaan.",
-        body,
-    ))
-
+def _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date):
     # === Artikel 1 ===
     el.append(Paragraph("Artikel 1 – Het gehuurde", art))
     el.append(Paragraph(
@@ -1791,6 +1703,141 @@ def contract_pdf(contract: dict, tenant: dict, apartment: dict,
         body,
     ))
 
+
+
+def default_contract_articles():
+    body = ParagraphStyle("ContractTemplateBody")
+    art = ParagraphStyle("ContractTemplateArticle")
+    elements = []
+    _contract_standard_articles(
+        elements, body, art, "{{adres}}", "{{appartement}}",
+        "{{huurprijs}}", "{{huurprijs_woorden}}", "{{ingangsdatum}}",
+    )
+    articles = []
+    for element in elements:
+        text = re.sub(r"<br\s*/?>", "\n", element.text, flags=re.IGNORECASE)
+        text = html.unescape(re.sub(r"<[^>]*>", "", text)).replace("\xa0", " ").strip()
+        if element.style is art:
+            articles.append({"title": text, "paragraphs": []})
+        else:
+            articles[-1]["paragraphs"].append(text)
+    return articles
+
+
+def _append_contract_template_articles(el, articles, body, art, values):
+    def render(text):
+        def substitute(match):
+            return str(values.get(match.group(1), match.group(0)))
+        return html.escape(re.sub(r"\{\{([a-z_]+)\}\}", substitute, text)).replace("\n", "<br/>")
+
+    for article in articles:
+        el.append(Paragraph(render(article["title"]), art))
+        for paragraph in article["paragraphs"]:
+            el.append(Paragraph(render(paragraph), body))
+
+
+def contract_pdf(contract: dict, tenant: dict, apartment: dict,
+                 id_photo_bytes: bytes | None = None,
+                 id_photo_back_bytes: bytes | None = None,
+                 signature_bytes: bytes | None = None,
+                 landlord_signature_bytes: bytes | None = None) -> bytes:
+    """Officiële HUUROVEREENKOMST — Surinaams recht.
+
+    Volgt de door de opdrachtgever vastgestelde structuur met 10 artikelen.
+    Missende gegevens (geboortedatum, ID-nummers) worden als invulregel
+    weergegeven zodat de PDF met pen kan worden aangevuld en dubbel worden
+    ondertekend.
+
+    Handtekeningen (`signature_bytes` voor huurder, `landlord_signature_bytes`
+    voor verhuurder) worden inline op de contract-pagina zelf gerenderd
+    boven de "Handtekening:" tekst. NIET meer als aparte bijlage.
+
+    `id_photo_bytes` (voorkant) en `id_photo_back_bytes` (achterkant)
+    komen als Bijlage 1 en 2 aan het eind van het document.
+    """
+    s = _styles()
+    el = []
+    _brand_header(el, contract)
+
+    # === Titel ===
+    title_style = ParagraphStyle(
+        name="ContractTitle", parent=s["Normal"],
+        fontName="Helvetica-Bold", fontSize=18, textColor=DARK,
+        leading=22, alignment=1, spaceBefore=6, spaceAfter=14,
+    )
+    el.append(Paragraph("HUUROVEREENKOMST", title_style))
+
+    # === Body & artikel stijlen ===
+    body = ParagraphStyle(
+        name="ContractBody", parent=s["Normal"],
+        fontName="Helvetica", fontSize=10, textColor=DARK,
+        leading=14, spaceAfter=6, alignment=0,
+    )
+    art = ParagraphStyle(
+        name="ContractArticle", parent=s["Normal"],
+        fontName="Helvetica-Bold", fontSize=11, textColor=DARK,
+        leading=14, spaceBefore=10, spaceAfter=4,
+    )
+    small = ParagraphStyle(
+        name="ContractSmall", parent=s["Normal"],
+        fontName="Helvetica", fontSize=9, textColor=MUTED, leading=12,
+    )
+
+    # Placeholder voor missende gegevens — user vult met pen aan bij ondertekenen
+    UNSET = "____________________"
+
+    landlord_name = contract.get("landlord") or contract.get("company_name") or UNSET
+    landlord_dob = contract.get("landlord_dob") or UNSET
+    landlord_id = contract.get("landlord_id") or UNSET
+
+    tenant_name = tenant.get("name") or UNSET
+    tenant_dob = tenant.get("birth_date") or tenant.get("dob") or UNSET
+    tenant_id = tenant.get("id_number") or tenant.get("id_no") or UNSET
+
+    apt_number = apartment.get("number") or UNSET
+    apt_address = apartment.get("address") or contract.get("company_address") or UNSET
+    cur = apartment.get("currency", "SRD")
+    rent_amount = _fmt_money(apartment.get("rent_amount", 0), cur)
+    # "Zegge" — huurprijs in woorden voor extra juridische zekerheid
+    rent_words = number_to_nl_words(apartment.get("rent_amount", 0))
+    cur_word = {"SRD": "Surinaamse dollars", "USD": "Amerikaanse dollars",
+                "EUR": "euro"}.get(cur, cur)
+    rent_zegge = f"zegge: {rent_words} {cur_word}"
+    start_date = contract.get("start_date") or UNSET
+
+    # === Ondergetekenden ===
+    el.append(Paragraph("<b>Ondergetekenden</b>", body))
+    el.append(Paragraph(
+        f"De heer/mevrouw <b>{landlord_name}</b>,<br/>"
+        f"Geboren op: {landlord_dob},<br/>"
+        f"ID-nummer: {landlord_id},<br/>"
+        "hierna te noemen: &quot;<b>Verhuurder</b>&quot;,",
+        body,
+    ))
+    el.append(Paragraph("en", body))
+    el.append(Paragraph(
+        f"<b>{tenant_name}</b>,<br/>"
+        f"geboren op: {tenant_dob},<br/>"
+        f"ID-nummer: {tenant_id},<br/>"
+        "hierna te noemen: &quot;<b>Huurder</b>&quot;,",
+        body,
+    ))
+    el.append(Paragraph(
+        "verklaren met elkaar de volgende huurovereenkomst te zijn aangegaan.",
+        body,
+    ))
+
+    if contract.get("template_articles"):
+        _append_contract_template_articles(el, contract["template_articles"], body, art, {
+            "adres": apt_address,
+            "appartement": apt_number,
+            "huurprijs": rent_amount,
+            "huurprijs_woorden": rent_zegge,
+            "ingangsdatum": start_date,
+        })
+    else:
+        _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date)
+
     el.append(Spacer(1, 10))
     el.append(Paragraph(
         "Aldus in tweevoud opgemaakt en ondertekend te <b>Paramaribo, Suriname</b>.",
@@ -1891,7 +1938,7 @@ def contract_pdf(contract: dict, tenant: dict, apartment: dict,
         except Exception:
             when = signed
         el.append(Paragraph(
-            f"<i>Digitaal ondertekend door: {contract.get('signed_by') or tenant_name} · {when}</i>",
+            f"<i>Digitaal ondertekend door: {html.escape(str(contract.get('signed_by') or tenant_name))} · {html.escape(str(when))}</i>",
             small,
         ))
 

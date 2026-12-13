@@ -783,7 +783,7 @@ function DetailRow({ label, value }) {
 // =====================================================================
 // Payment creation modal
 // =====================================================================
-function PaymentForm({ tenants, onCancel, onSaved, initialInvoice = null }) {
+function PaymentForm({ tenants, onCancel, onSaved, initialInvoice = null, popup = false }) {
   const [data, setData] = useState(() => {
     const base = {
       tenant_id: '', amount: 0, currency: 'SRD', method: 'contant', category: 'huur',
@@ -836,7 +836,7 @@ function PaymentForm({ tenants, onCancel, onSaved, initialInvoice = null }) {
   };
 
   return (
-    <KeyboardSafeModal onClose={onCancel} testId="payment-modal" maxWidthClass="sm:max-w-lg">
+    <KeyboardSafeModal onClose={onCancel} testId="payment-modal" maxWidthClass="sm:max-w-lg" portalToBody={popup}>
       <KeyboardSafeModal.Header>
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-black text-slate-900">Nieuwe betaling</h3>
@@ -1678,7 +1678,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
       </>)}
 
       {/* MODALS */}
-      {creating && <PaymentForm tenants={tenants} initialInvoice={prefillInvoice}
+      {creating && <PaymentForm tenants={tenants} initialInvoice={prefillInvoice} popup={desktopKiosk}
         onCancel={() => { setCreating(false); setPrefillInvoice(null); }}
         onSaved={() => { setCreating(false); setPrefillInvoice(null); load(); }} />}
       {approveFor && (

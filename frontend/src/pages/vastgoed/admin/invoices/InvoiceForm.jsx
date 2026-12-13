@@ -16,7 +16,7 @@ const INLINE = { Root: ({ children }) => <div className="space-y-4" data-testid=
 const MODAL = { Root: KeyboardSafeModal, Header: KeyboardSafeModal.Header, Body: KeyboardSafeModal.Body, Footer: KeyboardSafeModal.Footer };
 
 // `inline` = zonder eigen popup, voor gebruik binnen een bestaande popup (kiosk).
-export default function InvoiceForm({ tenants, onCancel, onSaved, inline = false, initialTenantId = '' }) {
+export default function InvoiceForm({ tenants, onCancel, onSaved, inline = false, initialTenantId = '', portalToBody = false }) {
   const W = inline ? INLINE : MODAL;
   const today = new Date();
   const [mode, setMode] = useState('normal'); // 'normal' | 'historical'
@@ -70,30 +70,35 @@ export default function InvoiceForm({ tenants, onCancel, onSaved, inline = false
   const isHist = mode === 'historical';
   const canSave = data.tenant_id
     && (!isHist || (Number(String(hist.amount).replace(',', '.')) > 0 && hist.description.trim() && hist.period_month && hist.period_year));
+  const popupMode = portalToBody && !inline;
+
+  const modeToggle = (
+    <div className={`grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 ${popupMode ? 'mb-4' : 'mt-3'}`} data-testid="invoice-mode-toggle">
+      <button type="button" onClick={() => setMode('normal')} data-testid="invoice-mode-normal" aria-pressed={mode === 'normal'}
+        className={`kiosk-theme-control rounded-lg font-bold flex items-center justify-center gap-1.5 transition ${popupMode ? 'min-w-0 min-h-12 px-2 text-sm' : 'h-9 text-xs'} ${mode === 'normal' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
+        <Calendar className={popupMode ? 'h-4 w-4 shrink-0' : 'h-3.5 w-3.5'} /> Nieuwe factuur
+      </button>
+      <button type="button" onClick={() => setMode('historical')} data-testid="invoice-mode-historical" aria-pressed={mode === 'historical'}
+        className={`kiosk-theme-control rounded-lg font-bold flex items-center justify-center gap-1.5 transition ${popupMode ? 'min-w-0 min-h-12 px-2 text-sm' : 'h-9 text-xs'} ${mode === 'historical' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
+        <History className={popupMode ? 'h-4 w-4 shrink-0' : 'h-3.5 w-3.5'} /> Historische achterstand
+      </button>
+    </div>
+  );
 
   return (
-    <W.Root onClose={onCancel} testId="invoice-modal">
+    <W.Root onClose={onCancel} testId="invoice-modal" portalToBody={portalToBody} maxWidthClass={popupMode ? 'sm:max-w-lg' : undefined}>
       <W.Header>
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-black text-slate-900">
             {isHist ? 'Historische factuur' : 'Nieuwe factuur'}
           </h3>
-          {!inline && <button onClick={onCancel} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>}
+          {!inline && <button type="button" onClick={onCancel} aria-label="Sluiten" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>}
         </div>
-        {/* Segmented toggle — Normaal vs Historisch */}
-        <div className="mt-3 grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl" data-testid="invoice-mode-toggle">
-          <button type="button" onClick={() => setMode('normal')} data-testid="invoice-mode-normal" aria-pressed={mode === 'normal'}
-            className={`kiosk-theme-control h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${mode === 'normal' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
-            <Calendar className="w-3.5 h-3.5" /> Nieuwe factuur
-          </button>
-          <button type="button" onClick={() => setMode('historical')} data-testid="invoice-mode-historical" aria-pressed={mode === 'historical'}
-            className={`kiosk-theme-control h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${mode === 'historical' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>
-            <History className="w-3.5 h-3.5" /> Historische achterstand
-          </button>
-        </div>
+        {!popupMode && modeToggle}
       </W.Header>
 
       <W.Body>
+        {popupMode && modeToggle}
         {error && <div className="mb-4 p-2.5 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm" data-testid="invoice-error">{error}</div>}
         <div className="space-y-3">
           <div>

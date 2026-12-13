@@ -26,6 +26,7 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
     ? { Page: KIOSK_ADMIN_PAGES.instellingen.Page, label: inst.label, Icon: inst.icon }
     : KIOSK_ADMIN_PAGES[id];
   const nw = NEW[id];
+  const desktopTable = ['locaties', 'appartementen', 'huurders', 'contracten', 'regelingen'].includes(id);
   const bodyCls = inst ? 'kiosk-admin-active' : 'kiosk-popup-active';
   useEffect(() => {
     document.body.classList.add(bodyCls);
@@ -37,9 +38,9 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
       <Plus className="w-4 h-4" /> {nw.label}
     </button>
   ) : null;
-  const hasDetailNavigation = id === 'facturen' || id === 'betalingen' || id === 'onderhoud' || id === 'sms';
+  const hasDetailNavigation = id === 'facturen' || id === 'betalingen' || id === 'onderhoud' || id === 'sms' || id === 'regelingen';
   const headerAction = hasDetailNavigation && detailBack ? (
-    <button type="button" onClick={detailBack} data-testid={id === 'facturen' ? 'kiosk-inv-detail-back' : id === 'betalingen' ? 'kiosk-pay-detail-back' : id === 'onderhoud' ? 'kiosk-maint-detail-back' : 'kiosk-sms-detail-back'}
+    <button type="button" onClick={detailBack} data-testid={id === 'facturen' ? 'kiosk-inv-detail-back' : id === 'betalingen' ? 'kiosk-pay-detail-back' : id === 'onderhoud' ? 'kiosk-maint-detail-back' : id === 'regelingen' ? 'kiosk-plan-detail-back' : 'kiosk-sms-detail-back'}
       className="inline-flex h-14 shrink-0 items-center justify-center gap-2 rounded-2xl bg-slate-100 px-4 text-sm font-bold text-slate-700 hover:bg-slate-200">
       <ArrowLeft className="h-5 w-5" /> Terug
     </button>
@@ -47,10 +48,11 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
   return (
     <Shell title={label} subtitle={id === 'bankreconciliatie' ? 'MT940, OFX, CSV of PDF/afbeelding met OCR' : undefined}
       Icon={Icon} testId={`kiosk-popup-${id}`} onClose={onClose} footer={footer} headerAction={headerAction}
+      footerClassName={desktopTable || id === 'borg' ? 'md:hidden' : ''}
       wide xwide tall fullscreenMobile>
       <Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}>
         {inst ? <Page embedded section={inst.id} /> : (
-          <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}><Page embedded {...(hasDetailNavigation ? { onDetailNavigationChange } : {})} /></div></KioskFxCtx.Provider>
+          <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}><Page embedded {...(desktopTable || id === 'bankreconciliatie' ? { desktopPopup: true } : {})} {...(hasDetailNavigation ? { onDetailNavigationChange } : {})} /></div></KioskFxCtx.Provider>
         )}
       </Suspense>
     </Shell>

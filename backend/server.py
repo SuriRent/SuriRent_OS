@@ -40,7 +40,7 @@ import logging as _logging
 from pdf_gen import (
     receipt_pdf_blue_house as receipt_pdf,
     invoice_bon_pdf as invoice_pdf,
-    contract_pdf, deposit_refund_pdf, payslip_pdf,
+    contract_pdf, default_contract_articles, deposit_refund_pdf, payslip_pdf,
     payment_plan_pdf,
     onboarding_pdf, _make_qr_png,
     reminder_pdf_blue_house,
@@ -533,7 +533,7 @@ TENANT_SCOPED_COLLECTIONS = [
 # kiosk-koppelingen, betalingsregelingen, stroom, notities, boetes, ID-foto's
 # en logo's (landing_assets) en bankafschriften. Sleutel = unieke veldnaam.
 BACKUP_EXTRA_COLLECTIONS = {
-    "company_settings": "company_id", "company_landings": "id",
+    "company_settings": "company_id", "company_landings": "id", "contract_templates": "company_id",
     "payment_plans": "id", "payment_plan_installments": "id", "payment_plan_reminders": "id",
     "tenant_notes": "id", "fines": "id", "power_devices": "id", "power_log": "id",
     "kiosk_pins": "company_id", "kiosk_printers": "id", "kiosk_id_owners": "kiosk_id",
@@ -688,6 +688,7 @@ async def lifespan(app: FastAPI):
     await db.apartments.create_index([("company_id", 1), ("location_id", 1)])
     await db.locations.create_index([("company_id", 1), ("name", 1)])
     await db.contracts.create_index([("company_id", 1), ("created_at", -1)])
+    await db.contract_templates.create_index("company_id", unique=True)
     await db.deposits.create_index([("company_id", 1), ("created_at", -1)])
     await db.maintenance.create_index([("company_id", 1), ("created_at", -1)])
     await db.salaries.create_index([("company_id", 1), ("paid_at", -1)])
@@ -986,6 +987,7 @@ async def lifespan(app: FastAPI):
 
     from routes.rent_checkout import poll_pending
     rent_checkout_task = asyncio.create_task(poll_pending())
+    contract_delivery_task = asyncio.create_task(_contract_delivery_loop())
     salary_delivery_task = asyncio.create_task(_salary_delivery_loop())
     utility_delivery_task = asyncio.create_task(_utility_delivery_loop())
     utility_cash_recovery_task = asyncio.create_task(_utility_cash_recovery_loop())
@@ -995,6 +997,11 @@ async def lifespan(app: FastAPI):
     sms_fallback_task.cancel()
     try:
         await sms_fallback_task
+    except asyncio.CancelledError:
+        pass
+    contract_delivery_task.cancel()
+    try:
+        await contract_delivery_task
     except asyncio.CancelledError:
         pass
     utility_cash_recovery_task.cancel()
@@ -3260,7 +3267,7 @@ async def superadmin_wipe_all_companies(
     # 2) Scoped collections — alles verwijderen waar company_id NIET in demo_ids
     scoped_collections = [
         "ai_sessions", "apartments", "audit_log", "bank_statements",
-        "cash_book", "company_settings", "contracts", "customer_display", "customer_displays",
+        "cash_book", "company_settings", "contract_templates", "contracts", "customer_display", "customer_displays",
         "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld",
         "kiosk_pins", "landing_leads", "locations", "maintenance",
         "payment_plan_installments", "payment_plans", "payments", "push_subs",
@@ -8878,7 +8885,7 @@ async def tenant_portal_payments(tenant=Depends(get_tenant_session)):
 
 @api.get("/tenant-portal/contracts")
 async def tenant_portal_contracts(tenant=Depends(get_tenant_session)):
-    docs = await db.contracts.find({"tenant_id": tenant["id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    docs = await db.contracts.find({"tenant_id": tenant["id"]}, {"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0}).sort("created_at", -1).to_list(50)
     return [await _enrich_contract(d) for d in docs]
 
 
@@ -10388,6 +10395,7 @@ async def _link_tenant_apartment(cid: str, tenant_id: str, apartment_id: str) ->
             seq = await _next_seq(f"contract_{year}")
             company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1})
             settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "invoicing": 1})
+            template = await _company_contract_template(cid)
             await db.contracts.insert_one({
                 "id": new_id(), "company_id": cid, "contract_number": f"HC{year}-{seq:04d}",
                 "tenant_id": tenant_id, "apartment_id": apartment_id,
@@ -10398,6 +10406,8 @@ async def _link_tenant_apartment(cid: str, tenant_id: str, apartment_id: str) ->
                 "status": "draft", "active": False, "sign_token": secrets.token_urlsafe(24),
                 "signed_at": None, "signed_by": None, "signed_ip": None,
                 "created_at": iso(now_utc()), "auto_created_from_tenant": True,
+                **({"template_articles": template["articles"], "template_version": template["version"]}
+                   if template["version"] != "standaard" else {}),
             })
     except Exception as _e:  # noqa: BLE001
         print(f"[auto-contract on tenant] create failed: {_e}")
@@ -14318,14 +14328,9 @@ async def _kiosk_active_receipt_period(company_id: str) -> dict:
         month, year = today.month, today.year
 
     start = datetime(year, month, 1, tzinfo=timezone.utc)
-    end = (
-        datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-        if month == 12 else datetime(year, month + 1, 1, tzinfo=timezone.utc)
-    )
     return {"$or": [
         {"period_month": month, "period_year": year},
-        {"period_month": None, "period_year": None,
-         "paid_at": {"$gte": start.isoformat(), "$lt": end.isoformat()}},
+        {"paid_at": {"$gte": start.isoformat()}},
     ]}
 
 
@@ -14339,10 +14344,10 @@ async def kiosk_print_log(since: Optional[str] = None, employee: Optional[str] =
     pay_proj = {"_id": 0, "id": 1, "receipt_number": 1, "amount": 1, "currency": 1, "tenant_id": 1,
                 "method": 1, "status": 1, "paid_at": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1,
                 "apartment_id": 1, "bank_country": 1, "bank_statement_id": 1}
-    pays = await db.payments.find(pq, pay_proj).to_list(1000)
+    pays = await db.payments.find(pq, pay_proj).to_list(None)
     # Admin-print-status ook voor betalingen zonder print-event.
     all_logs = {l["payment_id"]: l for l in await db.kiosk_print_log.find(
-        {"company_id": cid, "payment_id": {"$in": [p["id"] for p in pays]}}, {"_id": 0}).to_list(2000)}
+        {"company_id": cid, "payment_id": {"$in": [p["id"] for p in pays]}}, {"_id": 0}).to_list(None)}
     t_by = await _by_id("tenants", [p.get("tenant_id") for p in pays], {"name": 1, "apartment_id": 1})
     apt_ids = [
         p.get("apartment_id") or t_by.get(p.get("tenant_id"), {}).get("apartment_id")
@@ -14389,11 +14394,11 @@ async def kiosk_print_log_employees(since: Optional[str] = None, _session=Depend
     pays = await db.payments.find(
         {"company_id": cid, **period_filter},
         {"_id": 0, "id": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1},
-    ).to_list(1000)
+    ).to_list(None)
     logs = await db.kiosk_print_log.find(
         {"company_id": cid, "payment_id": {"$in": [p["id"] for p in pays]}},
         {"_id": 0, "payment_id": 1, "emp_key": 1, "employee_name": 1},
-    ).to_list(2000)
+    ).to_list(None)
     logs_by_payment = {log["payment_id"]: log for log in logs}
     emps = {}
     for payment in pays:
@@ -16629,6 +16634,14 @@ async def sms_receipt_image(token: str):
         if not invoice:
             raise HTTPException(status_code=404, detail="Factuur niet beschikbaar")
         response = await _invoice_image_response(invoice)
+    elif link.get("document_type") == "contract":
+        contract = await db.contracts.find_one({
+            "id": link["contract_id"], "company_id": link["company_id"],
+            "signed_at": {"$ne": None},
+        }, {"_id": 0, "signed_pdf_b64": 1})
+        if not contract or not contract.get("signed_pdf_b64"):
+            raise HTTPException(status_code=404, detail="Contract niet beschikbaar")
+        response = _pdf_response(base64.b64decode(contract["signed_pdf_b64"], validate=True), "huurovereenkomst.pdf")
     elif link.get("document_type") == "salary_payout":
         try:
             period_id, payout_id = link["salary_payout_id"].split(":", 1)
@@ -16742,6 +16755,63 @@ async def tenant_reminder_image(tenant_id: str):
 # =====================================================================
 # Contracts
 # =====================================================================
+class ContractTemplateArticle(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    paragraphs: List[str] = Field(min_length=1, max_length=50)
+
+
+class ContractTemplateUpdate(BaseModel):
+    version: str
+    articles: List[ContractTemplateArticle] = Field(min_length=1, max_length=50)
+
+
+async def _company_contract_template(cid: str) -> dict:
+    doc = await db.contract_templates.find_one({"company_id": cid}, {"_id": 0})
+    if not doc:
+        return {"version": "standaard", "articles": default_contract_articles()}
+    return {"version": doc["version"], "articles": doc["articles"]}
+
+
+@api.get("/contracts/template")
+async def get_contract_template(user=Depends(require_role("admin", "owner", "superadmin"))):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    return await _company_contract_template(cid)
+
+
+@api.put("/contracts/template")
+async def update_contract_template(body: ContractTemplateUpdate, user=Depends(require_role("admin", "owner", "superadmin"))):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    articles = [article.model_dump() for article in body.articles]
+    allowed = {"adres", "appartement", "huurprijs", "huurprijs_woorden", "ingangsdatum"}
+    for article in articles:
+        for text in [article["title"], *article["paragraphs"]]:
+            if not text.strip() or len(text) > 10000:
+                raise HTTPException(status_code=422, detail="Elk artikel en iedere alinea moet tekst bevatten (maximaal 10.000 tekens).")
+            placeholders = re.findall(r"\{\{([^{}]+)\}\}", text)
+            if any(name not in allowed for name in placeholders):
+                raise HTTPException(status_code=422, detail="Onbekend invulveld in de contracttekst.")
+    if sum(len(article["title"]) + sum(map(len, article["paragraphs"])) for article in articles) > 100000:
+        raise HTTPException(status_code=422, detail="De contracttekst is te lang.")
+    version = new_id()
+    if body.version == "standaard":
+        try:
+            await db.contract_templates.insert_one({"company_id": cid, "version": version, "articles": articles})
+        except DuplicateKeyError:
+            raise HTTPException(status_code=409, detail="Het sjabloon is ondertussen gewijzigd. Laad het opnieuw.")
+    else:
+        result = await db.contract_templates.update_one(
+            {"company_id": cid, "version": body.version},
+            {"$set": {"version": version, "articles": articles}},
+        )
+        if not result.matched_count:
+            raise HTTPException(status_code=409, detail="Het sjabloon is ondertussen gewijzigd. Laad het opnieuw.")
+    return {"version": version, "articles": articles}
+
+
 class ContractIn(BaseModel):
     tenant_id: str
     apartment_id: str
@@ -16775,6 +16845,7 @@ class ContractOut(BaseModel):
     signed_at: Optional[str] = None
     signed_by: Optional[str] = None
     signed_ip: Optional[str] = None
+    delivery: Optional[dict] = None
     created_at: str
 
 
@@ -16813,7 +16884,7 @@ async def list_contracts(user=Depends(get_current_user), tenant_id: Optional[str
     if tenant_id:
         q["tenant_id"] = tenant_id
     async def compute():
-        docs = await db.contracts.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
+        docs = await db.contracts.find(q, {"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0}).sort("created_at", -1).to_list(500)
         t_by, a_by = await asyncio.gather(
             _by_id("tenants", [d.get("tenant_id") for d in docs], {"name": 1}),
             _by_id("apartments", [d.get("apartment_id") for d in docs], {"number": 1}))
@@ -16858,6 +16929,10 @@ async def create_contract(body: ContractIn, user=Depends(get_current_user)):
         "signed_ip": None,
         "created_at": iso(now_utc()),
     }
+    template = await _company_contract_template(cid)
+    if template["version"] != "standaard":
+        doc["template_articles"] = template["articles"]
+        doc["template_version"] = template["version"]
     await db.contracts.insert_one(doc)
     doc.pop("_id", None)
     return await _enrich_contract(doc)
@@ -16877,11 +16952,7 @@ async def contract_pdf_admin(contract_id: str):
     c = await db.contracts.find_one({"id": contract_id}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Contract niet gevonden")
-    t = await db.tenants.find_one({"id": c["tenant_id"]}, {"_id": 0}) or {}
-    a = await db.apartments.find_one({"id": c["apartment_id"]}, {"_id": 0}) or {}
-    c = {**c, **(await _company_brand_info(c.get("company_id")))}
-    ev = await _load_tenant_evidence_bundle(t, c.get("company_id"))
-    pdf = await asyncio.to_thread(contract_pdf, c, t, a, **ev)
+    pdf = await _contract_pdf_bytes(c)
     return _pdf_response(pdf, f"contract-{c.get('contract_number') or contract_id}.pdf")
 
 
@@ -16922,6 +16993,26 @@ async def _load_tenant_evidence_bundle(tenant: dict, company_id: Optional[str] =
         "signature_bytes": await _load_landing_asset_bytes((tenant or {}).get("signature_url")),
         "landlord_signature_bytes": await _load_landing_asset_bytes(landlord_url) if landlord_url else None,
     }
+
+
+async def _contract_pdf_bytes(contract: dict, tenant: dict | None = None,
+                              apartment: dict | None = None) -> bytes:
+    if contract.get("signed_pdf_b64"):
+        return base64.b64decode(contract["signed_pdf_b64"], validate=True)
+    tenant = tenant if tenant is not None else await db.tenants.find_one(
+        {"id": contract["tenant_id"], "company_id": contract["company_id"]}, {"_id": 0})
+    apartment = apartment if apartment is not None else await db.apartments.find_one(
+        {"id": contract["apartment_id"], "company_id": contract["company_id"]}, {"_id": 0})
+    if not tenant or not apartment:
+        raise HTTPException(status_code=404, detail="Huurder of appartement voor het contract niet gevonden")
+    evidence = await _load_tenant_evidence_bundle(tenant, contract.get("company_id"))
+    if contract.get("signature_png"):
+        evidence["signature_bytes"] = base64.b64decode(contract["signature_png"].split(",", 1)[1], validate=True)
+        tenant = {**tenant, "signature_signed_at": contract.get("signed_at")}
+    elif not contract.get("signed_at"):
+        evidence["signature_bytes"] = None
+    branded = {**contract, **(await _company_brand_info(contract.get("company_id")))}
+    return await asyncio.to_thread(contract_pdf, branded, tenant, apartment, **evidence)
 
 
 class ContractPreviewIn(BaseModel):
@@ -16968,6 +17059,9 @@ async def contract_pdf_preview(body: ContractPreviewIn, user=Depends(get_current
         "status": "draft",
         "created_at": iso(now_utc()),
     }
+    template = await _company_contract_template(cid)
+    if template["version"] != "standaard":
+        c["template_articles"] = template["articles"]
     c = {**c, **(await _company_brand_info(cid))}
     id_photo_bytes = await _load_tenant_id_photo_bytes(t)
     ev = await _load_tenant_evidence_bundle(t, cid)
@@ -16978,7 +17072,7 @@ async def contract_pdf_preview(body: ContractPreviewIn, user=Depends(get_current
 # Public signing flow
 @api.get("/contracts/sign/{token}")
 async def contract_sign_info(token: str):
-    c = await db.contracts.find_one({"sign_token": token}, {"_id": 0})
+    c = await db.contracts.find_one({"sign_token": token}, {"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Ondertekenlink ongeldig")
     t = await db.tenants.find_one({"id": c["tenant_id"]}, {"_id": 0}) or {}
@@ -16992,6 +17086,18 @@ async def contract_sign_info(token: str):
     }
 
 
+@api.get("/contracts/sign/{token}/pdf")
+async def contract_sign_pdf(token: str):
+    c = await db.contracts.find_one({"sign_token": token}, {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="Ondertekenlink ongeldig")
+    response = _pdf_response(await _contract_pdf_bytes(c), f"contract-{c.get('contract_number') or c['id']}.pdf")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 class SignIn(BaseModel):
     signed_by: str = Field(min_length=2)
     accept: bool = True
@@ -17003,7 +17109,7 @@ class SignIn(BaseModel):
 async def contract_do_sign(token: str, body: SignIn, request: Request):
     if not body.accept:
         raise HTTPException(status_code=400, detail="U moet akkoord gaan met de voorwaarden")
-    c = await db.contracts.find_one({"sign_token": token}, {"_id": 0})
+    c = await db.contracts.find_one({"sign_token": token}, {"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Link ongeldig")
     if c.get("signed_at"):
@@ -17012,22 +17118,152 @@ async def contract_do_sign(token: str, body: SignIn, request: Request):
     sig = body.signature_png or None
     if not sig or not sig.startswith("data:image/png;base64,") or len(sig) > 400_000:
         raise HTTPException(status_code=400, detail="Ongeldige handtekening")
+    try:
+        from PIL import Image
+        signature_bytes = base64.b64decode(sig.split(",", 1)[1], validate=True)
+        with Image.open(io.BytesIO(signature_bytes)) as image:
+            if image.format != "PNG" or image.width * image.height > 4_000_000:
+                raise ValueError("Ongeldige afbeelding")
+            image.verify()
+    except (ValueError, OSError, Image.DecompressionBombError):
+        raise HTTPException(status_code=400, detail="Ongeldige handtekening")
+    tenant = await db.tenants.find_one({"id": c["tenant_id"], "company_id": c["company_id"]}, {"_id": 0})
+    apartment = await db.apartments.find_one({"id": c["apartment_id"], "company_id": c["company_id"]}, {"_id": 0})
+    if not tenant or not apartment:
+        raise HTTPException(status_code=404, detail="Huurder of appartement voor het contract niet gevonden")
+    signed_at = iso(now_utc())
+    signed_contract = {**c, "signed_at": signed_at, "signed_by": body.signed_by,
+                       "signature_png": sig, "status": "active"}
+    pdf = await _contract_pdf_bytes(signed_contract, tenant, apartment)
+    if len(pdf) > 8_000_000:
+        raise HTTPException(status_code=400, detail="Het contract is te groot om veilig vast te leggen")
+    contact = {"email": (tenant.get("email") or "").strip(), "phone": (tenant.get("phone") or "").strip()}
+    delivery = {"status": "pending" if contact["email"] or contact["phone"] else "unavailable"}
     from pymongo import ReturnDocument
     updated = await db.contracts.find_one_and_update(
         {"sign_token": token, "$or": [{"signed_at": None}, {"signed_at": {"$exists": False}}]},
         {"$set": {
-            "signed_at": iso(now_utc()),
+            "signed_at": signed_at,
             "signed_by": body.signed_by,
             "signed_ip": ip,
             "status": "active",
             "signature_png": sig,
             "signed_via": (body.signed_via or "link")[:20],
+            "signed_pdf_b64": base64.b64encode(pdf).decode("ascii"),
+            "delivery": delivery,
+            "delivery_contact": contact,
         }},
-        projection={"_id": 0}, return_document=ReturnDocument.AFTER,
+        projection={"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0}, return_document=ReturnDocument.AFTER,
     )
     if not updated:
         raise HTTPException(status_code=400, detail="Contract is al ondertekend")
+    if delivery["status"] == "pending":
+        asyncio.create_task(_process_contract_delivery(updated["id"]))
     return await _enrich_contract(updated)
+
+
+async def _contract_delivery_set(contract_id: str, status: str, channel: str | None = None,
+                                 reason: str | None = None):
+    delivery = {"status": status, "updated_at": iso(now_utc())}
+    if channel:
+        delivery["channel"] = channel
+    if reason:
+        delivery["reason"] = reason
+    await db.contracts.update_one({"id": contract_id, "delivery.status": "sending"},
+                                  {"$set": {"delivery": delivery}})
+
+
+async def _process_contract_delivery(contract_id: str):
+    from pymongo import ReturnDocument
+    from email_service import send_email, wrap_template, EmailError
+    from messente_service import MessenteError, _validate_number
+    import html
+    import smtplib
+    import socket
+
+    contract = await db.contracts.find_one_and_update(
+        {"id": contract_id, "delivery.status": "pending"},
+        {"$set": {"delivery.status": "sending", "delivery.started_at": iso(now_utc())}},
+        projection={"_id": 0}, return_document=ReturnDocument.AFTER,
+    )
+    if not contract:
+        return
+    cid = contract["company_id"]
+    contact = contract.get("delivery_contact") or {}
+    email = contact.get("email") or ""
+    phone = contact.get("phone") or ""
+    channel = "email" if email else "sms"
+    sending = False
+    try:
+        if email:
+            cfg = await get_company_section(cid, "smtp")
+            if cfg.get("enabled") and (cfg.get("host") or "").strip():
+                brand = await _tenant_email_brand(cid)
+                number = contract.get("contract_number") or contract_id
+                content = f"<h1>Huurovereenkomst {html.escape(number)}</h1><p>In de bijlage vindt u uw ondertekende huurovereenkomst.</p>"
+                try:
+                    sending = True
+                    await send_email(cfg, email, f"Ondertekende huurovereenkomst {number}",
+                                     wrap_template(content, **brand),
+                                     attachments=[(f"contract-{number}.pdf",
+                                                   base64.b64decode(contract["signed_pdf_b64"], validate=True),
+                                                   "application/pdf")])
+                except EmailError as error:
+                    cause = error.__cause__
+                    if not isinstance(cause, (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused,
+                                              smtplib.SMTPAuthenticationError, smtplib.SMTPDataError,
+                                              smtplib.SMTPConnectError, smtplib.SMTPHeloError,
+                                              ConnectionRefusedError, socket.gaierror)):
+                        await _contract_delivery_set(contract_id, "unconfirmed", "email",
+                                                     "E-mail mogelijk verzonden; controleer dit voordat u opnieuw verzendt.")
+                        return
+                    sending = False
+                else:
+                    await _contract_delivery_set(contract_id, "accepted", "email")
+                    return
+            channel = "sms"
+        if not phone:
+            await _contract_delivery_set(contract_id, "failed", channel,
+                                         "E-mail niet beschikbaar of geweigerd en geen telefoonnummer aanwezig.")
+            return
+        cfg = await get_company_section(cid, "messente")
+        if not cfg.get("enabled"):
+            await _contract_delivery_set(contract_id, "failed", "sms",
+                                         "Sms is niet ingesteld voor dit bedrijf.")
+            return
+        _validate_number(phone)
+        message = await _sms_document_message(
+            cid, "contract", contract_id, "Uw ondertekende huurovereenkomst (30 dagen):", max_segments=2)
+        sending = True
+        await _send_company_sms(cid, cfg, phone, message, "Ondertekende huurovereenkomst", max_segments=2)
+        await _contract_delivery_set(contract_id, "accepted", "sms")
+    except Exception as error:
+        _logging.getLogger("uvicorn.error").warning(
+            "Automatische contractbezorging mislukt voor contract %s (%s)", contract_id, type(error).__name__)
+        uncertain = sending and not (isinstance(error, MessenteError) and not error.delivery_uncertain)
+        await _contract_delivery_set(
+            contract_id, "unconfirmed" if uncertain else "failed", channel,
+            "Verzending mogelijk gelukt; controleer dit voordat u opnieuw verzendt." if uncertain
+            else "Verzending mislukt. Controleer contactgegevens en berichtinstellingen.",
+        )
+
+
+async def _contract_delivery_loop():
+    while True:
+        try:
+            cutoff = iso(now_utc() - timedelta(minutes=10))
+            await db.contracts.update_many(
+                {"delivery.status": "sending", "delivery.started_at": {"$lt": cutoff}},
+                {"$set": {"delivery.status": "unconfirmed",
+                          "delivery.reason": "Verzending onderbroken; controleer dit voordat u opnieuw verzendt."}},
+            )
+            contracts = await db.contracts.find(
+                {"delivery.status": "pending"}, {"_id": 0, "id": 1}).to_list(100)
+            for contract in contracts:
+                await _process_contract_delivery(contract["id"])
+        except Exception:
+            _logging.getLogger("uvicorn.error").exception("Herstel contractbezorging mislukt")
+        await asyncio.sleep(30)
 
 
 @api.get("/kiosk/tenants/{tenant_id}/contract-to-sign")
@@ -23640,10 +23876,7 @@ async def email_contract(contract_id: str, body: EmailSendIn, user=Depends(get_c
     to = (body.to or tenant.get("email") or "").strip()
     if not to:
         raise HTTPException(status_code=400, detail="Geen ontvanger — vul een e-mailadres in of zet er een bij de huurder")
-    c = {**c, **(await _company_brand_info(c.get("company_id")))}
-    id_photo_bytes = await _load_tenant_id_photo_bytes(tenant)
-    ev = await _load_tenant_evidence_bundle(tenant, c.get("company_id"))
-    pdf_bytes = await asyncio.to_thread(contract_pdf, c, tenant, apt, **ev)
+    pdf_bytes = await _contract_pdf_bytes(c, tenant, apt)
     brand_kwargs = await _tenant_email_brand(company_id_of(user))
     extra_note = f"<p>{body.message}</p>" if body.message else ""
     # If contract is unsigned, include a signing link.

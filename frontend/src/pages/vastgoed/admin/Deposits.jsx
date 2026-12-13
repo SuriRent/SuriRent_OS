@@ -5,6 +5,7 @@ import { Plus, X, Check, Loader2, ShieldCheck, FileText, Trash2, ChevronRight, A
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
+import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
 import { DepositReceiptScreen } from '../../../components/KasgeldReceipt';
 import { TenantMoveOutModal } from '../../../components/TenantMoveOut';
 
@@ -20,7 +21,7 @@ function PageHeader({ title, subtitle, action }) {
   );
 }
 
-function DepositForm({ tenants, onCancel, onSaved }) {
+function DepositForm({ tenants, onCancel, onSaved, portalToBody = false }) {
   const [data, setData] = useState({ tenant_id: '', amount: 0, currency: 'SRD', note: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -33,11 +34,11 @@ function DepositForm({ tenants, onCancel, onSaved }) {
     finally { setLoading(false); }
   };
   return (
-    <KeyboardSafeModal onClose={onCancel} testId="deposit-modal">
+    <KeyboardSafeModal onClose={onCancel} testId="deposit-modal" portalToBody={portalToBody} maxWidthClass={portalToBody ? 'sm:max-w-lg' : undefined}>
       <KeyboardSafeModal.Header>
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-black text-slate-900">Nieuwe borg</h3>
-          <button onClick={onCancel} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={onCancel} aria-label="Sluiten" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
         </div>
       </KeyboardSafeModal.Header>
       <KeyboardSafeModal.Body>
@@ -98,6 +99,77 @@ export const DEPOSIT_STATUS = {
   partial: { label: 'Deels verrekend', cls: 'bg-sky-100 text-sky-700' },
 };
 
+function DesktopDeposits({ items, loading, error, onNew, onOpen }) {
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const term = search.trim().toLocaleLowerCase('nl');
+  const rows = items.filter((item) => (filter === 'all' || (filter === 'held' ? item.status === 'held' : item.status !== 'held'))
+    && (!term || [item.tenant_name, item.apartment_number, item.receipt_no, item.note, item.currency]
+      .some((value) => String(value || '').toLocaleLowerCase('nl').includes(term))));
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE)));
+  const start = (currentPage - 1) * KIOSK_TABLE_PAGE_SIZE;
+  const heldCount = items.filter((item) => item.status === 'held').length;
+  return (
+    <section className="space-y-4 pb-2" data-testid="kiosk-deposits-desktop">
+      <div className="grid grid-cols-3 gap-3">
+        {['SRD', 'USD', 'EUR'].map((currency) => {
+          const total = items.filter((item) => item.status === 'held' && item.currency === currency)
+            .reduce((sum, item) => sum + Number(item.amount), 0);
+          return <div key={currency} className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+            <p className="text-xs font-bold uppercase text-slate-500">Borg in beheer {currency}</p>
+            <p className="mt-1 text-lg font-black text-slate-900" data-testid={`dep-total-${currency}`}>{loading || error ? '—' : fmtMoney(total, currency)}</p>
+          </div>;
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex min-h-14 min-w-[220px] flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-[#FF5C00]">
+          <Search className="h-5 w-5 shrink-0 text-slate-400" />
+          <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} aria-label="Zoek borgen"
+            placeholder="Zoek huurder, appartement of kwitantie…" data-testid="dep-search"
+            className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
+          {search && <button type="button" onClick={() => { setSearch(''); setPage(1); }} aria-label="Zoekopdracht wissen" className="flex h-11 w-11 shrink-0 items-center justify-center"><X className="h-4 w-4" /></button>}
+        </label>
+        <button type="button" onClick={onNew} data-testid="dep-new-btn" className="inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white hover:bg-[#E05200]"><Plus className="h-4 w-4" /> Nieuwe borg</button>
+      </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter borgen">
+        {[['all', 'Alle', items.length], ['held', 'Ontvangen', heldCount], ['closed', 'Afgehandeld', items.length - heldCount]].map(([value, label, count]) =>
+          <button key={value} type="button" onClick={() => { setFilter(value); setPage(1); }} data-testid={`dep-filter-${value}`}
+            aria-pressed={filter === value} className={`min-h-11 rounded-xl px-4 text-sm font-bold ${filter === value ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-700'}`}>{label} {loading || error ? '—' : count}</button>)}
+      </div>
+      {items.length >= 500 && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Dit overzicht toont maximaal 500 borgen; de totalen kunnen onvolledig zijn.</p>}
+      {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {!error && loading && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
+      {!error && !loading && <>
+        <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid="dep-table">
+          <table className="w-full min-w-[950px] table-fixed text-left">
+            <thead className="bg-slate-100 text-sm font-bold text-slate-700"><tr>
+              {['Datum', 'Huurder', 'Appartement', 'Kwitantie', 'Notitie', 'Bedrag', 'Status', 'Acties'].map((label) =>
+                <th key={label} scope="col" className="border-r border-slate-200 px-3 py-4 last:border-r-0">{label}</th>)}
+            </tr></thead>
+            <tbody>{rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((item) => {
+              const status = DEPOSIT_STATUS[item.status] || DEPOSIT_STATUS.held;
+              return <tr key={item.id} className="border-t border-slate-100 bg-white text-sm text-slate-900" data-testid={`dep-row-${item.id}`}>
+                <td className="border-r border-slate-100 px-3 py-3">{item.created_at ? new Date(item.created_at).toLocaleDateString('nl-NL') : '—'}</td>
+                <td className="break-words border-r border-slate-100 px-3 py-3">{item.tenant_name || 'Onbekende huurder'}</td>
+                <td className="break-words border-r border-slate-100 px-3 py-3">{item.apartment_number || 'Geen appartement'}</td>
+                <td className="break-words border-r border-slate-100 px-3 py-3">{item.receipt_no || '—'}</td>
+                <td className="break-words border-r border-slate-100 px-3 py-3">{item.note || '—'}</td>
+                <td className="whitespace-nowrap border-r border-slate-100 px-3 py-3">{fmtMoney(item.amount, item.currency)}</td>
+                <td className="border-r border-slate-100 px-3 py-3"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${status.cls}`}>{status.label}</span></td>
+                <td className="px-3 py-3"><button type="button" onClick={() => onOpen(item)} data-testid={`dep-open-${item.id}`}
+                  aria-label={`Bekijk borg van ${item.tenant_name || 'huurder'}`} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-orange-200 px-3 text-sm font-bold text-[#FF5C00]">Bekijk <ChevronRight className="h-4 w-4" /></button></td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+        {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="deposits-empty">Geen borgen gevonden.</p>}
+        <KioskTablePagination count={rows.length} page={currentPage} setPage={setPage} unit="borgen" label="Pagina's borgen" />
+      </>}
+    </section>
+  );
+}
+
 export function SumRow({ label, value, testId, strong, cls = 'text-slate-900' }) {
   return (
     <div className="row-label-value">
@@ -146,7 +218,7 @@ export default function Deposits({ embedded = false }) {
   // SWR — instant cache-hit bij tabwissel; SSE-broadcast invalideert
   // deze keys automatisch zodra een borg wordt gewijzigd op een ander
   // apparaat. Geen polling.
-  const { data: itemsRaw, mutate: refetchDeposits } = useApiSWR('/deposits');
+  const { data: itemsRaw, error: depositsError, mutate: refetchDeposits } = useApiSWR('/deposits');
   const { data: tenantsRaw, mutate: refetchTenants } = useApiSWR('/tenants');
   const items = itemsRaw || [];
   const tenants = tenantsRaw || [];
@@ -156,6 +228,13 @@ export default function Deposits({ embedded = false }) {
   const [detail, setDetail] = useState(null);
   const [fxTab, setFxTab] = useState('all');
   const [fxQ, setFxQ] = useState('');
+  const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  const desktopKiosk = embedded && desktopViewport;
+  useEffect(() => {
+    const update = () => setDesktopViewport(window.innerWidth >= 768);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
   const load = useCallback(async () => {
     await Promise.all([refetchDeposits(), refetchTenants()]);
   }, [refetchDeposits, refetchTenants]);
@@ -270,7 +349,7 @@ export default function Deposits({ embedded = false }) {
           </div>
         </div>
 
-        {refunding && <TenantMoveOutModal tenant={{ id: refunding.tenant_id, name: refunding.tenant_name, apartment_number: refunding.apartment_number, currency: refunding.currency }}
+        {refunding && <TenantMoveOutModal tenant={{ id: refunding.tenant_id, name: refunding.tenant_name, apartment_number: refunding.apartment_number, currency: refunding.currency }} portalToBody={desktopKiosk}
           onClose={() => setRefunding(null)}
           onDone={() => { setRefunding(null); setDetail(null); load(); }} />}
         {reprint && <ReprintRefund deposit={reprint} onClose={() => setReprint(null)} />}
@@ -281,7 +360,11 @@ export default function Deposits({ embedded = false }) {
   return (
     <div className={embedded ? 'space-y-4' : ''}>
       {confirmNode}
-      {embedded && (() => {
+      {desktopKiosk && <DesktopDeposits items={Array.isArray(itemsRaw) ? itemsRaw : []}
+        loading={itemsRaw === undefined && !depositsError}
+        error={depositsError ? formatError(depositsError, 'Borgen konden niet worden geladen.') : itemsRaw !== undefined && !Array.isArray(itemsRaw) ? 'De borgendienst gaf een ongeldig antwoord.' : ''}
+        onNew={() => setCreating(true)} onOpen={setDetail} />}
+      {embedded && !desktopKiosk && (() => {
         const held = items.filter((d) => d.status === 'held');
         const n = fxQ.trim().toLowerCase();
         const rows = items.filter((d) => (fxTab === 'all' || (fxTab === 'held' ? d.status === 'held' : d.status !== 'held'))
@@ -397,9 +480,9 @@ export default function Deposits({ embedded = false }) {
           </div>
         )}
       </div>}
-      {creating && <DepositForm tenants={tenants}
+      {creating && <DepositForm tenants={tenants} portalToBody={desktopKiosk}
         onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
-      {refunding && <TenantMoveOutModal tenant={{ id: refunding.tenant_id, name: refunding.tenant_name, apartment_number: refunding.apartment_number, currency: refunding.currency }}
+      {refunding && <TenantMoveOutModal tenant={{ id: refunding.tenant_id, name: refunding.tenant_name, apartment_number: refunding.apartment_number, currency: refunding.currency }} portalToBody={desktopKiosk}
           onClose={() => setRefunding(null)}
           onDone={() => { setRefunding(null);  load(); }} />}
     </div>

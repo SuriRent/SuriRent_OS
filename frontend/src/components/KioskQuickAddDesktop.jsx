@@ -43,7 +43,7 @@ export function useKioskQuickAddRole(enabled) {
 const CATEGORIES = [
   { title: 'Service', description: 'Onderhoud en toegangsbeheer', Icon: Wrench, keys: ['maintenance', 'nfc'] },
   { title: 'Financieel', description: 'Kas, betalingen en verbruik', Icon: Wallet, keys: ['kasgeld', 'stroom', 'utility-orders'] },
-  { title: 'Overzicht', description: 'Informatie en ondersteuning', Icon: LayoutGrid, keys: ['customer-display', 'manual'] },
+  { title: 'Overzicht', description: 'Klantenscherm openen', Icon: LayoutGrid, keys: ['customer-display'] },
 ];
 
 const DESCRIPTIONS = {
@@ -53,7 +53,6 @@ const DESCRIPTIONS = {
   stroom: 'Stroomoverzicht openen',
   'utility-orders': 'EBS, SWM en Telesur',
   'customer-display': 'Klantoverzicht openen',
-  manual: 'Hulp en instructies',
 };
 
 export default function KioskQuickAddDesktop({ tiles, adminTiles, onClose, onPick, showSettings, liveActions, roleStatus = 'ready', roleError, onRetryRole }) {
