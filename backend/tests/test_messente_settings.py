@@ -890,8 +890,59 @@ def test_automatic_invoice_triggers_enable_sms(monkeypatch):
     asyncio.run(server._auto_invoice_tick())
     assert generate.await_args.kwargs == {"notify_sms": True}
     generate.reset_mock()
-    asyncio.run(server._activate_after_deposit("company-1", "tenant-1", "deposit-1"))
+    asyncio.run(server._activate_after_deposit("company-1", "tenant-1", {"id": "deposit-1"}))
     assert generate.await_args.kwargs == {"only_tenant_id": "tenant-1", "notify_sms": True}
+
+
+@pytest.mark.parametrize("changes, should_update", [
+    ({}, True),
+    ({"signed_at": "2026-01-01"}, False),
+    ({"status": "active"}, False),
+    ({"auto_created_from_tenant": False}, False),
+    ({"apartment_id": "another-apartment"}, False),
+    ({"company_id": "another-company"}, False),
+])
+def test_deposit_updates_only_matching_unsigned_auto_contract(monkeypatch, changes, should_update):
+    import server
+
+    contract = {"company_id": "company-1", "tenant_id": "tenant-1", "apartment_id": "apt-1",
+                "auto_created_from_tenant": True, "status": "draft", "signed_at": None,
+                "deposit_amount": 2500, "sign_token": "old"}
+    contract.update(changes)
+
+    async def update_one(query, update):
+        if all(contract.get(key) != value["$ne"] if isinstance(value, dict) and "$ne" in value
+               else contract.get(key) == value for key, value in query.items()):
+            contract.update(update["$set"])
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(update_one=AsyncMock()),
+        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"currency": "SRD"})),
+        contracts=SimpleNamespace(update_one=AsyncMock(side_effect=update_one), update_many=AsyncMock()),
+    ))
+    monkeypatch.setattr(server, "_generate_month_invoices_for_company", AsyncMock(return_value={"created": 1}))
+    asyncio.run(server._activate_after_deposit("company-1", "tenant-1", {
+        "id": "deposit-1", "apartment_id": "apt-1", "amount": 5000, "currency": "SRD",
+    }))
+    assert contract["deposit_amount"] == (5000 if should_update else 2500)
+    assert (contract["sign_token"] != "old") is should_update
+
+
+def test_deposit_does_not_copy_amount_in_another_currency(monkeypatch, capsys):
+    import server
+
+    contracts = SimpleNamespace(update_one=AsyncMock(), update_many=AsyncMock())
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(update_one=AsyncMock()),
+        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"currency": "USD"})),
+        contracts=contracts,
+    ))
+    monkeypatch.setattr(server, "_generate_month_invoices_for_company", AsyncMock(return_value={"created": 0}))
+    asyncio.run(server._activate_after_deposit("company-1", "tenant-1", {
+        "id": "deposit-1", "apartment_id": "apt-1", "amount": 5000, "currency": "SRD",
+    }))
+    contracts.update_one.assert_not_awaited()
+    assert "valuta" in capsys.readouterr().out
 
 
 def test_kiosk_sms_custom_message_uses_only_tenant_phone_and_company(monkeypatch):
