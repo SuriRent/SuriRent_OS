@@ -20459,6 +20459,7 @@ class DepositOut(BaseModel):
     status: str  # held (ontvangen) | refunded (gerestitueerd) | partial (deels verrekend)
     method: Optional[str] = None
     receipt_no: Optional[str] = None
+    cash_excluded: bool = False
     deduction_damage: float = 0
     deduction_arrears: float = 0
     deduction: float = 0
@@ -20502,6 +20503,36 @@ async def list_deposits(user=Depends(get_current_user), tenant_id: Optional[str]
                         "apartment_number": a_by.get(aid, {}).get("number") if aid else None})
         return out
     return await _list_cached("deposits", user, compute, tenant_id or "")
+
+
+class DepositCashStatusIn(BaseModel):
+    excluded: bool
+
+
+@api.put("/deposits/{did}/cash-status", response_model=DepositOut)
+async def update_deposit_cash_status(did: str, body: DepositCashStatusIn, user=Depends(require_role("admin", "superadmin"))):
+    if user.get("staff"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder kan dit aanpassen")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    from pymongo import ReturnDocument
+    match = {"id": did, "company_id": cid, "amount": {"$gt": 0},
+             "cash_excluded": {"$ne": True} if body.excluded else True}
+    updated = await db.deposits.find_one_and_update(
+        match,
+        {"$set": {"cash_excluded": body.excluded},
+         "$push": {"cash_status_history": {"excluded": body.excluded, "changed_at": iso(now_utc()),
+                                          "changed_by": user.get("id"), "changed_by_name": user.get("name")}}},
+        projection={"_id": 0}, return_document=ReturnDocument.AFTER,
+    )
+    if not updated:
+        updated = await db.deposits.find_one({"id": did, "company_id": cid, "amount": {"$gt": 0}}, {"_id": 0})
+    if not updated:
+        raise HTTPException(status_code=404, detail="Borgontvangst niet gevonden")
+    if (updated.get("cash_excluded") is True) != body.excluded:
+        raise HTTPException(status_code=409, detail="De kasstatus is intussen gewijzigd; probeer opnieuw")
+    return await _enrich_deposit(updated)
 
 
 @api.post("/deposits", response_model=DepositOut)
@@ -21220,12 +21251,13 @@ async def _deposit_cash_entries(sc: dict, limit: Optional[int] = None) -> list:
         "category": "borg", "method": methods.get(d.get("method"), d.get("method") or "Onbekend"),
         "payment_ref": d.get("receipt_no"), "created_at": d["created_at"],
         "entry_date": d["created_at"], "created_by_name": d.get("created_by_name") or "Onbekend",
+        "excluded_from_balance": d.get("cash_excluded") is True,
     } for d in docs]
 
 
 async def _add_deposit_cash_balance(balances: dict, sc: dict) -> None:
     async for row in db.deposits.aggregate([
-        {"$match": {**sc, "amount": {"$gt": 0}}},
+        {"$match": {**sc, "amount": {"$gt": 0}, "cash_excluded": {"$ne": True}}},
         {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}},
     ]):
         cur = row["_id"] or "SRD"

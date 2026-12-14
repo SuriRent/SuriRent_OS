@@ -3,6 +3,7 @@ import { FxRow, FxEmpty } from '../../../components/KioskFx';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
 import { Plus, X, Check, Loader2, ShieldCheck, FileText, Trash2, ChevronRight, ArrowLeft, Search } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
+import { useAuth } from '../../../lib/auth';
 import { useApiSWR } from '../../../lib/swr';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
@@ -209,6 +210,7 @@ function ReprintRefund({ deposit, onClose }) {
 
 export default function Deposits({ embedded = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
+  const { user } = useAuth();
   // SWR — instant cache-hit bij tabwissel; SSE-broadcast invalideert
   // deze keys automatisch zodra een borg wordt gewijzigd op een ander
   // apparaat. Geen polling.
@@ -220,6 +222,8 @@ export default function Deposits({ embedded = false }) {
   const [refunding, setRefunding] = useState(null);
   const [reprint, setReprint] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [cashStatusBusy, setCashStatusBusy] = useState(false);
+  const [cashStatusError, setCashStatusError] = useState('');
   const [fxTab, setFxTab] = useState('all');
   const [fxQ, setFxQ] = useState('');
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
@@ -237,6 +241,25 @@ export default function Deposits({ embedded = false }) {
     await api.delete(`/deposits/${id}`); load();
     return true;
   };
+  const updateCashStatus = async () => {
+    const excluded = !detail.cash_excluded;
+    const amount = fmtMoney(detail.amount, detail.currency);
+    const question = excluded
+      ? `Deze borg van ${amount} niet meer meetellen in het kassaldo? Doe dit alleen als het bedrag al in het saldo is verwerkt. De borg blijft zichtbaar.`
+      : `Deze borg van ${amount} opnieuw meetellen in het kassaldo?`;
+    if (!(await askConfirm(question))) return;
+    setCashStatusBusy(true);
+    setCashStatusError('');
+    try {
+      const { data } = await api.put(`/deposits/${detail.id}/cash-status`, { excluded });
+      setDetail(data);
+      await refetchDeposits();
+    } catch (e) {
+      setCashStatusError(formatError(e, 'Kasstatus kon niet worden bijgewerkt. Ververs het overzicht om de actuele status te controleren.'));
+    } finally {
+      setCashStatusBusy(false);
+    }
+  };
   const apiBase = `${process.env.REACT_APP_BACKEND_URL}/api`;
   useEffect(() => {
     const onNew = () => { setDetail(null); setCreating(true); };
@@ -252,7 +275,7 @@ export default function Deposits({ embedded = false }) {
         {confirmNode}
         {/* TERUG-PIL */}
         <div className="flex items-center gap-2">
-          <button onClick={() => { setDetail(null); load(); }} data-testid="deposit-detail-back"
+          <button onClick={() => { setDetail(null); setCashStatusError(''); load(); }} data-testid="deposit-detail-back"
             className="flex items-center gap-1.5 text-slate-700 font-bold bg-white hover:bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm">
             <ArrowLeft className="w-4 h-4" /> Terug
           </button>
@@ -302,6 +325,17 @@ export default function Deposits({ embedded = false }) {
               <span className="text-slate-500">Valuta</span>
               <span className="text-slate-900 font-semibold">{detail.currency}</span>
             </div>
+            <div className="row-label-value" data-testid="deposit-cash-status">
+              <span className="text-slate-500">Kassaldo</span>
+              <span className="text-slate-900 font-semibold">{detail.cash_excluded ? 'Niet in saldo' : 'Telt mee in saldo'}</span>
+            </div>
+            {cashStatusError && <p role="alert" className="text-red-600">{cashStatusError}</p>}
+            {Number(detail.amount) > 0 && ['admin', 'superadmin'].includes(user?.role) && !user?.staff && localStorage.getItem('kiosk_staff') !== '1' && (
+              <button type="button" onClick={updateCashStatus} disabled={cashStatusBusy} data-testid="deposit-cash-status-toggle"
+                className="mt-2 min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-bold text-slate-700 disabled:opacity-50">
+                {cashStatusBusy ? 'Bezig…' : detail.cash_excluded ? 'Weer meetellen in kassaldo' : 'Niet meetellen in kassaldo'}
+              </button>
+            )}
             {!isHeld && detail.refund_amount !== undefined && detail.refund_amount !== null && (
               <div className="row-label-value">
                 <span className="text-slate-500">Terugbetaald</span>
