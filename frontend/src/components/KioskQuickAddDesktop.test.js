@@ -20,13 +20,10 @@ test('groups available actions, filters them and invokes the chosen action', asy
   ];
   try {
     await act(async () => root.render(<KioskQuickAddDesktop tiles={tiles} adminTiles={[]} onPick={onPick} onClose={jest.fn()} />));
-    expect(host.querySelector('[aria-label="Service"]').textContent).toContain('Onderhoud melden');
-    expect(host.querySelector('[aria-label="Financieel"]').textContent).toContain('Kasgeld');
-    expect(host.querySelector('[aria-label="Financieel"]').textContent).toContain('Nutsrekeningen');
-    expect(host.querySelector('[aria-label="Verhuur"]')).toBeNull();
-    expect(host.querySelector('[aria-label="Vastgoed"]')).toBeNull();
-    expect(host.querySelector('[aria-label="Beheer"]')).toBeNull();
-    expect(host.textContent).not.toContain('Orange modus');
+    expect(host.querySelector('[role="dialog"].kiosk-management-popup')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-category-quick"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-category-finance"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-toggle-action-layout"]')).toBeNull();
 
     const search = host.querySelector('input[type="search"]');
     await act(async () => {
@@ -34,8 +31,8 @@ test('groups available actions, filters them and invokes the chosen action', asy
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    expect(host.querySelector('[aria-label="Service"]')).toBeNull();
-    await act(async () => host.querySelector('[data-testid="kiosk-tile-kasgeld"]').click());
+    expect(host.querySelector('[aria-label="Snelle acties"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="kiosk-new-tile-kasgeld"]').click());
     expect(onPick).toHaveBeenCalledWith('kasgeld');
 
     await act(async () => {
@@ -70,17 +67,17 @@ test('waits for the role before showing actions and retries a failed role lookup
   try {
     await act(async () => root.render(<Menu />));
     expect(host.textContent).toContain('Acties laden');
-    expect(host.textContent).not.toContain('Alle acties');
-    expect(host.querySelector('input').disabled).toBe(true);
+    expect(host.querySelector('[data-testid="kiosk-new-action-groups"]')).toBeNull();
+    expect(host.querySelector('input')).toBeNull();
     await act(async () => resolveRole({ data: { role: 'admin' } }));
-    expect(host.querySelector('[aria-label="Service"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="Beheer"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-category-quick"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-category-finance"]')).not.toBeNull();
 
     await act(async () => window.dispatchEvent(new Event('kiosk-employee-changed')));
     expect(host.querySelector('[role="alert"]').textContent).toContain('Toegangsrechten konden niet worden geladen');
-    expect(host.querySelector('[aria-label="Beheer"]')).toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-category-finance"]')).toBeNull();
     await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Opnieuw proberen').click());
-    expect(host.querySelector('[aria-label="Beheer"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-category-finance"]')).not.toBeNull();
     expect(get).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount());

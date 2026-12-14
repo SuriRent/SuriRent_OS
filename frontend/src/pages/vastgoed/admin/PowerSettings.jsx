@@ -8,7 +8,7 @@ const LBL = 'block text-xs font-bold uppercase tracking-wider text-slate-600 mb-
 
 // Instellingen voor Stroom: Tuya-koppeling, automatisch afsluiten en schakelaars koppelen.
 // Het aan- en uitzetten zelf gebeurt in Beheer → Stroom en in de kiosk.
-export default function PowerSettings() {
+export default function PowerSettings({ kiosk = false }) {
   const [cfg, setCfg] = useState(null);
   const [form, setForm] = useState({});
   const [devices, setDevices] = useState([]);
@@ -36,25 +36,52 @@ export default function PowerSettings() {
     setBusy(kind); say('', '');
     try { await fn(); say('ok', ok); } catch (e) { say('err', formatError(e)); } finally { setBusy(''); }
   };
-  const save = () => run('save', async () => { await api.put('/power/config', form); await load(); }, 'Stroominstellingen opgeslagen.');
+  const save = () => run('save', async () => {
+    await api.put('/power/config', form);
+    if (kiosk) setForm((current) => ({ ...current, access_secret: '' }));
+    try { await load(); }
+    catch (error) {
+      if (kiosk) throw new Error(`Opgeslagen, maar vernieuwen mislukt: ${formatError(error)}`);
+      throw error;
+    }
+  }, 'Stroominstellingen opgeslagen.');
   const test = () => run('test', () => api.post('/power/config/test'), 'Verbonden met Tuya.');
   const unlink = (d) => {
     if (!window.confirm(`Schakelaar van ${d.apartment_number} ontkoppelen?`)) return;
     run('unlink', async () => { await api.delete(`/power/devices/${d.id}`); await loadDevices(); }, 'Schakelaar ontkoppeld.');
   };
 
-  if (!cfg) return <div className="py-16 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>;
+  if (!cfg) return msg.text && kiosk
+    ? <p role="alert" className="text-sm text-red-600">{msg.text}</p>
+    : <div className="py-16 flex justify-center"><Loader2 className="w-8 h-8 text-orange-500 animate-spin" /></div>;
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const free = apts.filter((a) => !devices.some((d) => d.apartment_id === a.id));
   return (
-    <div className="space-y-4 max-w-4xl" data-testid="power-settings">
-      {msg.text && (
+    <div className={kiosk ? 'space-y-4' : 'space-y-4 max-w-4xl'} data-testid="power-settings">
+      {kiosk && <div className="sticky top-0 z-10 bg-[#F4F5F7] py-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-2xl font-extrabold text-slate-900"><Zap className="h-6 w-6" /> Stroom</h2>
+            <p className="mt-0.5 text-sm text-slate-500">Beheer de stroomkoppeling en automatische instellingen.</p>
+          </div>
+          <button type="button" onClick={save} disabled={!!busy} data-testid="power-save"
+            className="flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] px-5 font-bold text-white shadow-md transition active:scale-95 disabled:opacity-50">
+            {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Opslaan
+          </button>
+        </div>
+        {msg.text && <div role={msg.type === 'err' ? 'alert' : 'status'}
+          className={`mt-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${msg.type === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-600'}`}>
+          {msg.type === 'ok' ? <Check className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}{msg.text}
+        </div>}
+      </div>}
+      {!kiosk && msg.text && (
         <div className={`rounded-xl p-2.5 text-xs flex items-center gap-2 border ${msg.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-red-50 border-red-200 text-red-700'}`}>
           {msg.type === 'ok' ? <Check className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />} {msg.text}
         </div>
       )}
 
-      <div className={`${CARD} p-5 space-y-3`}>
+      <fieldset disabled={kiosk && !!busy} className={kiosk ? 'min-w-0 space-y-6 rounded-2xl border border-slate-200 bg-white p-4 md:p-6' : 'space-y-4'} data-testid={kiosk ? 'power-settings-card' : undefined}>
+      <div className={kiosk ? 'space-y-3' : `${CARD} p-5 space-y-3`}>
         <p className="text-sm font-black text-slate-900">Tuya-koppeling</p>
         <p className="text-xs text-slate-500">Maak een project aan op iot.tuya.com, koppel uw Tuya Smart-app aan dat project en vul hier de Access ID en Access Secret in.</p>
         <div className="grid sm:grid-cols-2 gap-3">
@@ -68,13 +95,14 @@ export default function PowerSettings() {
               {cfg.regions.map((r) => <option key={r} value={r}>{r}</option>)}
             </select></div>
         </div>
-        <button type="button" onClick={test} disabled={!!busy}
+        <button type="button" onClick={test} disabled={!!busy} data-testid="power-test"
           className="h-11 px-4 rounded-xl bg-white border-2 border-orange-200 hover:bg-orange-50 text-[#FF6A1A] font-bold text-sm flex items-center gap-2 disabled:opacity-50">
           {busy === 'test' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />} Test verbinding
         </button>
+        {kiosk && <p className="text-xs text-slate-500">De test gebruikt de opgeslagen instellingen. Sla wijzigingen eerst op.</p>}
       </div>
 
-      <div className={`${CARD} p-5 space-y-3`}>
+      <div className={kiosk ? 'space-y-3 border-t border-slate-100 pt-6' : `${CARD} p-5 space-y-3`}>
         <p className="text-sm font-black text-slate-900">Automatisch afsluiten bij achterstand</p>
         <label className="flex items-center gap-3 cursor-pointer">
           <input type="checkbox" checked={!!form.auto_cutoff} onChange={(e) => set('auto_cutoff', e.target.checked)} className="w-5 h-5 accent-[#FF5C00]" data-testid="power-auto" />
@@ -87,16 +115,17 @@ export default function PowerSettings() {
             <input type="number" min={0} max={30} className={INPUT} value={form.grace_days} onChange={(e) => set('grace_days', Number(e.target.value))} /></div>
         </div>
         <p className="text-xs text-slate-500">De huurder krijgt eerst een bericht (WhatsApp/SMS). Pas na het uitstel gaat de stroom uit. U ziet elke handeling in het logboek.</p>
-        <button type="button" onClick={save} disabled={!!busy} data-testid="power-save"
+        {!kiosk && <button type="button" onClick={save} disabled={!!busy} data-testid="power-save"
           className="h-11 px-5 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold text-sm flex items-center gap-2 disabled:opacity-50">
           {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Opslaan
-        </button>
+        </button>}
       </div>
 
-      <div className={`${CARD} divide-y divide-orange-50`} data-testid="power-links">
-        <div className="p-5">
+      <div className={kiosk ? 'divide-y divide-slate-100 border-t border-slate-100' : `${CARD} divide-y divide-orange-50`} data-testid="power-links">
+        <div className={kiosk ? 'py-5' : 'p-5'}>
           <p className="text-sm font-black text-slate-900">Schakelaars koppelen</p>
           <p className="text-xs text-slate-500 mt-1">Koppel per appartement het Tuya device-id van de schakelaar. Aan- en uitzetten doet u in Beheer → Stroom.</p>
+          {kiosk && <p className="text-xs text-slate-500 mt-1">Koppelen en ontkoppelen worden direct uitgevoerd.</p>}
         </div>
         {devices.map((d) => (
           <div key={d.id} className="p-4 flex items-center gap-3" data-testid={`power-device-${d.id}`}>
@@ -135,7 +164,7 @@ export default function PowerSettings() {
       </div>
 
       {log.length > 0 && (
-        <div className={`${CARD} p-5`}>
+        <div className={kiosk ? 'border-t border-slate-100 pt-5' : `${CARD} p-5`}>
           <p className="text-sm font-black text-slate-900 mb-2">Logboek</p>
           <ul className="text-xs text-slate-600 space-y-1 max-h-60 overflow-auto">
             {log.map((l) => (
@@ -144,6 +173,7 @@ export default function PowerSettings() {
           </ul>
         </div>
       )}
+      </fieldset>
     </div>
   );
 }

@@ -55,6 +55,71 @@ def test_company_overview_counts_only_net_open_balances_by_currency(monkeypatch)
     assert match["paid_at"] == {"$gte": "2026-11-01T03:00:00+00:00", "$lt": "2026-12-01T03:00:00+00:00"}
 
 
+def test_company_overview_details_scopes_and_groups_real_balances(monkeypatch):
+    import server
+
+    def cursor(rows):
+        return SimpleNamespace(to_list=AsyncMock(return_value=rows))
+
+    recent = [{"id": "p1", "tenant_id": "t1", "apartment_id": "a1", "method": "contant",
+               "amount": 75, "currency": "USD", "paid_at": "2026-11-05T05:00:00+00:00"}]
+    invoices = [
+        {"id": "i1", "tenant_id": "t1", "apartment_id": "a1", "invoice_number": "F1",
+         "period_month": 10, "period_year": 2026, "due_date": "2026-11-03",
+         "currency": "SRD", "amount_due": 120, "paid_amount": None},
+        {"id": "i2", "tenant_id": "t1", "period_month": 11, "period_year": 2026,
+         "currency": "USD", "amount_due": 200, "paid_amount": 150},
+        {"id": "i3", "period_month": 12, "period_year": 2026, "amount_due": 500, "paid_amount": 0},
+    ]
+    grouped = [
+        {"_id": {"apartment_id": "a1", "method": "contant", "currency": "USD"}, "total": 75, "count": 1},
+        {"_id": {"apartment_id": "removed", "method": "bank", "currency": "SRD"}, "total": 50, "count": 1},
+    ]
+    payments = SimpleNamespace(
+        aggregate=Mock(return_value=cursor(grouped)),
+        find=Mock(side_effect=[
+            SimpleNamespace(sort=Mock(return_value=cursor(recent))),
+            cursor([{"invoice_id": "i1", "amount": 20}]),
+        ]),
+    )
+    db = SimpleNamespace(
+        payments=payments,
+        apartments=SimpleNamespace(find=Mock(return_value=cursor([
+            {"id": "a1", "number": "101", "location_id": "l1", "status": "occupied"},
+            {"id": "a2", "location_id": "l1", "status": "vacant"},
+        ]))),
+        locations=SimpleNamespace(find=Mock(return_value=cursor([{"id": "l1", "name": "Locatie A"}]))),
+        invoices=SimpleNamespace(find=Mock(return_value=cursor(invoices))),
+        tenants=SimpleNamespace(find=Mock(return_value=cursor([{"id": "t1", "name": "Demo"}]))),
+        company_settings=SimpleNamespace(find_one=AsyncMock(return_value=None)),
+    )
+    aggregate = AsyncMock(side_effect=[{}, {}, {}, {}, {}, {"USD": {"total": 75, "count": 1}}])
+    monkeypatch.setattr(server, "db", db)
+    monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 11, 10, tzinfo=timezone.utc))
+    monkeypatch.setattr(server, "_agg_by_currency", aggregate)
+    result = asyncio.run(server.kiosk_company_overview_details(session={"company_id": "company-a"}))
+
+    assert [row["period"] for row in result["months"]] == [
+        "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11",
+    ]
+    assert result["months"][-1]["paid"] == {"USD": 75}
+    assert result["occupancy"] == {"occupied": 1, "vacant": 1, "other": 0}
+    assert result["locations"][0]["paid"] == {"USD": 75}
+    assert result["locations"][1]["paid"] == {"SRD": 50}
+    assert result["recent_payments"][0]["tenant_name"] == "Demo"
+    assert result["invoices"]["open_count"] == 2
+    assert result["invoices"]["overdue_count"] == 1
+    assert result["invoices"]["items"][0]["balance"] == 100
+    assert result["invoices"]["items"][1]["balance"] == 50
+    match = payments.aggregate.call_args.args[0][0]["$match"]
+    assert match["company_id"] == "company-a"
+    assert match["status"] == "approved"
+    assert match["paid_at"] == {"$gte": "2026-11-01T03:00:00+00:00", "$lt": "2026-12-01T03:00:00+00:00"}
+    for collection in (db.apartments, db.locations, db.invoices, db.tenants):
+        assert collection.find.call_args.args[0]["company_id"] == "company-a"
+    assert payments.find.call_args.args[0]["company_id"] == "company-a"
+
+
 def test_company_admin_and_staff_can_save_utility_amounts(monkeypatch):
     import server
 

@@ -1,0 +1,53 @@
+@media (min-width: 768px) {
+  .kiosk-settings-touch .text-\[9px\],
+  .kiosk-settings-touch .text-\[10px\],
+  .kiosk-settings-touch .text-\[11px\],
+  .kiosk-settings-touch .text-\[12px\],
+  .kiosk-settings-touch .text-xs {
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .kiosk-settings-touch .text-\[13px\],
+  .kiosk-settings-touch .text-sm {
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  .kiosk-settings-touch :is(p, label, small).text-slate-400 {
+    color: #64748b;
+  }
+
+  body.kiosk-mode .kiosk-settings-touch button {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
+  body.kiosk-mode .kiosk-settings-touch :is(input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea):not(.absolute),
+  .kiosk-settings-touch input[type="color"] {
+    min-height: 48px;
+    max-width: 100%;
+    font-size: 16px;
+  }
+
+  .kiosk-settings-touch :is(input[type="checkbox"], input[type="radio"]) {
+    min-width: 24px;
+    min-height: 24px;
+  }
+
+  body.kiosk-mode .kiosk-settings-touch [role="switch"] {
+    min-width: 56px;
+  }
+
+  .kiosk-settings-touch [role="switch"] > span {
+    transform: scale(1.15);
+  }
+
+  .kiosk-settings-touch main .gap-3 {
+    gap: 1rem;
+  }
+
+  .kiosk-settings-touch main .gap-4 {
+    gap: 1.25rem;
+  }
+}

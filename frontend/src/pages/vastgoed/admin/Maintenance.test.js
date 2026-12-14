@@ -84,7 +84,7 @@ test('desktop opent een apart ticketvenster en behoudt het overzicht', async () 
   }
 });
 
-test('desktop groups by apartment, searches tickets and keeps ticket actions in details', async () => {
+test('desktop toont afzonderlijke tickets en behoudt zoeken, paginering en acties', async () => {
   const width = window.innerWidth;
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -100,20 +100,17 @@ test('desktop groups by apartment, searches tickets and keeps ticket actions in 
   try {
     await act(async () => root.render(<KioskAdminPopup id="onderhoud" Shell={Shell} onClose={onClose} />));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(host.querySelectorAll('[data-testid^="maint-apartment-"]')).toHaveLength(8);
+    expect(host.querySelectorAll('[data-testid^="maint-card-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid^="maint-apartment-"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid^="maint-card-"]')).toHaveLength(8);
+    expect(host.querySelector('[data-testid="maint-card-a8"]')).not.toBeNull();
     const search = host.querySelector('[data-testid="maint-search"]');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'Kraan 8');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(host.querySelectorAll('[data-testid^="maint-apartment-"]')).toHaveLength(1);
-    await click('maint-open-apartment:a');
-    expect(host.querySelector('header [data-testid="kiosk-maint-detail-back"]')).not.toBeNull();
-    expect(host.querySelectorAll('[data-testid^="maint-card-"]')).toHaveLength(8);
-    expect(host.querySelector('[data-testid="kiosk-maint-detail-table"] tbody tr').textContent).toContain('Kraan 8');
-    await click('maint-actions-a8');
+    expect(host.querySelectorAll('[data-testid^="maint-card-"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="maint-card-a8"]').textContent).toContain('Kraan 8');
     await click('maint-reopen-a8');
     expect(post).toHaveBeenCalledWith('/maintenance/a8/status', { status: 'open' });
     await click('maint-delete-a8');
@@ -121,9 +118,6 @@ test('desktop groups by apartment, searches tickets and keeps ticket actions in 
     await click('embed-confirm-ok');
     expect(remove).toHaveBeenCalledWith('/maintenance/a8');
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
-    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid^="maint-card-"]')).toHaveLength(2);
-    await click('kiosk-maint-detail-back');
     expect(host.querySelector('[data-testid="kiosk-maint-table"]')).not.toBeNull();
     expect(onClose).not.toHaveBeenCalled();
   } finally {

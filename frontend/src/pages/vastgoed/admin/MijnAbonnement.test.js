@@ -68,6 +68,27 @@ async function setup(plansOnly = true, extraProps = {}, path = '/kiosk') {
   } };
 }
 
+test('schakelaar voor automatisch betalen bewaart de gekozen stand', async () => {
+  const card = { brand: 'visa', last4: '1234', exp_month: 12, exp_year: 2030 };
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/saas-stripe/public-config') return Promise.resolve({ data: { enabled: true } });
+    if (path === '/billing/me/autopay') return Promise.resolve({ data: { enabled: false, card } });
+    return get(path);
+  });
+  api.put.mockResolvedValue({ data: { enabled: true, card } });
+  const { host, cleanup } = await setup(false);
+  try {
+    const toggle = host.querySelector('[data-testid="autopay-toggle"]');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await act(async () => toggle.click());
+    expect(api.put).toHaveBeenCalledWith('/billing/me/autopay', { enabled: true });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+  } finally {
+    await cleanup();
+  }
+});
+
 test.each([
   ['continue', false], ['decline', false], ['continue', true], ['decline', true],
 ])('trial choice %s (compact: %s) does not create an invoice before a decision', async (choice, trialOnly) => {

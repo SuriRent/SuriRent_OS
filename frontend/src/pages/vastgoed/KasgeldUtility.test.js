@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../lib/api';
-import { KasgeldEditModal, KasgeldMutationModal } from './KioskLayout';
+import { KasgeldEditModal, KasgeldMutationModal, KasgeldPanel, KioskThemeCtx } from './KioskLayout';
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(), useLocation: () => ({ pathname: '/kiosk' }),
@@ -30,6 +30,64 @@ function setValue(input, value) {
   Object.getOwnPropertyDescriptor(prototype, 'value').set.call(input, value);
   input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }
+
+test.each([
+  ['mobile', { ui: true }],
+  ['desktop', { desktop: true }],
+])('%s cash uses the original mobile balance cards and month accordion', async (layout, props) => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const items = [
+    { id: 'm0', source: 'kasgeld', type: 'out', description: 'Uitgave', entry_date: `${currentMonth}-01`, amount: 25, currency: 'SRD' },
+    { id: 'p0', source: 'payment', payment_id: 'p1', payment_ref: 'KW-42', method: 'uni5pay_link', type: 'in', description: 'Huur', entry_date: `${currentMonth}-01`, amount: 10, currency: 'SRD' },
+    { id: 'unknown', source: 'salary', type: 'out', description: 'Zonder datum', entry_date: 'invalid', amount: 1, currency: 'SRD' },
+  ];
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => {
+    if (url === '/auth/me') return Promise.resolve({ data: { role: 'admin' } });
+    if (url === '/kiosk/kasgeld/balance') return Promise.resolve({ data: { SRD: 125, USD: 10, EUR: 5 } });
+    return Promise.resolve({ data: url === '/kiosk/kasgeld' ? items : [] });
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<KioskThemeCtx.Provider value={{ isAdmin: true }}><KasgeldPanel embedded {...props} /></KioskThemeCtx.Provider>));
+    expect(host.querySelector('[data-testid="kasgeld-fx"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kasgeld-bal-SRD"]').textContent).toContain('125,00');
+    expect(host.querySelector('[aria-label="Vlag van Suriname"]')).not.toBeNull();
+    expect(host.querySelector(`[data-testid="kasgeld-month-toggle-${currentMonth}"]`).getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[data-testid="kasgeld-row-m0"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kasgeld-filter-deposit"]')).not.toBeNull();
+    if (layout === 'desktop') {
+      expect(host.querySelector('[data-testid="kasgeld-payment-image-p0"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="kasgeld-row-p0"]').textContent).toContain('Online betaling');
+      await act(async () => host.querySelector('[data-testid="kasgeld-row-delete-p0"]').click());
+      expect(document.querySelector('[data-testid="kasgeld-payment-delete-confirm"]')).not.toBeNull();
+      await act(async () => document.querySelector('[data-testid="kasgeld-payment-delete-cancel"]').click());
+      await act(async () => setValue(host.querySelector('[data-testid="kasgeld-search"]'), 'KW-42'));
+      expect(host.querySelector('[data-testid="kasgeld-row-p0"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="kasgeld-row-m0"]')).toBeNull();
+      await act(async () => setValue(host.querySelector('[data-testid="kasgeld-search"]'), 'Online betaling'));
+      expect(host.querySelector('[data-testid="kasgeld-row-p0"]')).not.toBeNull();
+      await act(async () => setValue(host.querySelector('[data-testid="kasgeld-search"]'), 'Zonder datum'));
+      await act(async () => host.querySelector('[data-testid="kasgeld-month-toggle-unknown"]').click());
+      expect(host.querySelector('[data-testid="kasgeld-row-unknown"]').textContent).toContain('Datum onbekend');
+    } else {
+      expect(host.querySelector('[data-testid="kasgeld-payment-image-p0"]')).toBeNull();
+      await act(async () => setValue(host.querySelector('[data-testid="kasgeld-search"]'), 'Uitgave'));
+      expect(host.querySelector('[data-testid="kasgeld-row-p0"]')).toBeNull();
+    }
+    await act(async () => window.dispatchEvent(new CustomEvent('kiosk-kasgeld-new')));
+    expect(document.querySelector('[data-testid="kasgeld-type-out"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
 
 test('utility cash requires the exact total and retries with the same request id', async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;

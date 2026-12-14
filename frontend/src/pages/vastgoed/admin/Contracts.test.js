@@ -76,7 +76,7 @@ describe('contracts in the desktop kiosk popup', () => {
     await act(async () => renderPage());
     const first = host.querySelector('[data-testid="contract-row-contract-1"]');
     const second = host.querySelector('[data-testid="contract-row-contract-2"]');
-    expect(first.querySelector('[data-testid="contract-tenant-avatar-contract-1"]').getAttribute('src')).toBe('/api/landing/asset/portrait-1');
+    expect(first.querySelector('img').getAttribute('src')).toBe('/api/landing/asset/portrait-1');
     expect(second.querySelector('img')).toBeNull();
     expect(second.textContent).toContain('H2');
   });
@@ -108,14 +108,14 @@ describe('contracts in the desktop kiosk popup', () => {
   test('paginates and resets the page when searching or filtering', async () => {
     await act(async () => renderPage());
     const table = () => host.querySelector('[data-testid="kiosk-contracts-table"]');
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().querySelectorAll('[data-testid^="contract-row-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[aria-label="Pagina 3"]').click());
     expect(table().textContent).toContain('Huurder 17');
     await act(async () => host.querySelector('[data-testid="contract-filter-signed"]').click());
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().querySelectorAll('[data-testid^="contract-row-"]')).toHaveLength(8);
     expect(table().textContent).toContain('Huurder 2');
     await act(async () => setValue(host.querySelector('[data-testid="contract-search"]'), 'C-10'));
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(table().querySelectorAll('[data-testid^="contract-row-"]')).toHaveLength(1);
     expect(table().textContent).toContain('Huurder 10');
     await act(async () => setValue(host.querySelector('[data-testid="contract-search"]'), 'onbekend'));
     expect(host.querySelector('[data-testid="contracts-empty"]')).not.toBeNull();

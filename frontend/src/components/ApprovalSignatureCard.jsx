@@ -4,7 +4,7 @@ import { api, formatError } from '../lib/api';
 import SignaturePad from './SignaturePad';
 
 // Opgeslagen handtekening voor "Goedkeuren" direct vanuit een melding.
-export function ApprovalSignatureCard({ embedded = false }) {
+export function ApprovalSignatureCard({ embedded = false, kiosk = false }) {
   const [saved, setSaved] = useState(undefined);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ url: '', has: false });
@@ -24,7 +24,7 @@ export function ApprovalSignatureCard({ embedded = false }) {
   };
 
   return (
-    <div className={`${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border space-y-3`} data-testid="approval-signature-section">
+    <div className={kiosk ? 'space-y-3 border-t border-slate-100 pt-6' : `${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border space-y-3`} data-testid="approval-signature-section">
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#FF5C00] flex items-center justify-center"><PenLine className="w-5 h-5" /></div>
         <div className="flex-1 min-w-0">

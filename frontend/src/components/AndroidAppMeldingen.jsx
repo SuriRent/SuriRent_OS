@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, Send, Smartphone, Trash2 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { fcmStatus, isApkApp, requestFcmToken } from '../lib/fcm-apk';
+import SwitchControl from './SwitchControl';
 
 const TYPES = [
   { key: 'payment', label: 'Nieuwe betaling' },
@@ -12,15 +13,6 @@ const TYPES = [
   { key: 'maintenance', label: 'Onderhoud' },
   { key: 'invoices', label: 'Facturen' },
 ];
-
-function Switch({ on, onClick, testid, disabled }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} onClick={onClick} disabled={disabled} data-testid={testid}
-      className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors shrink-0 disabled:opacity-60 ${on ? 'bg-emerald-500' : 'bg-slate-300'}`}>
-      <span className={`inline-block h-5 w-5 bg-white rounded-full shadow transform transition ${on ? 'translate-x-6' : 'translate-x-1'}`} />
-    </button>
-  );
-}
 
 function DeviceList({ devices, onRemove }) {
   if (!devices.length) {
@@ -60,7 +52,7 @@ function ThisDevice() {
 }
 
 // "Android App Meldingen": per soort aan/uit (hele bedrijf), alleen voor FCM-push.
-export function AndroidAppMeldingen({ embedded = false }) {
+export function AndroidAppMeldingen({ embedded = false, kiosk = false }) {
   const [prefs, setPrefs] = useState(null);
   const [devices, setDevices] = useState([]);
   const [configured, setConfigured] = useState(true);
@@ -96,7 +88,7 @@ export function AndroidAppMeldingen({ embedded = false }) {
   };
 
   return (
-    <div className={`${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border space-y-4`} data-testid="fcm-section">
+    <div className={kiosk ? 'space-y-4 border-t border-slate-100 pt-6' : `${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border space-y-4`} data-testid="fcm-section">
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center"><Smartphone className="w-5 h-5" /></div>
         <div className="flex-1 min-w-0">
@@ -110,7 +102,8 @@ export function AndroidAppMeldingen({ embedded = false }) {
           {TYPES.map((t) => (
             <li key={t.key} className="flex items-center justify-between py-3">
               <span className="text-sm font-bold text-slate-800">{t.label}</span>
-              <Switch on={prefs[t.key] ?? true} onClick={() => toggle(t.key)} disabled={busy === t.key} testid={`fcm-pref-${t.key}`} />
+              <SwitchControl checked={prefs[t.key] ?? true} onChange={() => toggle(t.key)} disabled={busy === t.key}
+                label={t.label} testid={`fcm-pref-${t.key}`} size="inset" activeColor="bg-emerald-500" />
             </li>
           ))}
         </ul>

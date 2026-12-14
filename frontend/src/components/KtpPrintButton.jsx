@@ -9,7 +9,7 @@ const TIMEOUT_MS = 20000;
 
 // "Print via KT-V520": stuurt de bon via de WebSocket naar een gekoppelde KT-V520.
 // autoSend: stuur één keer automatisch naar de eerste online KT-V520.
-export function KtpPrintButton({ log, onPrinted, fetchPrinters = false, autoSend = false }) {
+export function KtpPrintButton({ log, onPrinted, fetchPrinters = false, autoSend = false, remotePath }) {
   const liveState = useSyncExternalStore(subscribeKioskLive, getKioskLiveState);
   const live = liveState.printers || [];
   const [fetched, setFetched] = useState([]);
@@ -42,7 +42,7 @@ export function KtpPrintButton({ log, onPrinted, fetchPrinters = false, autoSend
   const send = async (printer) => {
     clearTimeout(timer.current); setMenu(false); setStatus('sending'); setMsg('Verzonden…');
     try {
-      const { data } = await api.post(`/kiosk/print-log/by-payment/${log.payment_id}/remote-print`, { printer_id: printer.id });
+      const { data } = await api.post(remotePath || `/kiosk/print-log/by-payment/${log.payment_id}/remote-print`, { printer_id: printer.id });
       job.current = data.job_id;
       trackKtpJob(data.job_id, printer.name);
       timer.current = setTimeout(() => { job.current = null; setStatus('error'); setMsg(`Geen antwoord van ${printer.name}`); }, TIMEOUT_MS);

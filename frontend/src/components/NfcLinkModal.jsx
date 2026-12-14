@@ -52,15 +52,15 @@ export function NfcLinkModal({ uid: initialUid, onLinked, onClose, whiteBackgrou
   return createPortal((
     <div className="keyboard-opaque-backdrop fixed inset-0 z-[140] overflow-hidden bg-white sm:bg-black/50 sm:backdrop-blur-md flex flex-col sm:items-center sm:justify-center sm:p-4" data-testid="nfc-link-modal"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={sheetRef} className="kiosk-standard-form absolute inset-x-0 top-0 w-full h-full sm:static sm:inset-auto sm:h-auto sm:max-w-[42rem] sm:max-h-[90dvh] bg-white sm:rounded-3xl sm:shadow-2xl flex flex-col overflow-hidden">
+      <div ref={sheetRef} className="kiosk-standard-form kiosk-management-popup kiosk-management-narrow kiosk-nfc-popup absolute inset-x-0 top-0 w-full h-full sm:static sm:inset-auto sm:h-auto sm:max-w-[42rem] sm:max-h-[90dvh] bg-white sm:rounded-3xl sm:shadow-2xl flex flex-col overflow-hidden">
         <div className="kiosk-theme-page sm:hidden bg-[#F4F6FB] shrink-0 pb-2" data-testid="nfc-ui-head">
           <UiBar title="NFC-tag" onBack={onClose} testId="nfc-link-close-ui" />
           <UiHero icon={<Nfc className="w-7 h-7" strokeWidth={2} />} title="NFC-tag koppelen" sub="Kies de huurder voor de gescande tag" />
         </div>
-        <div className="kiosk-theme-header hidden sm:flex flex-none items-center justify-between gap-3 px-5 pb-4 bg-white border-b border-slate-100"
+        <div className="kiosk-modal-head kiosk-theme-header hidden sm:flex flex-none items-center justify-between gap-3 px-5 pb-4 bg-white border-b border-slate-100"
           style={{ paddingTop: 'max(var(--kiosk-sat, 0px), 16px)' }}>
           <div className="flex min-w-0 items-center gap-3">
-            <div className="w-14 h-14 shrink-0 rounded-2xl bg-orange-100 flex items-center justify-center">
+            <div className="kiosk-modal-icon w-14 h-14 shrink-0 rounded-2xl bg-orange-100 flex items-center justify-center">
               <Nfc className="w-7 h-7 text-orange-600" strokeWidth={2.5} />
             </div>
             <div className="min-w-0">
@@ -71,14 +71,14 @@ export function NfcLinkModal({ uid: initialUid, onLinked, onClose, whiteBackgrou
           <button onClick={onClose} data-testid="nfc-link-close" aria-label="Sluiten"
             className="w-14 h-14 shrink-0 rounded-2xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X className="w-7 h-7 text-slate-700" /></button>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-4" style={{ WebkitOverflowScrolling: 'touch' }}>
+        <div className="kiosk-nfc-body flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-4" style={{ WebkitOverflowScrolling: 'touch' }}>
           <div className="grid grid-cols-3 gap-1.5 px-0.5" data-testid="nfc-fx-stats">
             {[
               { label: 'Huurders', value: apts ? String(apts.length) : '…', code: 'BESCHIKBAAR', Icon: Users, tone: 'orange' },
               { label: 'NFC-tag', value: uid ? 'Gescand' : 'Wachten…', code: uid ? 'GELEZEN' : 'SCAN', Icon: Nfc, tone: uid ? 'emerald' : 'blue' },
               { label: 'Gekozen', value: pick ? `${pick.number || '—'} · ${pick.tenant_name || 'Huurder'}` : '—', code: 'KOPPELING', Icon: CheckCircle2, tone: pick ? 'emerald' : 'slate' },
             ].map(({ label, value, code, Icon, tone }, i) => (
-              <div key={label} className={`kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${
+              <div key={label} className={`kiosk-nfc-stat kiosk-ui-stat relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 overflow-hidden rounded-2xl border px-2 py-2 shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] md:grid-cols-[auto_1fr_auto] md:gap-x-3 md:px-3.5 md:py-2 ${
                 tone === 'orange' ? 'border-orange-100 bg-gradient-to-br from-orange-50 to-white' :
                   tone === 'emerald' ? 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white' :
                     tone === 'blue' ? 'border-blue-100 bg-gradient-to-br from-blue-50 to-white' : 'border-slate-200 bg-gradient-to-br from-slate-50 to-white'
@@ -91,10 +91,10 @@ export function NfcLinkModal({ uid: initialUid, onLinked, onClose, whiteBackgrou
                     tone === 'orange' ? 'text-orange-600' : tone === 'emerald' ? 'text-emerald-600' : tone === 'blue' ? 'text-blue-600' : 'text-slate-500'
                   }`} />
                 </span>
-                <p className="relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
-                <p className="relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
+                <p className="kiosk-nfc-stat-label relative col-start-2 row-start-1 min-w-0 truncate text-[9px] font-semibold leading-tight text-slate-500 md:text-xs">{label}</p>
+                <p className="kiosk-nfc-stat-value relative col-start-2 row-start-2 min-w-0 truncate text-[11px] font-black leading-tight tabular-nums text-[#1B2A5C] md:text-base"
                   title={value}>{value}</p>
-                <p className={`relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${
+                <p className={`kiosk-nfc-stat-code relative hidden rounded-full bg-white/75 px-2 py-1 text-[9px] font-extrabold tracking-wider md:col-start-3 md:row-span-2 md:block md:self-center ${
                   tone === 'orange' ? 'text-orange-700' : tone === 'emerald' ? 'text-emerald-700' : tone === 'blue' ? 'text-blue-700' : 'text-slate-600'
                 }`}>{code}</p>
               </div>

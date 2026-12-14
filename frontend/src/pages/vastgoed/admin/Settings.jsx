@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { readSeed, writeSeed } from '../../../lib/swr';
 import {
   Loader2, Check, Mail, Paintbrush, Save, X, Trash2, CheckCircle2,
-  AlertCircle, ChevronRight, Shield, Power, PowerOff, FileText, Printer, ShieldCheck,
+  AlertCircle, ChevronRight, Shield, Power, PowerOff, FileText, Printer, ShieldCheck, Globe,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
@@ -10,6 +10,7 @@ import { apkBridge, apkPrintMessage } from '../../../lib/kiosk-print';
 import { getSavedPrinter, paperWidth, printLinesBluetooth } from '../../../lib/bt-printer';
 import { usePrintOptions } from '../../../components/PrintChoiceMenu';
 import { trackKtpJob } from '../../../components/KtpPrintToast';
+import SwitchControl from '../../../components/SwitchControl';
 
 const SECTIONS = [
   { id: 'smtp', label: 'E-mail (SMTP)', icon: Mail, desc: 'Verstuur kwitanties en facturen via je eigen SMTP server.' },
@@ -18,17 +19,17 @@ const SECTIONS = [
   { id: 'receipts', label: 'Kwitantie afdrukformaat', icon: Printer, desc: 'A4 kantoorprinter of 80mm thermische bonprinter.' },
 ];
 
-function FieldLabel({ children }) {
-  return <label className="text-xs font-bold uppercase tracking-widest text-slate-500">{children}</label>;
+function FieldLabel({ children, htmlFor, kiosk = false }) {
+  return <label htmlFor={htmlFor} className={kiosk ? 'text-xs font-bold text-slate-700' : 'text-xs font-bold uppercase tracking-widest text-slate-500'}>{children}</label>;
 }
 
-function TextField({ label, value, onChange, type = 'text', placeholder, disabled, testid, helper, min, max, step }) {
+function TextField({ label, value, onChange, type = 'text', placeholder, disabled, testid, helper, min, max, step, kiosk = false }) {
   return (
     <div>
-      <FieldLabel>{label}</FieldLabel>
+      <FieldLabel htmlFor={kiosk ? testid : undefined} kiosk={kiosk}>{label}</FieldLabel>
       <input type={type} value={value ?? ''} onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder} disabled={disabled} min={min} max={max} step={step} data-testid={testid}
-        className="w-full mt-1 h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none disabled:bg-slate-50 disabled:text-slate-400" />
+        placeholder={placeholder} disabled={disabled} min={min} max={max} step={step} data-testid={testid} id={kiosk ? testid : undefined}
+        className={kiosk ? 'w-full mt-1 h-10 px-3 border-2 border-slate-200 rounded-lg text-sm focus:border-slate-900 focus:outline-none' : 'w-full mt-1 h-11 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none disabled:bg-slate-50 disabled:text-slate-400'} />
       {helper && <p className="text-[11px] text-slate-400 mt-1">{helper}</p>}
     </div>
   );
@@ -41,10 +42,7 @@ function SwitchField({ label, value, onChange, testid, desc }) {
         <p className="text-sm font-bold text-slate-900">{label}</p>
         {desc && <p className="text-[11px] text-slate-500 mt-0.5">{desc}</p>}
       </div>
-      <button onClick={() => onChange(!value)} data-testid={testid}
-        className={`relative w-12 h-7 rounded-full transition-colors flex-shrink-0 ${value ? 'bg-[#FF5C00]' : 'bg-slate-300'}`}>
-        <span className={`absolute top-0.5 w-6 h-6 rounded-full bg-white shadow transition-all ${value ? 'left-[1.4rem]' : 'left-0.5'}`} />
-      </button>
+      <SwitchControl checked={value} onChange={() => onChange(!value)} label={label} testid={testid} />
     </div>
   );
 }
@@ -126,25 +124,58 @@ function useSection(section, initial, onSaved, onDirty, basePath = '/settings') 
 }
 
 // ============== Per-section forms ==============
-export function SmtpForm({ initial, onSaved, onDirty }) {
+export function SmtpForm({ initial, onSaved, onDirty, kiosk = false }) {
   const s = useSection('smtp', initial, onSaved, onDirty);
   const d = s.data;
-  return (
-    <SectionShell msg={s.msg} err={s.err}>
+  const fields = (
+    <>
       <SwitchField label="Ingeschakeld" testid="smtp-enabled"
         desc="Wanneer aan kun je via e-mail kwitanties, facturen en herinneringen versturen."
         value={d.enabled} onChange={(v) => s.onField('enabled', v)} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <TextField label="SMTP host" testid="smtp-host" value={d.host} onChange={(v) => s.onField('host', v)} placeholder="smtp.gmail.com" />
-        <TextField label="Poort" testid="smtp-port" type="number" value={d.port} onChange={(v) => s.onField('port', parseInt(v, 10) || 587)} placeholder="587" helper="465 voor SSL, 587 voor STARTTLS" />
-        <TextField label="Gebruikersnaam" testid="smtp-username" value={d.username} onChange={(v) => s.onField('username', v)} placeholder="info@bedrijf.sr" />
-        <TextField label="Wachtwoord" testid="smtp-password" type="password" value={d.password ?? ''} onChange={(v) => s.onField('password', v)} placeholder="••••• (laat leeg om huidige te behouden)" />
-        <TextField label="Afzender naam" testid="smtp-from-name" value={d.from_name} onChange={(v) => s.onField('from_name', v)} placeholder="SuriRent N.V." />
-        <TextField label="Afzender e-mail" testid="smtp-from-email" value={d.from_email} onChange={(v) => s.onField('from_email', v)} placeholder="info@surirent.sr" />
+        <TextField kiosk={kiosk} label="SMTP host" testid="smtp-host" value={d.host} onChange={(v) => s.onField('host', v)} placeholder="smtp.gmail.com" />
+        <TextField kiosk={kiosk} label="Poort" testid="smtp-port" type="number" value={d.port} onChange={(v) => s.onField('port', parseInt(v, 10) || 587)} placeholder="587" helper="465 voor SSL, 587 voor STARTTLS" />
+        <TextField kiosk={kiosk} label="Gebruikersnaam" testid="smtp-username" value={d.username} onChange={(v) => s.onField('username', v)} placeholder="info@bedrijf.sr" />
+        <TextField kiosk={kiosk} label="Wachtwoord" testid="smtp-password" type="password" value={d.password ?? ''} onChange={(v) => s.onField('password', v)} placeholder="••••• (laat leeg om huidige te behouden)" />
+        <TextField kiosk={kiosk} label="Afzender naam" testid="smtp-from-name" value={d.from_name} onChange={(v) => s.onField('from_name', v)} placeholder="SuriRent N.V." />
+        <TextField kiosk={kiosk} label="Afzender e-mail" testid="smtp-from-email" value={d.from_email} onChange={(v) => s.onField('from_email', v)} placeholder="info@surirent.sr" />
       </div>
       <SwitchField label="TLS gebruiken (STARTTLS)" testid="smtp-tls"
         value={d.use_tls} onChange={(v) => s.onField('use_tls', v)}
         desc="Aan voor poort 587. Uit voor poort 465 (impliciete SSL)." />
+    </>
+  );
+  if (kiosk) return (
+    <div className="space-y-4" data-testid="smtp-kiosk-page">
+      <div className="sticky top-0 z-10 flex flex-wrap items-start justify-between gap-3 bg-[#F4F5F7] py-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-2xl font-extrabold text-slate-900">
+            <Mail className="h-6 w-6" /> E-mail (SMTP)
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-500">Verstuur kwitanties en facturen via uw eigen e-mailserver.</p>
+        </div>
+        <button type="button" onClick={s.save} disabled={s.saving || s.testing} data-testid="settings-save"
+          className="flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] px-5 font-bold text-white shadow-md transition active:scale-95 disabled:opacity-50">
+          {s.saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Opslaan
+        </button>
+      </div>
+      {s.err && <div role="alert" className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-600"><AlertCircle className="h-4 w-4" />{s.err}</div>}
+      {s.msg && <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700"><Check className="h-4 w-4" />{s.msg}</div>}
+      <fieldset disabled={s.saving || s.testing} className="space-y-6 rounded-2xl border border-slate-200 bg-white p-4 md:p-6" data-testid="smtp-kiosk-card">
+        {fields}
+        <div className="border-t border-slate-100 pt-4">
+          <button type="button" onClick={() => s.test()} disabled={!d.enabled} data-testid="settings-test"
+            className="flex h-11 items-center gap-2 rounded-xl border-2 border-[#FF5C00] px-5 font-bold text-[#FF5C00] hover:bg-orange-50 disabled:opacity-50">
+            {s.testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />} Test verbinding
+          </button>
+          <p className="mt-2 text-xs text-slate-500">De test gebruikt de opgeslagen instellingen. Sla wijzigingen eerst op.</p>
+        </div>
+      </fieldset>
+    </div>
+  );
+  return (
+    <SectionShell msg={s.msg} err={s.err}>
+      {fields}
       <ActionRow onSave={s.save} onTest={s.test} saving={s.saving} testing={s.testing} canTest={d.enabled} />
     </SectionShell>
   );
@@ -309,7 +340,7 @@ export function ShellyForm({ initial }) {
   );
 }
 
-export function DomainForm({ initial }) {
+export function DomainForm({ initial, kiosk = false }) {
   const s = useSection('domain', initial);
   const d = s.data;
   // Haal het echte productie target-host + IP op van de backend zodat de
@@ -348,16 +379,19 @@ export function DomainForm({ initial }) {
     refreshStatus();
   }, [refreshStatus]);
 
-  return (
-    <SectionShell msg={s.msg} err={s.err}>
+  const fields = (
+    <>
       <SwitchField label="Ingeschakeld" testid="domain-enabled"
         value={d.enabled} onChange={(v) => s.onField('enabled', v)}
         desc="Wanneer aan, herkent het platform inkomende requests op jouw domein." />
-      <TextField label="Custom domein (login)" testid="domain-custom" value={d.custom_domain} onChange={(v) => s.onField('custom_domain', v.trim().toLowerCase())} placeholder="login.mijnbedrijf.com" helper="Inlogportaal van je klant. Zonder https:// en zonder pad." />
+      <TextField kiosk={kiosk} label="Custom domein (login)" testid="domain-custom" value={d.custom_domain} onChange={(v) => s.onField('custom_domain', v.trim().toLowerCase())} placeholder="login.mijnbedrijf.com" helper="Inlogportaal van je klant. Zonder https:// en zonder pad." />
 
       {/* Live status widget — vervangt de losse verificatie-badge */}
       {d.custom_domain && (
-        <DomainStatusWidget status={status} loading={statusLoading} onRefresh={refreshStatus} />
+        <div>
+          {kiosk && <p className="mb-2 text-xs text-slate-500">De status toont het opgeslagen domein.</p>}
+          <DomainStatusWidget status={status} loading={statusLoading} onRefresh={refreshStatus} />
+        </div>
       )}
 
       <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 text-xs text-slate-700 space-y-2">
@@ -399,10 +433,43 @@ TTL:    3600`}
         <SwitchField label="Marketing website" testid="domain-marketing-enabled"
           value={d.marketing_enabled} onChange={(v) => s.onField('marketing_enabled', v)}
           desc="Toont je publieke verhuur-website (beschikbare en bezette appartementen) op dit domein." />
-        <TextField label="Marketing domein" testid="domain-marketing" value={d.marketing_domain}
+        <TextField kiosk={kiosk} label="Marketing domein" testid="domain-marketing" value={d.marketing_domain}
           onChange={(v) => s.onField('marketing_domain', v.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))}
           placeholder="mijnbedrijf.com" helper="Bijv. mijnbedrijf.com voor de website en login.mijnbedrijf.com voor inloggen. Zelfde DNS- en Coolify-stappen als hierboven. De inhoud bewerk je bij Landing editor." />
       </div>
+    </>
+  );
+  if (kiosk) return (
+    <div className="space-y-4" data-testid="domain-kiosk-page">
+      <div className="sticky top-0 z-10 bg-[#F4F5F7] py-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-2xl font-extrabold text-slate-900"><Globe className="h-6 w-6" /> Eigen domein</h2>
+            <p className="mt-0.5 text-sm text-slate-500">Beheer het domein voor inloggen en uw website.</p>
+          </div>
+          <button type="button" onClick={s.save} disabled={s.saving || s.testing} data-testid="settings-save"
+            className="flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] px-5 font-bold text-white shadow-md transition active:scale-95 disabled:opacity-50">
+            {s.saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Opslaan
+          </button>
+        </div>
+        {s.err && <div role="alert" className="mt-3 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-600"><AlertCircle className="h-4 w-4" />{s.err}</div>}
+        {s.msg && <div role="status" className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700"><Check className="h-4 w-4" />{s.msg}</div>}
+      </div>
+      <fieldset disabled={s.saving || s.testing} className="min-w-0 space-y-6 rounded-2xl border border-slate-200 bg-white p-4 md:p-6" data-testid="domain-kiosk-card">
+        {fields}
+        <div className="border-t border-slate-100 pt-4">
+          <button type="button" onClick={() => s.test()} disabled={!d.enabled || !d.custom_domain} data-testid="settings-test"
+            className="flex h-11 items-center gap-2 rounded-xl border-2 border-[#FF5C00] px-5 font-bold text-[#FF5C00] hover:bg-orange-50 disabled:opacity-50">
+            {s.testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />} Test verbinding
+          </button>
+          <p className="mt-2 text-xs text-slate-500">De test gebruikt het opgeslagen domein. Sla wijzigingen eerst op.</p>
+        </div>
+      </fieldset>
+    </div>
+  );
+  return (
+    <SectionShell msg={s.msg} err={s.err}>
+      {fields}
       <ActionRow onSave={s.save} onTest={s.test} saving={s.saving} testing={s.testing} canTest={d.enabled && !!d.custom_domain} />
     </SectionShell>
   );
@@ -1149,7 +1216,7 @@ function RecomputeDueDatesButton() {
 
 
 // ============== Main ==============
-export default function SettingsPage({ initialSection, hideSubNav = false, kioskLayout = false, onBack }) {
+export default function SettingsPage({ initialSection, hideSubNav = false, kioskLayout = false, kiosk = false, onBack }) {
   const [section, setSection] = useState(initialSection || 'smtp');
   useEffect(() => {
     if (initialSection) setSection(initialSection);
@@ -1183,13 +1250,13 @@ export default function SettingsPage({ initialSection, hideSubNav = false, kiosk
           <p className="text-sm text-slate-600 mt-0.5">{SECTIONS.find((s) => s.id === section)?.desc}</p>
         </div>
       )}
-      {section === 'smtp' && <SmtpForm initial={settings.smtp} />}
+      {section === 'smtp' && <SmtpForm initial={settings.smtp} kiosk={kiosk} />}
       {section === 'messente' && <MessenteForm initial={settings.messente} receiptMediaUrl={settings.whatsapp_receipt_media_url} />}
       {section === 'shelly' && <ShellyForm initial={settings.shelly} />}
       {section === 'invoicing' && <InvoicingForm initial={settings.invoicing} />}
       {section === 'deposit' && <DepositForm initial={settings.deposit} />}
       {section === 'receipts' && <ReceiptsForm initial={settings.receipts} kioskLayout={kioskLayout} onBack={onBack} />}
-      {section === 'domain' && <DomainForm initial={settings.domain} />}
+      {section === 'domain' && <DomainForm initial={settings.domain} kiosk={kiosk} />}
     </>
   );
 

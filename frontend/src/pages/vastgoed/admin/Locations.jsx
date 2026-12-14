@@ -10,7 +10,6 @@ import { useApiSWR } from '../../../lib/swr';
 import PhotoUpload from '../../../components/PhotoUpload';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
-import { UtilityCell, UtilityTable, utilityRowClass } from '../../../components/KioskUtilityDesktop';
 
 function LocationForm({ initial, onCancel, onSaved, popup = false }) {
   const [data, setData] = useState(initial || { name: '', address: '', photo_url: '' });
@@ -198,30 +197,15 @@ export default function Locations({ embedded = false, kioskLayout = false, ui = 
           <ListSkeleton rows={5} testid="locs-skeleton" />
         ) : (
           <>
-            <UtilityTable testId="kiosk-locations-table">
-              <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
-                <th scope="col" className="w-[23%] border-r border-slate-200 px-3 py-4">Locatie</th>
-                <th scope="col" className="w-[27%] border-r border-slate-200 px-3 py-4">Adres</th>
-                <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Appartementen</th>
-                <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Bezet</th>
-                <th scope="col" className="w-[11%] border-r border-slate-200 px-3 py-4">Status</th>
-                <th scope="col" className="w-[12%] px-3 py-4">Acties</th>
-              </tr></thead>
-              <tbody className="block md:table-row-group">{visible.map((location) => {
+            <div className="space-y-2" data-testid="kiosk-locations-table">
+              {visible.map((location) => {
                 const active = (location.apartments_total || 0) > 0;
-                return <tr key={location.id} className={utilityRowClass} data-testid={`loc-row-${location.id}`}>
-                  <UtilityCell label="Locatie" className="font-bold">{location.name}</UtilityCell>
-                  <UtilityCell label="Adres">{location.address || '—'}</UtilityCell>
-                  <UtilityCell label="Appartementen">{location.apartments_total || 0}</UtilityCell>
-                  <UtilityCell label="Bezet">{location.apartments_occupied || 0}</UtilityCell>
-                  <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{active ? 'Actief' : 'Leeg'}</span></UtilityCell>
-                  <UtilityCell label="Acties" className="md:border-r-0">
-                    <button type="button" onClick={() => setDetailId(location.id)} aria-label={`Bekijk ${location.name}`}
-                      className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk</button>
-                  </UtilityCell>
-                </tr>;
-              })}</tbody>
-            </UtilityTable>
+                return <FxRow key={location.id} testId={`loc-row-${location.id}`} onClick={() => setDetailId(location.id)}
+                  title={location.name} sub={location.address || '—'} photoUrl={location.photo_url}
+                  meta={`${location.apartments_total || 0} appartementen`} amount={`${location.apartments_occupied || 0} / ${location.apartments_total || 0} bezet`}
+                  status={active ? 'Actief' : 'Leeg'} tone={active ? 'green' : 'slate'} />;
+              })}
+            </div>
             {!filtered.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="loc-empty">Geen locaties gevonden.</p>}
             <KioskTablePagination count={filtered.length} page={currentPage} setPage={setTablePage} unit="locaties" label="Pagina's locaties" />
           </>

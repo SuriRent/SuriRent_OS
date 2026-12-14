@@ -285,6 +285,7 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
 
   return <Shell title="Nutsrekeningen" subtitle="EBS, SWM en Telesur" Icon={ClipboardList}
     testId="kiosk-utility-orders" onClose={onClose} wide xwide tall fullscreenMobile clipMobileOverflow
+    surfaceClassName="kiosk-management-popup"
     footerClassName="md:hidden"
     footer={data && tab === 'bills' ? <button type="button" onClick={() => {
       if (showBillForm) scrollForm(billFormRef.current);

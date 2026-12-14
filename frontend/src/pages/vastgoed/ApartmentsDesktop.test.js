@@ -69,15 +69,15 @@ describe('apartments in the desktop kiosk popup', () => {
   test('paginates, searches and filters apartments', async () => {
     await act(async () => renderPage());
     const table = () => host.querySelector('[data-testid="kiosk-apartments-table"]');
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().querySelectorAll('[data-testid^="apt-row-"]')).toHaveLength(8);
     expect(table().textContent).not.toContain('Huis 10');
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
     expect(table().textContent).toContain('Huis 10');
     await act(async () => host.querySelector('[data-testid="apt-filter-occupied"]').click());
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(5);
+    expect(table().querySelectorAll('[data-testid^="apt-row-"]')).toHaveLength(5);
     expect(table().textContent).not.toContain('Huis 10');
     await act(async () => setValue(host.querySelector('[data-testid="apt-search"]'), 'Huurder 9'));
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(table().querySelectorAll('[data-testid^="apt-row-"]')).toHaveLength(1);
     expect(table().textContent).toContain('Huis 9');
     await act(async () => setValue(host.querySelector('[data-testid="apt-search"]'), 'bestaat niet'));
     expect(host.querySelector('[data-testid="apts-empty"]')).not.toBeNull();
@@ -117,7 +117,7 @@ describe('apartments in the desktop kiosk popup', () => {
 
   test('retains detail, existing tenant assignment and creation', async () => {
     await act(async () => renderPage());
-    await act(async () => host.querySelector('[aria-label="Bekijk Huis 2"]').click());
+    await act(async () => host.querySelector('[data-testid="apt-row-apt-2"]').click());
     expect(host.querySelector('[data-testid="apt-detail-page"]').textContent).toContain('Huis 2');
     await act(async () => host.querySelector('[data-testid="apt-detail-assign"]').click());
     expect(host.querySelector('[data-testid="assign-existing"]').textContent).toContain('Bestaande huurder');
