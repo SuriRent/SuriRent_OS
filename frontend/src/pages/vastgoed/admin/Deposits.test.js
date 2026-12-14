@@ -8,11 +8,13 @@ import Deposits from './Deposits';
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 let mockDeposits;
 let mockError;
+let mockUser;
 const mockTenants = [{ id: 'tenant-a', name: 'Ada', apartment_number: 'A1' }];
 
 jest.mock('../../../lib/swr', () => ({
   useApiSWR: (url) => ({ data: url === '/deposits' ? mockDeposits : mockTenants, error: url === '/deposits' ? mockError : null, mutate: mockRefetch }),
 }));
+jest.mock('../../../lib/auth', () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock('../../../lib/use-visual-viewport-position', () => () => {});
 jest.mock('../../../components/TenantMoveOut', () => ({
   TenantMoveOutModal: ({ tenant, onClose, portalToBody }) => <button data-testid="moveout-mock" data-portal={String(!!portalToBody)} onClick={onClose}>Restitutie {tenant.name}</button>,
@@ -24,6 +26,7 @@ jest.mock('../../../components/KasgeldReceipt', () => ({
 beforeEach(() => {
   mockRefetch.mockClear();
   mockError = null;
+  mockUser = { role: 'admin' };
   mockDeposits = [
     { id: 'one', tenant_id: 'tenant-a', tenant_name: 'Ada', apartment_number: 'A1', amount: 100, currency: 'SRD', status: 'held', receipt_no: 'BB-123', created_at: '2026-01-01' },
     { id: 'two', tenant_id: 'tenant-a', tenant_name: 'Ada', apartment_number: 'A1', amount: 50, currency: 'SRD', status: 'held', created_at: '2026-01-02' },
@@ -33,6 +36,68 @@ beforeEach(() => {
       amount: 10, currency: 'EUR', status: 'held', created_at: '2026-01-04',
     })),
   ];
+});
+
+test('beheerder kan een oude borg na bevestiging uitsluiten en weer meetellen', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const put = jest.spyOn(api, 'put')
+    .mockResolvedValueOnce({ data: { ...mockDeposits[0], cash_excluded: true } })
+    .mockResolvedValueOnce({ data: { ...mockDeposits[0], cash_excluded: false } });
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<ModalHostContext.Provider value={host}><Deposits embedded /></ModalHostContext.Provider>));
+    await click('dep-row-one');
+    expect(host.querySelector('[data-testid="deposit-cash-status"]').textContent).toContain('Telt mee');
+    await click('deposit-cash-status-toggle');
+    expect(put).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="embed-confirm"]').textContent).toContain('al in het saldo');
+    await click('embed-confirm-cancel');
+    expect(put).not.toHaveBeenCalled();
+    await click('deposit-cash-status-toggle');
+    await click('embed-confirm-ok');
+    expect(put).toHaveBeenLastCalledWith('/deposits/one/cash-status', { excluded: true });
+    expect(host.querySelector('[data-testid="deposit-cash-status"]').textContent).toContain('Niet in saldo');
+    await click('deposit-cash-status-toggle');
+    await click('embed-confirm-ok');
+    expect(put).toHaveBeenLastCalledWith('/deposits/one/cash-status', { excluded: false });
+    expect(host.querySelector('[data-testid="deposit-cash-status"]').textContent).toContain('Telt mee');
+    expect(mockRefetch).toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    put.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('wijziging toont fouten en is niet beschikbaar voor medewerkers', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const put = jest.spyOn(api, 'put').mockRejectedValue(new Error('Opslaan mislukt'));
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<ModalHostContext.Provider value={host}><Deposits embedded /></ModalHostContext.Provider>));
+    await click('dep-row-one');
+    await click('deposit-cash-status-toggle');
+    await click('embed-confirm-ok');
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Opslaan mislukt');
+    expect(host.querySelector('[data-testid="deposit-cash-status"]').textContent).toContain('Telt mee');
+    mockUser = { role: 'admin', staff: true };
+    await act(async () => root.render(<ModalHostContext.Provider value={host}><Deposits embedded /></ModalHostContext.Provider>));
+    expect(host.querySelector('[data-testid="deposit-cash-status-toggle"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    put.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });
 
 test('desktop toont borgtotalen, zoeken, filters en details in de kasgeldstijl', async () => {

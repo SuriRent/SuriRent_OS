@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Literal, Optional
 from unittest.mock import AsyncMock
 
+from fastapi import HTTPException
 from pydantic import BaseModel
 
 
@@ -85,7 +86,7 @@ def test_deposit_receipts_in_both_cash_feeds_and_balances():
         {"id": "d2", "company_id": "a", "tenant_id": "t1", "amount": 50, "currency": "USD",
          "method": "bank", "status": "refunded", "refund_amount": 50, "created_at": "2026-01-02"},
         {"id": "d3", "company_id": "a", "tenant_id": "t1", "amount": 30, "status": "partial",
-         "created_at": "2026-01-03"},
+         "created_at": "2026-01-03", "cash_excluded": True},
         {"id": "zero", "company_id": "a", "tenant_id": "t1", "amount": 0, "created_at": "2026-01-04"},
         {"id": "other", "company_id": "b", "tenant_id": "t2", "amount": 999, "created_at": "2026-01-05"},
     ]
@@ -123,9 +124,11 @@ def test_deposit_receipts_in_both_cash_feeds_and_balances():
             assert {row["id"] for row in receipts} == {"deposit-d1", "deposit-d2", "deposit-d3"}
             assert next(row for row in receipts if row["id"] == "deposit-d1")["payment_ref"] == "BB1"
             assert next(row for row in receipts if row["id"] == "deposit-d3")["method"] == "Onbekend"
+            assert next(row for row in receipts if row["id"] == "deposit-d3")["excluded_from_balance"] is True
+            assert next(row for row in receipts if row["id"] == "deposit-d1")["excluded_from_balance"] is False
             for receipt in receipts:
                 assert namespace["CashEntryOut"](**receipt).source == "deposit"
-        expected = {"SRD": 135, "USD": 50, "EUR": 0}
+        expected = {"SRD": 105, "USD": 50, "EUR": 0}
         assert await namespace["cash_balance"](user) == expected
         assert await namespace["kiosk_cash_balance"](session) == expected
         assert await namespace["cash_balance"](user) == expected
@@ -138,5 +141,60 @@ def test_deposit_receipts_in_both_cash_feeds_and_balances():
         assert len(kiosk_receipts) == 100
         assert all(row["method"] == "Pinpas" for row in kiosk_receipts)
         assert (await namespace["kiosk_cash_balance"](session))["EUR"] == 105
+
+    asyncio.run(run())
+
+
+def test_deposit_cash_status_is_scoped_reversible_and_idempotent():
+    source = Path(__file__).resolve().parents[1] / "server.py"
+    node = next(n for n in ast.parse(source.read_text(encoding="utf-8")).body
+                if isinstance(n, ast.AsyncFunctionDef) and n.name == "update_deposit_cash_status")
+    node.decorator_list = []
+    rows = [{"id": "deposit", "company_id": "a", "amount": 17000},
+            {"id": "other", "company_id": "b", "amount": 14000}]
+
+    class Deposits:
+        async def find_one_and_update(self, query, update, **kwargs):
+            for row in rows:
+                if matches(row, query):
+                    row.update(update["$set"])
+                    row.setdefault("cash_status_history", []).append(update["$push"]["cash_status_history"])
+                    return dict(row)
+            return None
+
+        async def find_one(self, query, projection):
+            return next((dict(row) for row in rows if matches(row, query)), None)
+
+    namespace = {
+        "db": SimpleNamespace(deposits=Deposits()), "DepositCashStatusIn": SimpleNamespace,
+        "Depends": lambda fn: None, "require_role": lambda *roles: None,
+        "HTTPException": HTTPException, "company_id_of": lambda user: user.get("company_id"),
+        "iso": str, "now_utc": lambda: "now",
+        "_enrich_deposit": AsyncMock(side_effect=lambda row: row),
+    }
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
+    change = namespace["update_deposit_cash_status"]
+
+    async def run():
+        admin = {"company_id": "a", "id": "admin", "name": "Admin"}
+        exclude = SimpleNamespace(excluded=True)
+        include = SimpleNamespace(excluded=False)
+        assert (await change("deposit", exclude, admin))["cash_excluded"] is True
+        await change("deposit", exclude, admin)
+        assert len(rows[0]["cash_status_history"]) == 1
+        assert rows[0]["cash_status_history"][0]["changed_by"] == "admin"
+        assert (await change("deposit", include, admin))["cash_excluded"] is False
+        assert len(rows[0]["cash_status_history"]) == 2
+        for did, user, status in [
+            ("other", admin, 404),
+            ("deposit", {"company_id": "a", "staff": True}, 403),
+            ("deposit", {}, 400),
+        ]:
+            try:
+                await change(did, exclude, user)
+                assert False, "expected HTTPException"
+            except HTTPException as error:
+                assert error.status_code == status
+        assert "cash_excluded" not in rows[1]
 
     asyncio.run(run())
