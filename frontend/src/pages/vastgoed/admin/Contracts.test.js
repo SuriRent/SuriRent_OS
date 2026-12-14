@@ -152,6 +152,18 @@ describe('contracts in the desktop kiosk popup', () => {
     expect(refresh).toHaveBeenCalledWith(expect.any(Function), { revalidate: false });
   });
 
+  test('corrects the draft deposit together with its payment day', async () => {
+    api.put.mockResolvedValueOnce({ data: { ...contracts[0], payment_day: 10, deposit_amount: 5000, sign_token: 'new-token' } });
+    await act(async () => renderPage());
+    await act(async () => host.querySelector('[data-testid="contract-edit-day-contract-1"]').click());
+    await act(async () => setValue(document.querySelector('[data-testid="edit-contract-payment-day"]'), '10'));
+    await act(async () => setValue(document.querySelector('[data-testid="edit-contract-deposit"]'), '5000'));
+    await act(async () => document.querySelector('[data-testid="save-contract-payment-day"]').click());
+    expect(api.put).toHaveBeenCalledWith('/contracts/contract-1/draft-terms', {
+      payment_day: 10, deposit_amount: 5000, expected_sign_token: 'token',
+    });
+  });
+
   test('shows conflicts without claiming the contract was saved', async () => {
     api.put.mockRejectedValueOnce(new Error('Contract gewijzigd'));
     await act(async () => renderPage());

@@ -17224,6 +17224,32 @@ async def update_contract_payment_day(contract_id: str, body: ContractPaymentDay
     return await _enrich_contract(updated)
 
 
+class ContractDraftTermsUpdate(BaseModel):
+    payment_day: int = Field(ge=1, le=31)
+    deposit_amount: float = Field(ge=0, allow_inf_nan=False)
+    expected_sign_token: Optional[str] = None
+
+
+@api.put("/contracts/{contract_id}/draft-terms")
+async def update_contract_draft_terms(contract_id: str, body: ContractDraftTermsUpdate,
+                                      user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    from pymongo import ReturnDocument
+    updated = await db.contracts.find_one_and_update(
+        {"id": contract_id, "company_id": cid, "status": "draft", "signed_at": None,
+         "sign_token": body.expected_sign_token},
+        {"$set": {"payment_day": body.payment_day, "deposit_amount": body.deposit_amount,
+                  "sign_token": secrets.token_urlsafe(24)}},
+        projection={"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not updated:
+        raise HTTPException(status_code=409, detail="Contract gewijzigd, niet gevonden of al ondertekend. Vernieuw het overzicht.")
+    return await _enrich_contract(updated)
+
+
 @api.get("/contracts/{contract_id}/pdf")
 async def contract_pdf_admin(contract_id: str):
     """Public via id (kept simple for share link)."""
@@ -20589,7 +20615,7 @@ async def create_deposit(body: DepositIn, user=Depends(get_current_user)):
     await db.deposits.insert_one(doc)
     doc.pop("_id", None)
     if t.get("deposit_required") and t.get("deposit_status") != "paid":
-        await _activate_after_deposit(cid, body.tenant_id, doc["id"])
+        await _activate_after_deposit(cid, body.tenant_id, doc)
     asyncio.create_task(_notify_deposit(cid, t, doc, "paid"))
     return await _enrich_deposit(doc)
 
@@ -21815,10 +21841,22 @@ class KioskDepositPayIn(BaseModel):
     note: Optional[str] = ""
 
 
-async def _activate_after_deposit(cid: str, tenant_id: str, deposit_id: str) -> int:
+async def _activate_after_deposit(cid: str, tenant_id: str, deposit: dict) -> int:
     """Borg ontvangen → contract actief + facturen huidige maand starten."""
     await db.tenants.update_one({"id": tenant_id, "company_id": cid},
-                                {"$set": {"deposit_status": "paid", "deposit_id": deposit_id}})
+                                {"$set": {"deposit_status": "paid", "deposit_id": deposit["id"]}})
+    if deposit.get("apartment_id"):
+        apartment = await db.apartments.find_one(
+            {"id": deposit["apartment_id"], "company_id": cid}, {"_id": 0, "currency": 1})
+        if apartment and (apartment.get("currency") or "SRD") == deposit.get("currency"):
+            await db.contracts.update_one(
+                {"company_id": cid, "tenant_id": tenant_id, "apartment_id": deposit["apartment_id"],
+                 "auto_created_from_tenant": True, "status": "draft", "signed_at": None,
+                 "deposit_amount": {"$ne": float(deposit["amount"])}},
+                {"$set": {"deposit_amount": float(deposit["amount"]), "sign_token": secrets.token_urlsafe(24)}},
+            )
+        else:
+            print(f"[deposit] Contractborg niet bijgewerkt: appartement of valuta komt niet overeen voor borg {deposit['id']}")
     await db.contracts.update_many({"tenant_id": tenant_id, "company_id": cid}, {"$set": {"active": True}})
     n = now_utc()
     gen = await _generate_month_invoices_for_company(
@@ -21853,7 +21891,7 @@ async def kiosk_deposit_payment(tenant_id: str, body: KioskDepositPayIn, _sessio
     }
     await db.deposits.insert_one(doc)
     doc.pop("_id", None)
-    created = await _activate_after_deposit(cid, tenant_id, doc["id"])
+    created = await _activate_after_deposit(cid, tenant_id, doc)
     asyncio.create_task(_notify_deposit(cid, t, doc, "paid"))
     return {"deposit": await _enrich_deposit(doc), "invoices_created": created}
 
