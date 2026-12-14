@@ -23,7 +23,7 @@ function deliveryLabel(delivery) {
 function ContractForm({ tenants, apartments, onCancel, onSaved, popup = false }) {
   const [data, setData] = useState({
     tenant_id: '', apartment_id: '', start_date: new Date().toISOString().split('T')[0],
-    end_date: '', payment_day: 1, deposit_amount: 0, terms: '',
+    end_date: '', payment_day: null, deposit_amount: 0, terms: '',
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +44,7 @@ function ContractForm({ tenants, apartments, onCancel, onSaved, popup = false })
       .then(({ data: settings }) => {
         const configuredDay = Number(settings?.invoicing?.contract_payment_day);
         if (alive && !paymentDayEdited.current) {
-          setData((current) => ({ ...current, payment_day: Number.isInteger(configuredDay) && configuredDay >= 1 && configuredDay <= 31 ? configuredDay : 1 }));
+          setData((current) => ({ ...current, payment_day: Number.isInteger(configuredDay) && configuredDay >= 1 && configuredDay <= 31 ? configuredDay : null }));
         }
       })
       .catch((e) => {
@@ -58,6 +58,9 @@ function ContractForm({ tenants, apartments, onCancel, onSaved, popup = false })
   }, []);
 
   const save = async () => {
+    if (!Number.isInteger(Number(data.payment_day)) || Number(data.payment_day) < 1 || Number(data.payment_day) > 31) {
+      setError('Kies een betaaldag van 1 tot en met 31.'); return;
+    }
     setLoading(true); setError('');
     try {
       const { data: r } = await api.post('/contracts', {
@@ -163,7 +166,7 @@ function ContractForm({ tenants, apartments, onCancel, onSaved, popup = false })
                 data-testid="contract-payday"
                 className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
               <p className="mt-1 text-[11px] text-slate-500">
-                {paymentDayLoading ? 'Standaard betaaldag laden…' : 'Standaard overgenomen van de vervaldag bij Facturen automatisering; per contract aanpasbaar.'}
+                {paymentDayLoading ? 'Standaard betaaldag laden…' : 'Controleer de betaaldag; kies deze zelf als geen vaste vervaldag is ingesteld.'}
               </p>
             </div>
             <div>
@@ -238,7 +241,7 @@ function ContractTemplateEditor({ onClose }) {
       </KeyboardSafeModal.Header>
       <KeyboardSafeModal.Body>
         <p className="mb-3 text-sm text-slate-600">Deze tekst geldt voor nieuwe contracten van jouw bedrijf. Bestaande contracten worden niet gewijzigd.</p>
-        <p className="mb-4 text-xs text-slate-500">Invulvelden: {'{{adres}}'}, {'{{appartement}}'}, {'{{huurprijs}}'}, {'{{huurprijs_woorden}}'} en {'{{ingangsdatum}}'} worden automatisch ingevuld.</p>
+        <p className="mb-4 text-xs text-slate-500">Invulvelden: {'{{adres}}'}, {'{{appartement}}'}, {'{{huurprijs}}'}, {'{{huurprijs_woorden}}'}, {'{{ingangsdatum}}'} en {'{{betaaldag}}'} worden automatisch ingevuld.</p>
         {error && <p role="alert" className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {!template && !error && <ListSkeleton rows={3} testid="contract-template-loading" />}
         {template && <div className="space-y-4">
@@ -279,6 +282,52 @@ function ContractTemplateEditor({ onClose }) {
   );
 }
 
+function ContractPaymentDayEditor({ contract, onClose, onSaved, onCopyLink, popup }) {
+  const [day, setDay] = useState(contract.payment_day ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [updated, setUpdated] = useState(null);
+  const value = Number(day);
+  const valid = day !== '' && Number.isInteger(value) && value >= 1 && value <= 31;
+  const save = async () => {
+    if (!valid || value === contract.payment_day) return;
+    setSaving(true); setError('');
+    try {
+      const { data } = await api.put(`/contracts/${contract.id}/payment-day`, {
+        payment_day: value, expected_payment_day: contract.payment_day ?? null,
+      });
+      setUpdated(data);
+      onSaved(data);
+    } catch (e) { setError(formatError(e)); }
+    finally { setSaving(false); }
+  };
+  return (
+    <KeyboardSafeModal onClose={onClose} testId="contract-payment-day-modal" maxWidthClass="sm:max-w-xl" portalToBody={popup}>
+      <KeyboardSafeModal.Header><h3 className="text-xl font-black">Betaaldag concept aanpassen</h3></KeyboardSafeModal.Header>
+      <KeyboardSafeModal.Body>
+        {updated ? (
+          <p>De betaaldag is aangepast. De oude ondertekenlink werkt niet meer. Kopieer en deel de nieuwe link met de huurder.</p>
+        ) : (
+          <>
+            <p className="mb-3 text-sm text-amber-800">Na opslaan vervalt de oude ondertekenlink. Deel daarna de nieuwe link met de huurder. Controleer ook de contract-pdf: aangepaste voorwaarden worden niet automatisch gewijzigd.</p>
+            <label htmlFor="edit-contract-payment-day" className="text-sm font-bold">Betaaldag van de maand</label>
+            <input id="edit-contract-payment-day" data-testid="edit-contract-payment-day" type="number" min="1" max="31" value={day}
+              onChange={(event) => setDay(event.target.value)} className="mt-1 h-12 w-full rounded-xl border-2 border-slate-200 px-3" />
+            {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+          </>
+        )}
+      </KeyboardSafeModal.Body>
+      <KeyboardSafeModal.Footer className="flex gap-3">
+        <button type="button" onClick={onClose} disabled={saving} className="flex-1 rounded-xl bg-slate-100 px-4 py-3 font-bold">{updated ? 'Sluiten' : 'Annuleren'}</button>
+        {updated
+          ? <button type="button" onClick={() => onCopyLink(updated.sign_token)} className="flex-1 rounded-xl bg-[#FF5C00] px-4 py-3 font-bold text-white">Nieuwe link kopiëren</button>
+          : <button type="button" data-testid="save-contract-payment-day" onClick={save} disabled={saving || !valid || value === contract.payment_day}
+              className="flex-1 rounded-xl bg-[#FF5C00] px-4 py-3 font-bold text-white disabled:opacity-50">{saving ? 'Opslaan…' : 'Opslaan'}</button>}
+      </KeyboardSafeModal.Footer>
+    </KeyboardSafeModal>
+  );
+}
+
 export default function Contracts({ embedded = false, kioskLayout = false, onBack, desktopPopup = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded || kioskLayout);
   const { data: itemsRaw, error: errorC, mutate: refetchC, isLoading: loadingC } = useApiSWR('/contracts');
@@ -299,6 +348,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
   ].filter(Boolean);
   const [creating, setCreating] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(false);
+  const [editingPaymentDay, setEditingPaymentDay] = useState(null);
   const [emailing, setEmailing] = useState(null);
   const [detailId, setDetailId] = useState(null);
   const [filter, setFilter] = useState('all'); // all | signed | draft
@@ -343,6 +393,9 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
       alert('Kopieren mislukt — kopieer de link handmatig');
     }
   };
+  const paymentDayEditor = editingPaymentDay && <ContractPaymentDayEditor contract={editingPaymentDay}
+    popup={desktopKiosk} onClose={() => setEditingPaymentDay(null)} onCopyLink={copyLink}
+    onSaved={(updated) => refetchC((current = []) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item), { revalidate: false })} />;
 
   const filtered = items.filter((c) => {
     if (filter === 'signed') return !!c.signed_at;
@@ -365,6 +418,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
       actions={<>
         <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
         <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>
+        {c.status === 'draft' && !signed && <FxIconBtn onClick={() => setEditingPaymentDay(c)} title="Betaaldag aanpassen" testId={`contract-edit-day-${c.id}`}><Pencil className="w-4 h-4" /></FxIconBtn>}
         {!signed && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
         <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
       </>} />;
@@ -387,11 +441,13 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
                 apiBase={apiBase} signed={!!selected.signed_at}
                 onBack={() => setDetailId(null)}
                 onEmail={() => setEmailing(selected)}
+                onEditDay={() => setEditingPaymentDay(selected)}
                 onCopyLink={() => copyLink(selected.sign_token)}
                 onDelete={() => del(selected.id)} />
             </div>
           </div>
           {confirmNode}
+          {paymentDayEditor}
           {creating && <ContractForm tenants={tenants} apartments={apartments}
             onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
           {emailing && <ContractSendDialog contract={emailing} tenants={tenants}
@@ -507,6 +563,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
           </aside>
         </div>
         {confirmNode}
+        {paymentDayEditor}
         {creating && <ContractForm tenants={tenants} apartments={apartments}
           onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
         {editingTemplate && <ContractTemplateEditor onClose={() => setEditingTemplate(false)} />}
@@ -524,6 +581,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
     return (
       <section className="space-y-4" data-testid="contracts-page">
         {confirmNode}
+        {paymentDayEditor}
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex min-h-14 min-w-0 basis-full flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-[#FF5C00] md:min-w-[220px] md:basis-auto">
             <Search aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-400" />
@@ -577,6 +635,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
     return (
       <div className="space-y-4" data-testid="contracts-page">
         {confirmNode}
+        {paymentDayEditor}
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="contract-list-panel">
           <div className="flex items-center justify-between gap-2">
@@ -658,6 +717,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
   return (
     <div className={`space-y-4 ${embedded ? '' : 'pb-24 sm:pb-6'}`} data-testid="contracts-page">
       {confirmNode}
+      {paymentDayEditor}
       {loadErrors.length > 0 && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <span>Contractgegevens konden niet volledig worden geladen: {formatError(loadErrors[0])}</span>
@@ -719,6 +779,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
           {filtered.map((c) => (
             <ContractRow key={c.id} c={c} apiBase={apiBase}
               onEmail={() => setEmailing(c)}
+              onEditDay={() => setEditingPaymentDay(c)}
               onCopyLink={() => copyLink(c.sign_token)}
               onDelete={() => del(c.id)} />
           ))}
@@ -747,7 +808,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
 // ContractRow — klikbare card in de stijl van PlanRow (Betalingsregelingen).
 // Icoon-avatar links, contract-nummer + huurder + status, actie-iconen rechts.
 // =====================================================================
-function ContractRow({ c, apiBase, onEmail, onCopyLink, onDelete }) {
+function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   const isSigned = !!c.signed_at;
   return (
@@ -784,6 +845,10 @@ function ContractRow({ c, apiBase, onEmail, onCopyLink, onDelete }) {
           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700" title="Verstuur via e-mail">
           <Mail className="w-3.5 h-3.5" />
         </button>
+        {c.status === 'draft' && !isSigned && <button onClick={stop(onEditDay)} data-testid={`contract-edit-day-${c.id}`}
+          className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 text-slate-700" title="Betaaldag aanpassen">
+          <Pencil className="w-3.5 h-3.5" />
+        </button>}
         {!isSigned && (
           <button onClick={stop(onCopyLink)} data-testid={`contract-link-${c.id}`}
             className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#FF5C00]" title="Ondertekenlink kopiëren">
@@ -871,7 +936,7 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
   );
 }
 
-function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, onEmail, onCopyLink, onDelete }) {
+function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, onEmail, onEditDay, onCopyLink, onDelete }) {
   const [detailTab, setDetailTab] = useState('overzicht');
   const photoUrl = tenant?.avatar_url || apartment?.photo_url || '';
   return (
@@ -916,6 +981,10 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-50 px-3 text-sm font-bold text-blue-700 hover:bg-blue-100">
             <Mail className="h-4 w-4" /> E-mail
           </button>
+          {contract.status === 'draft' && !signed && <button type="button" onClick={onEditDay} data-testid={`contract-edit-day-${contract.id}`}
+            className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">
+            <Pencil className="h-4 w-4" /> Betaaldag aanpassen
+          </button>}
           {!signed && (
             <button type="button" onClick={onCopyLink} data-testid={`contract-link-${contract.id}`}
               className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">

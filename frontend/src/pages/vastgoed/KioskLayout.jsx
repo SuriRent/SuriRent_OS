@@ -1688,6 +1688,28 @@ function buildPaymentOverview(data) {
   };
 }
 
+function reminderDueDate(data) {
+  const overdue = Number(data.open_invoices_total) > 0 ? data.open_invoices : [];
+  const currentTotal = data.current_invoices.length
+    ? Number(data.current_invoices_total) : Number(data.current_month_invoice?.outstanding || 0);
+  const current = currentTotal > 0
+    ? (data.current_invoices.length ? data.current_invoices : [data.current_month_invoice])
+    : [];
+  if (!Array.isArray(overdue) || (Number(data.open_invoices_total) > 0 && !overdue.length)
+      || (currentTotal > 0 && !current.length)) return null;
+  const invoices = [...overdue, ...current];
+  if (!invoices.length) return null;
+  const dates = invoices.map((invoice) => {
+    const value = typeof invoice?.due_date === 'string' ? invoice.due_date.slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : '';
+  });
+  if (dates.some((date) => !date)) return null;
+  const [year, month, day] = dates.sort()[0].split('-');
+  return `${day}-${month}-${year}`;
+}
+
 function OverviewTenantPhoto({ src, name, testid = 'overview-tenant-photo', variant = 'circle' }) {
   const [bad, setBad] = useState(false);
   const url = src && !/^https?:/.test(src) ? `${process.env.REACT_APP_BACKEND_URL}${src}` : src;
@@ -5645,7 +5667,7 @@ function IdScanCameraModal({ onClose, onCaptured }) {
   }, [ready, processing, error, capture]);
 
   return createPortal((
-    <div className="fixed inset-0 z-[110] bg-black flex flex-col"
+    <div className="fixed inset-0 z-[130] bg-black flex flex-col"
       data-testid="id-scan-camera-overlay">
       {/* Header */}
       <div className="flex-none flex items-center justify-between px-4 pb-2 text-white"
@@ -5708,7 +5730,7 @@ function IdScanCameraModal({ onClose, onCaptured }) {
 // Body scroll-lock voor iOS zodat de fixed modal niet weg-scrollt tijdens
 // keyboard-open. `apartments` wordt ge-fetched bij mount.
 // =====================================================================
-function AddTenantModal({ onClose, onSaved, prefill = null }) {
+export function AddTenantModal({ onClose, onSaved, prefill = null }) {
   const [name, setName] = useState(prefill?.scan?.name || '');
   const [phone, setPhone] = useState('');
   const [aptId, setAptId] = useState('');
@@ -6159,12 +6181,41 @@ export function TenantInfoModal({ apartment, mode, onClose, onSms }) {
   const [err, setErr] = useState('');
   useEffect(() => {
     if (!apartment?.tenant_id) return;
-    takeOverview(apartment.tenant_id).then((r) => setData(r.data)).catch((e) => setErr(formatError(e)));
-  }, [apartment]);
+    let active = true;
+    let request = 0;
+    const refresh = () => {
+      const current = ++request;
+      setData(null);
+      setErr('');
+      fetchOverview(apartment.tenant_id)
+        .then((r) => { if (active && current === request) setData(r.data); })
+        .catch((e) => { if (active && current === request) setErr(formatError(e)); });
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    refresh();
+    window.addEventListener('surirent:live-change', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      active = false;
+      window.removeEventListener('surirent:live-change', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [apartment?.tenant_id]);
   const t = data?.tenant || {};
   const apt = data?.apartment || {};
   const phone = String(t.phone || '').trim();
   const digits = phone.replace(/\D/g, '');
+  const validAmount = (value) => value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0;
+  const currentInvoice = data?.current_month_invoice;
+  const hasFinancialData = data && validAmount(data.open_invoices_total)
+    && validAmount(data.current_invoices_total) && Array.isArray(data.current_invoices)
+    && (data.current_invoices.length > 0 || !currentInvoice || validAmount(currentInvoice.outstanding));
+  const totalDue = hasFinancialData ? buildPaymentOverview(data).total_due : null;
+  const dueDate = totalDue > 0 ? reminderDueDate(data) : null;
+  const reminder = totalDue > 0
+    ? `Hallo${t.name ? ` ${t.name}` : ''}, volgens ons financieel overzicht staat er nog ${fmtMoney(totalDue, data.balance?.currency || apt.currency || 'SRD')} open. Wij verzoeken u vriendelijk dit bedrag te betalen.${dueDate ? ` De oudste openstaande factuur heeft als vervaldatum ${dueDate}.` : ''} Betaal uw huur op tijd om mogelijke extra kosten en boetes te voorkomen. Heeft u vragen? Neem gerust contact met ons op. Bedankt.`
+    : '';
+  const whatsappUrl = `https://wa.me/${digits}${reminder ? `?text=${encodeURIComponent(reminder)}` : ''}`;
   const rows = [
     ['Naam', t.name], ['Appartement', apt.number || apartment?.number], ['Telefoon', phone],
     ['E-mail', t.email], ['Huur', apt.rent_amount != null ? fmtMoney(Number(apt.rent_amount), apt.currency || 'SRD') : ''],
@@ -6192,7 +6243,7 @@ export function TenantInfoModal({ apartment, mode, onClose, onSms }) {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <a href={`tel:${phone}`} data-testid="tenant-contact-call"
                 className={`${btn} bg-orange-500 text-white hover:bg-orange-600`}>Bellen</a>
-              <a href={`https://wa.me/${digits}`} target="_blank" rel="noreferrer" data-testid="tenant-contact-whatsapp"
+              <a href={whatsappUrl} target="_blank" rel="noreferrer" data-testid="tenant-contact-whatsapp"
                 className={`${btn} bg-emerald-500 text-white hover:bg-emerald-600`}>
                 <MessageCircle className="w-4 h-4 shrink-0" /> WhatsApp
               </a>
@@ -6206,6 +6257,8 @@ export function TenantInfoModal({ apartment, mode, onClose, onSms }) {
                 className={`${btn} bg-slate-100 text-slate-800 hover:bg-slate-200`}>E-mail</a>}
             </>
           )}
+          {digits && !hasFinancialData && <p className="text-xs text-slate-500">Openstaand bedrag niet beschikbaar. WhatsApp opent zonder herinnering.</p>}
+          {digits && totalDue > 0 && !dueDate && <p className="text-xs text-slate-500">Vervaldatum niet beschikbaar; controleer de facturen voordat u de herinnering verstuurt.</p>}
           <button type="button" onClick={onSms} data-testid="tenant-contact-sms"
             className={`${btn} bg-orange-50 text-orange-700 hover:bg-orange-100`}>
             <MessageCircle className="w-4 h-4 shrink-0" /> SMS
@@ -6407,7 +6460,7 @@ export function AddContractModal({ onClose, onSaved }) {
   const [aptId, setAptId] = useState('');
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState('');
-  const [payDay, setPayDay] = useState(1);
+  const [payDay, setPayDay] = useState(null);
   const [paymentDayLoading, setPaymentDayLoading] = useState(true);
   const paymentDayEdited = useRef(false);
   const [deposit, setDeposit] = useState('');
@@ -6427,7 +6480,7 @@ export function AddContractModal({ onClose, onSaved }) {
       .then(({ data }) => {
         const configuredDay = Number(data?.invoicing?.contract_payment_day);
         if (alive && !paymentDayEdited.current) {
-          setPayDay(Number.isInteger(configuredDay) && configuredDay >= 1 && configuredDay <= 31 ? configuredDay : 1);
+          setPayDay(Number.isInteger(configuredDay) && configuredDay >= 1 && configuredDay <= 31 ? configuredDay : null);
         }
       })
       .catch((e) => {
@@ -6444,6 +6497,7 @@ export function AddContractModal({ onClose, onSaved }) {
     if (!tenantId) { setErr('Kies een huurder'); return; }
     if (!aptId) { setErr('Kies een appartement'); return; }
     if (!startDate) { setErr('Startdatum is verplicht'); return; }
+    if (!Number.isInteger(Number(payDay)) || Number(payDay) < 1 || Number(payDay) > 31) { setErr('Kies een betaaldag van 1 tot en met 31'); return; }
     setSaving(true); setErr('');
     try {
       const body = {
@@ -6529,7 +6583,7 @@ export function AddContractModal({ onClose, onSaved }) {
             </label>
           </div>
           <p className="text-[11px] text-slate-500">
-            {paymentDayLoading ? 'Standaard betaaldag laden…' : 'Standaard overgenomen van de vervaldag bij Facturen automatisering; per contract aanpasbaar.'}
+            {paymentDayLoading ? 'Standaard betaaldag laden…' : 'Controleer de betaaldag; kies deze zelf als geen vaste vervaldag is ingesteld.'}
           </p>
           {err && (
             <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold px-4 py-3"
