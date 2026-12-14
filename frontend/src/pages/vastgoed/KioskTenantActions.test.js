@@ -1,7 +1,7 @@
 import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../lib/api';
-import { LinkTenantModal, PaySelect, TenantBarIcon, TenantInfoModal, TenantOverview, usePaymentPlansPrefetch } from './KioskLayout';
+import { AddTenantModal, LinkTenantModal, PaySelect, TenantBarIcon, TenantInfoModal, TenantOverview, usePaymentPlansPrefetch } from './KioskLayout';
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(), useLocation: () => ({ pathname: '/kiosk' }),
@@ -276,6 +276,86 @@ test('contact biedt de SMS-actie aan ook als telefoonnummer ontbreekt', async ()
   expect(onSms).toHaveBeenCalledTimes(1);
 });
 
+test('WhatsApp opent een bewerkbare herinnering met het openstaande totaal uit het overzicht', async () => {
+  get.mockResolvedValue({ data: {
+    tenant: { name: 'Test Huurder', phone: '+597 123 4567' },
+    apartment: { number: '1', currency: 'SRD' },
+    balance: { currency: 'SRD' },
+    open_invoices_total: 2500,
+    open_invoices: [{ outstanding: 2500, due_date: '2026-10-10' }],
+    current_invoices: [{ outstanding: 7500, due_date: '2026-12-10' }],
+    current_invoices_total: 7500,
+    future_invoices_total: 7500,
+  } });
+  await act(async () => root.render(<TenantInfoModal
+    apartment={{ tenant_id: 'tenant-1' }} mode="contact" onClose={() => {}} onSms={() => {}} />));
+  const url = new URL(el('tenant-contact-whatsapp').href);
+  expect(url.pathname).toBe('/5971234567');
+  expect(url.searchParams.get('text')).toContain('Hallo Test Huurder');
+  expect(url.searchParams.get('text')).toContain('SRD 10.000,00');
+  expect(url.searchParams.get('text')).toContain('vervaldatum 10-10-2026');
+  expect(url.searchParams.get('text')).toContain('mogelijke extra kosten en boetes');
+  expect(url.searchParams.get('text')).not.toContain('17.500');
+});
+
+test('de herinnering gebruikt de factuurdatum en verzint geen ontbrekende vervaldatum', async () => {
+  const tenant = { name: 'Test Huurder', phone: '+597 1234567' };
+  const data = (date) => ({
+    tenant, apartment: { currency: 'SRD' }, open_invoices_total: 100,
+    open_invoices: [{ due_date: date }],
+    current_invoices: [], current_invoices_total: 0, contract_payment_day: 1,
+  });
+
+  get.mockResolvedValueOnce({ data: data('2026-12-10') }).mockResolvedValueOnce({ data: data(null) });
+  await act(async () => root.render(<TenantInfoModal
+    apartment={{ tenant_id: 'tenant-1' }} mode="contact" onClose={() => {}} onSms={() => {}} />));
+  expect(new URL(el('tenant-contact-whatsapp').href).searchParams.get('text')).toContain('vervaldatum 10-12-2026');
+  await act(async () => window.dispatchEvent(new Event('surirent:live-change')));
+  const text = new URL(el('tenant-contact-whatsapp').href).searchParams.get('text');
+  expect(text).not.toContain('vervaldatum');
+  expect(el('tenant-contact-overlay').textContent).toContain('Vervaldatum niet beschikbaar');
+});
+
+test('een ongeldige datum bij een van meerdere openstaande facturen wordt niet als oudste datum gepresenteerd', async () => {
+  get.mockResolvedValue({ data: {
+    tenant: { name: 'Test', phone: '1234567' }, apartment: { currency: 'SRD' },
+    open_invoices_total: 200, open_invoices: [{ due_date: '2026-02-30' }, { due_date: '2026-12-10' }],
+    current_invoices: [], current_invoices_total: 0,
+  } });
+  await act(async () => root.render(<TenantInfoModal apartment={{ tenant_id: 'tenant-1' }} mode="contact" onClose={() => {}} onSms={() => {}} />));
+  expect(new URL(el('tenant-contact-whatsapp').href).searchParams.get('text')).not.toContain('vervaldatum');
+  expect(el('tenant-contact-overlay').textContent).toContain('Vervaldatum niet beschikbaar');
+});
+
+test('WhatsApp opent zonder betalingsherinnering als er niets openstaat of bedragen ontbreken', async () => {
+  const tenant = { name: 'Test Huurder', phone: '+597 1234567' };
+  get.mockResolvedValueOnce({ data: {
+    tenant, apartment: { currency: 'SRD' }, open_invoices_total: 0,
+    current_invoices: [], current_invoices_total: 0,
+  } }).mockResolvedValueOnce({ data: { tenant, apartment: {} } });
+  const apartment = { tenant_id: 'tenant-1' };
+  await act(async () => root.render(<TenantInfoModal
+    apartment={apartment} mode="contact" onClose={() => {}} onSms={() => {}} />));
+  expect(new URL(el('tenant-contact-whatsapp').href).searchParams.has('text')).toBe(false);
+  await act(async () => window.dispatchEvent(new Event('surirent:live-change')));
+  expect(new URL(el('tenant-contact-whatsapp').href).searchParams.has('text')).toBe(false);
+  expect(el('tenant-contact-overlay').textContent).toContain('Openstaand bedrag niet beschikbaar');
+});
+
+test('de WhatsApp-herinnering ververst na een wijziging in het saldo', async () => {
+  const tenant = { name: 'Test Huurder', phone: '+597 1234567' };
+  const data = (amount) => ({
+    tenant, apartment: { currency: 'SRD' }, open_invoices_total: amount,
+    current_invoices: [], current_invoices_total: 0,
+  });
+  get.mockResolvedValueOnce({ data: data(100) }).mockResolvedValueOnce({ data: data(25) });
+  await act(async () => root.render(<TenantInfoModal
+    apartment={{ tenant_id: 'tenant-1' }} mode="contact" onClose={() => {}} onSms={() => {}} />));
+  expect(new URL(el('tenant-contact-whatsapp').href).searchParams.get('text')).toContain('SRD 100,00');
+  await act(async () => window.dispatchEvent(new Event('surirent:live-change')));
+  expect(new URL(el('tenant-contact-whatsapp').href).searchParams.get('text')).toContain('SRD 25,00');
+});
+
 test('een vrije woning koppelen opent direct het formulier voor een nieuwe huurder', async () => {
   const onLinked = jest.fn();
   post.mockResolvedValue({ data: { tenant_id: 'tenant-2' } });
@@ -295,4 +375,62 @@ test('een vrije woning koppelen opent direct het formulier voor een nieuwe huurd
     new_tenant: { name: 'Nieuwe huurder', phone: '', email: '', id_number: '', birth_date: '' },
   });
   expect(onLinked).toHaveBeenCalledWith({ tenant_id: 'tenant-2' });
+});
+
+test('nieuwe huurder toont de camera boven het formulier en vult de scan in', async () => {
+  const mediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  const stop = jest.fn();
+  const getUserMedia = jest.fn().mockResolvedValue({ getTracks: () => [{ stop }] });
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+  const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const getContext = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: jest.fn() });
+  const toBlob = jest.spyOn(HTMLCanvasElement.prototype, 'toBlob')
+    .mockImplementation((callback) => callback(new Blob(['id'], { type: 'image/jpeg' })));
+  post.mockResolvedValue({ data: { name: 'Test Huurder', id_number: '12345', birth_date: '1990-01-02' } });
+  try {
+    await act(async () => root.render(<AddTenantModal onClose={() => {}} onSaved={() => {}} />));
+    await click('add-tenant-scan-id');
+    const camera = el('id-scan-camera-overlay');
+    const form = el('add-tenant-overlay');
+    expect(camera).not.toBeNull();
+    const zIndex = (element) => Number(element.className.match(/z-\[(\d+)\]/)[1]);
+    expect(zIndex(camera)).toBeGreaterThan(zIndex(form));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    const video = camera.querySelector('video');
+    Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(video, 'videoHeight', { configurable: true, value: 720 });
+    await act(async () => video.onloadedmetadata());
+    await click('id-scan-capture');
+    expect(post).toHaveBeenCalledWith('/tenants/ocr-id-card', expect.any(FormData), expect.any(Object));
+    expect(el('add-tenant-name').value).toBe('Test Huurder');
+    expect(el('add-tenant-id-number').value).toBe('12345');
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(el('id-scan-camera-overlay')).toBeNull();
+  } finally {
+    play.mockRestore();
+    getContext.mockRestore();
+    toBlob.mockRestore();
+    if (mediaDevices) Object.defineProperty(navigator, 'mediaDevices', mediaDevices);
+    else delete navigator.mediaDevices;
+  }
+});
+
+test('nieuwe huurder toont camerafouten boven het formulier en kan sluiten', async () => {
+  const mediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: jest.fn().mockRejectedValue(new Error('Permission denied')) },
+  });
+  try {
+    await act(async () => root.render(<AddTenantModal onClose={() => {}} onSaved={() => {}} />));
+    await click('add-tenant-scan-id');
+    expect(el('id-scan-camera-overlay').textContent).toContain('Kon camera niet openen');
+    await click('id-scan-close');
+    expect(el('id-scan-camera-overlay')).toBeNull();
+    expect(el('add-tenant-overlay')).not.toBeNull();
+  } finally {
+    if (mediaDevices) Object.defineProperty(navigator, 'mediaDevices', mediaDevices);
+    else delete navigator.mediaDevices;
+  }
 });

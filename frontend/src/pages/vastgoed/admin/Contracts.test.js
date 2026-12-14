@@ -19,6 +19,8 @@ const contracts = Array.from({ length: 17 }, (_, index) => ({
   contract_number: `C-${index + 1}`,
   start_date: '2026-01-01',
   signed_at: index % 2 ? '2026-01-02' : null,
+  status: index % 2 ? 'active' : 'draft',
+  payment_day: 1,
   sign_token: 'token',
 }));
 const refresh = jest.fn().mockResolvedValue(undefined);
@@ -135,6 +137,28 @@ describe('contracts in the desktop kiosk popup', () => {
     expect(api.delete).toHaveBeenCalledWith('/contracts/contract-1');
     await act(async () => host.querySelector('[data-testid="contract-new-btn"]').click());
     expect(document.querySelector('[data-testid="contract-tenant"]')).not.toBeNull();
+  });
+
+  test('corrects only draft payment day and warns that a new link is required', async () => {
+    api.put.mockResolvedValueOnce({ data: { ...contracts[0], payment_day: 10, sign_token: 'new-token' } });
+    await act(async () => renderPage());
+    expect(host.querySelector('[data-testid="contract-edit-day-contract-2"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="contract-edit-day-contract-1"]').click());
+    expect(document.querySelector('[data-testid="contract-payment-day-modal"]').textContent).toContain('oude ondertekenlink');
+    await act(async () => setValue(document.querySelector('[data-testid="edit-contract-payment-day"]'), '10'));
+    await act(async () => document.querySelector('[data-testid="save-contract-payment-day"]').click());
+    expect(api.put).toHaveBeenCalledWith('/contracts/contract-1/payment-day', { payment_day: 10, expected_payment_day: 1 });
+    expect(document.querySelector('[data-testid="contract-payment-day-modal"]').textContent).toContain('Kopieer en deel de nieuwe link');
+    expect(refresh).toHaveBeenCalledWith(expect.any(Function), { revalidate: false });
+  });
+
+  test('shows conflicts without claiming the contract was saved', async () => {
+    api.put.mockRejectedValueOnce(new Error('Contract gewijzigd'));
+    await act(async () => renderPage());
+    await act(async () => host.querySelector('[data-testid="contract-edit-day-contract-1"]').click());
+    await act(async () => setValue(document.querySelector('[data-testid="edit-contract-payment-day"]'), '10'));
+    await act(async () => document.querySelector('[data-testid="save-contract-payment-day"]').click());
+    expect(document.querySelector('[data-testid="contract-payment-day-modal"] [role="alert"]').textContent).toContain('Contract gewijzigd');
   });
 
   test('opens the new contract form above the desktop overview', async () => {

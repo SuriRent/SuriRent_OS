@@ -115,11 +115,14 @@ export function usePwaManifest(roleOverride) {
     //    iOS pakt de grootste beschikbare <link rel="apple-touch-icon"> die
     //    op dat moment in de DOM staat. We vervangen alle bestaande verwijzingen
     //    naar de standaard `kiosk-*.png` met de role-specifieke variant.
+    const params = new URLSearchParams(location.search.toLowerCase());
+    const iconName = role === 'beheer' && getRolePath(location.pathname).replace(/\/+$/, '') === '/login'
+      && !params.has('target') && !params.has('view') ? 'kioskapp' : cfg.icon;
     document.querySelectorAll('link[rel="apple-touch-icon"]').forEach((el) => {
       const href = el.getAttribute('href') || '';
-      // Match `/kiosk-icons/<naam>-<size>.png` en vervang `<naam>` met cfg.icon.
+      // Match `/kiosk-icons/<naam>-<size>.png` en vervang `<naam>` met het gekozen icoon.
       const m = href.match(/^(\/kiosk-icons\/)([a-z]+)(-\d+\.png)$/i);
-      if (m) el.setAttribute('href', `${m[1]}${cfg.icon}${m[3]}`);
+      if (m) el.setAttribute('href', `${m[1]}${iconName}${m[3]}`);
     });
 
     // 5) Microsoft Tiles (Windows Edge "Pin tot start")
@@ -153,11 +156,8 @@ function setMetaContent(selector, content) {
   }
 }
 
-function pickRole(path = '', search = '') {
+function getRolePath(path = '') {
   const p = (path || '').toLowerCase();
-  if (p === '/superadmin' || p.startsWith('/superadmin/')) return 'superadmin';
-  if ((search || '').toLowerCase().includes('view=superadmin')) return 'superadmin';
-  // Strip optionele `/c/<slug>` of `/<slug>` prefix vóór role-detectie.
   let sub = p;
   const parts = p.split('/').filter(Boolean);
   if (parts.length > 0) {
@@ -168,6 +168,15 @@ function pickRole(path = '', search = '') {
     }
   }
   if (!sub.startsWith('/')) sub = '/' + sub;
+  return sub;
+}
+
+function pickRole(path = '', search = '') {
+  const p = (path || '').toLowerCase();
+  if (p === '/superadmin' || p.startsWith('/superadmin/')) return 'superadmin';
+  if ((search || '').toLowerCase().includes('view=superadmin')) return 'superadmin';
+  // Strip optionele `/c/<slug>` of `/<slug>` prefix vóór role-detectie.
+  const sub = getRolePath(p);
 
   if (sub.startsWith('/admin')) return 'beheer';
   if (sub === '/kiosk/huurder' || sub.startsWith('/kiosk/huurder')) return 'huurder';

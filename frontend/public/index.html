@@ -372,10 +372,14 @@
           var th = document.querySelectorAll('meta[name="theme-color"]');
           for (var i = 0; i < th.length; i++) th[i].setAttribute('content', cfg.theme);
           var icons = document.querySelectorAll('link[rel="apple-touch-icon"]');
+          var iconParams = new URLSearchParams(location.search.toLowerCase());
+          var iconName = role === 'beheer' && sub === '/login'
+            && !iconParams.has('target') && !iconParams.has('view')
+            ? 'kioskapp' : cfg.icon;
           for (var j = 0; j < icons.length; j++) {
             var h = icons[j].getAttribute('href') || '';
             var match = h.match(/^(\/kiosk-icons\/)([a-z]+)(-\d+\.png)$/i);
-            if (match) icons[j].setAttribute('href', match[1] + cfg.icon + match[3]);
+            if (match) icons[j].setAttribute('href', match[1] + iconName + match[3]);
           }
         } catch (e) { /* no-op */ }
       })();

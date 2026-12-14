@@ -1536,7 +1536,7 @@ def receipt_pdf(payment: dict) -> bytes:
 
 
 # ============== Contract PDF ==============
-def _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date):
+def _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date, payment_day=10):
     # === Artikel 1 ===
     el.append(Paragraph("Artikel 1 – Het gehuurde", art))
     el.append(Paragraph(
@@ -1554,19 +1554,22 @@ def _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amo
         f"(<i>{rent_zegge}</i>).<br/>"
         f"De huurovereenkomst gaat in op <b>[{start_date}]</b>.<br/>"
         "De huur dient maandelijks te worden betaald en dient uiterlijk op de "
-        "<b>10e dag</b> van iedere kalendermaand te zijn voldaan.",
+        f"<b>{payment_day}e dag</b> van iedere kalendermaand te zijn voldaan.",
         body,
     ))
 
     # === Artikel 3 ===
     el.append(Paragraph("Artikel 3 – Betalingsvoorwaarden, herinneringen en boete", art))
     el.append(Paragraph(
-        "Indien de huur niet uiterlijk op de 10e van de maand is betaald, geldt de "
+        f"Indien de huur niet uiterlijk op de {payment_day}e van de maand is betaald, geldt de "
         "volgende procedure:",
         body,
     ))
     el.append(Paragraph(
-        "&nbsp;&nbsp;• Vanaf de <b>11e</b> van de maand ontvangt de huurder de eerste betalingsherinnering.<br/>"
+        ("&nbsp;&nbsp;• Vanaf de <b>11e</b> van de maand ontvangt de huurder de eerste betalingsherinnering.<br/>"
+           if payment_day == 10 else
+           "&nbsp;&nbsp;• Vanaf de dag na de betaaldag ontvangt de huurder de eerste betalingsherinnering.<br/>")
+        +
         "&nbsp;&nbsp;• Eén week daarna ontvangt de huurder de tweede betalingsherinnering.<br/>"
         "&nbsp;&nbsp;• Eén week daarna ontvangt de huurder de derde betalingsherinnering.",
         body,
@@ -1711,7 +1714,7 @@ def default_contract_articles():
     elements = []
     _contract_standard_articles(
         elements, body, art, "{{adres}}", "{{appartement}}",
-        "{{huurprijs}}", "{{huurprijs_woorden}}", "{{ingangsdatum}}",
+        "{{huurprijs}}", "{{huurprijs_woorden}}", "{{ingangsdatum}}", "{{betaaldag}}",
     )
     articles = []
     for element in elements:
@@ -1834,9 +1837,11 @@ def contract_pdf(contract: dict, tenant: dict, apartment: dict,
             "huurprijs": rent_amount,
             "huurprijs_woorden": rent_zegge,
             "ingangsdatum": start_date,
+            "betaaldag": contract.get("payment_day") or UNSET,
         })
     else:
-        _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date)
+        payment_day = (contract.get("payment_day") or UNSET) if not contract.get("signed_at") or contract.get("_generating_signature") else 10
+        _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date, payment_day)
 
     el.append(Spacer(1, 10))
     el.append(Paragraph(
