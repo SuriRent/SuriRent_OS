@@ -111,15 +111,23 @@ export function KioskContractSignModal({ Shell, tenantId, onClose }) {
       {info && !done && (
         <div className="space-y-3">
           <ContractSummary info={info} />
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100">
-            {[['here', 'Hier tekenen', PenLine], ['qr', 'Via QR-code', QrCode]].map(([v, l, I]) => (
-              <button key={v} type="button" onClick={() => setMode(v)} data-testid={`contract-sign-mode-${v}`}
-                className={`h-10 rounded-lg text-sm font-black inline-flex items-center justify-center gap-1.5 ${mode === v ? 'bg-white text-[#FF5C00] shadow-sm' : 'text-slate-500'}`}>
-                <I className="w-4 h-4" /> {l}
-              </button>
-            ))}
-          </div>
-          {mode === 'here' ? <SignHere info={info} onSigned={markDone} /> : <SignByQr info={info} onSigned={markDone} />}
+          {Number.isInteger(info.contract.payment_day) && info.contract.payment_day >= 1 && info.contract.payment_day <= 31 ? (
+            <>
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100">
+                {[['here', 'Hier tekenen', PenLine], ['qr', 'Via QR-code', QrCode]].map(([v, l, I]) => (
+                  <button key={v} type="button" onClick={() => setMode(v)} data-testid={`contract-sign-mode-${v}`}
+                    className={`h-10 rounded-lg text-sm font-black inline-flex items-center justify-center gap-1.5 ${mode === v ? 'bg-white text-[#FF5C00] shadow-sm' : 'text-slate-500'}`}>
+                    <I className="w-4 h-4" /> {l}
+                  </button>
+                ))}
+              </div>
+              {mode === 'here' ? <SignHere info={info} onSigned={markDone} /> : <SignByQr info={info} onSigned={markDone} />}
+            </>
+          ) : (
+            <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+              De betaaldag ontbreekt. Laat een beheerder deze bij het conceptcontract invullen voordat de huurder tekent.
+            </p>
+          )}
         </div>
       )}
     </Shell>

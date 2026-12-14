@@ -40,7 +40,8 @@ class Contracts:
 
 def load_functions(collection):
     source = Path(__file__).resolve().parents[1] / "server.py"
-    names = {"ContractPaymentDayUpdate", "update_contract_payment_day", "_contract_payment_day"}
+    names = {"ContractPaymentDayUpdate", "update_contract_payment_day", "_contract_payment_day",
+             "ContractDraftTermsUpdate", "update_contract_draft_terms"}
     nodes = [node for node in ast.parse(source.read_text(encoding="utf-8")).body
              if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
     for node in nodes:
@@ -91,7 +92,45 @@ def test_only_valid_fixed_invoice_day_is_suggested():
         assert fn(settings) is None
 
 
-def test_in_flight_signature_cannot_commit_after_day_change():
+@pytest.mark.parametrize("changes", [
+    {"company_id": "other"}, {"status": "active"}, {"signed_at": "2026-01-01"},
+    {"sign_token": "newer"},
+])
+def test_draft_terms_reject_other_company_signed_or_stale(changes):
+    contracts = Contracts()
+    contracts.doc.update(deposit_amount=2500, **changes)
+    original = copy.deepcopy(contracts.doc)
+    ns = load_functions(contracts)
+    body = ns["ContractDraftTermsUpdate"](payment_day=10, deposit_amount=5000, expected_sign_token="old")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(ns["update_contract_draft_terms"]("c1", body, {"company_id": "company-1"}))
+    assert exc.value.status_code == 409
+    assert contracts.doc == original
+
+
+def test_draft_terms_update_both_values_and_rotate_link():
+    contracts = Contracts()
+    contracts.doc["deposit_amount"] = 2500
+    ns = load_functions(contracts)
+    body = ns["ContractDraftTermsUpdate"](payment_day=10, deposit_amount=5000, expected_sign_token="old")
+    result = asyncio.run(ns["update_contract_draft_terms"]("c1", body, {"company_id": "company-1"}))
+    assert result["payment_day"] == 10
+    assert result["deposit_amount"] == 5000
+    assert result["sign_token"] != "old"
+    with pytest.raises(HTTPException):
+        asyncio.run(ns["update_contract_draft_terms"]("c1", body, {"company_id": "company-1"}))
+
+
+@pytest.mark.parametrize("amount", [-1, float("inf"), float("nan")])
+def test_draft_terms_reject_invalid_deposit(amount):
+    from pydantic import ValidationError
+    ns = load_functions(Contracts())
+    with pytest.raises(ValidationError):
+        ns["ContractDraftTermsUpdate"](payment_day=10, deposit_amount=amount, expected_sign_token="old")
+
+
+@pytest.mark.parametrize("change_deposit", [False, True])
+def test_in_flight_signature_cannot_commit_after_draft_change(change_deposit):
     contracts = Contracts()
     contracts.doc.update(tenant_id="t1", apartment_id="a1")
     ns = load_functions(contracts)
@@ -107,8 +146,12 @@ def test_in_flight_signature_cannot_commit_after_day_change():
     ns["db"].apartments = SimpleNamespace(find_one=AsyncMock(return_value={"id": "a1"}))
 
     async def create_pdf(*args):
-        body = ns["ContractPaymentDayUpdate"](payment_day=10, expected_payment_day=1)
-        await ns["update_contract_payment_day"]("c1", body, {"company_id": "company-1"})
+        if change_deposit:
+            body = ns["ContractDraftTermsUpdate"](payment_day=10, deposit_amount=5000, expected_sign_token="old")
+            await ns["update_contract_draft_terms"]("c1", body, {"company_id": "company-1"})
+        else:
+            body = ns["ContractPaymentDayUpdate"](payment_day=10, expected_payment_day=1)
+            await ns["update_contract_payment_day"]("c1", body, {"company_id": "company-1"})
         return b"pdf"
 
     ns["_contract_pdf_bytes"] = create_pdf
