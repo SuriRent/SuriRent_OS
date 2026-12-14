@@ -14,7 +14,7 @@ function urlBase64ToUint8Array(base64String) {
 const auth = (emp) => ({ employee_id: emp.id, pin: emp.pin });
 
 // Medewerker zet meldingen aan op dit toestel en kiest welke meldingen binnenkomen.
-export default function KioskEmployeePush({ className = '', embedded = false }) {
+export default function KioskEmployeePush({ className = '', embedded = false, kiosk = false }) {
   const [emp, setEmp] = useState(getKioskEmployee);
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState('checking');
@@ -220,7 +220,7 @@ export default function KioskEmployeePush({ className = '', embedded = false }) 
   };
 
   const content = (
-          <div className={`w-full min-h-full ${embedded ? '' : 'p-5 pb-24'} text-slate-900 max-w-2xl mx-auto`} onClick={(e) => e.stopPropagation()}>
+          <div className={`w-full min-h-full ${embedded ? '' : 'p-5 pb-24'} text-slate-900 ${kiosk ? '' : 'max-w-2xl mx-auto'}`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-lg font-black">Meldingen · {emp.name || 'Medewerker'}</h3>
               {!embedded && <button type="button" onClick={() => setOpen(false)} aria-label="Sluiten" className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center">

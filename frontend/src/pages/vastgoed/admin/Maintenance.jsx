@@ -6,7 +6,7 @@ import { Plus, X, Check, Loader2, Wrench, Trash2, Play, RotateCcw, Search } from
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
-import KioskMaintenanceDesktop, { maintenanceApartmentKey } from '../../../components/KioskMaintenanceDesktop';
+import KioskMaintenanceDesktop from '../../../components/KioskMaintenanceDesktop';
 import { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
 
 function PageHeader({ title, subtitle, action }) {
@@ -118,7 +118,7 @@ const STATUS_LABELS = {
   open: 'Open', in_progress: 'In behandeling', done: 'Afgerond',
 };
 
-export default function Maintenance({ embedded = false, onDetailNavigationChange }) {
+export default function Maintenance({ embedded = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   // SWR + SSE live-sync — geen polling meer, geen 30s intervals.
   const { data: itemsRaw, error: itemsError, isValidating: itemsValidating, mutate: refetchItems } = useApiSWR('/maintenance');
@@ -129,9 +129,7 @@ export default function Maintenance({ embedded = false, onDetailNavigationChange
   const [filter, setFilter] = useState('all');
   const [fxQ, setFxQ] = useState('');
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
-  const [selectedApartment, setSelectedApartment] = useState(null);
   const [page, setPage] = useState(1);
-  const [detailPage, setDetailPage] = useState(1);
   const [pendingTicket, setPendingTicket] = useState(null);
   const [actionError, setActionError] = useState('');
   const desktopKiosk = embedded && desktopViewport;
@@ -149,27 +147,14 @@ export default function Maintenance({ embedded = false, onDetailNavigationChange
     if (!pendingTicket || !Array.isArray(itemsRaw) || itemsValidating) return;
     const ticket = itemsRaw.find((item) => item.id === pendingTicket);
     if (ticket) {
-      const key = maintenanceApartmentKey(ticket);
-      const index = itemsRaw.filter((item) => maintenanceApartmentKey(item) === key).findIndex((item) => item.id === pendingTicket);
-      setSelectedApartment(key);
-      setDetailPage(Math.floor(index / KIOSK_TABLE_PAGE_SIZE) + 1);
+      const index = itemsRaw.findIndex((item) => item.id === pendingTicket);
+      setPage(Math.floor(index / KIOSK_TABLE_PAGE_SIZE) + 1);
       flashElement(`[data-testid="maint-card-${pendingTicket}"]`);
     } else {
       setActionError('Het onderhoudsticket kon niet worden gevonden.');
     }
     setPendingTicket(null);
   }, [pendingTicket, itemsRaw, itemsValidating]);
-  const closeDetail = useCallback(() => setSelectedApartment(null), []);
-  useEffect(() => {
-    if (!onDetailNavigationChange) return undefined;
-    onDetailNavigationChange(desktopKiosk && selectedApartment ? closeDetail : null);
-    return () => onDetailNavigationChange(null);
-  }, [onDetailNavigationChange, desktopKiosk, selectedApartment, closeDetail]);
-  useEffect(() => {
-    if (selectedApartment && Array.isArray(itemsRaw) && !itemsRaw.some((item) => maintenanceApartmentKey(item) === selectedApartment)) {
-      setSelectedApartment(null);
-    }
-  }, [itemsRaw, selectedApartment]);
 
   const load = useCallback(async () => {
     await Promise.all([refetchItems(), refetchApts()]);
@@ -204,9 +189,8 @@ export default function Maintenance({ embedded = false, onDetailNavigationChange
       <KioskMaintenanceDesktop items={Array.isArray(itemsRaw) ? itemsRaw : []} apartments={Array.isArray(aptsRaw) ? aptsRaw : []}
         loading={!dataError && (itemsRaw === undefined || aptsRaw === undefined)}
         error={dataError ? formatError(dataError, 'Onderhoud kon niet worden geladen.') : invalidData ? 'De onderhoudsdienst gaf een ongeldig antwoord.' : ''}
-        filter={filter} setFilter={setFilter} search={fxQ} setSearch={setFxQ} selectedKey={selectedApartment}
-        onSelect={setSelectedApartment} onBack={closeDetail} showBackButton={!onDetailNavigationChange}
-        page={page} setPage={setPage} detailPage={detailPage} setDetailPage={setDetailPage}
+        filter={filter} setFilter={setFilter} search={fxQ} setSearch={setFxQ}
+        page={page} setPage={setPage}
         onNew={() => setCreating(true)} onStatus={updateStatus} onDelete={del} />
       {creating && <MaintenanceForm apartments={apartments} portalToBody onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
     </div>;

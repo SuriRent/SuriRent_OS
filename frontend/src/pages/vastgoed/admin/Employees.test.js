@@ -46,7 +46,7 @@ test('nieuwe werknemer opent op desktop boven de personeelslijst', async () => {
     const popup = document.querySelector('[data-testid="employee-modal"]');
     expect(popup.parentElement).toBe(document.body);
     expect(host.querySelector('[data-testid="employee-modal"]')).toBeNull();
-    expect(host.querySelector('[data-testid="emp-row-e0"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="emp-card-e0"]')).not.toBeNull();
     expect(popup.querySelector('[data-testid="emp-save"]').disabled).toBe(true);
     const setInput = async (id, value) => act(async () => {
       const input = popup.querySelector(`[data-testid="${id}"]`);
@@ -66,7 +66,7 @@ test('nieuwe werknemer opent op desktop boven de personeelslijst', async () => {
     await act(async () => host.querySelector('[data-testid="emp-new-btn"]').click());
     await act(async () => document.querySelector('[data-testid="employee-modal"] [aria-label="Sluiten"]').click());
     expect(document.querySelector('[data-testid="employee-modal"]')).toBeNull();
-    expect(host.querySelector('[data-testid="emp-row-e0"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="emp-card-e0"]')).not.toBeNull();
     await act(async () => host.querySelector('[data-testid="emp-edit-e0"]').click());
     expect(host.querySelector('[data-testid="employee-modal"]')).not.toBeNull();
   } finally {
@@ -138,7 +138,7 @@ test('uitbetaling opent als aparte popup boven de personeelslijst', async () => 
     }
     await act(async () => popup.querySelector('[aria-label="Sluiten"]').click());
     expect(document.querySelector('[data-testid="salary-payout-modal"]')).toBeNull();
-    expect(host.querySelector('[data-testid="emp-row-e0"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="emp-card-e0"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -291,12 +291,12 @@ test('desktop toont personeel en uitbetalingen zonder loonstroken', async () => 
       payouts: [{ id: 'payout-e0', created_at: '2026-12-01T10:00:00Z', amount: 250, reversed: false, cash_enabled: false }] }];
     await act(async () => root.render(<KioskAdminPopup id="werknemers" Shell={Shell} onClose={onClose} />));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(host.querySelectorAll('[data-testid^="emp-row-"]')).toHaveLength(8);
+    expect(host.querySelectorAll('[data-testid^="emp-card-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid^="emp-row-"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid^="emp-card-"]')).toHaveLength(1);
     await act(async () => host.querySelector('[aria-label="Pagina 1"]').click());
     expect(host.textContent).not.toMatch(/loonstrook/i);
-    const row = host.querySelector('[data-testid="emp-row-e0"]');
+    const row = host.querySelector('[data-testid="emp-card-e0"]');
     expect([...row.querySelectorAll('button')].map((button) => button.dataset.testid)).toEqual([
       'salary-payout-open-e0', 'emp-pin-e0', 'emp-edit-e0', 'emp-delete-e0',
     ]);
@@ -326,8 +326,8 @@ test('desktop toont personeel en uitbetalingen zonder loonstroken', async () => 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'Persoon 2');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(host.querySelectorAll('[data-testid^="emp-row-"]')).toHaveLength(1);
-    expect(host.querySelector('[data-testid="emp-row-e2"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-testid^="emp-card-"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="emp-card-e2"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

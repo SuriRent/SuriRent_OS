@@ -141,27 +141,21 @@ function DesktopDeposits({ items, loading, error, onNew, onOpen }) {
       {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {!error && loading && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
       {!error && !loading && <>
-        <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid="dep-table">
-          <table className="w-full min-w-[950px] table-fixed text-left">
-            <thead className="bg-slate-100 text-sm font-bold text-slate-700"><tr>
-              {['Datum', 'Huurder', 'Appartement', 'Kwitantie', 'Notitie', 'Bedrag', 'Status', 'Acties'].map((label) =>
-                <th key={label} scope="col" className="border-r border-slate-200 px-3 py-4 last:border-r-0">{label}</th>)}
-            </tr></thead>
-            <tbody>{rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((item) => {
+        <div className="space-y-2" data-testid="dep-table">
+            {rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((item) => {
               const status = DEPOSIT_STATUS[item.status] || DEPOSIT_STATUS.held;
-              return <tr key={item.id} className="border-t border-slate-100 bg-white text-sm text-slate-900" data-testid={`dep-row-${item.id}`}>
-                <td className="border-r border-slate-100 px-3 py-3">{item.created_at ? new Date(item.created_at).toLocaleDateString('nl-NL') : '—'}</td>
-                <td className="break-words border-r border-slate-100 px-3 py-3">{item.tenant_name || 'Onbekende huurder'}</td>
-                <td className="break-words border-r border-slate-100 px-3 py-3">{item.apartment_number || 'Geen appartement'}</td>
-                <td className="break-words border-r border-slate-100 px-3 py-3">{item.receipt_no || '—'}</td>
-                <td className="break-words border-r border-slate-100 px-3 py-3">{item.note || '—'}</td>
-                <td className="whitespace-nowrap border-r border-slate-100 px-3 py-3">{fmtMoney(item.amount, item.currency)}</td>
-                <td className="border-r border-slate-100 px-3 py-3"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${status.cls}`}>{status.label}</span></td>
-                <td className="px-3 py-3"><button type="button" onClick={() => onOpen(item)} data-testid={`dep-open-${item.id}`}
-                  aria-label={`Bekijk borg van ${item.tenant_name || 'huurder'}`} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-orange-200 px-3 text-sm font-bold text-[#FF5C00]">Bekijk <ChevronRight className="h-4 w-4" /></button></td>
-              </tr>;
-            })}</tbody>
-          </table>
+              const details = [
+                item.receipt_no,
+                item.created_at ? new Date(item.created_at).toLocaleDateString('nl-NL') : null,
+                item.note,
+                item.status !== 'held' && item.amount_due > 0 ? `Nog te betalen: ${fmtMoney(item.amount_due, item.currency)}`
+                  : item.status !== 'held' && item.refund_amount != null ? `Terugbetaald: ${fmtMoney(item.refund_amount, item.currency)}` : null,
+              ].filter(Boolean).join(' · ');
+              return <FxRow key={item.id} testId={`dep-row-${item.id}`} tenantId={item.tenant_id} tenantName={item.tenant_name} onClick={() => onOpen(item)}
+                title={item.apartment_number || 'Geen appartement'} sub={item.tenant_name || 'Onbekende huurder'} meta={details}
+                amount={fmtMoney(item.amount, item.currency)} status={status.label}
+                tone={{ held: 'orange', refunded: 'green', partial: 'blue' }[item.status] || 'orange'} />;
+            })}
         </div>
         {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="deposits-empty">Geen borgen gevonden.</p>}
         <KioskTablePagination count={rows.length} page={currentPage} setPage={setPage} unit="borgen" label="Pagina's borgen" />

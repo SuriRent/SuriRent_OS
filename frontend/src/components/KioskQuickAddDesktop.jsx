@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ChevronRight, LayoutGrid, Loader2, Search, Wallet, Wrench, X, Zap } from 'lucide-react';
+import { Loader2, X, Zap } from 'lucide-react';
 import { api, formatError } from '../lib/api';
+import KioskActionGroups from './KioskActionGroups';
 
 export function useKioskQuickAddRole(enabled) {
   const [state, setState] = useState({ status: 'loading', role: null, error: '' });
@@ -40,46 +41,24 @@ export function useKioskQuickAddRole(enabled) {
   };
 }
 
-const CATEGORIES = [
-  { title: 'Service', description: 'Onderhoud en toegangsbeheer', Icon: Wrench, keys: ['maintenance', 'nfc'] },
-  { title: 'Financieel', description: 'Kas, betalingen en verbruik', Icon: Wallet, keys: ['kasgeld', 'stroom', 'utility-orders'] },
-  { title: 'Overzicht', description: 'Klantenscherm openen', Icon: LayoutGrid, keys: ['customer-display'] },
-];
-
-const DESCRIPTIONS = {
-  maintenance: 'Storing of onderhoud',
-  nfc: 'Toegang instellen',
-  kasgeld: 'Kasoverzicht openen',
-  stroom: 'Stroomoverzicht openen',
-  'utility-orders': 'EBS, SWM en Telesur',
-  'customer-display': 'Klantoverzicht openen',
-};
-
-export default function KioskQuickAddDesktop({ tiles, adminTiles, onClose, onPick, showSettings, liveActions, roleStatus = 'ready', roleError, onRetryRole }) {
-  const [query, setQuery] = useState('');
-  const term = query.trim().toLocaleLowerCase('nl');
-  const matches = (tile) => `${tile.label} ${DESCRIPTIONS[tile.key] || ''}`.toLocaleLowerCase('nl').includes(term);
-  const groups = CATEGORIES.map((category) => ({
-    ...category,
-    tiles: category.keys.map((key) => tiles.find((tile) => tile.key === key)).filter((tile) => tile && matches(tile)),
-  })).filter((group) => group.tiles.length);
-  const filteredAdmin = adminTiles.filter(matches);
-  if (filteredAdmin.length) {
-    groups.push({ title: 'Beheer', description: 'Beheerpagina’s en instellingen', Icon: LayoutGrid, tiles: filteredAdmin });
-  }
+export default function KioskQuickAddDesktop({ tiles, adminTiles, onClose, onPick, showSettings, showExit = true, liveActions, roleStatus = 'ready', roleError, onRetryRole,
+  actionCategory, onActionCategoryChange, returnToStartHint = false }) {
+  const [localCategory, setLocalCategory] = useState(null);
+  const selectedCategory = actionCategory === undefined ? localCategory : actionCategory;
+  const setSelectedCategory = onActionCategoryChange || setLocalCategory;
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-md"
       data-testid="kiosk-add-sheet-overlay" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="kiosk-add-sheet-title"
-        className="flex h-[min(94dvh,900px)] w-full max-w-[1240px] min-h-0 flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
+        className="kiosk-management-popup kiosk-quick-actions-popup flex h-[min(94dvh,900px)] w-full max-w-[1240px] min-h-0 flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
         onClick={(event) => event.stopPropagation()}>
-        <header className="flex shrink-0 items-center gap-3 border-b border-slate-100 px-5 py-4">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-[#FF5C00]">
+        <header className="kiosk-modal-head flex shrink-0 items-center gap-3 border-b border-slate-100 px-5 py-4">
+          <span className="kiosk-modal-icon flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-[#FF5C00]">
             <Zap className="h-6 w-6" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 id="kiosk-add-sheet-title" data-testid="kiosk-add-sheet-title" className="text-xl font-black text-slate-900">Snel toevoegen</h2>
+            <h2 id="kiosk-add-sheet-title" data-testid="kiosk-add-sheet-title" className="text-xl font-black text-slate-900">Acties en beheer</h2>
             <p className="text-sm text-slate-500">Veelgebruikte acties binnen SuriRent</p>
           </div>
           <button type="button" onClick={onClose} data-testid="kiosk-add-sheet-close" aria-label="Sluiten"
@@ -88,6 +67,9 @@ export default function KioskQuickAddDesktop({ tiles, adminTiles, onClose, onPic
           </button>
         </header>
         <div className="kiosk-add-sheet-scroll px-5 py-4">
+          {returnToStartHint && <p className="mb-4 rounded-xl bg-orange-50 px-4 py-3 text-sm font-semibold text-slate-700">
+            Voor de acties in de menubalk sluit je dit menu en ga je eerst terug naar het beginscherm via Huurder sluiten.
+          </p>}
           {roleStatus === 'loading' ? (
             <div role="status" className="flex items-center justify-center gap-2 py-12 text-sm font-bold text-slate-500">
               <Loader2 className="h-5 w-5 animate-spin text-[#FF5C00]" /> Acties laden…
@@ -97,48 +79,13 @@ export default function KioskQuickAddDesktop({ tiles, adminTiles, onClose, onPic
               <p>Toegangsrechten konden niet worden geladen. {roleError}</p>
               <button type="button" onClick={onRetryRole} className="mt-3 min-h-11 rounded-xl bg-white px-4 font-bold text-red-700">Opnieuw proberen</button>
             </div>
-          ) : (<>
-          <h3 className="text-base font-black text-slate-900">Alle acties</h3>
-          <p className="mb-3 text-sm text-slate-500">Gegroepeerd op categorie</p>
-          {groups.length === 0 ? (
-            <p className="py-8 text-center text-sm text-slate-500" role="status">Geen acties gevonden.</p>
-          ) : (
-            <div className="grid grid-cols-2 gap-3">
-              {groups.map(({ title, description, Icon, tiles: groupTiles }) => (
-                <section key={title} className={`rounded-2xl border border-slate-100 bg-slate-50 p-3 ${title === 'Beheer' ? 'col-span-2' : ''}`} aria-label={title}>
-                  <div className="mb-3 flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]"><Icon className="h-6 w-6" /></span>
-                    <div><h4 className="font-black text-slate-900">{title}</h4><p className="text-sm text-slate-500">{description}</p></div>
-                  </div>
-                  <div className={`grid grid-cols-1 gap-2 xl:grid-cols-2 ${title === 'Beheer' ? 'lg:grid-cols-2 xl:grid-cols-4' : ''}`}>
-                    {groupTiles.map((tile) => (
-                      <button key={tile.key} type="button" onClick={() => onPick(tile.key)}
-                        data-testid={`kiosk-tile-${tile.key.replace(':', '-')}`}
-                        className="flex min-h-[68px] min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 text-left transition hover:border-orange-300 hover:bg-orange-50 active:scale-[0.99]">
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]"><tile.Icon className="h-6 w-6" /></span>
-                        <span className="min-w-0 flex-1"><span className="block font-bold leading-tight text-slate-900">{tile.label}</span>
-                          {DESCRIPTIONS[tile.key] && <span className="mt-1 block text-xs text-slate-500">{DESCRIPTIONS[tile.key]}</span>}
-                        </span>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-[#FF5C00]" />
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              ))}
-            </div>
-          )}
-          </>)}
+          ) : <KioskActionGroups tiles={tiles} adminTiles={adminTiles} onPick={onPick}
+            selectedId={selectedCategory} onSelectCategory={setSelectedCategory} />}
         </div>
         <footer className="flex shrink-0 items-center gap-3 border-t border-slate-100 px-5 py-3">
-          <label className="flex h-11 min-w-0 max-w-md flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-500">
-            <Search className="h-5 w-5 shrink-0" />
-            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-              disabled={roleStatus !== 'ready'}
-              aria-label="Zoek een actie" placeholder="Zoek een actie..." className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none" />
-          </label>
           <div className="ml-auto flex items-center gap-2">
             {showSettings && <button type="button" onClick={() => onPick('settings')} data-testid="kiosk-tile-settings" className="rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">Instellingen</button>}
-            <button type="button" onClick={() => onPick('exit')} data-testid="kiosk-tile-exit" className="rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">Uit</button>
+            {showExit && <button type="button" onClick={() => onPick('exit')} data-testid="kiosk-tile-exit" className="rounded-xl px-3 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">Uit</button>}
             <div className="flex items-center gap-2 [&_button]:w-11 [&_button]:flex-none">{liveActions}</div>
             <button type="button" onClick={onClose} className="flex items-center gap-2 rounded-xl px-2 py-2 text-sm text-slate-600 hover:bg-slate-100"><kbd className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-bold">ESC</kbd> Sluiten</button>
           </div>

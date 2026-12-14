@@ -33,23 +33,27 @@ export default function CustomerDisplayControls({ display, onClose }) {
   };
   return <Modal>
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 p-4">
-      <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="customer-display-title" className="max-h-[95dvh] w-full max-w-lg overflow-auto rounded-3xl bg-white p-6 text-slate-900">
-        <div className="flex items-center justify-between gap-4">
+      <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="customer-display-title" className="kiosk-customer-display max-h-[95dvh] w-full max-w-lg overflow-auto rounded-3xl bg-white p-6 text-slate-900">
+        <div className="kiosk-customer-display-head flex items-center justify-between gap-4">
           <h2 id="customer-display-title" className="text-xl font-black">Klantenscherm koppelen</h2>
           <button type="button" onClick={onClose} className="min-h-11 px-3 font-bold">Sluiten</button>
         </div>
-        <p className="my-4 text-sm text-slate-600">Uw vaste koppeling hoort bij uw account. Logt u op een ander apparaat in de kiosk in, dan neemt dat apparaat automatisch hetzelfde klantenscherm over. Het vorige apparaat stopt met besturen. Gebruik de koppeling alleen op uw eigen klantenscherm, niet op de telefoon van een huurder. De koppeling blijft geldig totdat u deze ontkoppelt.</p>
+        <p className="my-4 text-sm text-slate-600">Gebruik de koppeling alleen op uw eigen klantenscherm. Een andere kassa kan de besturing overnemen.</p>
         {display.loading && <p role="status" className="mb-4 text-sm font-bold">Uw vaste klantenscherm ophalen...</p>}
         {!display.pair ? <form onSubmit={(event) => { event.preventDefault(); run(() => display.create(name.trim())); }}>
-          <p className="mb-4 text-sm text-slate-600">Heeft u al een klantenscherm gekoppeld? Open de oorspronkelijke kiosk eerst eenmalig met dit account om de bestaande link te behouden.</p>
+          <p className="mb-4 text-sm text-slate-600">Al gekoppeld? Open eerst de oorspronkelijke kiosk om uw link te behouden.</p>
           <label htmlFor="customer-register-name" className="text-sm font-bold">Naam van uw kassa</label>
           <input id="customer-register-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80}
             className="my-3 h-12 w-full rounded-xl border border-slate-300 px-3" />
           <button disabled={busy || display.loading || !display.resolved || !name.trim()} className="h-12 w-full rounded-xl bg-orange-500 font-black text-white disabled:opacity-50">Koppeling maken</button>
         </form> : <>
           <p role="status" className="mb-4 font-bold">{display.pair.name}: {display.takenOver ? 'Actief op een ander apparaat' : display.connected ? 'Klantenscherm verbonden' : 'Wachten op klantenscherm'}</p>
+          {display.takenOver && <div className="mb-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+            <p>De andere kassa stopt met het bijwerken van het klantenscherm.</p>
+            <button type="button" disabled={display.loading} onClick={display.retry} className="mt-3 min-h-11 w-full rounded-xl bg-amber-900 px-3 font-bold text-white disabled:opacity-50">Besturing op deze kassa overnemen</button>
+          </div>}
           <div className="flex justify-center rounded-2xl bg-white p-4"><QRCodeSVG value={url} size={200} /></div>
-          <p className="my-3 text-sm text-slate-600">Scan deze QR met de aparte klanttablet, of open het scherm hieronder en verplaats het venster naar uw tweede monitor.</p>
+          <p className="my-3 text-sm text-slate-600">Scan met uw klanttablet of open op een tweede scherm.</p>
           <a href={url} target="_blank" rel="noopener noreferrer" className="flex min-h-12 items-center justify-center rounded-xl bg-orange-500 px-3 font-black text-white">Klantenscherm openen</a>
           <label htmlFor="customer-display-link" className="mt-4 block text-sm font-bold">Koppeling voor de klanttablet</label>
           <input id="customer-display-link" readOnly value={url} onFocus={(event) => event.target.select()} className="my-2 h-12 w-full rounded-xl border border-slate-300 px-3 text-xs" />

@@ -85,7 +85,7 @@ test('kiosk toont geen statistiekkaarten en behoudt statusfilters', async () => 
   }
 });
 
-test('desktop groepeert per nummer en toont alle berichten met paginering in details', async () => {
+test('desktop toont afzonderlijke berichten met zoeken, filters en paginering', async () => {
   const width = window.innerWidth;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
   api.get.mockResolvedValue({ data: [
@@ -104,18 +104,12 @@ test('desktop groepeert per nummer en toont alle berichten met paginering in det
   try {
     await act(async () => root.render(<KioskAdminPopup id="sms" Shell={Shell} onClose={onClose} />));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(8);
+    expect(host.querySelectorAll('[data-testid^="sms-row-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid^="sms-row-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[data-testid="sms-filter-issues"]').click());
-    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(1);
-    expect(host.querySelector('[data-testid="sms-recipient-row"]').textContent).toContain('Bericht 9');
-    await act(async () => host.querySelector('[data-testid="sms-recipient-row"] button').click());
-    expect(host.querySelector('[data-testid="sms-detail-row"]').textContent).toContain('Bericht 9');
-    expect(host.querySelectorAll('[data-testid="sms-detail-row"]')).toHaveLength(8);
-    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid="sms-detail-row"]')).toHaveLength(2);
-    await act(async () => host.querySelector('header [data-testid="kiosk-sms-detail-back"]').click());
+    expect(host.querySelectorAll('[data-testid^="sms-row-"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid^="sms-row-"]').textContent).toContain('Bericht 9');
     expect(host.querySelector('[data-testid="kiosk-sms-table"]')).not.toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     const search = host.querySelector('[data-testid="sms-search"]');
@@ -144,7 +138,7 @@ test('desktop houdt onbekende ontvangers apart en toont laadfouten', async () =>
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => root.render(<SmsHistory embedded />));
-    expect(host.querySelectorAll('[data-testid="sms-recipient-row"]')).toHaveLength(2);
+    expect(host.querySelectorAll('[data-testid^="sms-row-"]')).toHaveLength(2);
     await act(async () => host.querySelector('[data-testid="sms-refresh"]').click());
     expect(host.querySelector('[role="alert"]').textContent).toContain('Ophalen mislukt');
   } finally {

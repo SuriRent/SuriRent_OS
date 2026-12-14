@@ -1,7 +1,7 @@
-import { act, useState } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../lib/api';
-import { LinkTenantModal, PaySelect, TenantBarIcon, TenantInfoModal } from './KioskLayout';
+import { LinkTenantModal, PaySelect, TenantBarIcon, TenantInfoModal, TenantOverview, usePaymentPlansPrefetch } from './KioskLayout';
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(), useLocation: () => ({ pathname: '/kiosk' }),
@@ -30,6 +30,14 @@ function PaymentHarness({ data = overview }) {
     <PaySelect overview={data} onBack={() => {}} onConfirm={() => {}} planRequest={request}
       onPlanRequestHandled={() => setRequest(false)} onArrangeAvailabilityChange={setPlanReady} />
   </>;
+}
+
+function PrefetchHarness({ posLayout = false }) {
+  const [pay, setPay] = useState(false);
+  const prefetchedPlansRef = usePaymentPlansPrefetch(overview.tenant.id, !pay);
+  return pay
+    ? <PaySelect overview={overview} onBack={() => {}} onConfirm={() => {}} posLayout={posLayout} prefetchedPlansRef={prefetchedPlansRef} />
+    : <button data-testid="start-payment" onClick={() => setPay(true)}>Volgende</button>;
 }
 
 let host, root, get, post, previous, matchMedia;
@@ -91,6 +99,153 @@ test('handmatig bedrag en vooruitbetaling openen geen factuurregeling', async ()
   await click('toolbar-plan');
   expect(el('arrange-plan-modal')).toBeNull();
   expect(host.textContent).toContain('Voor een vooruitbetaling kunt u geen regeling afspreken');
+});
+
+test('geschiedenis blijft aangevraagd terwijl het huurderoverzicht langzaam laadt', async () => {
+  let resolveOverview;
+  get.mockImplementation((url) => {
+    if (url.endsWith('/overview')) return new Promise((resolve) => { resolveOverview = resolve; });
+    if (url.endsWith('/payments')) return Promise.resolve({ data: [{
+      id: 'payment-1', amount: 25, currency: 'SRD', category: 'huur',
+      method: 'UNI5PAY_LINK', paid_at: '2026-10-01', receipt_number: '123',
+    }] });
+    return Promise.resolve({ data: [] });
+  });
+  const handled = jest.fn();
+  await act(async () => root.render(<TenantOverview apartment={{ id: 'apt-1', tenant_id: 'tenant-1' }}
+    openHistory onHistoryOpened={handled} onBack={() => {}} onPay={() => {}} />));
+  expect(handled).toHaveBeenCalledTimes(1);
+  expect(el('kiosk-history-modal')).toBeNull();
+  await act(async () => resolveOverview({ data: {
+    tenant: overview.tenant, apartment: overview.apartment, balance: overview.balance,
+    open_invoices: [], current_invoices: [], future_invoices: [],
+  } }));
+  expect(el('kiosk-history-modal').textContent).toContain('Uni5Pay-betaallink');
+  expect(el('kiosk-history-modal').textContent).not.toContain('UNI5PAY_LINK');
+});
+
+test('lege factuurlijst geeft duidelijke instructies voor de juiste betaalstroom', async () => {
+  const empty = { ...overview, open_invoices: [], open_invoices_total: 0 };
+  await act(async () => root.render(<PaySelect overview={empty} onBack={() => {}} onConfirm={() => {}} />));
+  expect(el('pay-invoice-list').textContent).toContain('Dit wordt als huurbetaling geregistreerd.');
+  expect(el('pay-invoice-list').textContent).not.toContain('hieronder');
+  expect(el('payment-next-btn').textContent).toContain('Voer een bedrag in om verder te gaan');
+  await click('mobile-key-1');
+  expect(el('payment-next-btn').textContent).toContain('Verder naar betaalmethode');
+  await act(async () => root.render(<PaySelect overview={{ ...empty, isAdvance: true }} onBack={() => {}} onConfirm={() => {}} />));
+  expect(el('pay-invoice-list').textContent).toContain('bedrag in voor de vooruitbetaling');
+});
+
+test('factuurselectie en handmatig bedrag blijven bewaard bij terugkeer uit de betaalmethode', async () => {
+  function DraftHarness() {
+    const [method, setMethod] = useState(false);
+    const draft = useRef(null);
+    return method ? <button data-testid="edit-payment" onClick={() => setMethod(false)}>Wijzigen</button>
+      : <PaySelect overview={overview} draftRef={draft} onBack={() => {}} onConfirm={() => setMethod(true)} />;
+  }
+  await act(async () => root.render(<DraftHarness />));
+  await click('pay-inv-invoice-1');
+  await click('payment-next-btn');
+  await click('edit-payment');
+  expect(el('pay-inv-invoice-1').className).toContain('border-red-400');
+  await click('mobile-key-1');
+  await click('payment-next-btn');
+  await click('edit-payment');
+  expect(el('payment-next-btn').textContent).toContain('1,00');
+});
+
+test('betaling blijft geblokkeerd als betalingsregelingen niet kunnen worden geladen', async () => {
+  get.mockRejectedValueOnce(new Error('Netwerkfout'));
+  await act(async () => root.render(<PaySelect overview={overview} onBack={() => {}} onConfirm={() => {}} />));
+  expect(host.textContent).toContain('Betalingsregelingen konden niet worden gecontroleerd');
+  await click('pay-inv-invoice-1');
+  expect(el('payment-next-btn').disabled).toBe(true);
+  const retry = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Opnieuw proberen');
+  await act(async () => retry.click());
+  expect(el('payment-next-btn').disabled).toBe(false);
+});
+
+test('controleert regelingen op het overzicht en hergebruikt de uitkomst bij betalen', async () => {
+  get.mockResolvedValue({ data: [{
+    id: 'plan-1', status: 'active', invoice_ids: ['invoice-1'],
+    installments: [{ sequence: 1, status: 'pending', amount: 50, due_date: '2026-12-01' }],
+  }] });
+  await act(async () => root.render(<PrefetchHarness />));
+  expect(get).toHaveBeenCalledTimes(1);
+  await click('start-payment');
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(el('pay-inv-invoice-1')).toBeNull();
+  expect(el('pay-plan-plan-1-1')).not.toBeNull();
+});
+
+test.each([false, true])('een onzichtbare achtergrondcontrole blokkeert betaling tot de gegevens binnen zijn (desktop: %s)', async (posLayout) => {
+  let resolvePlans;
+  get.mockReturnValue(new Promise((resolve) => { resolvePlans = resolve; }));
+  await act(async () => root.render(<PrefetchHarness posLayout={posLayout} />));
+  await click('start-payment');
+  await click('pay-inv-invoice-1');
+  expect(el('payment-next-btn').disabled).toBe(true);
+  expect(host.querySelector('[role="status"]').className).toContain('sr-only');
+  expect(el('pay-invoice-list').getAttribute('aria-busy')).toBe('true');
+  expect(el('payment-next-btn').textContent).not.toContain('controleren');
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => resolvePlans({ data: [] }));
+  expect(el('payment-next-btn').disabled).toBe(false);
+});
+
+test('een gewijzigde regeling op het overzicht vervangt de eerder opgehaalde gegevens', async () => {
+  get.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [{
+    id: 'plan-2', status: 'active', invoice_ids: ['invoice-1'],
+    installments: [{ sequence: 1, status: 'pending', amount: 50, due_date: '2026-12-01' }],
+  }] });
+  await act(async () => root.render(<PrefetchHarness />));
+  await act(async () => window.dispatchEvent(new Event('surirent:live-change')));
+  await click('start-payment');
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(el('pay-inv-invoice-1')).toBeNull();
+  expect(el('pay-plan-plan-2-1')).not.toBeNull();
+});
+
+test.each([
+  ['verouderd', { tenantId: 'tenant-1', startedAt: 0 }],
+  ['van een andere huurder', { tenantId: 'other-tenant', startedAt: Date.now() }],
+])('gebruikt geen voorcontrole die %s is', async (_label, cached) => {
+  const prefetchedPlansRef = { current: { ...cached, promise: Promise.resolve({ data: [{
+    id: 'old-plan', status: 'active', invoice_ids: ['invoice-1'], installments: [],
+  }] }) } };
+  await act(async () => root.render(<PaySelect overview={overview} onBack={() => {}} onConfirm={() => {}}
+    prefetchedPlansRef={prefetchedPlansRef} />));
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(el('pay-inv-invoice-1')).not.toBeNull();
+});
+
+test('een mislukte voorcontrole wordt opnieuw geprobeerd en blokkeert bij een blijvende fout', async () => {
+  get.mockRejectedValue(new Error('Netwerkfout'));
+  await act(async () => root.render(<PrefetchHarness />));
+  await click('start-payment');
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain('Betalingsregelingen konden niet worden gecontroleerd');
+  await click('pay-inv-invoice-1');
+  expect(el('payment-next-btn').disabled).toBe(true);
+});
+
+test('een tijdelijke fout bij de voorcontrole wordt bij het openen opnieuw geprobeerd', async () => {
+  get.mockRejectedValueOnce(new Error('Netwerkfout')).mockResolvedValueOnce({ data: [] });
+  await act(async () => root.render(<PrefetchHarness />));
+  await click('start-payment');
+  await click('pay-inv-invoice-1');
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(el('payment-next-btn').disabled).toBe(false);
+  expect(host.textContent).not.toContain('Betalingsregelingen konden niet worden gecontroleerd');
+});
+
+test('ongeldige gegevens uit de voorcontrole blokkeren betaling', async () => {
+  get.mockResolvedValue({ data: null });
+  await act(async () => root.render(<PrefetchHarness />));
+  await click('start-payment');
+  await click('pay-inv-invoice-1');
+  expect(host.textContent).toContain('Ongeldige gegevens voor betalingsregelingen');
+  expect(el('payment-next-btn').disabled).toBe(true);
 });
 
 test('het rode lampje brandt alleen bij geselecteerde facturen voor een regeling', async () => {

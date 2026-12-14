@@ -752,7 +752,7 @@ body:is(.kiosk-admin-active, .kiosk-popup-active) .ksm-root label { font-size: 0
   .kiosk-admin-skin .kiosk-contract-row > button:first-child { flex: 1 1 100%; }
   .kiosk-admin-skin .kiosk-contract-row > div:last-child { width: 100%; justify-content: flex-end; }
 }
-/* Kiosk Beheer-popups use the same generous surfaces and controls as the cash form. */
+/* Kiosk popups use the same generous surfaces and controls as the cash form. */
 .kiosk-popup-active .kiosk-fx { font-size: 16px; }
 @media (min-width: 768px) {
   :is([data-testid="kiosk-popup-facturen-form"], [data-testid="kiosk-popup-betalingen-form"], [data-testid="kiosk-popup-kasgeld-form"], [data-testid="kiosk-popup-onderhoud-form"], [data-testid="kiosk-popup-werknemers-form"]) .kiosk-modal-footer { display: none; }
@@ -763,6 +763,102 @@ body:is(.kiosk-admin-active, .kiosk-popup-active) .ksm-root label { font-size: 0
     max-width: 1400px;
     height: 94dvh;
     max-height: 94dvh;
+  }
+}
+@media (min-width: 768px) {
+  body .kiosk-management-popup {
+    border: 1px solid #fff;
+    border-radius: 1.5rem;
+    box-shadow: 0 20px 50px -18px rgba(30, 40, 60, 0.4);
+    width: 94vw;
+    max-width: 1160px;
+  }
+  body .kiosk-management-popup.kiosk-management-compact {
+    max-width: 880px;
+  }
+  body .kiosk-management-popup.kiosk-management-narrow {
+    max-width: 42rem;
+  }
+  body .kiosk-management-popup.kiosk-management-small {
+    max-width: 28rem;
+  }
+  body .kiosk-management-popup .kiosk-modal-head {
+    background: linear-gradient(180deg, #fff 0%, #eef1f6 100%);
+    border-color: #e2e8f0;
+  }
+  .kiosk-management-popup .kiosk-modal-icon {
+    border-radius: 50%;
+    background: #fff7f0;
+    box-shadow: 0 0 0 4px #f1f5f9;
+  }
+  .kiosk-management-popup > .relative > [data-testid$="-body"],
+  .kiosk-quick-actions-popup .kiosk-add-sheet-scroll,
+  .kiosk-nfc-popup .kiosk-nfc-body {
+    background: #f4f5f7;
+  }
+  .kiosk-quick-actions-popup .kiosk-action-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .kiosk-quick-actions-popup .kiosk-action-tile {
+    min-height: 104px;
+    gap: 0.75rem;
+    padding: 1rem;
+  }
+  .kiosk-quick-actions-popup .kiosk-action-icon {
+    width: 3rem;
+    height: 3rem;
+  }
+  .kiosk-quick-actions-popup .kiosk-action-label {
+    font-size: 1rem;
+  }
+  .kiosk-nfc-popup .kiosk-nfc-stat {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .kiosk-nfc-popup :is(.kiosk-nfc-stat-label, .kiosk-nfc-stat-value) {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .kiosk-nfc-popup .kiosk-nfc-stat-code { display: none; }
+  body:is(.kiosk-admin-active, .kiosk-popup-active, .kiosk-mode) .kiosk-nfc-popup input.apt-search-input {
+    min-height: 0 !important;
+    height: 100% !important;
+    padding: 0 0.75rem !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  .kiosk-customer-display {
+    border: 1px solid #fff;
+    background: #f4f5f7;
+    box-shadow: 0 20px 50px -18px rgba(30, 40, 60, 0.4);
+  }
+  .kiosk-customer-display-head {
+    margin: -1.5rem -1.5rem 0;
+    padding: 1.25rem 1.5rem;
+    border-bottom: 1px solid #e2e8f0;
+    background: linear-gradient(180deg, #fff 0%, #eef1f6 100%);
+  }
+}
+@media (min-width: 960px) {
+  .kiosk-quick-actions-popup .kiosk-action-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 768px) {
+  .kiosk-management-popup :is([data-testid="kiosk-inv-table"], [data-testid="kasgeld-table"], [data-testid="kiosk-utility-bills-table"], [data-testid="kiosk-apartments-table"]) table {
+    min-width: 100%;
+    table-layout: auto;
+  }
+  .kiosk-management-popup :is([data-testid="kiosk-inv-table"], [data-testid="kasgeld-table"], [data-testid="kiosk-utility-bills-table"], [data-testid="kiosk-apartments-table"]) :is(th, td) {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  .kiosk-management-popup [data-testid="kiosk-apartments-table"] td:nth-child(4),
+  .kiosk-management-popup [data-testid="kiosk-utility-bills-table"] td:nth-child(7) {
+    white-space: nowrap;
   }
 }
 .kiosk-popup-active .kiosk-fx h1 { font-size: 1.5rem; line-height: 2rem; font-weight: 900; color: #0F172A; letter-spacing: -0.02em; }
@@ -1110,6 +1206,11 @@ html { scroll-behavior: smooth; }
 .kiosk-fx .bg-white:is([data-testid*="-row-"], [data-testid*="-card-"]):hover { border-color: #FDBA74; background-color: #FFFFFF; }
 .kiosk-fx [data-testid*="-row-"] > :first-child.shrink-0:is(.w-10, .w-11, .w-12, .w-14):not([data-apartment-photo]),
 .kiosk-fx [data-testid*="-row-"] > img:first-child { display: none; }
+.kiosk-fx [data-kasgeld-desktop] .kiosk-cash-row > :first-child { display: flex !important; }
+.kiosk-fx [data-kasgeld-desktop] .kiosk-cash-row button[data-testid^="history-print-"] {
+  background-color: #FF5C00;
+  color: #fff;
+}
 .kiosk-fx [data-testid*="-row-"] :is(.text-base, .text-lg, .text-xl, .text-2xl) { font-size: 0.875rem; line-height: 1.25rem; }
 .kiosk-fx [data-testid*="-row-"] p.font-black, .kiosk-fx [data-testid*="-card-"] p.font-black { font-size: 0.875rem; }
 .kiosk-fx [data-testid*="-row-"] .text-xs:not(button):not(a):not([class*="text-white"]) { color: #64748B; }
@@ -4506,5 +4607,71 @@ body.kiosk-ui-body.kiosk-orange-body .kiosk-financial-line[data-kind="open"] .ki
     padding-top: calc(var(--kiosk-sat) + 6px) !important;
     background: var(--kiosk-orange-chrome, #FFFFFF) !important;
     box-shadow: none !important;
+  }
+}
+
+@media (min-width: 768px) {
+  body.kiosk-mode .kiosk-standard-form [data-testid="kiosk-kasgeld-desktop"] button {
+    min-height: 44px;
+  }
+  body.kiosk-mode .kiosk-standard-form [data-testid="kiosk-kasgeld-desktop"] input {
+    min-height: 44px;
+  }
+  body.kiosk-mode .kiosk-standard-form [data-testid="kiosk-kasgeld-desktop"] button[data-testid^="history-print-"] {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    background: #ff5c00;
+    color: #fff;
+    box-shadow: none;
+  }
+}
+
+@media (min-width: 768px) {
+  body.kiosk-mode .kiosk-standard-form.kiosk-workspace-compact .kiosk-fx button,
+  body.kiosk-mode .kiosk-standard-form.kiosk-workspace-compact button,
+  body.kiosk-mode:has(.kiosk-workspace-compact) .ksm-root.kiosk-form button {
+    min-height: 44px;
+  }
+  body.kiosk-mode .kiosk-workspace-compact :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select),
+  body.kiosk-mode:has(.kiosk-workspace-compact) .ksm-root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select) {
+    min-height: 44px;
+    height: 44px;
+  }
+  body.kiosk-mode .kiosk-workspace-compact label.min-h-14 {
+    min-height: 44px;
+  }
+  body.kiosk-mode .kiosk-workspace-compact .kiosk-fx .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.75rem;
+  }
+  body.kiosk-mode .kiosk-workspace-compact table :is(th, td) {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  body.kiosk-mode [data-testid="kiosk-utility-orders-form"] [data-testid^="kiosk-utility-"][data-testid$="-table"] table {
+    display: block;
+    min-width: 0;
+  }
+  body.kiosk-mode [data-testid="kiosk-utility-orders-form"] [data-testid^="kiosk-utility-"][data-testid$="-table"] thead {
+    display: none;
+  }
+  body.kiosk-mode [data-testid="kiosk-utility-orders-form"] [data-testid^="kiosk-utility-"][data-testid$="-table"] :is(tbody, tr) {
+    display: block;
+    height: auto;
+  }
+  body.kiosk-mode [data-testid="kiosk-utility-orders-form"] [data-testid^="kiosk-utility-"][data-testid$="-table"] td {
+    display: flex;
+    border-right: 0;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  body.kiosk-mode [data-testid="kiosk-utility-orders-form"] [data-testid^="kiosk-utility-"][data-testid$="-table"] td:last-child {
+    border-bottom: 0;
+  }
+  body.kiosk-mode [data-testid="kiosk-utility-orders-form"] [data-testid^="kiosk-utility-"][data-testid$="-table"] td > span:first-child {
+    display: block;
+  }
+  body.kiosk-mode [data-testid="kiosk-utility-orders-form"] [data-testid^="kiosk-utility-"][data-testid$="-table"] td > div {
+    display: block;
   }
 }

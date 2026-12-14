@@ -1,17 +1,20 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { readSeed, writeSeed } from '../../../lib/swr';
 import {
   Save, Loader2, Check, AlertCircle, Building2, Mail, Phone, MapPin, Landmark,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
+import { LandlordSignatureSection } from './Branding';
 
-export default function BusinessInfo() {
+export default function BusinessInfo({ kiosk = false }) {
   const [b, setB] = useState(() => readSeed('/companies/me/branding') || {});
   const [loading, setLoading] = useState(() => !readSeed('/companies/me/branding'));
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [signatureDraft, setSignatureDraft] = useState(null);
+  const dirtyRef = useRef(false);
 
   // Live-sync: initial-load zet setLoading(true) niet meer — die is al
   // true via useState. Bij een SSE-triggered refresh (andere admin op
@@ -21,18 +24,48 @@ export default function BusinessInfo() {
   const load = useCallback(async () => {
     try {
       const { data } = await api.get('/companies/me/branding');
-      setB(writeSeed('/companies/me/branding', data) || {});
+      writeSeed('/companies/me/branding', data);
+      if (!kiosk || !dirtyRef.current) setB(data || {});
     } catch (e) { setErr(formatError(e)); }
     finally { setLoading(false); }
-  }, []);
+  }, [kiosk]);
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(load);
 
-  const upd = (k, v) => setB((prev) => ({ ...prev, [k]: v }));
+  const upd = (k, v) => {
+    dirtyRef.current = true;
+    setB((prev) => ({ ...prev, [k]: v }));
+  };
+  const updateSignatureDraft = (draft) => {
+    dirtyRef.current = true;
+    setSignatureDraft(draft);
+  };
 
   const save = async () => {
     setSaving(true); setErr(''); setMsg('');
+    let signatureChange = '';
     try {
+      if (kiosk && signatureDraft) {
+        let signature;
+        if (signatureDraft.type === 'remove') {
+          await api.delete('/companies/me/landlord-signature');
+          signature = { landlord_signature_url: '', landlord_signature_signed_at: '' };
+        } else {
+          const blob = signatureDraft.type === 'draw'
+            ? await new Promise((resolve) => signatureDraft.canvas.toBlob(resolve, 'image/png'))
+            : signatureDraft.file;
+          if (!blob) throw new Error('De handtekening kon niet worden verwerkt. Probeer opnieuw.');
+          const form = new FormData();
+          form.append('file', blob, signatureDraft.file?.name || 'landlord-signature.png');
+          const response = await api.post('/companies/me/landlord-signature', form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          });
+          signature = response.data;
+        }
+        signatureChange = signatureDraft.type === 'remove' ? 'verwijderd' : 'opgeslagen';
+        setSignatureDraft(null);
+        setB((prev) => ({ ...prev, ...signature }));
+      }
       const { data } = await api.put('/companies/me/profile', {
         name: b.name || '',
         contact_email: b.contact_email || '',
@@ -46,9 +79,11 @@ export default function BusinessInfo() {
         landlord_id_number: b.landlord_id_number || '',
       });
       setB((prev) => ({ ...prev, ...data }));
+      dirtyRef.current = false;
+      if (kiosk) writeSeed('/companies/me/branding', data);
       setMsg('Opgeslagen! Bedrijfsgegevens zijn direct actief.');
       setTimeout(() => setMsg(''), 4000);
-    } catch (e) { setErr(formatError(e)); }
+    } catch (e) { setErr(`${signatureChange ? `De handtekening is ${signatureChange}, maar de bedrijfsgegevens niet. ` : ''}${formatError(e)}`); }
     finally { setSaving(false); }
   };
 
@@ -60,7 +95,7 @@ export default function BusinessInfo() {
 
   return (
     <div className="space-y-4" data-testid="business-info-page">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
+      <div className={`flex items-start justify-between gap-3 flex-wrap ${kiosk ? 'sticky top-0 z-10 bg-[#F4F5F7] py-3' : ''}`}>
         <div>
           <h2 className="text-2xl font-extrabold text-slate-900 flex items-center gap-2">
             <Building2 className="w-6 h-6" /> Bedrijfsgegevens
@@ -74,9 +109,9 @@ export default function BusinessInfo() {
         </button>
       </div>
       {msg && <div className="flex items-center gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-sm font-bold"><Check className="w-4 h-4" />{msg}</div>}
-      {err && <div className="flex items-center gap-2 px-3 py-2 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm font-bold"><AlertCircle className="w-4 h-4" />{err}</div>}
+      {err && <div role="alert" className="flex items-center gap-2 px-3 py-2 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm font-bold"><AlertCircle className="w-4 h-4" />{err}</div>}
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 md:p-6 space-y-6" data-testid="business-info-card">
+      <fieldset disabled={kiosk && saving} className="bg-white border border-slate-200 rounded-2xl p-4 md:p-6 space-y-6" data-testid="business-info-card">
         {/* 1. Contact & Adres */}
         <section>
           <h3 className="text-sm font-extrabold text-slate-900 mb-3 flex items-center gap-2">
@@ -178,7 +213,12 @@ export default function BusinessInfo() {
             </label>
           </div>
         </section>
-      </div>
+        {kiosk && <>
+          <div className="border-t border-slate-100" />
+          <LandlordSignatureSection value={b.landlord_signature_url} signedAt={b.landlord_signature_signed_at}
+            kiosk draft={signatureDraft} onDraftChange={updateSignatureDraft} disabled={saving} />
+        </>}
+      </fieldset>
     </div>
   );
 }

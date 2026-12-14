@@ -10,7 +10,7 @@ const LABELS = {
   bills: 'Vaste betalingen', other: 'Overige melding',
 };
 
-export default function NotificationHistory({ embedded = false, active = true }) {
+export default function NotificationHistory({ embedded = false, active = true, kiosk = false }) {
   const [items, setItems] = useState([]);
   const [next, setNext] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -40,7 +40,7 @@ export default function NotificationHistory({ embedded = false, active = true })
   useAutoRefresh(load, { enabled: active });
 
   return (
-    <section className={`${embedded ? 'mb-3 rounded-3xl border-slate-100 p-4' : 'mb-6 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="notification-history">
+    <section className={kiosk ? '' : `${embedded ? 'mb-3 rounded-3xl border-slate-100 p-4' : 'mb-6 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="notification-history">
       <div className="flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 font-black text-slate-900"><Bell className="w-5 h-5 text-[#FF5C00]" /> Meldingenoverzicht</h2>
         <button type="button" onClick={() => load()} disabled={loading} aria-label="Meldingen vernieuwen" className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-50"><RotateCw className="w-4 h-4" /></button>

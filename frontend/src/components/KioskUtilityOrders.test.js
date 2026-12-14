@@ -13,7 +13,7 @@ const overview = {
   employees: [{ id: 'e1', name: 'Werknemer', phone: '+5971234567' },
     { id: 'e2', name: 'Collega', phone: '+5971234568' }], orders: [],
 };
-const shell = ({ children, footer, footerClassName }) => <div><div data-testid="kiosk-utility-orders-body">{children}</div>
+const shell = ({ children, footer, footerClassName, surfaceClassName }) => <div className={surfaceClassName}><div data-testid="kiosk-utility-orders-body">{children}</div>
   {footer && <div data-testid="shell-footer" className={footerClassName}>{footer}</div>}</div>;
 const clickText = (host, text) => [...host.querySelectorAll('button')].find((item) => item.textContent.trim() === text).click();
 
@@ -42,6 +42,7 @@ test.each([
     .mockImplementationOnce(() => { overview.orders = [order]; return Promise.resolve({ data: order }); });
   try {
     await act(async () => root.render(<KioskUtilityOrders Shell={shell} onClose={jest.fn()} />));
+    expect(host.querySelector('.kiosk-management-popup')).not.toBeNull();
     await act(async () => clickText(host, 'Betaalopdracht'));
     const checks = host.querySelectorAll('input[type="checkbox"]');
     await act(async () => { checks[0].click(); checks[1].click(); checks[2].click(); });

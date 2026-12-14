@@ -58,9 +58,9 @@ const TOUR_STEPS = [
   },
   {
     title: 'Beheer via Snel toevoegen',
-    description: 'Alle beheeronderdelen staan nu onder Snel toevoegen. Na de rondleiding kun je hem hier opnieuw starten.',
+    description: 'Via Beheer vind je de beheeronderdelen onder Snel toevoegen.',
     route: { type: 'admin-menu' },
-    target: 'kiosk-sheet-admin-title',
+    target: 'kiosk-category-management',
   },
   {
     title: 'Snelle toevoeging onderaan',
@@ -75,19 +75,19 @@ const TOUR_STEPS = [
     target: 'kiosk-add-sheet-title',
   },
   {
-    title: 'Nieuwe huurder via Snel toevoegen',
+    title: 'Nieuwe huurder',
     description: 'Dit opent het snelle huurdersformulier. Vul minimaal de naam in en koppel zo nodig meteen het appartement. Sla pas op als de gegevens gecontroleerd zijn.',
     route: { type: 'quick-action', key: 'tenant' },
     target: 'add-tenant-name',
   },
   {
-    title: 'Nieuw appartement via Snel toevoegen',
+    title: 'Nieuw appartement',
     description: 'Vul het huisnummer, de huurprijs en de valuta in. Kies de locatie zodat je het appartement later makkelijk terugvindt.',
     route: { type: 'quick-action', key: 'apartment' },
     target: 'add-apartment-number',
   },
   {
-    title: 'Nieuwe locatie via Snel toevoegen',
+    title: 'Nieuwe locatie',
     description: 'Maak een groep voor appartementen aan. Geef de locatie een herkenbare naam en vul eventueel het adres in.',
     route: { type: 'quick-action', key: 'location' },
     target: 'add-location-name',
@@ -99,7 +99,7 @@ const TOUR_STEPS = [
     target: 'add-contract-tenant',
   },
   {
-    title: 'Nieuwe factuur via Snel toevoegen',
+    title: 'Nieuwe factuur',
     description: 'Gebruik dit formulier om een factuur voor een huurder en periode aan te maken. Controleer de selectie voordat je de factuur opslaat.',
     route: { type: 'quick-action', key: 'invoice' },
     target: 'add-invoice-title',
@@ -111,7 +111,7 @@ const TOUR_STEPS = [
     target: 'payments-viewer-title',
   },
   {
-    title: 'Onderhoud via Snel toevoegen',
+    title: 'Onderhoud melden',
     description: 'Kies het appartement en beschrijf het probleem. Voeg prioriteit en eventuele kosten toe om de melding vast te leggen.',
     route: { type: 'quick-action', key: 'maintenance' },
     target: 'add-maintenance-title',
@@ -123,7 +123,7 @@ const TOUR_STEPS = [
     target: 'nfc-link-modal',
   },
   {
-    title: 'Kasgeld via Snel toevoegen',
+    title: 'Kasgeld',
     description: 'Opent kasgeld. Gebruik Nieuwe mutatie om een inkomsten- of uitgavenbedrag, omschrijving en categorie te registreren.',
     route: { type: 'quick-action', key: 'kasgeld' },
     target: 'kasgeld-new-btn',
@@ -132,13 +132,13 @@ const TOUR_STEPS = [
     title: 'Beheerpagina’s via Snel toevoegen',
     description: 'Onder Beheer staan de beheerpagina’s, zoals Locaties en Huurders. Instellingen vind je onderaan het menu.',
     route: { type: 'quick-action', key: 'admin' },
-    target: 'kiosk-sheet-admin-title',
+    target: 'kiosk-category-management',
   },
   {
-    title: 'Uitloggen via Snel toevoegen',
+    title: 'Uitloggen',
     description: 'Deze knop meldt de kioskgebruiker af. De rondleiding voert de actie niet uit, zodat je sessie open blijft.',
-    route: { type: 'quick-sheet' },
-    target: 'kiosk-tile-exit',
+    route: { type: 'logout-hint' },
+    target: { desktop: 'kiosk-lock-btn-desktop', mobile: 'kiosk-tile-exit' },
   },
   {
     title: 'Bonnen en printers via Snel toevoegen',

@@ -98,7 +98,7 @@ describe('tenants in the desktop kiosk popup', () => {
     await act(async () => renderPage());
     const first = host.querySelector('[data-testid="tenant-row-tenant-1"]');
     const second = host.querySelector('[data-testid="tenant-row-tenant-2"]');
-    expect(first.querySelector('[data-testid="tenant-avatar-tenant-1"]').getAttribute('src')).toBe('/api/landing/asset/portrait-1');
+    expect(first.querySelector('img').getAttribute('src')).toBe('/api/landing/asset/portrait-1');
     expect(second.querySelector('img')).toBeNull();
     expect(second.textContent).toContain('H2');
   });
@@ -106,16 +106,16 @@ describe('tenants in the desktop kiosk popup', () => {
   test('requests numbered pages beyond the first server page and resets on filter or search', async () => {
     await act(async () => renderPage());
     const table = () => host.querySelector('[data-testid="kiosk-tenants-table"]');
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().querySelectorAll('[data-testid^="tenant-row-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[aria-label="Pagina 3"]').click());
     await act(async () => host.querySelector('[aria-label="Pagina 5"]').click());
     expect(table().textContent).toContain('Huurder 33');
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(table().querySelectorAll('[data-testid^="tenant-row-"]')).toHaveLength(1);
     await act(async () => host.querySelector('[data-testid="tenant-filter-without_apt"]').click());
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().querySelectorAll('[data-testid^="tenant-row-"]')).toHaveLength(8);
     expect(table().textContent).toContain('Huurder 2');
     await act(async () => setValue(host.querySelector('[data-testid="tenant-search"]'), 'Huurder 20'));
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(table().querySelectorAll('[data-testid^="tenant-row-"]')).toHaveLength(1);
     expect(table().textContent).toContain('Huurder 20');
     await act(async () => setValue(host.querySelector('[data-testid="tenant-search"]'), 'onbekend'));
     expect(host.querySelector('[data-testid="tenants-empty"]')).not.toBeNull();
@@ -126,9 +126,11 @@ describe('tenants in the desktop kiosk popup', () => {
     expect(host.querySelector('[data-testid="tenant-poster-tenant-1"]')).toBeNull();
     expect(host.querySelector('[data-testid="tenant-pin-tenant-1"]')).not.toBeNull();
     await act(async () => host.querySelector('[data-testid="tenant-delete-tenant-1"]').click());
-    expect(document.querySelector('[data-testid="tenant-delete-modal"]')).not.toBeNull();
+    const confirmation = document.querySelector('[data-testid="tenant-delete-modal"]');
+    expect(confirmation.textContent).toContain('Huurder 1');
+    expect(confirmation.textContent).toContain('Huis 1');
     await act(async () => document.querySelector('[data-testid="tenant-delete-cancel"]').click());
-    await act(async () => host.querySelector('[aria-label="Bekijk Huurder 1"]').click());
+    await act(async () => host.querySelector('[data-testid="tenant-row-tenant-1"]').click());
     expect(host.querySelector('[data-testid="tenant-detail-page"]').textContent).toContain('Huurder 1');
     expect(host.querySelector('[data-testid="tenant-detail-move-out"]')).toBeNull();
     expect(host.querySelector('[data-testid="tenant-detail-edit"]')).not.toBeNull();
@@ -139,6 +141,16 @@ describe('tenants in the desktop kiosk popup', () => {
     expect(host.querySelector('[data-testid="archived-tenants-list"]')).not.toBeNull();
     await act(async () => host.querySelector('[data-testid="tenant-new-btn"]').click());
     expect(document.querySelector('[data-testid="tenant-name"]')).not.toBeNull();
+  });
+
+  test('keyboard activation opens the card but not when an action receives a key', async () => {
+    await act(async () => renderPage());
+    const row = host.querySelector('[data-testid="tenant-row-tenant-1"]');
+    const action = host.querySelector('[data-testid="tenant-pin-tenant-1"]');
+    await act(async () => action.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(host.querySelector('[data-testid="tenant-detail-page"]')).toBeNull();
+    await act(async () => row.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })));
+    expect(host.querySelector('[data-testid="tenant-detail-page"]')).not.toBeNull();
   });
 
   test('opens the new tenant form above the desktop overview', async () => {
@@ -200,5 +212,18 @@ describe('tenants in the desktop kiosk popup', () => {
     await act(async () => renderPage());
     expect(host.querySelector('[role="alert"]').textContent).toContain('Huurders niet bereikbaar');
     expect(host.querySelector('[data-testid="tenants-empty"]')).toBeNull();
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Huurders opnieuw ophalen').click());
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps the confirmation open and shows an error when deletion fails', async () => {
+    jest.spyOn(api, 'delete').mockRejectedValue(new Error('Verwijderen mislukt'));
+    await act(async () => renderPage());
+    await act(async () => host.querySelector('[data-testid="tenant-delete-tenant-1"]').click());
+    await act(async () => document.querySelector('[data-testid="tenant-delete-confirm"]').click());
+    const confirmation = document.querySelector('[data-testid="tenant-delete-modal"]');
+    expect(confirmation.querySelector('[role="alert"]').textContent).toContain('Verwijderen mislukt');
+    expect(confirmation.querySelector('[data-testid="tenant-delete-confirm"]').disabled).toBe(false);
+    expect(api.delete).toHaveBeenCalledWith('/tenants/tenant-1');
   });
 });

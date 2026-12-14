@@ -45,9 +45,9 @@ const PDF_TEMPLATES = [
   { key: 'sunset_gold',    label: 'Sunset Gold',    dark: '#8A2B0F', gold: '#F0B34A', desc: 'Oranje + goud' },
 ];
 
-function PdfTemplatePicker({ value, onChange }) {
+function PdfTemplatePicker({ value, onChange, kiosk = false }) {
   return (
-    <div className="grid grid-cols-2 gap-2.5" data-testid="branding-pdf-template-picker">
+    <div className={`grid grid-cols-2 gap-2.5 ${kiosk ? 'lg:grid-cols-4' : ''}`} data-testid="branding-pdf-template-picker">
       {PDF_TEMPLATES.map((tmpl) => {
         const active = value === tmpl.key;
         return (
@@ -113,12 +113,12 @@ function PdfPreviewButton({ template, customDark }) {
 }
 
 
-function LogoUploader({ value, onChange }) {
+function LogoUploader({ value, onChange, onBusyChange }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const handleFile = async (file) => {
     if (!file) return;
-    setBusy(true); setErr('');
+    setBusy(true); onBusyChange?.(true); setErr('');
     try {
       const form = new FormData();
       form.append('file', file);
@@ -127,7 +127,7 @@ function LogoUploader({ value, onChange }) {
       });
       onChange(data.url);
     } catch (e) { setErr(formatError(e)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onBusyChange?.(false); }
   };
   const preview = resolveLogoUrl(value);
   return (
@@ -154,26 +154,31 @@ function LogoUploader({ value, onChange }) {
   );
 }
 
-export default function Branding() {
+export default function Branding({ kiosk = false }) {
   const [b, setB] = useState(() => readSeed('/companies/me/branding') || null);
   const [loading, setLoading] = useState(() => !readSeed('/companies/me/branding'));
   const [saving, setSaving] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const dirtyRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
       const { data } = await api.get('/companies/me/branding');
-      setB(writeSeed('/companies/me/branding', data));
+      writeSeed('/companies/me/branding', data);
+      if (!kiosk || !dirtyRef.current) setB(data);
     } catch (e) { setErr(formatError(e)); }
     finally { setLoading(false); }
-  }, []);
+  }, [kiosk]);
   useEffect(() => { load(); }, [load]);
   // Live-sync: refresh bij SSE-events (branding aangepast op ander apparaat).
   useAutoRefresh(load);
 
-  const upd = (k, v) => setB((prev) => ({ ...prev, [k]: v }));
-
+  const upd = (k, v) => {
+    dirtyRef.current = true;
+    setB((prev) => ({ ...prev, [k]: v }));
+  };
   const save = async () => {
     setSaving(true); setErr(''); setMsg('');
     try {
@@ -189,10 +194,14 @@ export default function Branding() {
         pdf_custom_dark: b.pdf_custom_dark || '',
       });
       setB((prev) => ({ ...prev, ...data }));
+      dirtyRef.current = false;
+      if (kiosk) writeSeed('/companies/me/branding', data);
       applyBranding(data);
       setMsg('Branding opgeslagen.');
       setTimeout(() => setMsg(''), 4000);
-    } catch (e) { setErr(formatError(e)); }
+    } catch (e) {
+      setErr(formatError(e));
+    }
     finally { setSaving(false); }
   };
 
@@ -205,47 +214,48 @@ export default function Branding() {
 
   return (
     <div className="space-y-4" data-testid="branding-page">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={`flex flex-wrap items-center justify-between gap-3 ${kiosk ? 'sticky top-0 z-10 bg-[#F4F5F7] py-3' : ''}`}>
         <div>
-          <h2 className="text-lg font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-            <Palette className="w-5 h-5" /> Branding
+          <h2 className={`${kiosk ? 'text-2xl' : 'text-lg'} font-extrabold text-slate-900 tracking-tight flex items-center gap-2`}>
+            <Palette className={kiosk ? 'w-6 h-6' : 'w-5 h-5'} /> Branding
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">Logo, kleur en naam die uw klanten zien bij login en in de PWA.</p>
         </div>
         <div className="flex items-center gap-2">
-          <a href={loginUrl} target="_blank" rel="noreferrer"
+          {!kiosk && <a href={loginUrl} target="_blank" rel="noreferrer"
             data-testid="branding-preview-link"
             className="h-10 px-3 rounded-lg text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 inline-flex items-center gap-1.5">
             <Eye className="w-3.5 h-3.5" /> Preview login
-          </a>
-          <button type="button" onClick={save} disabled={saving}
+          </a>}
+          <button type="button" onClick={save} disabled={saving || (kiosk && logoBusy)}
             data-testid="branding-save"
-            className="h-10 px-4 rounded-lg text-xs font-extrabold text-white inline-flex items-center gap-1.5 disabled:opacity-60"
-            style={{ backgroundColor: previewColor }}>
+            className={kiosk ? 'px-5 h-11 rounded-xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] text-white font-bold shadow-md disabled:opacity-50 flex items-center gap-2 active:scale-95 transition' : 'h-10 px-4 rounded-lg text-xs font-extrabold text-white inline-flex items-center gap-1.5 disabled:opacity-60'}
+            style={kiosk ? undefined : { backgroundColor: previewColor }}>
             {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
             Opslaan
           </button>
         </div>
       </div>
 
-      {err && <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-lg p-3 flex items-center gap-2"><AlertCircle className="w-4 h-4" />{err}</div>}
+      {err && <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-lg p-3 flex items-center gap-2"><AlertCircle className="w-4 h-4" />{err}</div>}
       {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-lg p-3 flex items-center gap-2"><Check className="w-4 h-4" />{msg}</div>}
 
-      <div className="grid md:grid-cols-2 gap-4">
+      <div className={kiosk ? '' : 'grid md:grid-cols-2 gap-4'}>
         {/* LEFT: form — alles in één blok met dunne scheidslijnen tussen secties */}
         <div className="space-y-3">
-          <div className="bg-sky-50 border border-sky-200 rounded-2xl p-3">
+          {!kiosk && <div className="bg-sky-50 border border-sky-200 rounded-2xl p-3">
             <p className="text-xs text-sky-800 leading-relaxed">
               <strong>Tip:</strong> Bedrijfsnaam, contact en bankrekeningen kun je
               nu beheren onder <strong>Account → Bedrijfsgegevens</strong>.
             </p>
-          </div>
+          </div>}
 
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 md:p-6 space-y-6" data-testid="branding-card">
+          <fieldset disabled={kiosk && saving} className="min-w-0 bg-white border border-slate-200 rounded-2xl p-4 md:p-6 space-y-6" data-testid="branding-card">
             {/* 1. Logo */}
             <section>
               <h3 className="text-sm font-extrabold text-slate-900 mb-3">Logo</h3>
-              <LogoUploader value={b.logo_url} onChange={(v) => upd('logo_url', v)} />
+              <LogoUploader value={b.logo_url} onChange={(v) => upd('logo_url', v)}
+                onBusyChange={kiosk ? (busy) => { if (busy) dirtyRef.current = true; setLogoBusy(busy); } : undefined} />
               <p className="text-[11px] text-slate-400 mt-2">PNG/SVG met transparante achtergrond werkt het beste. Maximaal 5 MB.</p>
             </section>
 
@@ -263,27 +273,28 @@ export default function Branding() {
             {/* 3. Naam & tagline */}
             <section>
               <h3 className="text-sm font-extrabold text-slate-900 mb-3">Naam &amp; tagline</h3>
-              <label className="block mb-3">
-                <span className="block text-xs font-bold text-slate-700 mb-1">App naam</span>
-                <input type="text" value={b.app_name || ''} onChange={(e) => upd('app_name', e.target.value)}
-                  placeholder={b.name || 'Uw bedrijfsnaam'}
-                  data-testid="branding-app-name"
-                  className="w-full h-10 px-3 border-2 border-slate-200 rounded-lg text-sm focus:border-slate-900 focus:outline-none" />
-                <p className="text-[11px] text-slate-400 mt-1">Verschijnt boven het PIN-veld op de login-pagina.</p>
-              </label>
-              <label className="block">
-                <span className="block text-xs font-bold text-slate-700 mb-1">Tagline (optioneel)</span>
-                <input type="text" value={b.tagline || ''} onChange={(e) => upd('tagline', e.target.value)}
-                  placeholder="bv. Beheer & Kiosk toegang"
-                  data-testid="branding-tagline"
-                  className="w-full h-10 px-3 border-2 border-slate-200 rounded-lg text-sm focus:border-slate-900 focus:outline-none" />
-              </label>
+              <div className={kiosk ? 'grid md:grid-cols-2 gap-3' : ''}>
+                <label className={`block ${kiosk ? '' : 'mb-3'}`}>
+                  <span className="block text-xs font-bold text-slate-700 mb-1">App naam</span>
+                  <input type="text" value={b.app_name || ''} onChange={(e) => upd('app_name', e.target.value)}
+                    placeholder={b.name || 'Uw bedrijfsnaam'}
+                    data-testid="branding-app-name"
+                    className="w-full h-10 px-3 border-2 border-slate-200 rounded-lg text-sm focus:border-slate-900 focus:outline-none" />
+                  <p className="text-[11px] text-slate-400 mt-1">Verschijnt boven het PIN-veld op de login-pagina.</p>
+                </label>
+                <label className="block">
+                  <span className="block text-xs font-bold text-slate-700 mb-1">Tagline (optioneel)</span>
+                  <input type="text" value={b.tagline || ''} onChange={(e) => upd('tagline', e.target.value)}
+                    placeholder="bv. Beheer & Kiosk toegang"
+                    data-testid="branding-tagline"
+                    className="w-full h-10 px-3 border-2 border-slate-200 rounded-lg text-sm focus:border-slate-900 focus:outline-none" />
+                </label>
+              </div>
             </section>
 
-            <div className="border-t border-slate-100" />
+            {!kiosk && <div className="border-t border-slate-100" />}
 
-            {/* 4. Kwitantie & Factuur sjabloon */}
-            <section>
+            {!kiosk && <section>
               <div className="flex items-start justify-between gap-2 mb-1">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">Kwitantie &amp; Factuur sjabloon</h3>
@@ -292,7 +303,7 @@ export default function Branding() {
                 <PdfPreviewButton template={b.pdf_template || 'midnight_gold'} customDark={b.pdf_custom_dark || ''} />
               </div>
               <div className="mt-3">
-                <PdfTemplatePicker value={b.pdf_template || 'midnight_gold'} onChange={(v) => upd('pdf_template', v)} />
+                <PdfTemplatePicker value={b.pdf_template || 'midnight_gold'} onChange={(v) => upd('pdf_template', v)} kiosk={kiosk} />
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100">
                 <label className="block">
@@ -317,17 +328,17 @@ export default function Branding() {
                   <p className="text-[11px] text-slate-400 mt-1">Overschrijft de dark-kleur van het gekozen sjabloon. Goud blijft goud.</p>
                 </label>
               </div>
-            </section>
+            </section>}
 
-            <div className="border-t border-slate-100" />
+            {!kiosk && <div className="border-t border-slate-100" />}
 
             {/* 5. Verhuurder handtekening */}
-            <LandlordSignatureSection value={b.landlord_signature_url} signedAt={b.landlord_signature_signed_at} onReload={load} />
-          </div>
+            {!kiosk && <LandlordSignatureSection value={b.landlord_signature_url} signedAt={b.landlord_signature_signed_at} onReload={load} />}
+          </fieldset>
         </div>
 
         {/* RIGHT: live preview */}
-        <div className="space-y-2">
+        {!kiosk && <div className="space-y-2">
           <p className="text-[10px] uppercase tracking-widest font-extrabold text-slate-500">Live preview</p>
           <div className="rounded-3xl overflow-hidden border-2 border-slate-200 shadow-2xl" data-testid="branding-preview">
             <div className="w-full h-32 flex items-center px-6 gap-3"
@@ -362,7 +373,7 @@ export default function Branding() {
           <p className="text-[11px] text-slate-400 text-center">Dit is wat klanten zien op {(typeof window !== 'undefined' ? window.location.origin : '')}/login?c={b.slug}</p>
 
           <EmailPreview brandName={b.app_name || b.name} brandColor={previewColor} logoUrl={b.logo_url} />
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -458,7 +469,7 @@ void RotateCcw;
 // LandlordSignatureSection — Verhuurder-handtekening tekenen of uploaden.
 // Wordt inline op elk contract PDF gerenderd bij "Verhuurder → Handtekening".
 // =====================================================================
-function LandlordSignatureSection({ value, signedAt, onReload }) {
+export function LandlordSignatureSection({ value, signedAt, onReload, kiosk = false, draft, onDraftChange, disabled = false }) {
   const canvasRef = useRef(null);
   const [drawing, setDrawing] = useState(false);
   const [hasInk, setHasInk] = useState(false);
@@ -466,6 +477,8 @@ function LandlordSignatureSection({ value, signedAt, onReload }) {
   const [redraw, setRedraw] = useState(false);
   const [err, setErr] = useState('');
   const src = value ? resolveLogoUrl(value) : '';
+
+  useEffect(() => { setRedraw(false); }, [value]);
 
   useEffect(() => {
     if (value && !redraw) return;   // canvas niet zichtbaar in bekijk-modus
@@ -488,14 +501,19 @@ function LandlordSignatureSection({ value, signedAt, onReload }) {
     return { x: (evt.clientX - r.left) * (c.width / r.width),
              y: (evt.clientY - r.top) * (c.height / r.height) };
   };
-  const start = (e) => { e.preventDefault(); const { x, y } = pos(e); const ctx = canvasRef.current.getContext('2d'); ctx.beginPath(); ctx.moveTo(x, y); setDrawing(true); };
-  const move = (e) => { if (!drawing) return; e.preventDefault(); const { x, y } = pos(e); const ctx = canvasRef.current.getContext('2d'); ctx.lineTo(x, y); ctx.stroke(); setHasInk(true); };
+  const start = (e) => { if (disabled) return; e.preventDefault(); const { x, y } = pos(e); const ctx = canvasRef.current.getContext('2d'); ctx.beginPath(); ctx.moveTo(x, y); setDrawing(true); };
+  const move = (e) => {
+    if (!drawing || disabled) return;
+    e.preventDefault(); const { x, y } = pos(e); const ctx = canvasRef.current.getContext('2d'); ctx.lineTo(x, y); ctx.stroke(); setHasInk(true);
+    if (kiosk) onDraftChange({ type: 'draw', canvas: canvasRef.current });
+  };
   const end = () => setDrawing(false);
-  const clearCanvas = () => {
+  const clearCanvas = (resetDraft = true) => {
     const c = canvasRef.current;
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
     setHasInk(false);
+    if (resetDraft && kiosk && draft?.type === 'draw') onDraftChange(null);
   };
 
   const uploadBlob = async (blob, filename = 'landlord-signature.png') => {
@@ -520,11 +538,21 @@ function LandlordSignatureSection({ value, signedAt, onReload }) {
   const uploadFile = async (file) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) return setErr('Alleen afbeeldingen toegestaan.');
+    if (kiosk) {
+      setErr('');
+      setHasInk(false);
+      onDraftChange({ type: 'upload', file });
+      return;
+    }
     await uploadBlob(file, file.name);
   };
 
   const remove = async () => {
     if (!window.confirm('Verhuurder-handtekening verwijderen?')) return;
+    if (kiosk) {
+      onDraftChange({ type: 'remove' });
+      return;
+    }
     setSaving(true); setErr('');
     try {
       await api.delete('/companies/me/landlord-signature');
@@ -553,6 +581,15 @@ function LandlordSignatureSection({ value, signedAt, onReload }) {
       </div>
 
       {err && <p className="text-[11px] text-rose-600 mb-2" data-testid="landlord-signature-err">{err}</p>}
+      {kiosk && <p className="text-xs text-slate-500 mb-3">De handtekening wordt samen met de bedrijfsgegevens opgeslagen.</p>}
+      {kiosk && draft && <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700" role="status">
+        <span>{draft.type === 'remove' ? 'Handtekening wordt verwijderd bij opslaan.' : draft.type === 'upload' ? `Nieuwe afbeelding: ${draft.file.name}` : 'Nieuwe handtekening klaar om op te slaan.'}</span>
+        <button type="button" onClick={() => {
+          if (canvasRef.current) clearCanvas(false);
+          onDraftChange(null); setHasInk(false); setRedraw(false);
+        }}
+          className="font-bold text-[#C74600] underline">Ongedaan maken</button>
+      </div>}
 
       {showCanvas ? (
         <>
@@ -569,12 +606,12 @@ function LandlordSignatureSection({ value, signedAt, onReload }) {
               className="flex-1 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm disabled:opacity-50">
               Wis
             </button>
-            <button type="button" onClick={save} disabled={!hasInk || saving}
+            {!kiosk && <button type="button" onClick={save} disabled={!hasInk || saving}
               data-testid="landlord-signature-save"
               className="flex-1 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm disabled:opacity-50 flex items-center justify-center gap-1.5">
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
               Opslaan
-            </button>
+            </button>}
           </div>
           <label className="mt-3 block w-full h-10 rounded-lg border-2 border-dashed border-slate-300 hover:border-slate-900 hover:bg-slate-50 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer"
             data-testid="landlord-signature-upload">

@@ -11,6 +11,7 @@ import { AndroidAppMeldingen } from '../../../components/AndroidAppMeldingen';
 import { ApprovalSignatureCard } from '../../../components/ApprovalSignatureCard';
 import KioskEmployeePush from '../../../components/KioskEmployeePush';
 import NotificationHistory from './NotificationHistory';
+import SwitchControl from '../../../components/SwitchControl';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -31,7 +32,7 @@ function waitForPushStep(promise, timeout, message) {
   ]).finally(() => clearTimeout(timer));
 }
 
-function PushPreferences({ embedded = false }) {
+function PushPreferences({ embedded = false, kiosk = false }) {
   const [cats, setCats] = useState([]);
   const [saving, setSaving] = useState('');
   useEffect(() => {
@@ -49,7 +50,7 @@ function PushPreferences({ embedded = false }) {
   };
   if (!cats.length) return null;
   return (
-    <div className={`${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="push-preferences">
+    <div className={kiosk ? 'border-t border-slate-100 pt-6' : `${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="push-preferences">
       <h3 className="font-black text-slate-900 mb-1">Welke meldingen wil ik ontvangen?</h3>
       <p className="text-xs text-slate-500 mb-3">Geldt alleen voor jouw account en jouw toestellen.</p>
       <ul className="divide-y divide-slate-100">
@@ -59,11 +60,8 @@ function PushPreferences({ embedded = false }) {
               <p className="text-sm font-bold text-slate-900">{c.label}</p>
               <p className="text-xs text-slate-500">{c.desc}</p>
             </div>
-            <button type="button" onClick={() => toggle(c.id)} disabled={saving === c.id}
-              role="switch" aria-checked={c.enabled} data-testid={`push-pref-${c.id}`}
-              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${c.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`}>
-              <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${c.enabled ? 'left-[22px]' : 'left-0.5'}`} />
-            </button>
+            <SwitchControl checked={c.enabled} onChange={() => toggle(c.id)} disabled={saving === c.id}
+              label={c.label} testid={`push-pref-${c.id}`} size="compact" activeColor="bg-emerald-500" />
           </li>
         ))}
       </ul>
@@ -71,7 +69,7 @@ function PushPreferences({ embedded = false }) {
   );
 }
 
-function BillReminders({ embedded = false }) {
+function BillReminders({ embedded = false, kiosk = false }) {
   const [bills, setBills] = useState([]);
   const [state, setState] = useState('');
   useEffect(() => {
@@ -88,7 +86,7 @@ function BillReminders({ embedded = false }) {
   if (!bills.length) return null;
   const inp = 'w-16 rounded-lg border border-slate-200 px-2 py-1 text-sm font-bold text-center';
   return (
-    <div className={`${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="bill-reminders">
+    <div className={kiosk ? 'border-t border-slate-100 pt-6' : `${embedded ? 'mt-0 rounded-3xl border-slate-100 p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]' : 'mt-4 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="bill-reminders">
       <h3 className="font-black text-slate-900 mb-1">Vaste betalingen (stroom, water, internet)</h3>
       <p className="text-xs text-slate-500 mb-3">Elke maand een melding voor de vervaldag. Beheerders en kiosk-medewerkers ontvangen deze.</p>
       <ul className="divide-y divide-slate-100">
@@ -106,11 +104,8 @@ function BillReminders({ embedded = false }) {
                 dagen eerder
               </p>
             </div>
-            <button type="button" onClick={() => set(b.id, { enabled: !b.enabled })} role="switch" aria-checked={b.enabled}
-              data-testid={`bill-enabled-${b.id}`}
-              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${b.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`}>
-              <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${b.enabled ? 'left-[22px]' : 'left-0.5'}`} />
-            </button>
+            <SwitchControl checked={b.enabled} onChange={() => set(b.id, { enabled: !b.enabled })}
+              label={`${b.provider} ${b.label}`} testid={`bill-enabled-${b.id}`} size="compact" activeColor="bg-emerald-500" />
           </li>
         ))}
       </ul>
@@ -123,12 +118,27 @@ function BillReminders({ embedded = false }) {
   );
 }
 
-export default function Notifications({ embedded = false, active = true }) {
+export default function Notifications({ embedded = false, active = true, kiosk = false }) {
   const isStaff = localStorage.getItem('kiosk_staff') === '1';
-  return isStaff ? <KioskEmployeePush embedded /> : <AdminNotifications embedded={embedded} active={active} />;
+  const content = isStaff ? <KioskEmployeePush embedded kiosk={kiosk} /> : <AdminNotifications embedded={embedded} active={active} kiosk={kiosk} />;
+  if (!kiosk) return content;
+  return (
+    <div className="space-y-4" data-testid="notifications-kiosk-page">
+      <div className="sticky top-0 z-10 bg-[#F4F5F7] py-3">
+        <h2 className="flex items-center gap-2 text-2xl font-extrabold text-slate-900"><Bell className="h-6 w-6" /> Notificaties</h2>
+        <p className="mt-0.5 text-sm text-slate-500">Beheer meldingen, geluiden en gekoppelde apparaten.</p>
+      </div>
+      <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-4 md:p-6" data-testid="notifications-kiosk-card">
+        <p className="text-sm text-slate-500">{isStaff
+          ? 'Meldingsvoorkeuren en apparaatacties worden direct toegepast.'
+          : 'Meldingsvoorkeuren en apparaatacties worden direct toegepast. Vaste betalingen en handtekeningen slaat u afzonderlijk op.'}</p>
+        {content}
+      </div>
+    </div>
+  );
 }
 
-function AdminNotifications({ embedded = false, active = true }) {
+function AdminNotifications({ embedded = false, active = true, kiosk = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const { clearBadge } = useBadge();
   const desktopPush = window.surirentDesktop?.push;
@@ -402,20 +412,20 @@ function AdminNotifications({ embedded = false, active = true }) {
     return { os, browser, isStandalone };
   })();
   const [showUnblockGuide, setShowUnblockGuide] = useState(false);
-  const panelClass = embedded
+  const panelClass = kiosk ? 'border-t border-slate-100 pt-6' : embedded
     ? 'bg-white border border-slate-100 rounded-3xl p-4 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]'
     : 'bg-white border border-orange-100 rounded-2xl p-6';
   const sectionMargin = embedded ? 'mt-0' : 'mt-4';
 
   return (
-    <div data-testid="notifications-page" className={embedded ? 'space-y-3' : ''}>
+    <div data-testid="notifications-page" className={kiosk ? 'space-y-6' : embedded ? 'space-y-3' : ''}>
       {confirmNode}
       <div className={embedded ? 'hidden' : 'mb-6'}>
         <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Notificaties & Beveiliging</h1>
         <p className="text-sm text-slate-500 mt-1">Push notificaties, geluiden en gekoppelde apparaten</p>
       </div>
 
-      <NotificationHistory embedded={embedded} active={active} />
+      <NotificationHistory embedded={embedded} active={active} kiosk={kiosk} />
 
       <div className={embedded ? 'hidden' : 'grid sm:grid-cols-2 gap-4 mb-6'}>
         <div className="bg-white border border-orange-100 rounded-2xl p-5">
@@ -539,11 +549,11 @@ function AdminNotifications({ embedded = false, active = true }) {
           </div>
 
 
-          <AndroidAppMeldingen embedded={embedded} />
-          <ApprovalSignatureCard embedded={embedded} />
+          <AndroidAppMeldingen embedded={embedded} kiosk={kiosk} />
+          <ApprovalSignatureCard embedded={embedded} kiosk={kiosk} />
 
-          <PushPreferences embedded={embedded} />
-          <BillReminders embedded={embedded} />
+          <PushPreferences embedded={embedded} kiosk={kiosk} />
+          <BillReminders embedded={embedded} kiosk={kiosk} />
 
           <div className={`${sectionMargin} ${panelClass}`} data-testid="tap-sounds-section">
             <div className="flex items-center gap-3 mb-2">
@@ -556,15 +566,8 @@ function AdminNotifications({ embedded = false, active = true }) {
                   Kort tik-geluid bij elke knop + toets. Werkt op telefoon (PWA) en desktop.
                 </p>
               </div>
-              <button onClick={toggleTaps} data-testid="tap-sounds-toggle"
-                role="switch" aria-checked={tapOn}
-                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors shrink-0 ${
-                  tapOn ? 'bg-emerald-500' : 'bg-slate-300'
-                }`}>
-                <span className={`inline-block h-5 w-5 bg-white rounded-full shadow transform transition ${
-                  tapOn ? 'translate-x-6' : 'translate-x-1'
-                }`} />
-              </button>
+              <SwitchControl checked={tapOn} onChange={toggleTaps} label="Tik-geluiden"
+                testid="tap-sounds-toggle" size="inset" activeColor="bg-emerald-500" />
             </div>
             <p className="text-xs text-slate-500 mt-1 ml-13">
               {tapOn

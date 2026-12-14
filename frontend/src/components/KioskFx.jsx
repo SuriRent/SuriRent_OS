@@ -29,7 +29,7 @@ export function TenantPhoto({ tenantId, name, photoUrl, size = 40 }) {
   const [map, setMap] = useState(tenantPhotoCache || {});
   const [bad, setBad] = useState(false);
   useEffect(() => {
-    if (photoUrl) return undefined;
+    if (photoUrl !== undefined) return undefined;
     let alive = true;
     const load = () => loadTenantPhotos().then((m) => { if (alive) setMap(m); });
     load();
@@ -40,8 +40,8 @@ export function TenantPhoto({ tenantId, name, photoUrl, size = 40 }) {
     };
   }, [photoUrl]);
   const info = map[tenantId] || {};
-  const photo = photoUrl || info.photo;
-  const src = photo && !/^https?:/.test(photo) ? `${process.env.REACT_APP_BACKEND_URL}${photo}` : photo;
+  const photo = photoUrl !== undefined ? photoUrl : info.photo;
+  const src = photo && !/^https?:/.test(photo) ? `${process.env.REACT_APP_BACKEND_URL || ''}${photo}` : photo;
   useEffect(() => { setBad(false); }, [src]);
   const ini = (name || info.name || '?').split(' ').filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   return (
@@ -96,10 +96,15 @@ export function FxSearch({ value, onChange, placeholder, testId }) {
 }
 
 // Lijst-rij: naam / sub / meta links, bedrag + status rechts, chevron.
-export function FxRow({ title, sub, meta, badge, amount, status, tone, onClick, actions, testId, tenantId, tenantPhotoUrl, photoUrl }) {
-  const Tag = actions ? 'div' : 'button';
-  const extra = actions
-    ? { role: onClick ? 'button' : undefined, tabIndex: onClick ? 0 : undefined, onKeyDown: (e) => { if (e.key === 'Enter' && onClick) onClick(); } }
+export function FxRow({ title, sub, meta, badge, amount, status, tone, onClick, actions, testId, tenantId, tenantName, tenantPhotoUrl, photoUrl, wrapText = false }) {
+  const Tag = actions || !onClick ? 'div' : 'button';
+  const extra = Tag === 'div'
+    ? { role: onClick ? 'button' : undefined, tabIndex: onClick ? 0 : undefined, onKeyDown: (e) => {
+      if (onClick && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        onClick();
+      }
+    } }
     : { type: 'button' };
   const photoPath = photoUrl?.includes('/api/landing/asset/')
     ? `${photoUrl}${photoUrl.includes('?') ? '&' : '?'}thumb=1`
@@ -116,12 +121,12 @@ export function FxRow({ title, sub, meta, badge, amount, status, tone, onClick, 
             onError={(e) => { e.currentTarget.parentElement.style.display = 'none'; }} />
         </span>
       )}
-      {tenantId && <TenantPhoto tenantId={tenantId} name={typeof title === 'string' ? title : ''} photoUrl={tenantPhotoUrl} size={40} />}
+      {tenantId && <TenantPhoto tenantId={tenantId} name={tenantName || (typeof title === 'string' ? title : '')} photoUrl={tenantPhotoUrl} size={40} />}
       <div className="kiosk-fx-row-content min-w-0 flex-1">
-        <div className="text-sm font-black text-slate-900 truncate">{title}</div>
-        {sub && <div className="text-xs text-slate-500 truncate">{sub}</div>}
+        <div className={`text-sm font-black text-slate-900 ${wrapText ? 'break-words' : 'truncate'}`}>{title}</div>
+        {sub && <div className={`text-xs text-slate-500 ${wrapText ? 'break-words' : 'truncate'}`}>{sub}</div>}
         {badge}
-        {meta && <div className="text-[11px] text-slate-400 mt-0.5 truncate">{meta}</div>}
+        {meta && <div className={`text-[11px] text-slate-400 mt-0.5 ${wrapText ? 'break-words' : 'truncate'}`}>{meta}</div>}
       </div>
       <div className="kiosk-fx-row-value text-right shrink-0 flex items-center gap-2">
         {(amount !== undefined || status) && (

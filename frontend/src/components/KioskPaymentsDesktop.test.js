@@ -21,8 +21,8 @@ test('desktop toont de huurdersfoto en initialen als geen foto beschikbaar is', 
       ]}
       pending={[]} search="" year={2026} month={0} methodLabels={{}} page={1} detailPage={1}
       setPage={() => {}} setDetailPage={() => {}} />));
-    const ada = host.querySelector('[data-testid="kiosk-pay-tenant-tenant:a"] [data-testid="tenant-photo"]');
-    const bo = host.querySelector('[data-testid="kiosk-pay-tenant-tenant:b"] [data-testid="tenant-photo"]');
+    const ada = host.querySelector('[data-testid="payment-row-1"] [data-testid="tenant-photo"]');
+    const bo = host.querySelector('[data-testid="payment-row-2"] [data-testid="tenant-photo"]');
     expect(get).toHaveBeenCalledWith('/tenants');
     expect(ada.querySelector('img').getAttribute('src')).toContain('/images/ada.jpg');
     expect(bo.textContent).toBe('BB');

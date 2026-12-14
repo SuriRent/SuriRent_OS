@@ -23,7 +23,8 @@ jest.mock('../pages/vastgoed/admin/invoices/QuickPayModal', () => ({ invoice, on
 jest.mock('../pages/vastgoed/admin/invoices/ReminderModal', () => ({ onClose }) => <button onClick={onClose}>Herinnering sluiten</button>);
 jest.mock('../pages/vastgoed/admin/invoices/PaidHistorySection', () => () => <div>Betalingen</div>);
 jest.mock('./KioskInvoiceExtras', () => ({
-  SeverityPills: ({ onChange }) => <button onClick={() => onChange('late')}>Te laat</button>,
+  SeverityPills: ({ onChange }) => <div>{['all', 'critical', 'late', 'ok'].map((value) =>
+    <button key={value} data-testid={`severity-${value}`} onClick={() => onChange(value)}>{value}</button>)}</div>,
   useTenantCredits: () => [{}, mockReloadCredits],
   creditOf: () => 0,
   CreditBadge: () => null,
@@ -51,15 +52,25 @@ test('desktop invoice rows open a separate detail view and retain invoice action
     await act(async () => { root.render(<KioskInvoicesPage embedded />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(host.querySelector('[data-testid="kiosk-inv-table"]')).not.toBeNull();
-    expect(host.textContent).not.toContain('Te laat');
+    expect(host.querySelector('[data-testid="severity-late"]')).not.toBeNull();
     expect(host.querySelectorAll('[data-testid^="kiosk-inv-tile-"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('F2');
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"] [data-testid="kiosk-inv-avatar-7"]').getAttribute('src')).toBe('/api/avatar-7');
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('1 maand achter');
     expect(host.querySelector('[data-testid="kiosk-inv-total-7"]').textContent).toContain('40');
-    expect(host.querySelector('[data-testid="kiosk-inv-pay-7"]')).toBeNull();
-    expect(host.querySelector('[data-testid="kiosk-inv-remind-7"]')).toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-pay-7"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-remind-7"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-summary"]')).toBeNull();
+    const openTenant = jest.fn();
+    window.addEventListener('kiosk-open-tenant', openTenant);
+    await click('kiosk-inv-pay-7');
+    window.removeEventListener('kiosk-open-tenant', openTenant);
+    expect(openTenant.mock.calls[0][0].detail.tenant_id).toBe(7);
+    expect(host.querySelector('[data-testid="kiosk-inv-detail"]')).toBeNull();
+    await click('kiosk-inv-remind-7');
+    expect(host.textContent).toContain('Herinnering sluiten');
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Herinnering sluiten').click());
+    expect(host.querySelector('[data-testid="kiosk-inv-detail"]')).toBeNull();
     await click('kiosk-inv-tab-paid');
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]')).toBeNull();
     await click('kiosk-inv-tab-all');
@@ -79,21 +90,17 @@ test('desktop invoice rows open a separate detail view and retain invoice action
     await click('kiosk-inv-open-7');
     expect(host.querySelector('[data-testid="kiosk-inv-table"]')).toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-detail"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="kiosk-inv-detail-table"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="kiosk-inv-line-1"] [data-testid="kiosk-inv-avatar-7"]')).not.toBeNull();
-    expect([...host.querySelectorAll('[data-testid="kiosk-inv-detail-table"] th')].map((cell) => cell.textContent))
-      .toEqual(['Factuur Nr.', 'Huurder', 'Appartement', 'Periode', 'Status', 'Bedrag', 'Openstaand', 'Acties']);
-    expect(host.querySelector('[data-testid="kiosk-inv-detail-pay"]')).toBeNull();
-    expect(host.querySelector('[data-testid="kiosk-inv-detail-new"]')).toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-detail-overview"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-detail-pay"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-detail-new"]')).not.toBeNull();
     const header = host.querySelector('[data-testid="kiosk-inv-detail-header"]');
     expect(header.querySelector('[data-testid="kiosk-inv-detail-summary"]')).toBeNull();
-    expect(header.querySelector('[data-testid="kiosk-inv-detail-remind"]')).not.toBeNull();
-    expect(header.querySelector('[data-testid="kiosk-inv-detail-rebalance"]')).not.toBeNull();
     expect(header.querySelector('[data-testid="kiosk-inv-detail-back"]')).not.toBeNull();
     const summary = host.querySelector('[data-testid="kiosk-inv-detail-summary"]');
     expect(summary.querySelector('[data-testid="kiosk-inv-detail-total"]').textContent).toContain('40');
-    expect(summary.textContent).toContain('1 maand achter');
-    expect(host.querySelector('[data-testid="kiosk-inv-detail"]').lastElementChild).toBe(summary);
+    expect(header.textContent).toContain('1 maand achter');
+    expect(summary.querySelector('[data-testid="kiosk-inv-detail-remind"]')).not.toBeNull();
+    expect(summary.querySelector('[data-testid="kiosk-inv-detail-rebalance"]')).not.toBeNull();
     await click('kiosk-inv-detail-remind');
     expect(host.textContent).toContain('Herinnering sluiten');
     await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Herinnering sluiten').click());
@@ -102,10 +109,8 @@ test('desktop invoice rows open a separate detail view and retain invoice action
     expect(host.querySelector('[data-testid="kiosk-inv-line-1"]').textContent).toContain('40');
     expect(host.querySelector('[data-testid="kiosk-inv-line-1"]').textContent).toContain('Gedeeltelijk');
     expect(host.querySelector('[data-testid="kiosk-inv-line-2"]').textContent).toContain('Betaald');
-    await click('kiosk-inv-actions-2');
     expect(host.querySelector('[data-testid="kiosk-inv-pay-one-2"]')).toBeNull();
     expect(host.textContent).toContain('Document F2');
-    await click('kiosk-inv-actions-1');
     expect(host.textContent).toContain('Document F1');
     expect(host.querySelector('[data-testid="kiosk-inv-share-1"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kiosk-inv-delete-1"]')).not.toBeNull();
@@ -154,6 +159,13 @@ test('desktop toont het openstaande totaal per huurder zoals in de details', asy
     expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]').textContent).toContain('F4');
     expect(host.querySelector('[data-testid="kiosk-inv-total-8"]').textContent).toContain('0');
     expect(host.querySelector('[data-testid="kiosk-inv-tile-8"]').textContent).toContain('Alles betaald');
+    await act(async () => host.querySelector('[data-testid="severity-late"]').click());
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-8"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="severity-ok"]').click());
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-7"]')).toBeNull();
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-8"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="severity-all"]').click());
     await act(async () => host.querySelector('[data-testid="kiosk-inv-open-7"]').click());
     expect(host.querySelector('[data-testid="kiosk-inv-detail-total"]').textContent).toBe(total);
   } finally {
@@ -245,6 +257,7 @@ test('desktop tenant invoice details paginate individual invoices', async () => 
     await act(async () => { root.render(<KioskInvoicesPage embedded />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     await act(async () => host.querySelector('[data-testid="kiosk-inv-open-7"]').click());
+    await act(async () => host.querySelector('[data-testid="kiosk-inv-detail-tab-facturen"]').click());
     expect(host.querySelectorAll('[data-testid^="kiosk-inv-line-"]')).toHaveLength(8);
     expect(host.textContent).toContain('Toont 1 tot 8 van 10 facturen');
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
@@ -461,6 +474,49 @@ test('embedded mobile invoices retain their existing list', async () => {
     const form = host.querySelector('[data-testid="mock-invoice-form"]');
     expect(form.getAttribute('data-inline')).toBe('true');
     expect(form.getAttribute('data-tenant')).toBe('7');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('mobiel kioskoverzicht pagineert op de server en begint bij zoeken weer op pagina 1', async () => {
+  const width = window.innerWidth;
+  const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
+  const tenantInvoices = Array.from({ length: 6 }, (_, index) => ({
+    ...invoices[0], id: index + 10, tenant_id: index + 10, tenant_name: `Huurder ${index + 1}`,
+  }));
+  const get = jest.spyOn(api, 'get').mockImplementation((url, options) => {
+    if (url !== '/invoices/grouped') return Promise.resolve({ data: [] });
+    const { offset, limit, q } = options.params;
+    const matches = tenantInvoices.filter((invoice) => invoice.tenant_name.toLowerCase().includes(q.toLowerCase()));
+    const result = matches.slice(offset, offset + limit);
+    return Promise.resolve({ data: { invoices: result, tenant_ids: result.map((invoice) => invoice.tenant_id), total: matches.length, summary: {} } });
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<KioskInvoicesPage embedded ui />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(host.querySelectorAll('[data-testid^="kiosk-inv-tile-"]')).toHaveLength(4);
+    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(host.querySelectorAll('[data-testid^="kiosk-inv-tile-"]')).toHaveLength(2);
+    expect(get).toHaveBeenCalledWith('/invoices/grouped', { params: { tab: 'all', severity: 'all', q: '', offset: 4, limit: 4 } });
+    const search = host.querySelector('[data-testid="kiosk-inv-search-mobile"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'Huurder 1');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(get).toHaveBeenCalledWith('/invoices/grouped', { params: { tab: 'all', severity: 'all', q: 'Huurder 1', offset: 0, limit: 4 } });
+    expect(host.querySelector('[data-testid="kiosk-inv-tile-10"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

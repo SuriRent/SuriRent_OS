@@ -561,12 +561,12 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
         </>
       ) : (
         <>
-          <div className="flex items-center gap-2">
+          {showBackButton && <div className="flex items-center gap-2">
             <button onClick={onBack} data-testid="payment-detail-back"
               className="flex items-center gap-1.5 text-slate-700 font-bold bg-white hover:bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm">
               <ArrowLeft className="w-4 h-4" /> Terug
             </button>
-          </div>
+          </div>}
           <div className="bg-white rounded-2xl shadow-sm p-5 border border-slate-100">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -1080,9 +1080,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [tab] = useState('month'); // altijd op Maand; vandaag-tab/methodes verwijderd
   const [detailPayment, setDetailPayment] = useState(null);
-  const [selectedTenant, setSelectedTenant] = useState(null);
   const [desktopPage, setDesktopPage] = useState(1);
-  const [desktopDetailPage, setDesktopDetailPage] = useState(1);
   const [desktopItems, setDesktopItems] = useState([]);
   const [desktopLoading, setDesktopLoading] = useState(false);
   const [desktopError, setDesktopError] = useState('');
@@ -1129,15 +1127,11 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
     await Promise.all([refetchP(), refetchT(), refetchPend(), refetchReview()]);
   }, [desktopKiosk, refetchP, refetchT, refetchPend, refetchReview]);
   const closePaymentDetail = useCallback(() => { setDetailPayment(null); load(); }, [load]);
-  const closeDesktopDetail = useCallback(() => {
-    if (detailPayment) closePaymentDetail();
-    else setSelectedTenant(null);
-  }, [detailPayment, closePaymentDetail]);
   useEffect(() => {
     if (!onDetailNavigationChange) return undefined;
-    onDetailNavigationChange(desktopKiosk && !creating && (selectedTenant || detailPayment) ? closeDesktopDetail : null);
+    onDetailNavigationChange(desktopKiosk && !creating && detailPayment ? closePaymentDetail : null);
     return () => onDetailNavigationChange(null);
-  }, [onDetailNavigationChange, desktopKiosk, creating, selectedTenant, detailPayment, closeDesktopDetail]);
+  }, [onDetailNavigationChange, desktopKiosk, creating, detailPayment, closePaymentDetail]);
   // Aparte lichte refresh — alleen `pending_approval` fetchen. Wordt door
   // de 3s auto-refresh gebruikt zodat we niet elke 3s /payments én /tenants
   // meepakken (dat verspilde bandbreedte en veroorzaakte flikker op andere
@@ -1177,7 +1171,6 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
     const onOpen = (e) => {
       setPrefillInvoice(e?.detail?.invoice || null);
       setDetailPayment(null);
-      setSelectedTenant(null);
       setCreating(true);
     };
     window.addEventListener('quick-pay-open', onOpen);
@@ -1263,7 +1256,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
           <div className={kioskLayout ? 'mx-auto flex min-h-full max-w-7xl flex-col gap-3' : ''}>
             <PaymentDetail
               payment={detailPayment}
-              kioskMode={kioskLayout || desktopKiosk}
+              kioskMode={kioskLayout}
               showBackButton={!desktopKiosk || !onDetailNavigationChange}
               onBack={closePaymentDetail}
               onEmail={(item) => setEmailing(item)}
@@ -1420,11 +1413,9 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
         <KioskPaymentsDesktop items={desktopItems} loading={desktopLoading} error={desktopError}
           pending={pending} onApprove={setApproveFor} search={search} setSearch={setSearch}
           year={selectedYear} month={selectedMonth} stepMonth={stepMonth} isCurrentMonth={isCurrentMonth}
-          selectedKey={selectedTenant} onSelectTenant={setSelectedTenant} onOpenPayment={setDetailPayment}
-          onNew={() => { setPrefillInvoice(null); setCreating(true); }} methodLabels={METHOD_LABELS}
-          showBackButton={!onDetailNavigationChange} onBack={() => setSelectedTenant(null)}
-          page={desktopPage} setPage={setDesktopPage} detailPage={desktopDetailPage} setDetailPage={setDesktopDetailPage}
-          onEmail={setEmailing} onDelete={setDeleting} />
+          onOpenPayment={setDetailPayment}
+          onNew={() => { setPrefillInvoice(null); setCreating(true); }} methodLabels={METHOD_LABELS} categoryLabels={CATEGORY_LABELS}
+          page={desktopPage} setPage={setDesktopPage} />
       ) : embedded ? (
         <>
           <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
@@ -1468,7 +1459,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
                   Wacht op goedkeuring · {pending.length}
                 </p>
                 {pending.map((p) => (
-                  <FxRow key={p.id} testId={`pending-card-${p.id}`} tenantId={p.tenant_id} onClick={() => setApproveFor(p)} title={p.apartment_number || 'Geen appartement'}
+                  <FxRow key={p.id} testId={`pending-card-${p.id}`} tenantId={p.tenant_id} tenantName={p.tenant_name} onClick={() => setApproveFor(p)} title={p.apartment_number || 'Geen appartement'}
                     sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
                     meta={p.paid_at ? new Date(p.paid_at).toLocaleString('nl-NL') : undefined}
                     amount={fmtMoney(p.amount, p.currency)} status="Te keuren" tone="amber" />
@@ -1480,12 +1471,12 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
               : (
                 <div className="space-y-2">
                   {filteredItems.map((p) => (
-                    <FxRow key={p.id} testId={`payment-row-${p.id}`} tenantId={p.tenant_id} onClick={() => setDetailPayment(p)} title={p.apartment_number || 'Geen appartement'}
+                    <FxRow key={p.id} testId={`payment-row-${p.id}`} tenantId={p.tenant_id} tenantName={p.tenant_name} onClick={() => setDetailPayment(p)} title={p.apartment_number || 'Geen appartement'}
                       sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
                       meta={`${p.paid_at ? new Date(p.paid_at).toLocaleDateString('nl-NL') : ''}${p.method ? ` · ${METHOD_LABELS[p.method] || p.method}` : ''}`}
                       amount={fmtMoney(p.amount, p.currency)}
-                      status={['allocation_review', 'approving'].includes(p.status) ? 'Controle nodig' : CATEGORY_LABELS[p.category] || 'Betaald'}
-                      tone={['allocation_review', 'approving'].includes(p.status) ? 'amber' : 'green'} />
+                      status={p.status === 'rejected' ? 'Afgekeurd' : ['allocation_review', 'approving'].includes(p.status) ? 'Controle nodig' : CATEGORY_LABELS[p.category] || 'Betaald'}
+                      tone={p.status === 'rejected' ? 'red' : ['allocation_review', 'approving'].includes(p.status) ? 'amber' : 'green'} />
                   ))}
                   <LoadMoreSentinel active={paged.hasMore || paged.loadingMore}
                     onVisible={paged.loadMore} testid="payments-load-more" />
