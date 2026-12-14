@@ -131,7 +131,7 @@ function _flushLiveChanges() {
       payments: ['/invoices', '/payment-plans', '/tenants', '/admin/stats'],
       invoices: ['/payment-plans', '/tenants', '/admin/stats'],
       'payment-plans': ['/invoices', '/tenants'],
-      deposits: ['/tenants', '/contracts'],
+      deposits: ['/tenants', '/contracts', '/kasgeld', '/kasgeld/balance', '/admin/stats'],
       locations: ['/apartments'],
       kasgeld: ['/kasgeld/balance'],
       employees: ['/salaries'],

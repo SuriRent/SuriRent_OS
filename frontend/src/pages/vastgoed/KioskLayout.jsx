@@ -5050,7 +5050,7 @@ function KasgeldMutationRow({ item, canManage, onEdit, onDelete, onPrint, onPrin
       <div className="kiosk-cash-row-values flex flex-col sm:flex-row items-end sm:items-center gap-1 sm:gap-3 shrink-0">
       <p className={`kiosk-cash-row-amount text-sm sm:text-base font-black whitespace-nowrap tabular-nums shrink-0 ${
         item.excluded_from_balance ? 'text-slate-400' : isIn ? 'text-emerald-600' : 'text-red-500'
-      }`} data-testid={`kasgeld-row-amount-${item.id}`} title={item.excluded_from_balance ? 'Verrekend met borg — telt niet mee in kassaldo' : undefined}>
+      }`} data-testid={`kasgeld-row-amount-${item.id}`} title={item.excluded_from_balance ? 'Telt niet mee in kassaldo' : undefined}>
         {isIn ? '+' : '−'}{item.currency} {Number(item.amount || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         {item.excluded_from_balance && <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400 text-right" data-testid={`kasgeld-row-excluded-${item.id}`}>niet in saldo</span>}
       </p>

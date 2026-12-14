@@ -279,9 +279,10 @@ function MobileCashCard({ c, onDelete }) {
         </p>
       </div>
       <div className="text-right shrink-0">
-        <p className={`text-sm font-black whitespace-nowrap ${isIn ? 'text-emerald-600' : 'text-red-600'}`}>
+        <p className={`text-sm font-black whitespace-nowrap ${c.excluded_from_balance ? 'text-slate-500' : isIn ? 'text-emerald-600' : 'text-red-600'}`}>
           {isIn ? '+' : '−'} {fmtMoney(c.amount, c.currency)}
         </p>
+        {c.excluded_from_balance && <p className="text-[10px] font-bold text-slate-500">Niet in saldo</p>}
         {isPayment || c.source === 'salary' || c.source === 'deposit' ? (
           <p className="text-[9px] text-slate-400 italic mt-0.5">{c.source === 'salary' ? 'Salaris · Werknemers' : c.source === 'deposit' ? 'Borg · beheer via Borg' : 'auto'}</p>
         ) : (
@@ -468,8 +469,9 @@ export default function Kasgeld() {
                       </div>
                     </td>
                     <td className="px-5 py-3 text-slate-500 capitalize">{c.category}</td>
-                    <td className={`px-5 py-3 text-right font-black whitespace-nowrap ${c.type === 'in' ? 'text-emerald-600' : 'text-red-600'}`}>
+                    <td className={`px-5 py-3 text-right font-black whitespace-nowrap ${c.excluded_from_balance ? 'text-slate-500' : c.type === 'in' ? 'text-emerald-600' : 'text-red-600'}`}>
                       {c.type === 'in' ? '+' : '−'} {fmtMoney(c.amount, c.currency)}
+                      {c.excluded_from_balance && <span className="block text-[10px] font-bold">Niet in saldo</span>}
                     </td>
                     <td className="px-5 py-3 text-right">
                       {isPayment || c.source === 'salary' || c.source === 'deposit' ? (
