@@ -27,5 +27,6 @@ export function useKioskPaymentMethods(currency) {
       uni5pay: uni5pay.error ? null : uni5pay.data,
     }, currency),
     loading, error,
+    retry: () => Promise.allSettled([stripe.mutate(), mope.mutate(), uni5pay.mutate()]),
   };
 }

@@ -53,16 +53,16 @@ describe('locations in the desktop kiosk popup', () => {
   test('paginates, searches and filters the locations table', async () => {
     await act(async () => root.render(<Locations embedded desktopPopup />));
     const table = () => host.querySelector('[data-testid="kiosk-locations-table"]');
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().querySelectorAll('[data-testid^="loc-row-"]')).toHaveLength(8);
     expect(table().textContent).toContain('Locatie 1');
     expect(table().textContent).not.toContain('Locatie 10');
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
     expect(table().textContent).toContain('Locatie 10');
     await act(async () => host.querySelector('[data-testid="loc-filter-active"]').click());
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(5);
+    expect(table().querySelectorAll('[data-testid^="loc-row-"]')).toHaveLength(5);
     expect(table().textContent).not.toContain('Locatie 10');
     await act(async () => setValue(host.querySelector('[data-testid="loc-search"]'), 'Straat 9'));
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(table().querySelectorAll('[data-testid^="loc-row-"]')).toHaveLength(1);
     expect(table().textContent).toContain('Locatie 9');
     await act(async () => setValue(host.querySelector('[data-testid="loc-search"]'), 'bestaat niet'));
     expect(host.querySelector('[data-testid="loc-empty"]')).not.toBeNull();
@@ -70,7 +70,7 @@ describe('locations in the desktop kiosk popup', () => {
 
   test('keeps new location and detail actions available', async () => {
     await act(async () => root.render(<Locations embedded desktopPopup />));
-    await act(async () => host.querySelector('[aria-label="Bekijk Locatie 1"]').click());
+    await act(async () => host.querySelector('[data-testid="loc-row-loc-1"]').click());
     expect(host.querySelector('[data-testid="loc-detail-page"]').textContent).toContain('Locatie 1');
     await act(async () => host.querySelector('[data-testid="loc-detail-back"]').click());
     await act(async () => host.querySelector('[data-testid="loc-new-btn"]').click());

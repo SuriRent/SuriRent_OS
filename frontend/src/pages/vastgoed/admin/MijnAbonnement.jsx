@@ -8,6 +8,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { useAuth } from '../../../lib/auth';
+import SwitchControl from '../../../components/SwitchControl';
 import { billingInvoiceBalance } from '../../../lib/registration-payment';
 import { billingInvoiceDate, billingInvoicePeriod, billingInvoiceTitle, billingInvoiceReference, billingOpenInvoiceTotals, isBillingInvoiceOpen } from '../../../lib/billing-invoices';
 
@@ -183,10 +184,8 @@ function AutopayCard({ autopay, stripeOn, hasOpen, onToggle, onRemove, onSetup, 
       </div>
       {card ? (
         <div className="flex items-center gap-3">
-          <button onClick={() => onToggle(!autopay.enabled)} disabled={busy} data-testid="autopay-toggle" aria-pressed={autopay.enabled}
-            className={`relative w-12 h-7 rounded-full transition-colors ${autopay.enabled ? 'bg-[#FF5C00]' : 'bg-slate-300'} disabled:opacity-50`}>
-            <span className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-[left] ${autopay.enabled ? 'left-6' : 'left-1'}`} />
-          </button>
+          <SwitchControl checked={autopay.enabled} onChange={() => onToggle(!autopay.enabled)}
+            disabled={busy} label="Automatisch betalen" testid="autopay-toggle" size="inset" />
           <button onClick={onRemove} disabled={busy} data-testid="autopay-remove"
             className="text-xs font-bold text-slate-500 hover:text-red-600 transition-colors">Kaart verwijderen</button>
         </div>

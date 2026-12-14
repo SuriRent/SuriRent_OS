@@ -33,7 +33,9 @@ jest.mock('../../../components/KioskFx', () => ({
   KioskFxCtx: require('react').createContext(false),
   TenantPhoto: ({ tenantId, name }) => <span data-testid="tenant-photo" data-tenant-id={tenantId}>{name}</span>,
   FxEmpty: ({ text }) => <p>{text}</p>,
-  FxRow: ({ testId, onClick, title, status }) => <button data-testid={testId} onClick={onClick}>{title} {status}</button>,
+  FxRow: ({ testId, onClick, title, sub, status, tenantId }) => <button data-testid={testId} onClick={onClick}>
+    {tenantId && <span data-testid="tenant-photo" data-tenant-id={tenantId} />}{title} {sub} {status}
+  </button>,
 }));
 jest.mock('../../../components/KeyboardSafeModal', () => {
   const Modal = ({ children, testId, portalToBody }) => <div data-testid={testId} data-portal-to-body={String(!!portalToBody)}>{children}</div>;
@@ -87,7 +89,7 @@ test.each([[1280, 'true'], [400, 'false']])(
   },
 );
 
-test('desktop payments group all pages by tenant and retain individual payment actions', async () => {
+test('desktop toont iedere betaling en opent direct de mobiele details met acties', async () => {
   const width = window.innerWidth;
   const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -111,9 +113,9 @@ test('desktop payments group all pages by tenant and retain individual payment a
     await act(async () => { root.render(<KioskAdminPopup id="betalingen" Shell={Shell} onClose={onClose} />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(get).toHaveBeenCalledWith('/payments/paged', expect.objectContaining({ params: expect.objectContaining({ offset: 1, limit: 100, q: '' }) }));
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(2);
-    expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:ada"] [data-testid="tenant-photo"]').dataset.tenantId).toBe('ada');
-    expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:bo"]').textContent).toContain('Afgekeurd');
+    expect(host.querySelectorAll('[data-testid^="payment-row-"]')).toHaveLength(3);
+    expect(host.querySelector('[data-testid="payment-row-a"] [data-testid="tenant-photo"]').dataset.tenantId).toBe('ada');
+    expect(host.querySelector('[data-testid="payment-row-c"]').textContent).toContain('Afgekeurd');
     expect(host.querySelector('[data-testid="pending-approve-pending"]')).not.toBeNull();
     await click('pending-approve-pending');
     expect(host.querySelector('[data-testid="approve-modal"]')).not.toBeNull();
@@ -123,30 +125,20 @@ test('desktop payments group all pages by tenant and retain individual payment a
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'KW-102');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(1);
-    expect(host.querySelector('[data-testid="kiosk-pay-tenant-tenant:ada"]').textContent).toContain('KW-102');
-    await click('kiosk-pay-open-tenant-tenant:ada');
-    expect(host.querySelector('[data-testid="kiosk-pay-detail"] > div [data-testid="tenant-photo"]').dataset.tenantId).toBe('ada');
-    expect(host.querySelector('header [data-testid="kiosk-pay-detail-back"]')).not.toBeNull();
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-line-"]')).toHaveLength(2);
-    expect(host.querySelector('[data-testid="kiosk-pay-detail-table"] tbody tr').textContent).toContain('KW-102');
-    await click('kiosk-pay-open-payment-b');
-    expect(host.querySelector('[data-testid="payment-image-b"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="payment-email-b"]')).not.toBeNull();
-    await click('kiosk-pay-detail-payment-b');
+    expect(host.querySelectorAll('[data-testid^="payment-row-"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="payment-row-b"]').textContent).toContain('KW-102');
+    await click('payment-row-b');
     expect(host.querySelector('[data-testid="payment-detail-page-b"]')).not.toBeNull();
+    expect(host.querySelector('header [data-testid="kiosk-pay-detail-back"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="payment-detail-tab-acties"]')).toBeNull();
     await click('kiosk-pay-detail-back');
-    expect(host.querySelector('[data-testid="kiosk-pay-detail-table"]')).not.toBeNull();
-    await click('kiosk-pay-open-payment-b');
-    await click('kiosk-pay-detail-payment-b');
-    await click('payment-detail-tab-acties');
+    expect(host.querySelector('[data-testid="payment-row-b"]')).not.toBeNull();
+    await click('payment-row-b');
     expect(host.querySelector('[data-testid="payment-image-b"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="payment-email-b"]')).not.toBeNull();
     await click('payment-delete-b');
     expect(host.querySelector('[data-testid="payment-delete-modal"]')).not.toBeNull();
     await click('payment-delete-cancel');
-    expect(host.querySelector('[data-testid="kiosk-pay-detail-table"]')).not.toBeNull();
-    await click('kiosk-pay-detail-back');
     expect(host.querySelector('[data-testid="kiosk-pay-table"]')).not.toBeNull();
     expect(host.querySelector('header').textContent).toContain('Sluiten');
     expect(onClose).not.toHaveBeenCalled();
@@ -272,7 +264,7 @@ test.each([
   }
 });
 
-test('desktop paginates tenants and their payments and preserves the detail page', async () => {
+test('desktop pagineert afzonderlijke betalingen en bewaart de pagina na details', async () => {
   const width = window.innerWidth;
   const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -290,19 +282,12 @@ test('desktop paginates tenants and their payments and preserves the detail page
   try {
     await act(async () => { root.render(<Payments embedded />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(8);
+    expect(host.querySelectorAll('[data-testid^="payment-row-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(1);
-    await act(async () => host.querySelector('[aria-label="Pagina 1"]').click());
-    await act(async () => host.querySelector('[data-testid="kiosk-pay-open-tenant-tenant:ada"]').click());
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-line-"]')).toHaveLength(8);
-    await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-line-"]')).toHaveLength(2);
-    await act(async () => host.querySelector('[data-testid="kiosk-pay-open-payment-a8"]').click());
-    await act(async () => host.querySelector('[data-testid="kiosk-pay-detail-payment-a8"]').click());
+    expect(host.querySelectorAll('[data-testid^="payment-row-"]')).toHaveLength(8);
+    await act(async () => host.querySelector('[data-testid="payment-row-a8"]').click());
     await act(async () => host.querySelector('[data-testid="payment-detail-back"]').click());
-    expect(host.textContent).toContain('Toont 9 tot 10 van 10 betalingen');
-    await act(async () => host.querySelector('[data-testid="kiosk-pay-detail-back"]').click());
+    expect(host.textContent).toContain('Toont 9 tot 16 van 18 betalingen');
     expect(host.querySelector('[data-testid="kiosk-pay-table"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -331,7 +316,7 @@ test('desktop reports payment page failures rather than showing partial groups',
     await act(async () => { root.render(<KioskAdminPopup id="betalingen" Shell={({ children }) => <div>{children}</div>} onClose={() => {}} />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(host.querySelector('[role="alert"]').textContent).toContain('Pagina laden mislukt');
-    expect(host.querySelectorAll('[data-testid^="kiosk-pay-tenant-"]')).toHaveLength(0);
+    expect(host.querySelectorAll('[data-testid^="payment-row-"]')).toHaveLength(0);
   } finally {
     await act(async () => root.unmount());
     host.remove();

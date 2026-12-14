@@ -1,0 +1,124 @@
+import { useEffect, useState } from 'react';
+import { FileText, Loader2 } from 'lucide-react';
+import { api, fmtMoney, formatError, MONTHS_NL, openAuthedPdf } from '../lib/api';
+
+const TABS = [
+  { id: 'invoices', label: 'Facturen' },
+  { id: 'contracts', label: 'Contracten' },
+  { id: 'deposits', label: 'Borg' },
+];
+
+const STATUS = {
+  open: 'Openstaand', overdue: 'Achterstallig', paid: 'Betaald', partial: 'Gedeeltelijk',
+  draft: 'Concept', active: 'Actief', signed: 'Ondertekend', ended: 'Beëindigd',
+  held: 'Ontvangen', refunded: 'Terugbetaald', archived: 'Gearchiveerd',
+};
+
+function itemTitle(item, tab) {
+  if (tab === 'contracts') return item.contract_number || 'Contract';
+  if (tab === 'deposits') return item.receipt_no ? `Borg · ${item.receipt_no}` : 'Borg';
+  return item.invoice_number || item.description || 'Factuur';
+}
+
+export default function KioskTenantDossier({ Shell, tenant, canViewContracts, onClose }) {
+  const [tab, setTab] = useState('invoices');
+  const [state, setState] = useState({ loading: true, items: [], error: '', truncated: false });
+  const [pdfError, setPdfError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setState({ loading: true, items: [], error: '', truncated: false });
+    setPdfError('');
+    const url = tab === 'invoices' ? '/invoices/grouped' : tab === 'contracts' ? '/contracts' : '/deposits';
+    const params = tab === 'invoices' ? { tenant_id: tenant.id, tab: 'all', limit: 1 } : { tenant_id: tenant.id };
+    api.get(url, { params }).then(({ data }) => {
+      if (!active) return;
+      const items = tab === 'invoices' ? data?.invoices : data;
+      if (!Array.isArray(items)) throw new Error('Ongeldig antwoord van de server.');
+      setState({
+        loading: false,
+        items: items.filter((item) => item.tenant_id === tenant.id),
+        error: '',
+        truncated: tab !== 'invoices' && items.length >= 500,
+      });
+    }).catch((error) => {
+      if (active) setState({ loading: false, items: [], error: formatError(error, 'Gegevens laden mislukt.'), truncated: false });
+    });
+    return () => { active = false; };
+  }, [tab, tenant.id, attempt]);
+
+  const openPdf = async (item) => {
+    setPdfError('');
+    try {
+      await openAuthedPdf(`/${tab === 'contracts' ? 'contracts' : 'invoices'}/${encodeURIComponent(item.id)}/pdf`);
+    } catch (error) {
+      setPdfError(formatError(error, 'PDF openen mislukt.'));
+    }
+  };
+
+  return (
+    <Shell title="Huurderdossier" subtitle={tenant.name} Icon={FileText} testId="tenant-dossier"
+      onClose={onClose} wide tall fullscreenMobile>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" role="tablist" aria-label="Huurderdossier">
+        {TABS.filter((item) => item.id !== 'contracts' || canViewContracts).map((item) => (
+          <button key={item.id} type="button" role="tab" aria-selected={tab === item.id}
+            data-testid={`tenant-dossier-tab-${item.id}`} onClick={() => setTab(item.id)}
+            className={`min-h-11 rounded-xl px-3 text-sm font-bold ${tab === item.id ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-700'}`}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {state.loading ? (
+        <p role="status" className="flex items-center justify-center gap-2 py-8 text-slate-500">
+          <Loader2 className="h-5 w-5 animate-spin" /> Gegevens laden…
+        </p>
+      ) : state.error ? (
+        <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
+          <p>Gegevens laden mislukt. {state.error}</p>
+          <button type="button" onClick={() => setAttempt((value) => value + 1)}
+            className="mt-2 min-h-11 font-bold">Opnieuw proberen</button>
+        </div>
+      ) : (
+        <>
+          {state.truncated && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+            Mogelijk ontbreken oudere gegevens. Controleer het volledige beheer overzicht.
+          </p>}
+          {pdfError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{pdfError}</p>}
+          {state.items.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">Geen gegevens gevonden voor deze huurder.</p> : (
+            <div className="space-y-2">
+              {state.items.map((item) => (
+                <article key={item.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+                  data-testid={`tenant-dossier-item-${item.id}`}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-slate-900">{itemTitle(item, tab)}</h4>
+                      <p className="mt-1 text-sm text-slate-600">
+                        {STATUS[item.status] || item.status || 'Status onbekend'}
+                        {tab === 'contracts' && item.start_date ? ` · Vanaf ${item.start_date}` : ''}
+                        {tab === 'invoices' && item.period_month >= 1 && item.period_month <= 12
+                          ? ` · ${MONTHS_NL[item.period_month - 1]} ${item.period_year || ''}` : ''}
+                      </p>
+                      {tab === 'deposits' && item.created_at && <p className="text-sm text-slate-500">Ontvangen: {item.created_at.slice(0, 10)}</p>}
+                    </div>
+                    {tab !== 'contracts' && <span className="shrink-0 text-sm font-black text-slate-900">{fmtMoney(item.amount, item.currency)}</span>}
+                  </div>
+                  {tab === 'invoices' && <p className="mt-1 text-sm text-slate-600">
+                    Openstaand: {fmtMoney(item.remaining_amount ?? Math.max(0, Number(item.amount || 0) - Number(item.paid_amount || 0)), item.currency)}
+                  </p>}
+                  {tab === 'deposits' && item.status !== 'held' && <p className="mt-1 text-sm text-slate-600">
+                    Terugbetaald: {fmtMoney(item.refund_amount, item.currency)}
+                  </p>}
+                  {tab !== 'deposits' && <button type="button" onClick={() => openPdf(item)}
+                    className="mt-2 min-h-11 rounded-lg bg-white px-3 text-sm font-bold text-[#FF5C00]">
+                    Bekijk PDF
+                  </button>}
+                </article>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </Shell>
+  );
+}

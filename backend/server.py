@@ -11927,6 +11927,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         doc["credit_applied_at"] = None
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
+    doc["created_at"] = iso(now_utc())
     await db.payments.insert_one(doc)
     doc.pop("_id", None)
     # Factuur sluiten — alleen voor approved payments. Pending betalingen krijgen
@@ -14312,8 +14313,41 @@ async def _kiosk_ws_admin(ws: WebSocket, cid: str, channel: str):
         _kb_unsubscribe(channel, queue)
 
 
+def _kiosk_receipts_since(start: str) -> dict:
+    return {"$or": [
+        {"created_at": {"$gte": start}},
+        {"created_at": {"$in": [None, ""]}, "paid_at": {"$gte": start}},
+        {"status": "pending_approval"},
+    ]}
+
+
 async def _kiosk_active_receipt_period(company_id: str) -> dict:
-    """Keep kiosk receipts on the latest rent period with an invoice in the system."""
+    """Select receipts registered since the last successful automatic invoice cycle."""
+    settings = await db.company_settings.find_one(
+        {"company_id": company_id}, {"_id": 0, "kiosk_receipt_cycle": 1, "invoicing": 1},
+    ) or {}
+    start = (settings.get("kiosk_receipt_cycle") or {}).get("started_at")
+    if start:
+        return _kiosk_receipts_since(start)
+
+    # Older installations only recorded the date of the last run. Use the
+    # configured scheduled day as a conservative fallback until a new run
+    # records its exact start, rather than switching on a partial invoice run.
+    cfg = settings.get("invoicing") or {}
+    if cfg.get("mode") in ("fixed_day", "due_next_month") and cfg.get("last_auto_run"):
+        try:
+            last_run = datetime.fromisoformat(cfg["last_auto_run"]).date()
+            day = max(1, min(31, int(cfg.get("billing_day") or 1)))
+            year, month = last_run.year, last_run.month
+            effective = min(day, _last_day_of_month(year, month).day)
+            if last_run.day < effective:
+                year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+                effective = min(day, _last_day_of_month(year, month).day)
+            return _kiosk_receipts_since(datetime(year, month, effective, tzinfo=timezone.utc).isoformat())
+        except (TypeError, ValueError) as error:
+            print(f"[kiosk-receipts] invalid invoicing schedule for {company_id}: {error}")
+
+    # Legacy fallback until the first new automatic run after rollout.
     invoices = await db.invoices.find(
         {"company_id": company_id, "status": {"$nin": ["cancelled", "archived"]},
          "kind": {"$in": [None, "huur"]}, "period_month": {"$ne": None},
@@ -14331,6 +14365,7 @@ async def _kiosk_active_receipt_period(company_id: str) -> dict:
     return {"$or": [
         {"period_month": month, "period_year": year},
         {"paid_at": {"$gte": start.isoformat()}},
+        {"status": "pending_approval"},
     ]}
 
 
@@ -14342,7 +14377,7 @@ async def kiosk_print_log(since: Optional[str] = None, employee: Optional[str] =
     period_filter = await _kiosk_active_receipt_period(cid)
     pq = {"company_id": cid, **period_filter}
     pay_proj = {"_id": 0, "id": 1, "receipt_number": 1, "amount": 1, "currency": 1, "tenant_id": 1,
-                "method": 1, "status": 1, "paid_at": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1,
+                "method": 1, "status": 1, "paid_at": 1, "created_at": 1, "kiosk_employee_id": 1, "kiosk_employee_name": 1,
                 "apartment_id": 1, "bank_country": 1, "bank_statement_id": 1}
     pays = await db.payments.find(pq, pay_proj).to_list(None)
     # Admin-print-status ook voor betalingen zonder print-event.
@@ -14357,7 +14392,7 @@ async def kiosk_print_log(since: Optional[str] = None, employee: Optional[str] =
     out = []
     for p in pays:
         l = all_logs.get(p["id"]) or {}
-        if l.get("hidden_at") or not (p.get("kiosk_employee_id") or l.get("emp_key")):
+        if (l.get("hidden_at") and p.get("status") != "pending_approval") or not (p.get("kiosk_employee_id") or l.get("emp_key")):
             continue
         if employee and employee not in (p.get("kiosk_employee_id"), l.get("emp_key")):
             continue
@@ -14367,7 +14402,7 @@ async def kiosk_print_log(since: Optional[str] = None, employee: Optional[str] =
             "id": p["id"], "payment_id": p["id"],
             "emp_key": p.get("kiosk_employee_id") or l.get("emp_key"),
             "employee_name": p.get("kiosk_employee_name") or l.get("employee_name") or "",
-            "printed_at": l.get("printed_at") or p.get("paid_at"),
+            "printed_at": l.get("printed_at") or p.get("paid_at") or p.get("created_at"),
             "employee_printed": bool(l.get("printed_at")),
             "admin_printed_at": l.get("admin_printed_at"),
             "payment": {
@@ -14383,6 +14418,87 @@ async def kiosk_print_log(since: Optional[str] = None, employee: Optional[str] =
 @api.get("/kiosk/print-log/count")
 async def kiosk_print_log_count(since: Optional[str] = None, _session=Depends(get_kiosk_session)):
     return {"count": len(await kiosk_print_log(employee=None, _session=_session))}
+
+
+@api.get("/kiosk/receipt-archive")
+async def kiosk_receipt_archive(_session=Depends(get_kiosk_session)):
+    """Historische bonnen, onafhankelijk van medewerker en actieve huurperiode."""
+    sc = {"company_id": _session["company_id"]}
+    payments, deposits, cash = await asyncio.gather(
+        db.payments.find({**sc, "status": "approved"}, {
+            "_id": 0, "id": 1, "tenant_id": 1, "apartment_id": 1, "amount": 1, "currency": 1,
+            "receipt_number": 1, "method": 1, "paid_at": 1, "created_at": 1, "period_month": 1,
+            "period_year": 1,
+            "kiosk_employee_name": 1, "approved_by": 1,
+        }).to_list(None),
+        db.deposits.find(sc, {
+            "_id": 0, "id": 1, "tenant_id": 1, "apartment_id": 1, "amount": 1, "currency": 1,
+            "receipt_no": 1, "status": 1, "method": 1, "refund_amount": 1, "refunded_at": 1,
+            "created_at": 1, "created_by_name": 1,
+        }).to_list(None),
+        db.kasgeld.find({**sc, **utility_cash.VISIBLE_CASH}, {
+            "_id": 0, "id": 1, "tenant_id": 1, "apartment_id": 1, "description": 1, "amount": 1,
+            "currency": 1, "type": 1, "entry_date": 1, "created_at": 1, "created_by_name": 1,
+        }).to_list(None),
+    )
+
+    async def lookup(collection, ids, fields):
+        ids = list({item for item in ids if item})
+        if not ids:
+            return {}
+        docs = await db[collection].find({**sc, "id": {"$in": ids}}, {"_id": 0, "id": 1, **fields}).to_list(None)
+        return {doc["id"]: doc for doc in docs}
+
+    tenants = await lookup("tenants", [d.get("tenant_id") for d in payments + deposits + cash],
+                           {"name": 1, "apartment_id": 1})
+    apartments = await lookup(
+        "apartments", [d.get("apartment_id") or tenants.get(d.get("tenant_id"), {}).get("apartment_id")
+                       for d in payments + deposits + cash], {"number": 1})
+
+    def details(doc):
+        tenant = tenants.get(doc.get("tenant_id"), {})
+        recorded_apartment = doc.get("apartment_id")
+        apartment_id = recorded_apartment or tenant.get("apartment_id")
+        return {"tenant_name": tenant.get("name"),
+                "apartment_number": apartments.get(apartment_id, {}).get("number"),
+                "apartment_is_current": not bool(recorded_apartment) and bool(apartment_id)}
+
+    entries = []
+    for p in payments:
+        entries.append({
+            "id": f"payment-{p['id']}", "source_id": p["id"], "kind": "payment",
+            "description": "Borgverrekening" if p.get("method") == "borgverrekening" else "Betaling",
+            "receipt_number": p.get("receipt_number"), "amount": p.get("amount"),
+            "currency": p.get("currency") or "SRD", "method": p.get("method"),
+            "period_month": p.get("period_month"), "period_year": p.get("period_year"),
+            "date": p.get("paid_at") or p.get("created_at"),
+            "employee_name": p.get("kiosk_employee_name") or p.get("approved_by"),
+            **details(p),
+        })
+    for d in deposits:
+        common = {
+            "source_id": d["id"], "receipt_number": d.get("receipt_no"),
+            "currency": d.get("currency") or "SRD", "employee_name": d.get("created_by_name"),
+            **details(d),
+        }
+        if float(d.get("amount") or 0) > 0:
+            entries.append({**common, "id": f"deposit-{d['id']}", "kind": "deposit",
+                            "description": "Borg ontvangen", "amount": d["amount"],
+                            "method": d.get("method"), "date": d.get("created_at")})
+        if d.get("status") in ("refunded", "partial") and d.get("refunded_at"):
+            entries.append({**common, "id": f"settlement-{d['id']}", "kind": "settlement",
+                            "description": "Borgafrekening", "amount": d.get("refund_amount") or 0,
+                            "date": d["refunded_at"]})
+    for c in cash:
+        entries.append({
+            "id": f"cash-{c['id']}", "source_id": c["id"], "kind": "cash",
+            "description": c.get("description") or "Kasmutatie",
+            "amount": c.get("amount"), "currency": c.get("currency") or "SRD",
+            "direction": c.get("type"), "date": c.get("entry_date") or c.get("created_at"),
+            "employee_name": c.get("created_by_name"), **details(c),
+        })
+    entries.sort(key=lambda item: (str(item.get("date") or ""), item["id"]), reverse=True)
+    return entries
 
 
 
@@ -15359,6 +15475,138 @@ async def kiosk_company_overview(period: Optional[str] = None, session=Depends(g
     }
 
 
+@api.get("/kiosk/company-overview-details")
+async def kiosk_company_overview_details(period: Optional[str] = None, session=Depends(get_kiosk_session)):
+    cid = session["company_id"]
+    sc = {"company_id": cid}
+    now = now_utc().astimezone(timezone(timedelta(hours=-3)))
+    period = _kiosk_utility_period(period, now)
+    year, month = map(int, period.split("-"))
+    selected = datetime(year, month, 1, tzinfo=now.tzinfo)
+
+    def month_start(offset):
+        index = year * 12 + month - 1 + offset
+        y, m = divmod(index, 12)
+        return datetime(y, m + 1, 1, tzinfo=now.tzinfo)
+
+    def payment_match(start, end):
+        return {**sc, "status": "approved", "paid_at": {
+            "$gte": iso(start.astimezone(timezone.utc)), "$lt": iso(end.astimezone(timezone.utc)),
+        }}
+
+    matches = [payment_match(month_start(i), month_start(i + 1)) for i in range(-5, 1)]
+    current_match = payment_match(selected, month_start(1))
+
+    async def monthly(match):
+        return await _agg_by_currency(db.payments, [
+            {"$match": match},
+            {"$group": {"_id": {"$ifNull": ["$currency", "SRD"]},
+                        "total": {"$sum": "$amount"}, "count": {"$sum": 1}}},
+        ])
+
+    grouped, recent, apartments, locations, invoices, settings, *monthly_rows = await asyncio.gather(
+        db.payments.aggregate([
+            {"$match": current_match},
+            {"$group": {"_id": {"apartment_id": "$apartment_id", "method": "$method",
+                                  "currency": {"$ifNull": ["$currency", "SRD"]}},
+                        "total": {"$sum": "$amount"}, "count": {"$sum": 1}}},
+        ]).to_list(None),
+        db.payments.find(current_match, {"_id": 0, "id": 1, "tenant_id": 1, "apartment_id": 1,
+                                        "amount": 1, "currency": 1, "method": 1,
+                                        "paid_at": 1, "receipt_number": 1})
+        .sort("paid_at", -1).to_list(10),
+        db.apartments.find(sc, {"_id": 0, "id": 1, "number": 1, "location_id": 1, "status": 1}).to_list(None),
+        db.locations.find(sc, {"_id": 0, "id": 1, "name": 1}).to_list(None),
+        db.invoices.find(
+            {**sc, "status": {"$in": sorted(_UNPAID_STATUSES)}, "archived": {"$ne": True}},
+            {"_id": 0, "id": 1, "invoice_number": 1, "tenant_id": 1, "apartment_id": 1,
+             "currency": 1, "amount_due": 1, "amount": 1, "paid_amount": 1,
+             "period_month": 1, "period_year": 1, "due_date": 1},
+        ).to_list(None),
+        db.company_settings.find_one(sc, {"_id": 0, "invoicing.grace_workdays": 1}),
+        *(monthly(match) for match in matches),
+    )
+    missing_paid = [inv["id"] for inv in invoices if inv.get("paid_amount") is None]
+    legacy_paid = {}
+    if missing_paid:
+        rows = await db.payments.find(
+            {**sc, "status": "approved", "$or": [
+                {key: {"$in": missing_paid}} for key in ("invoice_id", "invoice_ids", "allocations.invoice_id")
+            ]},
+            {"_id": 0, "invoice_id": 1, "invoice_ids": 1, "allocations": 1, "amount": 1},
+        ).to_list(None)
+        legacy_paid = _paid_amounts_by_invoice(missing_paid, rows)
+
+    grace = ((settings or {}).get("invoicing") or {}).get("grace_workdays")
+    open_invoices = []
+    for inv in invoices:
+        bucket = _classify_invoice_bucket(
+            inv.get("period_month"), inv.get("period_year"), now.date(),
+            grace if grace is not None else 10, due_date=inv.get("due_date"),
+        )
+        total = inv.get("amount_due")
+        paid = inv.get("paid_amount")
+        if paid is None:
+            paid = legacy_paid.get(inv["id"], 0)
+        rest = round(float(total if total is not None else inv.get("amount") or 0) - float(paid), 2)
+        if bucket != "future" and rest > 0:
+            open_invoices.append({**inv, "balance": rest, "bucket": bucket})
+    open_invoices.sort(key=lambda inv: (inv.get("due_date") or "9999", inv.get("invoice_number") or ""))
+    invoice_count = len(open_invoices)
+    overdue_count = sum(inv["bucket"] == "overdue" for inv in open_invoices)
+    tenant_ids = list({row.get("tenant_id") for row in recent + open_invoices if row.get("tenant_id")})
+    tenants = await db.tenants.find(
+        {**sc, "id": {"$in": tenant_ids}}, {"_id": 0, "id": 1, "name": 1},
+    ).to_list(None)
+    tenant_names = {tenant["id"]: tenant.get("name") for tenant in tenants}
+    apartment_map = {apt["id"]: apt for apt in apartments}
+
+    def enrich(row):
+        apt = apartment_map.get(row.get("apartment_id")) or {}
+        return {**row, "tenant_name": tenant_names.get(row.get("tenant_id")),
+                "apartment_number": apt.get("number")}
+
+    location_map = {
+        loc["id"]: {"id": loc["id"], "name": loc.get("name") or "Naamloze locatie",
+                    "occupied": 0, "vacant": 0, "other": 0, "paid": {}}
+        for loc in locations
+    }
+    other = {"id": None, "name": "Geen bekende locatie", "occupied": 0, "vacant": 0, "other": 0, "paid": {}}
+    occupancy = {"occupied": 0, "vacant": 0, "other": 0}
+    for apt in apartments:
+        location = location_map.get(apt.get("location_id"), other)
+        status = apt.get("status") if apt.get("status") in ("occupied", "vacant") else "other"
+        location[status] += 1
+        occupancy[status] += 1
+    methods = {}
+    for row in grouped:
+        key = row["_id"]
+        currency = key.get("currency") or "SRD"
+        amount = float(row.get("total") or 0)
+        method = key.get("method") or "onbekend"
+        method_row = methods.setdefault(method, {"method": method, "count": 0, "amounts": {}})
+        method_row["count"] += row["count"]
+        method_row["amounts"][currency] = round(method_row["amounts"].get(currency, 0) + amount, 2)
+        apt = apartment_map.get(key.get("apartment_id")) or {}
+        location = location_map.get(apt.get("location_id"), other)
+        location["paid"][currency] = round(location["paid"].get(currency, 0) + amount, 2)
+    location_rows = sorted(location_map.values(), key=lambda loc: loc["name"].casefold())
+    if other["occupied"] or other["vacant"] or other["other"] or other["paid"]:
+        location_rows.append(other)
+    return {
+        "period": period,
+        "months": [{"period": month_start(i).strftime("%Y-%m"),
+                    "paid": {currency: round(row["total"], 2) for currency, row in rows.items()}}
+                   for i, rows in zip(range(-5, 1), monthly_rows)],
+        "methods": sorted(methods.values(), key=lambda row: row["method"]),
+        "recent_payments": [enrich(row) for row in recent],
+        "locations": location_rows,
+        "occupancy": occupancy,
+        "invoices": {"open_count": invoice_count, "overdue_count": overdue_count,
+                     "items": [enrich(row) for row in open_invoices]},
+    }
+
+
 @api.get("/admin/kiosk-utility-amounts")
 async def kiosk_utility_edit_access(user=Depends(get_current_user_optional)):
     cid = company_id_of(user) if user else None
@@ -15542,6 +15790,7 @@ async def _compute_admin_stats(user: dict, sc: dict) -> dict:
         cur = r["_id"] or "SRD"
         cash_balance[cur] = round(cash_balance.get(cur, 0.0) + float(r.get("total") or 0), 2)
     await _add_salary_cash_balance(cash_balance, sc)
+    await _add_deposit_cash_balance(cash_balance, sc)
 
     return {
         "apartments_total": total_apts,
@@ -18441,6 +18690,21 @@ async def apply_credit_to_invoice(invoice_id: str, user=Depends(get_current_user
     }
 
 
+async def _advance_kiosk_receipt_cycle(company_id: str, period: str, started_at: str) -> None:
+    await db.company_settings.update_one(
+        {"company_id": company_id, "$or": [
+            {"kiosk_receipt_cycle.period": {"$exists": False}},
+            {"kiosk_receipt_cycle.period": {"$lt": period}},
+        ]},
+        {"$set": {"kiosk_receipt_cycle": {"period": period, "started_at": started_at}}},
+    )
+    # Concurrent successful runs for the same month retain the earliest start.
+    await db.company_settings.update_one(
+        {"company_id": company_id, "kiosk_receipt_cycle.period": period},
+        {"$min": {"kiosk_receipt_cycle.started_at": started_at}},
+    )
+
+
 async def _auto_invoice_tick():
     """Eén keer per dag uitgevoerde achtergrond-taak.
     Voor elk bedrijf met `invoicing.auto_generate=true`:
@@ -18489,9 +18753,17 @@ async def _auto_invoice_tick():
             continue
         # Genereer huidige maand
         try:
+            started_at = iso(now_utc())
             res = await _generate_month_invoices_for_company(
                 company_id, today.month, today.year, notify_sms=True
             )
+            # Existing installations may already have run this cycle before
+            # the receipt marker was introduced; do not reset midway through it.
+            last_run = cfg.get("last_auto_run") or ""
+            if not (deadline.isoformat() <= last_run <= today_iso):
+                await _advance_kiosk_receipt_cycle(
+                    company_id, f"{today.year:04d}-{today.month:02d}", started_at,
+                )
             await db.company_settings.update_one(
                 {"company_id": company_id},
                 {"$set": {"invoicing.last_auto_run": today_iso,
@@ -20201,30 +20473,35 @@ class DepositOut(BaseModel):
 
 
 async def _enrich_deposit(d: dict) -> dict:
-    t = await db.tenants.find_one({"id": d["tenant_id"]}, {"_id": 0, "name": 1, "apartment_id": 1})
+    t = await db.tenants.find_one({"id": d["tenant_id"], "company_id": d["company_id"]},
+                                  {"_id": 0, "name": 1, "apartment_id": 1})
     apt_number = None
-    if t and t.get("apartment_id"):
-        a = await db.apartments.find_one({"id": t["apartment_id"]}, {"_id": 0, "number": 1})
+    apartment_id = d.get("apartment_id") or (t or {}).get("apartment_id")
+    if apartment_id:
+        a = await db.apartments.find_one({"id": apartment_id, "company_id": d["company_id"]}, {"_id": 0, "number": 1})
         apt_number = a["number"] if a else None
     return {**d, "tenant_name": t["name"] if t else None,
-            "apartment_id": t.get("apartment_id") if t else None,
+            "apartment_id": apartment_id,
             "apartment_number": apt_number}
 
 
 @api.get("/deposits", response_model=List[DepositOut])
-async def list_deposits(user=Depends(get_current_user)):
+async def list_deposits(user=Depends(get_current_user), tenant_id: Optional[str] = None):
     async def compute():
-        docs = await db.deposits.find(scope(user), {"_id": 0}).sort("created_at", -1).to_list(500)
+        query = dict(scope(user))
+        if tenant_id:
+            query["tenant_id"] = tenant_id
+        docs = await db.deposits.find(query, {"_id": 0}).sort("created_at", -1).to_list(None if tenant_id else 500)
         t_by = await _by_id("tenants", [d.get("tenant_id") for d in docs], {"name": 1, "apartment_id": 1})
-        a_by = await _by_id("apartments", [t.get("apartment_id") for t in t_by.values()], {"number": 1})
+        a_by = await _by_id("apartments", [d.get("apartment_id") or t_by.get(d.get("tenant_id"), {}).get("apartment_id") for d in docs], {"number": 1})
         out = []
         for d in docs:
             t = t_by.get(d.get("tenant_id"))
-            aid = t.get("apartment_id") if t else None
+            aid = d.get("apartment_id") or (t.get("apartment_id") if t else None)
             out.append({**d, "tenant_name": t["name"] if t else None, "apartment_id": aid,
                         "apartment_number": a_by.get(aid, {}).get("number") if aid else None})
         return out
-    return await _list_cached("deposits", user, compute)
+    return await _list_cached("deposits", user, compute, tenant_id or "")
 
 
 @api.post("/deposits", response_model=DepositOut)
@@ -20239,6 +20516,7 @@ async def create_deposit(body: DepositIn, user=Depends(get_current_user)):
         "id": new_id(),
         "company_id": cid,
         "tenant_id": body.tenant_id,
+        "apartment_id": t.get("apartment_id"),
         "amount": body.amount, "currency": body.currency,
         "status": "held", "deduction": 0, "refund_amount": 0,
         "refund_note": "", "note": body.note or "",
@@ -20884,7 +21162,7 @@ class CashEntryOut(CashEntryIn):
     # terug-geboekt heeft). Voor payment-rijen valt dit samen met paid_at.
     entry_date: Optional[str] = None
     # Optional velden voor unified-feed (payments worden ook als kasgeld getoond)
-    source: Optional[Literal["kasgeld", "payment", "salary"]] = "kasgeld"
+    source: Optional[Literal["kasgeld", "payment", "salary", "deposit"]] = "kasgeld"
     method: Optional[str] = None
     payment_id: Optional[str] = None
     payment_ref: Optional[str] = None
@@ -20927,6 +21205,31 @@ async def _add_salary_cash_balance(balances: dict, sc: dict) -> None:
     ]):
         cur = row["_id"] or "SRD"
         balances[cur] = round(balances.get(cur, 0) - row["total"] / 100, 2)
+
+
+async def _deposit_cash_entries(sc: dict, limit: Optional[int] = None) -> list:
+    docs = await db.deposits.find(
+        {**sc, "amount": {"$gt": 0}}, {"_id": 0},
+    ).sort("created_at", -1).to_list(limit)
+    tenants = await _by_id("tenants", [d.get("tenant_id") for d in docs], {"name": 1})
+    methods = {"cash": "Contant", "pin": "Pinpas", "bank": "Bankoverschrijving"}
+    return [{
+        "id": f"deposit-{d['id']}", "type": "in", "source": "deposit",
+        "amount": float(d["amount"]), "currency": d.get("currency") or "SRD",
+        "description": f"Borg ontvangen · {tenants.get(d.get('tenant_id'), {}).get('name') or 'Huurder'}",
+        "category": "borg", "method": methods.get(d.get("method"), d.get("method") or "Onbekend"),
+        "payment_ref": d.get("receipt_no"), "created_at": d["created_at"],
+        "entry_date": d["created_at"], "created_by_name": d.get("created_by_name") or "Onbekend",
+    } for d in docs]
+
+
+async def _add_deposit_cash_balance(balances: dict, sc: dict) -> None:
+    async for row in db.deposits.aggregate([
+        {"$match": {**sc, "amount": {"$gt": 0}}},
+        {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}},
+    ]):
+        cur = row["_id"] or "SRD"
+        balances[cur] = balances.get(cur, 0) + float(row.get("total") or 0)
 
 
 # =====================================================================
@@ -21075,7 +21378,10 @@ async def _list_cash_compute(user: dict):
     salary_entries = await _salary_cash_entries(scope(user))
     for entry in salary_entries:
         entry["_sort_at"] = entry["created_at"]
-    combined = manual + payments + salary_entries
+    deposit_entries = await _deposit_cash_entries(scope(user))
+    for entry in deposit_entries:
+        entry["_sort_at"] = entry["created_at"]
+    combined = manual + payments + salary_entries + deposit_entries
     # Sortering op echte insert-tijd → net-toegevoegde items altijd bovenaan,
     # ook wanneer de gebruiker een oudere entry_date koos of het een historische
     # payment betreft.
@@ -21244,6 +21550,7 @@ async def cash_balance(user=Depends(get_current_user)):
         cur = r["_id"] or "SRD"
         balances[cur] = balances.get(cur, 0) + float(r.get("total") or 0)
     await _add_salary_cash_balance(balances, scope(user))
+    await _add_deposit_cash_balance(balances, scope(user))
     return balances
 
 
@@ -21293,6 +21600,7 @@ async def kiosk_cash_balance(_session=Depends(get_kiosk_session)):
         cur = r["_id"] or "SRD"
         balances[cur] = balances.get(cur, 0) + float(r.get("total") or 0)
     await _add_salary_cash_balance(balances, sc)
+    await _add_deposit_cash_balance(balances, sc)
     return balances
 
 
@@ -21342,7 +21650,7 @@ async def kiosk_list_cash(_session=Depends(get_kiosk_session)):
             "created_by": p.get("kiosk_employee_id"),
             "created_by_name": creator_name,
         })
-    combined = manual + payments + await _salary_cash_entries(sc)
+    combined = manual + payments + await _salary_cash_entries(sc) + await _deposit_cash_entries(sc, 100)
     combined.sort(key=lambda x: x.get("created_at") or "", reverse=True)
     return combined[:200]
 
@@ -21470,7 +21778,7 @@ async def kiosk_deposit_payment(tenant_id: str, body: KioskDepositPayIn, _sessio
         raise HTTPException(status_code=400, detail="Borg is al betaald")
     seq = await _next_seq(f"deposit_{now_utc().year}")
     doc = {
-        "id": new_id(), "company_id": cid, "tenant_id": tenant_id,
+        "id": new_id(), "company_id": cid, "tenant_id": tenant_id, "apartment_id": t.get("apartment_id"),
         "amount": float(body.amount), "currency": body.currency or "SRD",
         "method": body.method or "cash", "receipt_no": f"BB{now_utc().year}-{seq:04d}",
         "status": "held", "deduction": 0, "deduction_damage": 0, "deduction_arrears": 0,
@@ -21485,11 +21793,14 @@ async def kiosk_deposit_payment(tenant_id: str, body: KioskDepositPayIn, _sessio
     return {"deposit": await _enrich_deposit(doc), "invoices_created": created}
 
 
-async def _deposit_receipt_data(did: str, session: dict, force_ktp: bool = False, opts: Optional[dict] = None) -> dict:
+async def _deposit_receipt_data(did: str, session: dict, force_ktp: bool = False, opts: Optional[dict] = None,
+                                kind: Literal["auto", "received", "settlement"] = "auto") -> dict:
     cid = session.get("company_id")
     d = await db.deposits.find_one({"id": did, "company_id": cid}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="Borg niet gevonden")
+    if kind == "settlement" and d.get("status") not in ("refunded", "partial"):
+        raise HTTPException(status_code=400, detail="Deze borg is nog niet afgerekend")
     d = await _enrich_deposit(d)
     company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1}) or {}
     cs = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "receipts": 1})
@@ -21512,8 +21823,9 @@ async def _deposit_receipt_data(did: str, session: dict, force_ktp: bool = False
         txt = f"{label} {value}"
         return [L(txt, bold=bold)] if len(txt) <= W else [L(label, bold=bold), L(value, bold=bold)]
 
+    settled = kind != "received" and d.get("status") in ("refunded", "partial")
     try:
-        dt = datetime.fromisoformat(str(d.get("refunded_at") or d.get("created_at")).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(str((d.get("refunded_at") if settled else None) or d.get("created_at")).replace("Z", "+00:00"))
     except Exception:
         dt = now_utc()
     datum = dt.astimezone(timezone(timedelta(hours=-3))).strftime("%d-%m-%Y %H:%M")
@@ -21524,7 +21836,6 @@ async def _deposit_receipt_data(did: str, session: dict, force_ktp: bool = False
     lines += pair("Huurder:", d.get("tenant_name") or "-")
     if cfgo["show_apartment"] and d.get("apartment_number"):
         lines += pair("Appt.:", d["apartment_number"])
-    settled = d.get("status") in ("refunded", "partial")
     if settled:
         lines[1] = L("BORGAFREKENING", "center", True)
         lines += [L(dash)] + pair("Borg:", money(d.get("amount")), bold=True)
@@ -21581,22 +21892,26 @@ async def _deposit_receipt_data(did: str, session: dict, force_ktp: bool = False
 
 
 @api.get("/kiosk/deposits/{did}/print-data")
-async def kiosk_deposit_print_data(did: str, _session=Depends(get_kiosk_session)):
-    return await _deposit_receipt_data(did, _session)
+async def kiosk_deposit_print_data(did: str, kind: Literal["auto", "received", "settlement"] = "auto",
+                                   _session=Depends(get_kiosk_session)):
+    return await _deposit_receipt_data(did, _session, kind=kind)
 
 
 @api.get("/kiosk/deposits/{did}/receipt.png")
-async def kiosk_deposit_receipt_png(did: str, _session=Depends(get_kiosk_session)):
-    data = await _deposit_receipt_data(did, _session, force_ktp=True)
+async def kiosk_deposit_receipt_png(did: str, kind: Literal["auto", "received", "settlement"] = "auto",
+                                    _session=Depends(get_kiosk_session)):
+    data = await _deposit_receipt_data(did, _session, force_ktp=True, kind=kind)
     return Response(content=_render_receipt_png(data), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @api.post("/kiosk/deposits/{did}/remote-print")
-async def kiosk_deposit_remote_print(did: str, body: RemotePrintIn, _session=Depends(get_kiosk_session)):
+async def kiosk_deposit_remote_print(did: str, body: RemotePrintIn,
+                                     kind: Literal["auto", "received", "settlement"] = "auto",
+                                     _session=Depends(get_kiosk_session)):
     cid = _session["company_id"]
-    data = await _deposit_receipt_data(did, _session, force_ktp=True)
+    data = await _deposit_receipt_data(did, _session, force_ktp=True, kind=kind)
     return {"job_id": await _publish_remote_print(cid, body.printer_id, {
-        "deposit_id": did, "url": f"/api/kiosk/deposits/{did}/receipt.png", "data": data})}
+        "deposit_id": did, "url": f"/api/kiosk/deposits/{did}/receipt.png?kind={kind}", "data": data})}
 
 
 @api.get("/kiosk/kasgeld/{entry_id}/print-data")

@@ -50,6 +50,7 @@ test('desktop toont borgtotalen, zoeken, filters en details in de kasgeldstijl',
     expect(host.querySelector('[data-testid="dep-total-USD"]').textContent).toContain('0');
     expect(host.querySelector('[data-testid="dep-total-EUR"]').textContent).toContain('70');
     expect(host.querySelectorAll('[data-testid^="dep-row-"]')).toHaveLength(8);
+    expect(host.querySelector('[data-testid="dep-row-one"] [data-testid="tenant-photo"]').textContent).toBe('A');
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
     expect(host.querySelectorAll('[data-testid^="dep-row-"]')).toHaveLength(2);
     await click('dep-filter-closed');
@@ -62,7 +63,7 @@ test('desktop toont borgtotalen, zoeken, filters en details in de kasgeldstijl',
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(host.querySelectorAll('[data-testid^="dep-row-"]')).toHaveLength(1);
-    await click('dep-open-one');
+    await click('dep-row-one');
     expect(host.querySelector('[data-testid="deposit-detail-page-one"]')).not.toBeNull();
     await click('dep-refund-one');
     expect(host.textContent).toContain('Restitutie Ada');

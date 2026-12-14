@@ -32,7 +32,6 @@ import { PWA_ONBOARDING_KEY } from '../../components/PwaOnboarding';
 import { EmailDialog, SendDialog } from '../../components/EmailDialog';
 import { ListSkeleton } from '../../components/ListSkeleton';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../components/KioskTablePagination';
-import { UtilityCell, UtilityTable, utilityRowClass } from '../../components/KioskUtilityDesktop';
 import KeyboardSafeModal from '../../components/KeyboardSafeModal';
 import OnboardingModal from '../../components/OnboardingModal';
 import KioskManual from '../../components/KioskManual';
@@ -2535,30 +2534,9 @@ export function Apartments({ embedded = false, desktopPopup = false }) {
           <ListSkeleton rows={5} testid="apts-skeleton" />
         ) : (
           <>
-            <UtilityTable testId="kiosk-apartments-table">
-              <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
-                <th scope="col" className="w-[16%] border-r border-slate-200 px-3 py-4">Appartement</th>
-                <th scope="col" className="w-[22%] border-r border-slate-200 px-3 py-4">Adres</th>
-                <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Huurder</th>
-                <th scope="col" className="w-[16%] border-r border-slate-200 px-3 py-4">Huurprijs</th>
-                <th scope="col" className="w-[14%] border-r border-slate-200 px-3 py-4">Status</th>
-                <th scope="col" className="w-[12%] px-3 py-4">Acties</th>
-              </tr></thead>
-              <tbody className="block md:table-row-group">{visible.map((apartment) => {
-                const occupied = apartment.status === 'occupied';
-                return <tr key={apartment.id} className={utilityRowClass} data-testid={`apt-row-${apartment.id}`}>
-                  <UtilityCell label="Appartement" className="font-bold">{apartment.number}</UtilityCell>
-                  <UtilityCell label="Adres">{apartment.address || '—'}</UtilityCell>
-                  <UtilityCell label="Huurder">{apartment.tenant_name || 'Geen huurder'}</UtilityCell>
-                  <UtilityCell label="Huurprijs">{fmtMoney(apartment.rent_amount, apartment.currency)}</UtilityCell>
-                  <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${occupied ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{occupied ? 'Bezet' : 'Beschikbaar'}</span></UtilityCell>
-                  <UtilityCell label="Acties" className="md:border-r-0">
-                    <button type="button" onClick={() => setDetailId(apartment.id)} aria-label={`Bekijk ${apartment.number}`}
-                      className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk</button>
-                  </UtilityCell>
-                </tr>;
-              })}</tbody>
-            </UtilityTable>
+            <div className="space-y-2" data-testid="kiosk-apartments-table">
+              {visible.map((apartment) => <ApartmentRow key={apartment.id} a={apartment} forceFx onOpen={() => setDetailId(apartment.id)} />)}
+            </div>
             {!filtered.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="apts-empty">Geen appartementen gevonden.</p>}
             <KioskTablePagination count={filtered.length} page={currentPage} setPage={setTablePage} unit="appartementen" label="Pagina's appartementen" />
           </>
@@ -2697,10 +2675,10 @@ export function Apartments({ embedded = false, desktopPopup = false }) {
 // ApartmentRow — compacte lijst-kaart in de stijl van TenantRow.
 // Klik op de kaart opent de detail-pagina.
 // =====================================================================
-function ApartmentRow({ a, onOpen }) {
+function ApartmentRow({ a, onOpen, forceFx = false }) {
   const occupied = a.status === 'occupied';
   const fx = useContext(KioskFxCtx);
-  if (fx) {
+  if (fx || forceFx) {
     return (
       <FxRow testId={`apt-row-${a.id}`} onClick={onOpen} title={a.number}
         sub={a.tenant_name || 'Geen huurder'} meta={a.address || undefined}
@@ -3715,12 +3693,30 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
       .catch(() => setDetailId(null));
   }, [detailId, detailInList, loaded]);
   const [confirmDel, setConfirmDel] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const doDel = async (id) => {
-    await api.delete(`/tenants/${id}`);
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await api.delete(`/tenants/${id}`);
+    } catch (error) {
+      const message = formatError(error, 'Huurder verwijderen mislukt.');
+      if (embedded || kioskLayout) setDeleteError(message);
+      else window.alert(message);
+      setDeleting(false);
+      return;
+    }
+    setDeleting(false);
     setConfirmDel(null); setDetailId(null); load();
   };
   const del = async (id) => {
-    if (embedded || kioskLayout) { setConfirmDel(id); return; }
+    if (embedded || kioskLayout) {
+      const tenant = items.find((item) => item.id === id) || (detailTenant?.id === id ? detailTenant : null);
+      setDeleteError('');
+      setConfirmDel({ id, name: tenant?.name, apartment: tenant?.apartment_number });
+      return;
+    }
     if (!(await hostConfirm('Huurder verwijderen?'))) return;
     doDel(id);
   };
@@ -3738,15 +3734,19 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
         onCancel={() => setPinFor(null)}
         onSaved={() => setPinFor(null)} />}
       {confirmDel && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="tenant-delete-modal" onClick={() => setConfirmDel(null)}>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="tenant-delete-modal" onClick={() => { if (!deleting) setConfirmDel(null); }}>
           <div className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4 text-center" onClick={(e) => e.stopPropagation()}>
             <Trash2 className="w-9 h-9 text-red-500 mx-auto" />
             <p className="text-lg font-black text-slate-900">Huurder verwijderen?</p>
+            {confirmDel.name && <p className="text-sm text-slate-700">
+              <strong>{confirmDel.name}</strong>{confirmDel.apartment ? ` · ${confirmDel.apartment}` : ''}
+            </p>}
+            {deleteError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{deleteError}</p>}
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => setConfirmDel(null)} data-testid="tenant-delete-cancel"
-                className="h-12 rounded-xl bg-slate-100 text-slate-700 font-black text-sm">Annuleren</button>
-              <button type="button" onClick={() => doDel(confirmDel)} data-testid="tenant-delete-confirm"
-                className="h-12 rounded-xl bg-red-500 text-white font-black text-sm">Verwijderen</button>
+              <button type="button" onClick={() => setConfirmDel(null)} disabled={deleting} data-testid="tenant-delete-cancel"
+                className="h-12 rounded-xl bg-slate-100 text-slate-700 font-black text-sm disabled:opacity-50">Annuleren</button>
+              <button type="button" onClick={() => doDel(confirmDel.id)} disabled={deleting} data-testid="tenant-delete-confirm"
+                className="h-12 rounded-xl bg-red-500 text-white font-black text-sm disabled:opacity-50">{deleting ? 'Bezig…' : 'Verwijderen'}</button>
             </div>
           </div>
         </div>
@@ -4003,51 +4003,20 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
         </div>
         {backfillBanner}
         {filter === 'archived' ? <ArchivedTenants onChanged={load} /> : desktopError ? (
-          <p role="alert" className="rounded-xl bg-red-50 p-3 font-semibold text-red-700">{formatError(desktopError, 'Huurders laden mislukt.')}</p>
+          <div role="alert" className="rounded-xl bg-red-50 p-4 text-red-700">
+            <p className="font-semibold">{formatError(desktopError, 'Huurders laden mislukt.')}</p>
+            <button type="button" onClick={() => refetchDesktop()} className="mt-3 min-h-11 rounded-xl bg-white px-4 font-bold text-red-700">
+              Huurders opnieuw ophalen
+            </button>
+          </div>
         ) : !loaded || !desktopData ? (
           <ListSkeleton rows={5} testid="tenants-skeleton" />
         ) : (
           <>
-            <UtilityTable testId="kiosk-tenants-table">
-              <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
-                <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Appartement</th>
-                <th scope="col" className="w-[18%] border-r border-slate-200 px-3 py-4">Huurder</th>
-                <th scope="col" className="w-[21%] border-r border-slate-200 px-3 py-4">Contact</th>
-                <th scope="col" className="w-[13%] border-r border-slate-200 px-3 py-4">Huurprijs</th>
-                <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Status</th>
-                <th scope="col" className="w-[21%] px-3 py-4">Acties</th>
-              </tr></thead>
-              <tbody className="block md:table-row-group">{items.map((tenant) => (
-                <tr key={tenant.id} className={utilityRowClass} data-testid={`tenant-row-${tenant.id}`}>
-                  <UtilityCell label="Appartement" className="font-bold">{tenant.apartment_number || 'Geen appartement'}</UtilityCell>
-                  <UtilityCell label="Huurder">
-                    <div className="flex min-w-0 items-center gap-2">
-                      {tenant.avatar_url ? (
-                        <img src={tenant.avatar_url} alt="" loading="lazy"
-                          data-testid={`tenant-avatar-${tenant.id}`}
-                          className="h-10 w-10 shrink-0 rounded-xl border border-slate-100 bg-slate-50 object-cover" />
-                      ) : (
-                        <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-xs font-black text-[#FF5C00]">
-                          {(tenant.name || '?').split(' ').filter(Boolean).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}
-                        </span>
-                      )}
-                      <span className="min-w-0">{tenant.name || 'Onbekende huurder'}</span>
-                    </div>
-                  </UtilityCell>
-                  <UtilityCell label="Contact"><span>{tenant.phone || '—'}{tenant.email && <><br />{tenant.email}</>}</span></UtilityCell>
-                  <UtilityCell label="Huurprijs">{tenant.rent_amount ? fmtMoney(tenant.rent_amount, tenant.currency) : '—'}</UtilityCell>
-                  <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${tenant.apartment_number ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{tenant.apartment_number ? 'Huurt' : 'Geen appt.'}</span></UtilityCell>
-                  <UtilityCell label="Acties" className="md:border-r-0">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button type="button" onClick={() => setDetailId(tenant.id)} aria-label={`Bekijk ${tenant.name || 'huurder'}`}
-                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk</button>
-                      <FxIconBtn onClick={() => setPinFor(tenant)} title="Portal PIN instellen" testId={`tenant-pin-${tenant.id}`}><KeySquare className="w-4 h-4" /></FxIconBtn>
-                      <FxIconBtn onClick={() => del(tenant.id)} danger title="Verwijderen" testId={`tenant-delete-${tenant.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
-                    </div>
-                  </UtilityCell>
-                </tr>
-              ))}</tbody>
-            </UtilityTable>
+            <div className="space-y-2" data-testid="kiosk-tenants-table">
+              {items.map((tenant) => <TenantRow key={tenant.id} t={tenant} forceFx
+                onOpen={() => setDetailId(tenant.id)} onPin={() => setPinFor(tenant)} onDelete={() => del(tenant.id)} />)}
+            </div>
             {!items.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="tenants-empty">Geen huurders gevonden.</p>}
             <KioskTablePagination count={desktopData.total} page={tablePage} setPage={setTablePage} unit="huurders" label="Pagina's huurders" />
           </>
@@ -4168,12 +4137,12 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
 // Klik op de kaart opent de detail-pagina; klikken op een actie-icoon
 // roept de bijbehorende handler aan zonder detail te openen.
 // =====================================================================
-function TenantRow({ t, onOpen, onPin, onDelete, showIdPhotoFallback = false }) {
+function TenantRow({ t, onOpen, onPin, onDelete, showIdPhotoFallback = false, forceFx = false }) {
   const fx = useContext(KioskFxCtx);
   const tenantPhotoUrl = t.avatar_url || (showIdPhotoFallback ? t.id_photo_url : '');
-  if (fx) {
+  if (fx || forceFx) {
     return (
-      <FxRow testId={`tenant-row-${t.id}`} onClick={onOpen} tenantId={t.id} tenantPhotoUrl={tenantPhotoUrl || t.id_photo_url}
+      <FxRow testId={`tenant-row-${t.id}`} onClick={onOpen} tenantId={t.id} tenantName={t.name} tenantPhotoUrl={tenantPhotoUrl}
         title={t.apartment_number || 'Geen appartement'}
         sub={`${t.name || 'Onbekende huurder'}${t.phone ? ` · ${t.phone}` : ''}`} meta={t.email || undefined}
         amount={t.rent_amount ? fmtMoney(t.rent_amount, t.currency) : '—'}

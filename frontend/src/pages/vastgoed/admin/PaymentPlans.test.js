@@ -78,12 +78,12 @@ describe('betalingsregelingen in de desktopkiosk', () => {
   test('pagineert en behoudt zoeken, statusfilter en achterstallige status', async () => {
     await act(async () => root.render(<PaymentPlans embedded desktopPopup />));
     const table = () => host.querySelector('[data-testid="kiosk-plans-table"]');
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(8);
+    expect(table().querySelectorAll('[data-testid^="plan-row-"]')).toHaveLength(8);
     expect(table().textContent).toContain('1 achterstallig');
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
     expect(table().textContent).toContain('Huurder 9');
     await act(async () => setValue(host.querySelector('[data-testid="plan-search"]'), 'Huis 2'));
-    expect(table().querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(table().querySelectorAll('[data-testid^="plan-row-"]')).toHaveLength(1);
     expect(table().textContent).toContain('Huurder 2');
     await act(async () => {
       setValue(host.querySelector('[data-testid="plan-search"]'), '');
@@ -105,7 +105,7 @@ describe('betalingsregelingen in de desktopkiosk', () => {
   test('gebruikt de popupkop om vanuit de desktopdetails terug te gaan', async () => {
     const Shell = ({ children, headerAction }) => <div><header>{headerAction || <span>Sluiten</span>}</header>{children}</div>;
     await act(async () => root.render(<KioskAdminPopup id="regelingen" Shell={Shell} onClose={() => {}} />));
-    await act(async () => host.querySelector('[aria-label="Bekijk regeling van Huurder 1"]').click());
+    await act(async () => host.querySelector('[data-testid="plan-row-plan-1"]').click());
     expect(host.querySelector('[data-testid="plan-detail-back"]')).toBeNull();
     expect(host.querySelector('[data-testid="kiosk-plan-detail-back"]')).not.toBeNull();
     await act(async () => host.querySelector('[data-testid="kiosk-plan-detail-back"]').click());
@@ -115,14 +115,12 @@ describe('betalingsregelingen in de desktopkiosk', () => {
 
   test('opent de regeling en keert terug naar het overzicht', async () => {
     await act(async () => root.render(<PaymentPlans embedded desktopPopup />));
-    await act(async () => host.querySelector('[aria-label="Bekijk regeling van Huurder 1"]').click());
+    await act(async () => host.querySelector('[data-testid="plan-row-plan-1"]').click());
     expect(host.querySelector('[data-testid="plan-detail-page"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="plan-detail-page"]').textContent).toContain('Huurder 1');
     expect(host.querySelector('[data-testid="plan-detail-overview"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="plan-pay-1"]')).toBeNull();
-    await act(async () => host.querySelector('[data-testid="plan-detail-tab-termijnen"]').click());
     expect(host.querySelector('[data-testid="plan-pay-1"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="plan-detail-overview"]')).toBeNull();
+    expect(host.querySelector('[data-testid="plan-detail-tab-termijnen"]')).toBeNull();
     await act(async () => host.querySelector('[data-testid="plan-detail-back"]').click());
     expect(host.querySelector('[data-testid="kiosk-plans-table"]')).not.toBeNull();
   });
@@ -138,12 +136,10 @@ describe('betalingsregelingen in de desktopkiosk', () => {
       return Promise.reject(new Error('Niet gevonden'));
     });
     await act(async () => root.render(<PaymentPlans embedded desktopPopup />));
-    await act(async () => host.querySelector('[aria-label="Bekijk regeling van Huurder 1"]').click());
-    await act(async () => host.querySelector('[data-testid="plan-detail-tab-facturen"]').click());
-    expect(host.querySelector('[data-testid="plan-linked-invoices-table"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="plan-row-plan-1"]').click());
+    expect(host.querySelector('[data-testid="plan-linked-invoices"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="plan-linked-inv-invoice-1"]').textContent).toContain('F-1');
-    await act(async () => host.querySelector('[data-testid="plan-detail-tab-termijnen"]').click());
-    expect(host.querySelector('[data-testid="plan-installments-table"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="plan-inst-row-1"]').textContent).toContain('Achterstallig');
     await act(async () => host.querySelector('[data-testid="plan-pay-1"]').click());
     await act(async () => host.querySelector('[data-testid="embed-confirm-cancel"]').click());
     expect(api.post).not.toHaveBeenCalled();
@@ -163,12 +159,20 @@ describe('betalingsregelingen in de desktopkiosk', () => {
       ? Promise.resolve({ data: { ...plans[0], installments, next_due_amount: 73 } })
       : Promise.reject(new Error('Niet gevonden')));
     await act(async () => root.render(<PaymentPlans embedded desktopPopup />));
-    await act(async () => host.querySelector('[aria-label="Bekijk regeling van Huurder 1"]').click());
-    await act(async () => host.querySelector('[data-testid="plan-detail-tab-termijnen"]').click());
+    await act(async () => host.querySelector('[data-testid="plan-row-plan-1"]').click());
     expect(host.querySelectorAll('[data-testid^="plan-inst-row-"]')).toHaveLength(8);
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
     expect(host.querySelector('[data-testid="plan-inst-row-9"]').textContent).toContain(fmtMoney(73, 'SRD'));
     expect(host.querySelector('[data-testid="plan-inst-row-10"]').textContent).toContain(fmtMoney(100, 'SRD'));
+  });
+
+  test('gebruikt het weergegeven aangepaste totaal voor de voortgang', async () => {
+    api.get.mockImplementation((path) => path === '/payment-plans/plan-1'
+      ? Promise.resolve({ data: { ...plans[0], paid_amount: 75, remaining_amount: 25, overpayment_adjustment: 100 } })
+      : Promise.resolve({ data: [] }));
+    await act(async () => root.render(<PaymentPlans embedded desktopPopup />));
+    await act(async () => host.querySelector('[data-testid="plan-row-plan-1"]').click());
+    expect(host.querySelector('[data-testid="plan-detail-overview"]').textContent).toContain('75% afbetaald');
   });
 
   test('opent een nieuwe regeling boven het overzicht en gebruikt het openstaande factuurbedrag', async () => {

@@ -9,7 +9,6 @@ import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { useApiSWR } from '../../../lib/swr';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
-import { UtilityCell, UtilityTable, utilityRowClass } from '../../../components/KioskUtilityDesktop';
 
 function deliveryLabel(delivery) {
   if (!delivery) return '';
@@ -355,6 +354,21 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
     signed: items.filter((c) => !!c.signed_at).length,
     draft: items.filter((c) => !c.signed_at).length,
   };
+  const renderContract = (c) => {
+    const signed = !!c.signed_at;
+    return <FxRow key={c.id} testId={`contract-row-${c.id}`} tenantId={c.tenant_id} tenantName={c.tenant_name}
+      tenantPhotoUrl={tenants.find((tenant) => tenant.id === c.tenant_id)?.avatar_url || ''}
+      title={c.apartment_number || 'Geen appartement'}
+      sub={[c.tenant_name || 'Onbekende huurder', c.contract_number].filter(Boolean).join(' · ')}
+      meta={<span title={c.delivery?.reason || undefined}>{[c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : '', deliveryLabel(c.delivery)].filter(Boolean).join(' · ')}</span>}
+      status={signed ? 'Ondertekend' : 'Concept'} tone={signed ? 'green' : 'amber'}
+      actions={<>
+        <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
+        <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>
+        {!signed && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
+        <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
+      </>} />;
+  };
 
   if (kioskLayout) {
     const query = fxQ.trim().toLowerCase();
@@ -507,7 +521,6 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
     const rows = filtered.filter((c) => !query || `${c.tenant_name || ''} ${c.contract_number || ''} ${c.apartment_number || ''}`.toLowerCase().includes(query));
     const currentPage = Math.min(tablePage, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE)));
     const pageRows = rows.slice((currentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentPage * KIOSK_TABLE_PAGE_SIZE);
-    const avatars = new Map(tenants.map((tenant) => [tenant.id, tenant.avatar_url]));
     return (
       <section className="space-y-4" data-testid="contracts-page">
         {confirmNode}
@@ -546,46 +559,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
         )}
         {!settled ? <ListSkeleton rows={5} testid="contracts-skeleton" /> : errorC && itemsRaw === undefined ? null : (
           <>
-            <UtilityTable testId="kiosk-contracts-table" minWidth="md:min-w-max" layout="table-auto">
-              <thead className="hidden whitespace-nowrap bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
-                <th scope="col" className="border-r border-slate-200 px-3 py-4">Appartement</th>
-                <th scope="col" className="border-r border-slate-200 px-3 py-4">Huurder</th>
-                <th scope="col" className="border-r border-slate-200 px-3 py-4">Contract</th>
-                <th scope="col" className="border-r border-slate-200 px-3 py-4">Looptijd</th>
-                <th scope="col" className="border-r border-slate-200 px-3 py-4">Status</th>
-                <th scope="col" className="px-3 py-4">Acties</th>
-              </tr></thead>
-              <tbody className="block md:table-row-group">{pageRows.map((c) => (
-                <tr key={c.id} className={`${utilityRowClass} whitespace-nowrap`} data-testid={`contract-row-${c.id}`}>
-                  <UtilityCell label="Appartement" className="font-bold">{c.apartment_number || 'Geen appartement'}</UtilityCell>
-                  <UtilityCell label="Huurder">
-                    <div className="flex items-center gap-2">
-                      {avatars.get(c.tenant_id) ? (
-                        <img src={avatars.get(c.tenant_id)} alt="" loading="lazy"
-                          data-testid={`contract-tenant-avatar-${c.id}`}
-                          className="h-10 w-10 shrink-0 rounded-xl border border-slate-100 bg-slate-50 object-cover" />
-                      ) : (
-                        <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-xs font-black text-[#FF5C00]">
-                          {(c.tenant_name || '?').split(' ').filter(Boolean).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}
-                        </span>
-                      )}
-                      <span>{c.tenant_name || 'Onbekende huurder'}</span>
-                    </div>
-                  </UtilityCell>
-                  <UtilityCell label="Contract">{c.contract_number || '—'}</UtilityCell>
-                  <UtilityCell label="Looptijd">{c.start_date || '—'}{c.end_date ? ` → ${c.end_date}` : ''}</UtilityCell>
-                  <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${c.signed_at ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{c.signed_at ? 'Ondertekend' : 'Concept'}</span>{deliveryLabel(c.delivery) && <span className="ml-2 text-xs text-slate-600" title={c.delivery.reason || ''}>{deliveryLabel(c.delivery)}</span>}</UtilityCell>
-                  <UtilityCell label="Acties" className="md:border-r-0">
-                    <div className="flex flex-nowrap items-center gap-1">
-                      <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="h-4 w-4" /></FxIconBtn>
-                      <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="h-4 w-4" /></FxIconBtn>
-                      {!c.signed_at && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="h-4 w-4" /></FxIconBtn>}
-                      <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="h-4 w-4" /></FxIconBtn>
-                    </div>
-                  </UtilityCell>
-                </tr>
-              ))}</tbody>
-            </UtilityTable>
+            <div className="space-y-2" data-testid="kiosk-contracts-table">{pageRows.map(renderContract)}</div>
             {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="contracts-empty">Geen contracten gevonden.</p>}
             <KioskTablePagination count={rows.length} page={currentPage} setPage={setTablePage} unit="contracten" label="Pagina's contracten" />
           </>
@@ -663,19 +637,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
             <FxEmpty text="Geen contracten gevonden." testId="contracts-empty" />
           ) : (
             <div className="space-y-2">
-              {rows.map((c) => {
-                const signed = !!c.signed_at;
-                return <FxRow key={c.id} testId={`contract-row-${c.id}`} tenantId={c.tenant_id} title={c.apartment_number || 'Geen appartement'}
-                  sub={[c.tenant_name || 'Onbekende huurder', c.contract_number].filter(Boolean).join(' · ')}
-                  meta={[c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : '', deliveryLabel(c.delivery)].filter(Boolean).join(' · ') || undefined}
-                  status={signed ? 'Ondertekend' : 'Concept'} tone={signed ? 'green' : 'amber'}
-                  actions={<>
-                    <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
-                    <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>
-                    {!signed && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
-                    <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
-                  </>} />;
-              })}
+              {rows.map(renderContract)}
             </div>
           )}
         </section>

@@ -203,6 +203,17 @@ function LoginFields({ data, setData, isNew, hasLogin }) {
   );
 }
 
+function EmployeeFxCard({ e, payroll, onPayout, onPin, onEdit, onDelete }) {
+  const period = payroll?.periods.find((p) => p.employee_id === e.id);
+  return <FxRow testId={`emp-card-${e.id}`} title={e.name}
+    sub={[e.role, ({ kiosk: 'Kiosk', admin: 'Beheerder', boekhouder: 'Boekhouder' })[e.app_role] || e.app_role, !e.has_kiosk_pin && e.app_role ? 'PIN ontbreekt' : ''].filter(Boolean).join(' · ') || '—'}
+    meta={<>{[e.phone, e.email].filter(Boolean).join(' · ')}{payroll && <span className="block">Uitbetaald {fmtMoney(period?.paid ?? 0, period?.currency || e.currency)} · Open {fmtMoney(period?.remaining ?? e.monthly_salary, period?.currency || e.currency)}</span>}</>}
+    amount={fmtMoney(period?.salary ?? e.monthly_salary, period?.currency || e.currency)} status={e.active ? 'Actief' : 'Inactief'} tone={e.active ? 'green' : 'slate'}
+    actions={<><button type="button" disabled={!payroll} onClick={() => onPayout(e)} data-testid={`salary-payout-open-${e.id}`}
+      className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-[#FF5C00] px-3 text-sm font-bold text-white disabled:opacity-50"><Banknote className="h-4 w-4" /> Uitbetaling</button>
+      <EmpActions e={e} onPin={onPin} onEdit={onEdit} onDelete={onDelete} /></>} />;
+}
+
 function EmployeesDesktop({ employees, loading, error, query, setQuery, page, setPage, onNewEmployee,
   onPin, onEdit, onDelete, payroll, payrollControls, onPayout }) {
   const term = query.trim().toLowerCase();
@@ -210,9 +221,6 @@ function EmployeesDesktop({ employees, loading, error, query, setQuery, page, se
     .filter(Boolean).join(' ').toLowerCase().includes(term));
   const rows = filteredEmployees;
   const start = (Math.min(page, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE))) - 1) * KIOSK_TABLE_PAGE_SIZE;
-  const periodFor = (id) => payroll?.periods?.find((period) => period.employee_id === id);
-  const th = 'border-r border-slate-200 px-3 py-4 last:border-r-0';
-  const td = 'break-words border-r border-slate-100 px-3 py-3 last:border-r-0';
   return <section className="space-y-4 pb-2" data-testid="kiosk-emp-list">
     {payrollControls}
       <div className="flex flex-wrap gap-3">
@@ -230,28 +238,9 @@ function EmployeesDesktop({ employees, loading, error, query, setQuery, page, se
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
     {loading && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
     {!loading && !error && <>
-      <div className="overflow-x-auto rounded-xl border border-slate-200" data-testid="kiosk-emp-table">
-        <table className="w-full min-w-[1000px] table-fixed text-left">
-          <thead className="bg-slate-100 text-sm font-bold text-slate-700"><tr>
-            {['Naam', 'Functie', 'Rol', 'Contact', 'Salaris', 'Uitbetaald', 'Open', 'Status', 'Acties']
-              .map((label) => <th key={label} scope="col" className={`${th} ${label === 'Acties' ? 'w-[300px]' : ''}`}>{label}</th>)}
-          </tr></thead>
-          <tbody>{rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((row) =>
-            <tr key={row.id} data-testid={`emp-row-${row.id}`} className="border-t border-slate-100 bg-white text-sm text-slate-900">
-              <td className={td}>{row.name}</td><td className={td}>{row.role || '—'}</td>
-              <td className={td}><RoleBadge appRole={row.app_role} hasKioskPin={row.has_kiosk_pin} /></td>
-              <td className={td}>{[row.phone, row.email].filter(Boolean).join(' · ') || '—'}</td>
-              <td className={td}>{fmtMoney(periodFor(row.id)?.salary ?? row.monthly_salary, periodFor(row.id)?.currency || row.currency)}</td>
-              <td className={td}>{payroll ? fmtMoney(periodFor(row.id)?.paid ?? 0, periodFor(row.id)?.currency || row.currency) : '—'}</td>
-              <td className={td}>{payroll ? fmtMoney(periodFor(row.id)?.remaining ?? row.monthly_salary, periodFor(row.id)?.currency || row.currency) : '—'}</td>
-              <td className={td}><span className={`rounded-full px-3 py-1 text-xs font-bold ${row.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>{row.active ? 'Actief' : 'Inactief'}</span></td>
-              <td className={td}><div className="flex flex-nowrap gap-2 whitespace-nowrap">
-                <button type="button" onClick={() => onPayout(row)} disabled={!payroll}
-                  data-testid={`salary-payout-open-${row.id}`} className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[#FF5C00] px-3 text-sm font-bold text-white disabled:opacity-50"><Banknote className="h-4 w-4" /> Uitbetaling</button>
-                <EmpActions e={row} onPin={onPin} onEdit={onEdit} onDelete={onDelete} />
-              </div></td>
-            </tr>)}</tbody>
-        </table>
+      <div className="space-y-2" data-testid="kiosk-emp-table">
+        {rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((e) => <EmployeeFxCard key={e.id} e={e} payroll={payroll}
+          onPayout={onPayout} onPin={onPin} onEdit={onEdit} onDelete={onDelete} />)}
       </div>
       {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500">Geen werknemers gevonden.</p>}
       <KioskTablePagination count={rows.length} page={page} setPage={setPage} unit="werknemers" label="Pagina's werknemers" />
@@ -396,18 +385,8 @@ export default function Employees({ embedded = false }) {
           {filteredEmployees.length === 0 ? <FxEmpty text={employees.length ? 'Geen werknemers gevonden.' : 'Geen werknemers.'} testId="emp-empty" />
               : (
                 <div className="space-y-2">
-                  {filteredEmployees.map((e) => (
-                    <FxRow key={e.id} testId={`emp-card-${e.id}`} title={e.name}
-                      sub={[e.role, ({ kiosk: 'Kiosk', admin: 'Beheerder', boekhouder: 'Boekhouder' })[e.app_role] || e.app_role].filter(Boolean).join(' · ') || '—'}
-                      meta={<>{[e.phone, e.email].filter(Boolean).join(' · ')}{payroll && (() => {
-                        const period = payroll.periods.find((p) => p.employee_id === e.id);
-                        return <span className="block">Uitbetaald {fmtMoney(period?.paid ?? 0, period?.currency || e.currency)} · Open {fmtMoney(period?.remaining ?? e.monthly_salary, period?.currency || e.currency)}</span>;
-                      })()}</>}
-                      amount={fmtMoney(payroll?.periods.find((p) => p.employee_id === e.id)?.salary ?? e.monthly_salary, payroll?.periods.find((p) => p.employee_id === e.id)?.currency || e.currency)} status={e.active ? 'Actief' : 'Inactief'} tone={e.active ? 'green' : 'slate'}
-                      actions={<><button type="button" disabled={!payroll} onClick={() => setPayoutFor(e)} data-testid={`salary-payout-open-${e.id}`}
-                        className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-[#FF5C00] px-3 text-sm font-bold text-white disabled:opacity-50"><Banknote className="h-4 w-4" /> Uitbetaling</button>
-                        <EmpActions e={e} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} /></>} />
-                  ))}
+                  {filteredEmployees.map((e) => <EmployeeFxCard key={e.id} e={e} payroll={payroll}
+                    onPayout={setPayoutFor} onPin={setPinFor} onEdit={setEditing} onDelete={delEmp} />)}
                 </div>
               )}
         </section>

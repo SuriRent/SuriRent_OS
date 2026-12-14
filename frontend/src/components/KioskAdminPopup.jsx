@@ -27,6 +27,8 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
     : KIOSK_ADMIN_PAGES[id];
   const nw = NEW[id];
   const desktopTable = ['locaties', 'appartementen', 'huurders', 'contracten', 'regelingen'].includes(id);
+  const managementPage = ['locaties', 'appartementen', 'huurders', 'contracten', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'stroom',
+    'facturen', 'betalingen', 'bankreconciliatie', 'regelingen', 'borg'].includes(id);
   const bodyCls = inst ? 'kiosk-admin-active' : 'kiosk-popup-active';
   useEffect(() => {
     document.body.classList.add(bodyCls);
@@ -49,6 +51,7 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
     <Shell title={label} subtitle={id === 'bankreconciliatie' ? 'MT940, OFX, CSV of PDF/afbeelding met OCR' : undefined}
       Icon={Icon} testId={`kiosk-popup-${id}`} onClose={onClose} footer={footer} headerAction={headerAction}
       footerClassName={desktopTable || id === 'borg' ? 'md:hidden' : ''}
+      surfaceClassName={managementPage ? `kiosk-management-popup kiosk-workspace-compact${id === 'notificaties' ? ' kiosk-management-compact' : ''}` : ''}
       wide xwide tall fullscreenMobile>
       <Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}>
         {inst ? <Page embedded section={inst.id} /> : (

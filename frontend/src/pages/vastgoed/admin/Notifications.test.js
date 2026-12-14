@@ -62,6 +62,58 @@ async function render() {
   await act(async () => root.render(<Notifications embedded />));
 }
 
+test('meldings- en betaalherinneringsschakelaars blijven werken', async () => {
+  const existingGet = get.getMockImplementation();
+  get.mockImplementation((url) => {
+    if (url === '/push/preferences') return Promise.resolve({ data: { categories: [{ id: 'payment', label: 'Betalingen', enabled: false }] } });
+    if (url === '/push/bill-reminders') return Promise.resolve({ data: { bills: [{ id: 'water', provider: 'Water', label: 'Rekening', enabled: false }] } });
+    return existingGet(url);
+  });
+  const put = jest.spyOn(api, 'put').mockResolvedValue({ data: { bills: [] } });
+  try {
+    await render();
+    const preference = host.querySelector('[data-testid="push-pref-payment"]');
+    expect(preference.getAttribute('aria-checked')).toBe('false');
+    await act(async () => preference.click());
+    expect(put).toHaveBeenCalledWith('/push/preferences', { prefs: { payment: true } });
+    expect(preference.getAttribute('aria-checked')).toBe('true');
+
+    const bill = host.querySelector('[data-testid="bill-enabled-water"]');
+    await act(async () => bill.click());
+    expect(bill.getAttribute('aria-checked')).toBe('true');
+    await act(async () => host.querySelector('[data-testid="bill-save"]').click());
+    expect(put).toHaveBeenCalledWith('/push/bill-reminders', { bills: [expect.objectContaining({ id: 'water', enabled: true })] });
+  } finally {
+    put.mockRestore();
+  }
+});
+
+test('kiosk toont één kaart en behoudt directe voorkeuren en aparte herinneringsopslag', async () => {
+  const existingGet = get.getMockImplementation();
+  get.mockImplementation((url) => {
+    if (url === '/push/preferences') return Promise.resolve({ data: { categories: [{ id: 'payment', label: 'Betalingen', enabled: false }] } });
+    if (url === '/push/bill-reminders') return Promise.resolve({ data: { bills: [{ id: 'water', provider: 'Water', label: 'Rekening', enabled: false }] } });
+    return existingGet(url);
+  });
+  const put = jest.spyOn(api, 'put').mockResolvedValue({ data: { bills: [] } });
+  try {
+    await act(async () => root.render(<Notifications embedded kiosk />));
+    const card = host.querySelector('[data-testid="notifications-kiosk-card"]');
+    expect(card).not.toBeNull();
+    expect(card.textContent).toContain('direct toegepast');
+    await act(async () => card.querySelector('[data-testid="push-pref-payment"]').click());
+    expect(put).toHaveBeenCalledWith('/push/preferences', { prefs: { payment: true } });
+    await act(async () => card.querySelector('[data-testid="bill-enabled-water"]').click());
+    expect(put).toHaveBeenCalledTimes(1);
+    await act(async () => card.querySelector('[data-testid="bill-save"]').click());
+    expect(put).toHaveBeenCalledWith('/push/bill-reminders', { bills: [expect.objectContaining({ id: 'water', enabled: true })] });
+    await act(async () => card.querySelector('[data-testid="push-enable"]').click());
+    expect(permission.requestPermission).toHaveBeenCalledTimes(1);
+  } finally {
+    put.mockRestore();
+  }
+});
+
 test('vraagt toestemming direct bij de klik en registreert daarna het apparaat', async () => {
   let answer;
   permission.requestPermission.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));

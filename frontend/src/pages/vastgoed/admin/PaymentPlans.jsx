@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { FxRow, FxEmpty } from '../../../components/KioskFx';
 import { ModalHostContext } from '../../../components/KeyboardSafeModal';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
-import { UtilityCell, UtilityTable, utilityRowClass } from '../../../components/KioskUtilityDesktop';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
 import { useDeepLink } from '../../../lib/deep-link';
 import { Loader2, Plus, X, ArrowLeft, Check, Calendar, AlertCircle, CheckCircle2, XCircle, Clock, Trash2, FileText, Search, CalendarClock } from 'lucide-react';
@@ -119,9 +118,9 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
     const currentPage = Math.min(tablePage, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE)));
     const pageRows = rows.slice((currentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentPage * KIOSK_TABLE_PAGE_SIZE);
     const statuses = {
-      active: ['Actief', 'bg-orange-50 text-orange-700'],
-      completed: ['Voltooid', 'bg-emerald-50 text-emerald-700'],
-      cancelled: ['Geannuleerd', 'bg-slate-100 text-slate-600'],
+      active: ['Actief', 'orange'],
+      completed: ['Voltooid', 'green'],
+      cancelled: ['Geannuleerd', 'slate'],
     };
     return (
       <section className="space-y-4" data-testid="payment-plans-page">
@@ -152,33 +151,18 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
         {loading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-[#FF5C00]" /></div>
           : err && !plansData ? null : (
             <>
-              <UtilityTable testId="kiosk-plans-table">
-                <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
-                  <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Appartement</th>
-                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Huurder</th>
-                  <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Termijnen</th>
-                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Betaald / totaal</th>
-                  <th scope="col" className="w-[13%] border-r border-slate-200 px-3 py-4">Resterend</th>
-                  <th scope="col" className="w-[12%] border-r border-slate-200 px-3 py-4">Status</th>
-                  <th scope="col" className="w-[8%] px-3 py-4">Actie</th>
-                </tr></thead>
-                <tbody className="block md:table-row-group">{pageRows.map((plan) => {
-                  const [label, style] = statuses[plan.status] || [plan.status, 'bg-slate-100 text-slate-600'];
+              <div className="space-y-2" data-testid="kiosk-plans-table">
+                {pageRows.map((plan) => {
+                  const [label, tone] = statuses[plan.status] || [plan.status, 'slate'];
                   const overdue = plan.status === 'active' && plan.overdue_count > 0;
-                  return <tr key={plan.id} className={utilityRowClass} data-testid={`plan-row-${plan.id}`}>
-                    <UtilityCell label="Appartement" className="font-bold">{plan.apartment_number || 'Geen appartement'}</UtilityCell>
-                    <UtilityCell label="Huurder">{plan.tenant_name || 'Onbekende huurder'}</UtilityCell>
-                    <UtilityCell label="Termijnen">{plan.installments.length}</UtilityCell>
-                    <UtilityCell label="Betaald / totaal">{fmtMoney(plan.paid_amount, plan.currency)} / {fmtMoney(plan.total_amount, plan.currency)}</UtilityCell>
-                    <UtilityCell label="Resterend">{fmtMoney(plan.remaining_amount, plan.currency)}</UtilityCell>
-                    <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${overdue ? 'bg-red-100 text-red-700' : style}`}>{overdue ? `${plan.overdue_count} achterstallig` : label}</span></UtilityCell>
-                    <UtilityCell label="Actie" className="md:border-r-0">
-                      <button type="button" onClick={() => setDetail(plan)} aria-label={`Bekijk regeling van ${plan.tenant_name || 'onbekende huurder'}`}
-                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50">Bekijk</button>
-                    </UtilityCell>
-                  </tr>;
-                })}</tbody>
-              </UtilityTable>
+                  return <FxRow key={plan.id} testId={`plan-row-${plan.id}`} tenantId={plan.tenant_id} tenantName={plan.tenant_name} onClick={() => setDetail(plan)}
+                    title={plan.apartment_number || 'Geen appartement'}
+                    sub={`${plan.tenant_name || 'Onbekende huurder'} · ${plan.installments.length} termijnen`}
+                    meta={`${fmtMoney(plan.paid_amount, plan.currency)} van ${fmtMoney(plan.total_amount, plan.currency)} betaald${overdue ? ` · ${plan.overdue_count} achterstallig` : ''}`}
+                    amount={fmtMoney(plan.remaining_amount, plan.currency)} status={overdue ? `${plan.overdue_count} achter` : label}
+                    tone={overdue ? 'red' : tone} />;
+                })}
+              </div>
               {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="plans-empty">Geen betalingsregelingen gevonden.</p>}
               <KioskTablePagination count={rows.length} page={currentPage} setPage={setTablePage} unit="regelingen" label="Pagina's betalingsregelingen" />
             </>
@@ -239,7 +223,7 @@ export default function PaymentPlans({ embedded = false, kioskLayout = false, on
               <div className="space-y-2">
                 {rows.map((p) => {
                   const [l, tone] = ST[p.status] || [p.status, 'slate'];
-                  return <FxRow key={p.id} testId={`plan-row-${p.id}`} tenantId={p.tenant_id} onClick={() => setDetail(p)}
+                  return <FxRow key={p.id} testId={`plan-row-${p.id}`} tenantId={p.tenant_id} tenantName={p.tenant_name} onClick={() => setDetail(p)}
                     title={p.apartment_number || 'Geen appartement'}
                     sub={`${p.tenant_name || 'Onbekende huurder'} · ${p.installments.length} termijnen`}
                     meta={`${fmtMoney(p.paid_amount, p.currency)} van ${fmtMoney(p.total_amount, p.currency)} betaald${p.overdue_count > 0 ? ` · ${p.overdue_count} achterstallig` : ''}`}
@@ -775,7 +759,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
   const [linkedInvoices, setLinkedInvoices] = useState([]);
   const [invoicePage, setInvoicePage] = useState(1);
   const [installmentPage, setInstallmentPage] = useState(1);
-  const kioskDetail = kioskLayout || desktopPopup;
+  const kioskDetail = kioskLayout;
 
   const load = useCallback(async () => {
     try {
@@ -846,10 +830,10 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
 
   if (!plan) return <div className="py-10 text-center"><Loader2 className="w-7 h-7 animate-spin text-orange-500 mx-auto" /></div>;
 
-  const pct = plan.total_amount > 0 ? Math.round((plan.paid_amount / plan.total_amount) * 100) : 0;
   const totalAmount = plan.overpayment_adjustment
     ? Number(plan.paid_amount || 0) + Number(plan.remaining_amount || 0)
     : Number(plan.total_amount || 0);
+  const pct = totalAmount > 0 ? Math.min(100, Math.max(0, Math.round((Number(plan.paid_amount || 0) / totalAmount) * 100))) : 0;
   const statusLabel = plan.status === 'active' ? 'Actief'
     : plan.status === 'completed' ? 'Voltooid'
       : plan.status === 'cancelled' ? 'Geannuleerd' : plan.status;
@@ -918,11 +902,15 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
         </>
       ) : (
         <>
-          <div className="flex items-center gap-2">
+          {showBackButton && <div className="flex items-center gap-2">
             <button onClick={onBack} data-testid="plan-detail-back"
               className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">
               <ArrowLeft className="w-4 h-4" /> Terug
             </button>
+          </div>}
+          <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+            <h1 className="text-xl font-black text-slate-900">{plan.apartment_number || 'Geen appartement'}</h1>
+            <p className="text-sm text-slate-500">{plan.tenant_name || 'Onbekende huurder'} · {statusLabel}</p>
           </div>
           {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm" data-testid="plan-detail-error">{err}</div>}
         </>
@@ -968,39 +956,15 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
             <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Gekoppelde facturen</h2>
             <span className="text-[10px] font-bold text-slate-400">{linkedInvoices.length} factu{linkedInvoices.length === 1 ? 'ur' : 'ren'}</span>
           </div>
-          {desktopPopup ? (
-            <div className="space-y-4 p-4">
-              <UtilityTable testId="plan-linked-invoices-table">
-                <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
-                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Factuur</th>
-                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Periode</th>
-                  <th scope="col" className="w-[25%] border-r border-slate-200 px-3 py-4">Betaald / totaal</th>
-                  <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Resterend</th>
-                  <th scope="col" className="w-[15%] px-3 py-4">Status</th>
-                </tr></thead>
-                <tbody className="block md:table-row-group">
-                  {linkedInvoices.slice((currentInvoicePage - 1) * KIOSK_TABLE_PAGE_SIZE, currentInvoicePage * KIOSK_TABLE_PAGE_SIZE).map((inv) => {
-                    const status = (inv.status || '').toLowerCase();
-                    const label = { paid: 'Voldaan', unpaid: 'Open', partial: 'Deels betaald', overdue: 'Achterstallig', cancelled: 'Geannuleerd' }[status] || inv.status || 'Onbekend';
-                    return <tr key={inv.id} className={utilityRowClass} data-testid={`plan-linked-inv-${inv.id}`}>
-                      <UtilityCell label="Factuur" className="font-bold">{inv.invoice_number || '—'}</UtilityCell>
-                      <UtilityCell label="Periode">{MONTHS_NL[(inv.period_month || 1) - 1]} {inv.period_year || ''}</UtilityCell>
-                      <UtilityCell label="Betaald / totaal">{fmtMoney(Number(inv.paid_amount || 0), inv.currency)} / {fmtMoney(Number(inv.amount || 0), inv.currency)}</UtilityCell>
-                      <UtilityCell label="Resterend">{fmtMoney(Number(inv.remaining_amount || 0), inv.currency)}</UtilityCell>
-                      <UtilityCell label="Status" className="md:border-r-0"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${status === 'paid' ? 'bg-emerald-50 text-emerald-700' : 'bg-orange-50 text-orange-700'}`}>{label}</span></UtilityCell>
-                    </tr>;
-                  })}
-                </tbody>
-              </UtilityTable>
-              <KioskTablePagination count={linkedInvoices.length} page={currentInvoicePage} setPage={setInvoicePage} unit="facturen" label="Pagina's gekoppelde facturen" />
-            </div>
-          ) : <div className="divide-y divide-slate-100">
-            {linkedInvoices.map((inv) => {
+          <div className="divide-y divide-slate-100">
+            {(desktopPopup ? linkedInvoices.slice((currentInvoicePage - 1) * KIOSK_TABLE_PAGE_SIZE, currentInvoicePage * KIOSK_TABLE_PAGE_SIZE) : linkedInvoices).map((inv) => {
               const paid = Number(inv.paid_amount || 0);
               const total = Number(inv.amount || 0);
               const rem = Number(inv.remaining_amount || 0);
               const pct = total > 0 ? Math.round((paid / total) * 100) : 0;
-              const closed = (inv.status || '').toLowerCase() === 'paid';
+              const status = (inv.status || '').toLowerCase();
+              const closed = status === 'paid';
+              const statusLabel = { paid: 'Voldaan', unpaid: 'Open', partial: 'Deels betaald', overdue: 'Achterstallig', cancelled: 'Geannuleerd' }[status] || inv.status || 'Onbekend';
               return (
                 <div key={inv.id} className="px-4 py-3" data-testid={`plan-linked-inv-${inv.id}`}>
                   <div className="flex items-center gap-3">
@@ -1019,6 +983,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                       <p className="text-xs text-slate-500 mt-0.5">
                         {fmtMoney(paid, inv.currency)} van {fmtMoney(total, inv.currency)} betaald
                       </p>
+                      <p className="text-xs text-slate-500">{statusLabel}</p>
                     </div>
                     <div className="text-right shrink-0">
                       <p className={`text-base font-black ${closed ? 'text-emerald-600' : 'text-slate-900'}`}>
@@ -1034,7 +999,8 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                 </div>
               );
             })}
-          </div>}
+          </div>
+          {desktopPopup && <div className="p-4"><KioskTablePagination count={linkedInvoices.length} page={currentInvoicePage} setPage={setInvoicePage} unit="facturen" label="Pagina's gekoppelde facturen" /></div>}
         </div>
       )}
 
@@ -1047,45 +1013,14 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
               className="text-xs font-bold text-red-600 hover:text-red-700">Annuleren</button>
           )}
         </div>
-        {desktopPopup ? (
-          <div className="space-y-4 p-4">
-            <UtilityTable testId="plan-installments-table">
-              <thead className="hidden bg-slate-100 text-sm font-bold text-slate-700 md:table-header-group"><tr>
-                <th scope="col" className="w-[15%] border-r border-slate-200 px-3 py-4">Termijn</th>
-                <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Vervaldatum</th>
-                <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Bedrag</th>
-                <th scope="col" className="w-[20%] border-r border-slate-200 px-3 py-4">Status</th>
-                <th scope="col" className="w-[25%] px-3 py-4">Actie</th>
-              </tr></thead>
-              <tbody className="block md:table-row-group">
-                {plan.installments.slice((currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentInstallmentPage * KIOSK_TABLE_PAGE_SIZE).map((item, index) => {
-                  const isOverdue = item.status === 'pending' && item.due_date < new Date().toISOString().slice(0, 10);
-                  const isNext = (currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE + index === firstPendingIdx;
-                  const amount = isNext && plan.next_due_amount != null ? plan.next_due_amount : item.amount;
-                  const label = item.status === 'paid' ? 'Betaald' : item.status === 'cancelled' ? 'Geannuleerd' : isOverdue ? 'Achterstallig' : item.status === 'pending' ? 'Openstaand' : (item.status || 'Onbekend');
-                  const style = item.status === 'paid' ? 'bg-emerald-50 text-emerald-700' : item.status === 'cancelled' ? 'bg-slate-100 text-slate-600' : isOverdue ? 'bg-red-100 text-red-700' : 'bg-orange-50 text-orange-700';
-                  return <tr key={item.sequence} className={utilityRowClass} data-testid={`plan-inst-row-${item.sequence}`}>
-                    <UtilityCell label="Termijn" className="font-bold">{item.sequence}</UtilityCell>
-                    <UtilityCell label="Vervaldatum">{item.due_date}</UtilityCell>
-                    <UtilityCell label="Bedrag">{fmtMoney(amount, plan.currency)}</UtilityCell>
-                    <UtilityCell label="Status"><span className={`inline-flex rounded-full px-2 py-1 text-xs font-bold ${style}`}>{label}</span>{item.paid_at && <span className="ml-2 text-xs text-slate-500">{new Date(item.paid_at).toLocaleDateString('nl-NL')}</span>}</UtilityCell>
-                    <UtilityCell label="Actie" className="md:border-r-0">{item.status === 'pending' && plan.status === 'active' ? (
-                      <button type="button" onClick={() => payTermijn(item.sequence)} disabled={busy} data-testid={`plan-pay-${item.sequence}`}
-                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-200 bg-white px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-50 disabled:opacity-50">Markeer betaald</button>
-                    ) : '—'}</UtilityCell>
-                  </tr>;
-                })}
-              </tbody>
-            </UtilityTable>
-            <KioskTablePagination count={plan.installments.length} page={currentInstallmentPage} setPage={setInstallmentPage} unit="termijnen" label="Pagina's termijnen" />
-          </div>
-        ) : <div className="divide-y divide-slate-100">
-          {plan.installments.map((i, idx) => {
+        <div className="divide-y divide-slate-100">
+          {(desktopPopup ? plan.installments.slice((currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentInstallmentPage * KIOSK_TABLE_PAGE_SIZE) : plan.installments).map((i, idx) => {
             const today = new Date().toISOString().slice(0, 10);
             const isOverdue = i.status === 'pending' && i.due_date < today;
+            const installmentStatus = i.status === 'paid' ? 'Betaald' : i.status === 'cancelled' ? 'Geannuleerd' : isOverdue ? 'Achterstallig' : i.status === 'pending' ? 'Openstaand' : (i.status || 'Onbekend');
             // Bepaal de eerst-openstaande termijn; alleen die krijgt de
             // effectieve (gecapte) bedrag-weergave.
-            const isNext = idx === firstPendingIdx;
+            const isNext = (desktopPopup ? (currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE + idx : idx) === firstPendingIdx;
             const effAmount = isNext && plan.next_due_amount != null
               ? plan.next_due_amount : i.amount;
             return (
@@ -1110,6 +1045,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                     Vervaldatum: {i.due_date}
                     {i.paid_at && ` · Betaald ${new Date(i.paid_at).toLocaleDateString('nl-NL')}`}
                   </p>
+                  <p className="text-xs text-slate-500">{installmentStatus}</p>
                 </div>
                 {i.status === 'pending' && plan.status === 'active' && (
                   <button onClick={() => payTermijn(i.sequence)} disabled={busy}
@@ -1121,7 +1057,8 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
               </div>
             );
           })}
-        </div>}
+        </div>
+        {desktopPopup && <div className="p-4"><KioskTablePagination count={plan.installments.length} page={currentInstallmentPage} setPage={setInstallmentPage} unit="termijnen" label="Pagina's termijnen" /></div>}
       </div>
       )}
     </div>

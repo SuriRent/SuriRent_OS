@@ -3,6 +3,7 @@ import villaM from '../ui-villa-m.png';
 import { fmtAmount } from '../pages/vastgoed/admin/invoices/helpers';
 import { CreditBadge, SeverityPills } from './KioskInvoiceExtras';
 import { TenantPhoto } from './KioskFx';
+import KioskTablePagination from './KioskTablePagination';
 
 const NAVY = 'text-[#1B2A5C]';
 const money = (v, c) => `${c || 'SRD'} ${fmtAmount(v, c)}`;
@@ -65,7 +66,7 @@ export function UiStat({ Icon, tone, label, value, bar, barTone, testId }) {
 
 export function UiInvoicesList({
   groups, s, month, q, setQ, tab, setTab, tabs, severity, setSeverity, data, error, credits, creditOf,
-  onOpen, onRemind, generate, busy,
+  onOpen, onRemind, generate, busy, page, setPage, pageSize,
 }) {
   return (
     <div className="space-y-3 pb-12" data-testid="kiosk-ui-invoices">
@@ -77,7 +78,7 @@ export function UiInvoicesList({
             <p className="text-sm text-slate-500">Openstaand en betaalde facturen</p>
           </div>
           <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]">
-            {groups.length} {groups.length === 1 ? 'huurder' : 'huurders'}
+            {data?.total ?? groups.length} {(data?.total ?? groups.length) === 1 ? 'huurder' : 'huurders'}
           </span>
         </div>
         <button type="button" onClick={generate} disabled={busy} data-testid="kiosk-inv-generate-mobile"
@@ -146,6 +147,10 @@ export function UiInvoicesList({
         </div>
         {data && !error && groups.length === 0 && (
           <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="kiosk-inv-empty">Geen facturen gevonden.</p>
+        )}
+        {data && !error && data.total > pageSize && (
+          <KioskTablePagination count={data.total} page={page} setPage={setPage} pageSize={pageSize}
+            unit="huurders" label="Pagina's facturen" />
         )}
       </section>
     </div>
