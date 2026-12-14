@@ -17035,7 +17035,7 @@ async def update_contract_template(body: ContractTemplateUpdate, user=Depends(re
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
     articles = [article.model_dump() for article in body.articles]
-    allowed = {"adres", "appartement", "huurprijs", "huurprijs_woorden", "ingangsdatum"}
+    allowed = {"adres", "appartement", "huurprijs", "huurprijs_woorden", "ingangsdatum", "betaaldag"}
     for article in articles:
         for text in [article["title"], *article["paragraphs"]]:
             if not text.strip() or len(text) > 10000:
@@ -17085,7 +17085,7 @@ class ContractOut(BaseModel):
     apartment_number: Optional[str] = None
     start_date: str
     end_date: Optional[str] = ""
-    payment_day: Optional[int] = 1
+    payment_day: Optional[int] = None
     deposit_amount: float = 0.0
     landlord: Optional[str] = ""
     terms: Optional[str] = ""
@@ -17098,15 +17098,16 @@ class ContractOut(BaseModel):
     created_at: str
 
 
-def _contract_payment_day(invoicing: dict | None) -> int:
+def _contract_payment_day(invoicing: dict | None) -> Optional[int]:
     """Use the configured next-month due day as the default contract payment day."""
     invoicing = invoicing or {}
     if invoicing.get("mode") != "due_next_month":
-        return 1
+        return None
     try:
-        return max(1, min(31, int(invoicing.get("due_day") or 10)))
-    except (TypeError, ValueError):
-        return 10
+        day = int(invoicing["due_day"])
+        return day if 1 <= day <= 31 else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 async def _next_seq(key: str) -> int:
@@ -17157,6 +17158,8 @@ async def create_contract(body: ContractIn, user=Depends(get_current_user)):
     if payment_day is None:
         settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "invoicing": 1})
         payment_day = _contract_payment_day((settings or {}).get("invoicing"))
+    if payment_day is None:
+        raise HTTPException(status_code=400, detail="Kies een betaaldag voor dit contract.")
     year = now_utc().year
     seq = await _next_seq(f"contract_{year}")
     doc = {
@@ -17193,6 +17196,32 @@ async def delete_contract(contract_id: str, user=Depends(get_current_user)):
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contract niet gevonden")
     return {"ok": True}
+
+
+class ContractPaymentDayUpdate(BaseModel):
+    payment_day: int = Field(ge=1, le=31)
+    expected_payment_day: Optional[int] = Field(default=None, ge=1, le=31)
+
+
+@api.put("/contracts/{contract_id}/payment-day")
+async def update_contract_payment_day(contract_id: str, body: ContractPaymentDayUpdate,
+                                      user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    if body.payment_day == body.expected_payment_day:
+        raise HTTPException(status_code=400, detail="De betaaldag is niet gewijzigd")
+    from pymongo import ReturnDocument
+    updated = await db.contracts.find_one_and_update(
+        {"id": contract_id, "company_id": cid, "status": "draft", "signed_at": None,
+         "payment_day": body.expected_payment_day},
+        {"$set": {"payment_day": body.payment_day, "sign_token": secrets.token_urlsafe(24)}},
+        projection={"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not updated:
+        raise HTTPException(status_code=409, detail="Contract gewijzigd, niet gevonden of al ondertekend. Vernieuw het overzicht.")
+    return await _enrich_contract(updated)
 
 
 @api.get("/contracts/{contract_id}/pdf")
@@ -17294,6 +17323,8 @@ async def contract_pdf_preview(body: ContractPreviewIn, user=Depends(get_current
     if payment_day is None:
         settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "invoicing": 1})
         payment_day = _contract_payment_day((settings or {}).get("invoicing"))
+    if payment_day is None:
+        raise HTTPException(status_code=400, detail="Kies een betaaldag voor dit contract.")
     c = {
         "id": "preview",
         "contract_number": "PREVIEW",
@@ -17363,6 +17394,8 @@ async def contract_do_sign(token: str, body: SignIn, request: Request):
         raise HTTPException(status_code=404, detail="Link ongeldig")
     if c.get("signed_at"):
         raise HTTPException(status_code=400, detail="Contract is al ondertekend")
+    if type(c.get("payment_day")) is not int or not 1 <= c["payment_day"] <= 31:
+        raise HTTPException(status_code=400, detail="De betaaldag ontbreekt. Vraag de verhuurder om het concept te corrigeren en een nieuwe link te sturen.")
     ip = request.client.host if request.client else "—"
     sig = body.signature_png or None
     if not sig or not sig.startswith("data:image/png;base64,") or len(sig) > 400_000:
@@ -17381,7 +17414,7 @@ async def contract_do_sign(token: str, body: SignIn, request: Request):
     if not tenant or not apartment:
         raise HTTPException(status_code=404, detail="Huurder of appartement voor het contract niet gevonden")
     signed_at = iso(now_utc())
-    signed_contract = {**c, "signed_at": signed_at, "signed_by": body.signed_by,
+    signed_contract = {**c, "_generating_signature": True, "signed_at": signed_at, "signed_by": body.signed_by,
                        "signature_png": sig, "status": "active"}
     pdf = await _contract_pdf_bytes(signed_contract, tenant, apartment)
     if len(pdf) > 8_000_000:
@@ -17405,7 +17438,7 @@ async def contract_do_sign(token: str, body: SignIn, request: Request):
         projection={"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0}, return_document=ReturnDocument.AFTER,
     )
     if not updated:
-        raise HTTPException(status_code=400, detail="Contract is al ondertekend")
+        raise HTTPException(status_code=409, detail="Contract is ondertussen gewijzigd of ondertekend. Open de actuele ondertekenlink.")
     if delivery["status"] == "pending":
         asyncio.create_task(_process_contract_delivery(updated["id"]))
     return await _enrich_contract(updated)
