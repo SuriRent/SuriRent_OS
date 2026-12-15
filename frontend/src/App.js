@@ -336,6 +336,8 @@ function MarketingRoutes() {
       <Route path="/contact" element={<MarketingLanding />} />
       <Route path="/over-ons" element={<MarketingLanding />} />
       <Route path="/handleiding" element={<MarketingLanding />} />
+      <Route path="/kennisbank/huuradministratie-suriname" element={<MarketingLanding />} />
+      <Route path="/kennisbank/huurinkomsten-bijhouden" element={<MarketingLanding />} />
       <Route path="/app/download" element={<MarketingLanding />} />
       <Route path="/algemene-voorwaarden" element={<MarketingLanding />} />
       <Route path="/privacy" element={<MarketingLanding />} />
@@ -488,6 +490,8 @@ function HybridRoutes() {
       <Route path="/contact" element={<MarketingLanding />} />
       <Route path="/over-ons" element={<MarketingLanding />} />
       <Route path="/handleiding" element={<MarketingLanding />} />
+      <Route path="/kennisbank/huuradministratie-suriname" element={<MarketingLanding />} />
+      <Route path="/kennisbank/huurinkomsten-bijhouden" element={<MarketingLanding />} />
       <Route path="/app/download" element={<MarketingLanding />} />
       <Route path="/algemene-voorwaarden" element={<MarketingLanding />} />
       <Route path="/privacy" element={<MarketingLanding />} />

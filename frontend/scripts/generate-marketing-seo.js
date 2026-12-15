@@ -56,8 +56,10 @@ function buildMarketingSeo(buildDir, configuredHost = '') {
         `<meta ${attribute}="${name}" content="${escapeHtml(value)}" />`);
     }
     html = replaceOne(html, /<link rel="canonical"[^>]*>/i, `<link rel="canonical" href="${escapeHtml(url)}" />`);
+    const sections = (page.sections || []).map(({ heading, body }) =>
+      `<section><h2>${escapeHtml(heading)}</h2><p>${escapeHtml(body)}</p></section>`).join('');
     html = replaceOne(html, /<noscript>[\s\S]*?<\/noscript>/i,
-      `<noscript><style>#__pwa_splash{display:none!important}body{background:#fff!important;color:#0b1b3f;font:16px/1.6 sans-serif;margin:2rem}</style><main><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.summary)}</p><p>JavaScript is nodig voor de volledige website en app.</p><nav aria-label="Pagina's">${nav}</nav></main></noscript>`);
+      `<noscript><style>#__pwa_splash{display:none!important}body{background:#fff!important;color:#0b1b3f;font:16px/1.6 sans-serif;margin:2rem}</style><main><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.summary)}</p>${sections}<p>JavaScript is nodig voor de volledige website en app.</p><nav aria-label="Pagina's">${nav}</nav></main></noscript>`);
     fs.writeFileSync(path.join(output, file), html);
     map.push(`    "1:${route}" /__marketing-seo/${file};`);
     if (route !== '/') map.push(`    "1:${route}/" /__marketing-seo/${file};`);
