@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, Loader2, Wallet, X } from 'lucide-react';
+import { CheckCircle2, ClipboardCheck, Loader2, Wallet, X } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 
@@ -145,10 +145,10 @@ export default function CashReconciliation({ onChanged, triggerTarget }) {
     aria-label={triggerTarget ? `${triggerLabel} — ${status}` : undefined}
     title={triggerTarget ? `Kluiscontrole: ${status}` : undefined}
     data-testid="cash-reconciliation-start"
-    className={`min-h-9 shrink-0 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 ${triggerTarget ? '!w-auto whitespace-nowrap' : ''}`}>
-    {triggerLabel}
+    className={`min-h-9 shrink-0 bg-slate-900 text-xs font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 ${triggerTarget ? 'relative inline-flex h-10 w-10 items-center justify-center rounded-xl' : 'rounded-lg px-3'}`}>
+    {triggerTarget ? <ClipboardCheck aria-hidden="true" className="h-5 w-5" /> : triggerLabel}
     {triggerTarget && needsAttention && <span aria-hidden="true" data-testid="cash-reconciliation-indicator"
-      className="ml-2 inline-block h-2.5 w-2.5 rounded-full bg-orange-400 align-middle motion-safe:animate-pulse" />}
+      className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-orange-400 ring-2 ring-white motion-safe:animate-pulse" />}
   </button>;
 
   return (

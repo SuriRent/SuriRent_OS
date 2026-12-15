@@ -74,7 +74,8 @@ test.each([
     expect(host.querySelector('[data-testid="cash-reconciliation"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="cash-reconciliation-start"]')).toBeNull();
     expect(header.querySelector('[data-testid="cash-reconciliation-start"]').disabled).toBe(false);
-    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').textContent).toBe('Kascontrole');
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').querySelector('svg')).not.toBeNull();
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').getAttribute('aria-label')).toContain('Kascontrole');
     expect(header.querySelector('[data-testid="cash-reconciliation-start"]').getAttribute('aria-label')).toContain('Nog niet geteld');
     expect(header.querySelector('[data-testid="cash-reconciliation-indicator"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="cash-reconciliation-status"]')).toBeNull();
