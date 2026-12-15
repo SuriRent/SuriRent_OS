@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 
 const METHODS = [
   ['cash', 'Contant'],
@@ -29,6 +30,16 @@ export default function CashMethodSummary({ summary, loading, error, desktop, Cu
   };
 
   return <section className="space-y-2" data-testid="cash-method-summary">
+    <div className="flex items-center justify-between gap-2 px-1">
+      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Kasgeld per valuta</h3>
+      {!error && !loading && summary && <button type="button" onClick={() => setExpanded((value) => !value)}
+        aria-expanded={expanded} aria-label={expanded ? 'Betaalmethoden verbergen' : 'Betaalmethoden tonen'}
+        className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-[#FF5C00]"
+        data-testid="cash-methods-toggle">
+        <span>{expanded ? 'Details verbergen' : 'Details tonen'}</span>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+      </button>}
+    </div>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {!error && loading && <p className="text-sm text-slate-500">Overzicht laden…</p>}
     {!error && !loading && summary && <>
@@ -66,11 +77,6 @@ export default function CashMethodSummary({ summary, loading, error, desktop, Cu
           </div>
         ))}
       </div>
-      <button type="button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}
-        className="min-h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
-        data-testid="cash-methods-toggle">
-        {expanded ? 'Betaalmethoden verbergen' : 'Betaalmethoden bekijken'}
-      </button>
       {summary.cash_error && <p role="alert" className="text-sm text-red-700">{summary.cash_error}</p>}
     </>}
   </section>;
