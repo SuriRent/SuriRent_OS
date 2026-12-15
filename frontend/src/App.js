@@ -161,7 +161,7 @@ function BrandedRouteTree() {
 }
 
 export function Protected({ children }) {
-  const { user, loading } = useAuth();
+  const { user, loading, registrationReset } = useAuth();
   const location = useLocation();
   // Hide de HTML PWA splash zodra auth klaar is (user of niet — we
   // gaan hoe dan ook renderen: content OF redirect naar /login).
@@ -176,6 +176,9 @@ export function Protected({ children }) {
     return <div className="min-h-screen" style={{ background: 'transparent' }} />;
   }
   if (!user) {
+    if (registrationReset) {
+      return <Navigate to={isMarketingHost() ? '/?register=1' : '/login?view=register'} replace />;
+    }
     // Preserve branded slug context. Wanneer de admin afmeldt vanaf
     // `/<slug>/admin/...` sturen we hem naar `/<slug>/login` ipv de
     // generieke `/login` (anders verliest hij zijn bedrijfs-kleuren/PIN).

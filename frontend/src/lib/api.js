@@ -89,7 +89,7 @@ api.interceptors.response.use(
           'ongeldig token type', 'gebruiker niet gevonden',
         ].some((message) => detail.includes(message));
         if (isAuthFailure && !isTenantContext && !isKioskContext) {
-          try { window.dispatchEvent(new CustomEvent('surirent:auth-error')); } catch { /* noop */ }
+          try { window.dispatchEvent(new CustomEvent('surirent:auth-error', { detail: { reason: detail, url } })); } catch { /* noop */ }
         }
       }
     }

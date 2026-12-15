@@ -30,9 +30,27 @@ export function registrationCheckoutPath(invoiceId, provider, method, back = '/a
   return `/saas/uni5pay/${id}?method=${encodeURIComponent(method)}&back=${returnTo}`;
 }
 
-export function savePendingGoogleRegistration(plan, mode = 'paid') {
+export function validRegistrationPhone(value) {
+  const phone = value.trim();
+  const digits = phone.replace(/[^0-9]/g, '');
+  return /^\+?[0-9\s().-]+$/.test(phone) && digits.length >= 6 && digits.length <= 15;
+}
+
+export function clearPendingGoogleRegistration() {
+  sessionStorage.removeItem('pending_google_registration_plan');
+  sessionStorage.removeItem('pending_google_registration_mode');
+  sessionStorage.removeItem('pending_google_registration_contact');
+  localStorage.removeItem('pending_google_registration_plan');
+}
+
+export function savePendingGoogleRegistration(plan, mode = 'paid', contact) {
   try {
     sessionStorage.setItem('pending_google_registration_plan', plan || 'starter');
     sessionStorage.setItem('pending_google_registration_mode', mode);
-  } catch { /* ignore */ }
+    if (contact) sessionStorage.setItem('pending_google_registration_contact', JSON.stringify(contact));
+    else sessionStorage.removeItem('pending_google_registration_contact');
+    return true;
+  } catch {
+    return false;
+  }
 }

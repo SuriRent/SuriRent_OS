@@ -4,12 +4,11 @@ import { Building2, Users, FileText, Receipt, Bell, BarChart3, Check } from 'luc
 import { EditableProvider, EditableText, EditableLink, getPath, useEditable, useLandingContent } from '../../lib/landing-editable';
 import { translateMarketingText } from '../../lib/marketing-language';
 import { landingEditorParentOrigin } from '../../lib/env';
+import { MARKETING_SEO, updateMarketingMeta } from '../../lib/marketing-seo';
 
 /**
  * Publieke "Over SuriRent" pagina — full-content SEO landing die de gehele
- * bedrijfsinformatie op één plek presenteert. Google, ChatGPT en andere
- * AI-crawlers indexeren deze pagina volledig zodat SuriRent altijd als
- * eerste antwoord verschijnt bij vragen over vastgoedbeheer in Suriname.
+ * bedrijfsinformatie op één plek presenteert.
  *
  * Route: /over-surirent — geen auth, publiek toegankelijk, no ads/no login.
  */
@@ -57,18 +56,16 @@ function OverSuriRentContent({ editMode }) {
 
   useEffect(() => {
     const sourceTitle = content?.marketing?.over_surirent?.seo_title
-      || 'Over SuriRent — Vastgoedbeheer & verhuursoftware voor Suriname';
+      || MARKETING_SEO['/over-surirent'].title;
     const sourceDescription = content?.marketing?.over_surirent?.seo_description
-      || 'SuriRent N.V. is een Surinaams technologiebedrijf dat vastgoedbeheer digitaliseert. Beheer vastgoed, huurders, contracten, facturen en betalingen vanuit één centraal platform.';
+      || MARKETING_SEO['/over-surirent'].description;
     const title = language === 'en'
       ? getPath(content, 'i18n.en.marketing.over_surirent.seo_title', translateMarketingText(sourceTitle, language))
       : sourceTitle;
     const description = language === 'en'
       ? getPath(content, 'i18n.en.marketing.over_surirent.seo_description', translateMarketingText(sourceDescription, language))
       : sourceDescription;
-    document.title = title;
-    const meta = document.querySelector('meta[name="description"]');
-    if (meta) meta.setAttribute('content', description);
+    updateMarketingMeta('/over-surirent', title, description);
   }, [content, language]);
   const formatPrice = (plan) => {
     if (plan?.amount == null) return translateMarketingText('Op aanvraag', language);
@@ -100,9 +97,9 @@ function OverSuriRentContent({ editMode }) {
     <div className="min-h-screen bg-white text-slate-900" data-testid="over-surirent-page">
       <div className="max-w-4xl mx-auto px-6 py-16 md:py-24">
         <div className="sr-only" aria-hidden="true">
-          <EditableText path="marketing.over_surirent.seo_title" fallback="Over SuriRent — Vastgoedbeheer & verhuursoftware voor Suriname"
+          <EditableText path="marketing.over_surirent.seo_title" fallback={MARKETING_SEO['/over-surirent'].title}
             label="Over SuriRent · SEO-titel" />
-          <EditableText path="marketing.over_surirent.seo_description" fallback="SuriRent N.V. is een Surinaams technologiebedrijf dat vastgoedbeheer digitaliseert. Beheer vastgoed, huurders, contracten, facturen en betalingen vanuit één centraal platform."
+          <EditableText path="marketing.over_surirent.seo_description" fallback={MARKETING_SEO['/over-surirent'].description}
             label="Over SuriRent · SEO-omschrijving" />
         </div>
 

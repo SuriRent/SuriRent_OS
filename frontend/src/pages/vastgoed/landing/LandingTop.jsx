@@ -279,24 +279,26 @@ export function LandingHero({ onDemo, onRegister, apk, apkLoading, apkError, exe
       <div className="absolute inset-0 bg-gradient-to-r from-[#FBF8F5] via-[#FBF8F5]/90 lg:via-[#FBF8F5]/60 to-transparent" />
       <div className="relative max-w-[1440px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px] pt-10 lg:pt-12 xl:pt-11 2xl:pt-12 pb-12 lg:pb-14 xl:pb-[50px] 2xl:pb-14 grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,640px),minmax(0,1fr)] xl:grid-cols-[minmax(0,55%),minmax(0,1fr)] gap-8 xl:gap-10 2xl:gap-12 items-center">
         <div>
-          <EditableText path="v3.hero.eyebrow" fallback="Vastgoed Suite · Suriname 2026" as="p"
+          <EditableText path="v3.hero.eyebrow" fallback="Voor verhuurders en vastgoedbeheerders" as="p"
             className="inline-block px-3.5 py-1.5 rounded-md bg-[#FCE9DC] text-[12px] font-black tracking-[0.14em] uppercase text-[#E65300]" />
           <h1 className="mt-5 font-black tracking-[-0.035em] leading-[1.02] text-[clamp(2.5rem,4.6vw,4.1rem)] xl:text-[clamp(2.5rem,4.8vw,4.3rem)] 2xl:text-[clamp(2.5rem,4.9vw,4.4rem)]" style={{ color: NAVY }} data-testid="hero-title">
-            <EditableText path="v3.hero.title_line1" fallback="Beheer al uw" as="span" />
-            <br /><EditableText path="v3.hero.title_highlight" fallback="appartementen." as="span" className="text-[#FF5C00]" />
-            <br /><EditableText path="v3.hero.title_line3" fallback="Snel, overzichtelijk." as="span" />
+            <EditableText path="v3.hero.title_line1" fallback="Software voor" as="span" />
+            <br /><EditableText path="v3.hero.title_highlight" fallback="verhuurders" as="span" className="text-[#FF5C00]" />
+            <br /><EditableText path="v3.hero.title_line3" fallback="en beheerders." as="span" />
           </h1>
           <EditableText path="v3.hero.subtitle" multiline as="p"
-            fallback="Huuradministratie, betalingen, contracten, herinneringen en rapportage – allemaal in één systeem."
+            fallback="Beheer zelf uw huurwoningen, huurders, contracten en betalingen op één plek."
             className="mt-6 xl:mt-5 2xl:mt-6 text-lg lg:text-[19px] xl:text-[19px] 2xl:text-[20px] font-semibold text-slate-500 max-w-[480px] xl:max-w-[540px] leading-snug" />
+          <EditableText path="marketing.positioning.notice" fallback="SuriRent is software en biedt zelf geen woningen of percelen te huur of te koop aan." as="p"
+            label="Startpagina · Wat SuriRent aanbiedt" className="mt-3 max-w-[540px] text-sm leading-relaxed text-slate-600" />
           <div className="mt-7 xl:mt-6 2xl:mt-7 flex flex-col sm:flex-row sm:flex-wrap gap-4">
             <button onClick={onDemo} data-testid="hero-cta-action"
               className="inline-flex items-center justify-center gap-3 h-[56px] xl:h-[54px] 2xl:h-[58px] px-10 xl:px-10 2xl:px-12 whitespace-nowrap rounded-xl bg-[#FF5C00] hover:bg-[#E65300] text-white text-[17px] xl:text-[16px] 2xl:text-[18px] font-black shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition-colors">
-              <EditableText path="v3.hero.cta_primary" fallback="Bekijk de demo" as="span" /><ArrowRight className="w-5 h-5" />
+              <EditableText path="v3.hero.cta_primary" fallback="Bekijk de softwaredemo" as="span" /><ArrowRight className="w-5 h-5" />
             </button>
             <button type="button" onClick={onRegister} data-testid="hero-trial-start"
               className="inline-flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#FF5C00] px-6 text-base font-black text-[#E65300] transition-colors hover:bg-orange-50">
-              <EditableText path="marketing.trial_start.button" fallback="Start 14 dagen gratis" as="span" label="Startpagina · Proefperiodeknop" />
+              <EditableText path="marketing.trial_start.button" fallback="Probeer 14 dagen gratis" as="span" label="Startpagina · Proefperiodeknop" />
             </button>
             <HeroDownloadCard apk={apk} apkLoading={apkLoading} apkError={apkError}
               exe={exe} exeLoading={exeLoading} exeError={exeError} pwaInstall={pwaInstall} />
@@ -332,7 +334,7 @@ export function LandingFeatures() {
           <EditableText path="v3.features.title" fallback="Alles wat je nodig hebt voor slim huurbeheer" as="h2"
             className="mt-2 text-3xl lg:text-[34px] font-black tracking-[-0.02em]" style={{ color: NAVY }} />
           <EditableText path="v3.features.subtitle" multiline as="p"
-            fallback="SuriRent is de complete oplossing voor verhuurders in Suriname. Of je nu 5 of 50+ appartementen beheert, wij maken het eenvoudig, efficiënt en overzichtelijk."
+            fallback="Met SuriRent beheren verhuurders en vastgoedbeheerders hun eigen verhuuradministratie overzichtelijk op één plek."
             className="mt-3 text-[15px] text-slate-500 leading-relaxed" />
         </div>
         <div className={`mt-8 grid sm:grid-cols-2 xl:grid-cols-4 gap-5 ${editMode ? '' : 'xl:mt-0'}`}>

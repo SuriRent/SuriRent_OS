@@ -1,0 +1,56 @@
+{
+  "/": {
+    "title": "SuriRent | Software voor verhuurders en vastgoedbeheerders",
+    "description": "Software voor verhuurders en vastgoedbeheerders in Suriname. Beheer zelf huurwoningen, huurders, contracten, facturen en betalingen.",
+    "heading": "Software voor verhuurders en vastgoedbeheerders",
+    "summary": "Met SuriRent beheert u zelf uw huurwoningen, huurders, contracten en betalingen op één plek. SuriRent is software en biedt zelf geen woningen of percelen te huur of te koop aan."
+  },
+  "/functies": {
+    "title": "Functies verhuursoftware | SuriRent Suriname",
+    "description": "Ontdek software voor huuradministratie, huurders, contracten, facturen en betalingen, met een beheerderskiosk en huurdersportaal.",
+    "heading": "Functies van SuriRent verhuursoftware",
+    "summary": "Beheer locaties, woningen, huurders, contracten, facturen en betalingen. Gebruik de beheerderskiosk voor dagelijkse werkzaamheden en het huurdersportaal voor huurzaken. Functies zijn afhankelijk van uw pakket en instellingen."
+  },
+  "/contact": {
+    "title": "Contact over verhuursoftware | SuriRent",
+    "description": "Neem contact op met SuriRent voor vragen, ondersteuning of een demo van onze software voor verhuurders en vastgoedbeheerders.",
+    "heading": "Contact over SuriRent software",
+    "summary": "Heeft u vragen over de software voor verhuurders en vastgoedbeheerders? Mail info@surirent.sr. SuriRent biedt zelf geen woningen of percelen te huur of te koop aan."
+  },
+  "/over-ons": {
+    "title": "Over SuriRent | Verhuursoftware in Suriname",
+    "description": "Lees hoe SuriRent verhuurders en vastgoedbeheerders helpt hun eigen verhuuradministratie overzichtelijk te organiseren.",
+    "heading": "Over SuriRent verhuursoftware",
+    "summary": "SuriRent ontwikkelt software voor verhuurders en vastgoedbeheerders in Suriname. Klanten beheren zelf hun woningen, huurders, contracten en betalingen."
+  },
+  "/over-surirent": {
+    "title": "Over SuriRent | Software voor verhuurders in Suriname",
+    "description": "SuriRent is een Surinaams technologiebedrijf met software voor huuradministratie, contracten, facturen en betalingen.",
+    "heading": "Wat is SuriRent?",
+    "summary": "SuriRent N.V. ontwikkelt verhuursoftware voor verhuurders en vastgoedbeheerders in Suriname. Met het platform beheren klanten hun eigen verhuuradministratie."
+  },
+  "/handleiding": {
+    "title": "Handleiding verhuursoftware | SuriRent",
+    "description": "Lees hoe u SuriRent inricht en de beheerderskiosk, het huurdersportaal en uw verhuuradministratie gebruikt.",
+    "heading": "SuriRent handleiding",
+    "summary": "De handleiding helpt u met de eerste inrichting, het registreren van betalingen, de medewerkerskiosk, het huurdersportaal en het beheer."
+  },
+  "/app/download": {
+    "title": "Download SuriRent | Verhuursoftware als app",
+    "description": "Download de SuriRent-app voor Windows of Android of installeer de webapp op iPhone, iPad en desktop.",
+    "heading": "Download en installeer SuriRent",
+    "summary": "Gebruik SuriRent op uw computer, tablet of telefoon. Bekijk de installatieopties voor de beheerapp, huurderskiosk en het klantenscherm."
+  },
+  "/algemene-voorwaarden": {
+    "title": "Algemene voorwaarden | SuriRent",
+    "description": "Bekijk de conceptvoorwaarden voor het gebruik van SuriRent.",
+    "heading": "Algemene voorwaarden",
+    "summary": "De algemene voorwaarden voor SuriRent zijn momenteel een concept en moeten nog worden gecontroleerd en aangevuld."
+  },
+  "/privacy": {
+    "title": "Privacyverklaring | SuriRent",
+    "description": "Lees de conceptprivacyverklaring over gegevens die bij het gebruik van SuriRent kunnen worden verwerkt.",
+    "heading": "Privacyverklaring",
+    "summary": "De privacyverklaring van SuriRent is momenteel een concept en moet nog worden gecontroleerd en aangevuld."
+  }
+}

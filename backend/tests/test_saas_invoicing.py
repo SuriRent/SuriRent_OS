@@ -92,6 +92,9 @@ class _Collection:
     def find(self, query=None, projection=None):
         return _Cursor([doc for doc in self.documents if _matches(doc, query or {})])
 
+    async def count_documents(self, query):
+        return sum(1 for doc in self.documents if _matches(doc, query))
+
     async def find_one(self, query, projection=None, sort=None):
         matches = [doc for doc in self.documents if _matches(doc, query)]
         if sort and matches:
@@ -182,6 +185,9 @@ class _Database:
     def __getattr__(self, name):
         return self.collections.setdefault(name, _Collection())
 
+    def __getitem__(self, name):
+        return getattr(self, name)
+
 
 @pytest.mark.parametrize("mode", ["trial", "paid"])
 def test_self_service_registration_trial_or_paid(monkeypatch, mode):
@@ -222,10 +228,13 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
         body = RegisterIn(
             name="Tester", email="test@example.com", password="password",
             company_name="Testbedrijf", slug="testbedrijf", country="SR", registration_mode=mode,
+            telefoon=" +597 880 1001 ", address=" Teststraat 1 ",
         )
         result = await server.register(body, None, None)
 
         company = db.companies.documents[0]
+        assert company["telefoon"] == company["billing_sms_phone"] == "+597 880 1001"
+        assert company["address"] == "Teststraat 1"
         assert pdf.call_args.kwargs["trial"] is (mode == "trial")
         if mode == "trial":
             assert result["company"]["billing_status"] == "trial"
@@ -247,6 +256,43 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
         with pytest.raises(HTTPException) as error:
             await server.register(body, None, None)
         assert error.value.status_code == 400
+        if mode == "paid":
+            old_company_id = company["id"]
+            old_user_id = result["user"]["id"]
+            await server.delete_company(old_company_id, {"role": "superadmin"})
+            assert db.users.documents == []
+            assert db.companies.documents == []
+            replacement = await server.register(body, None, None)
+            assert replacement["company"]["slug"] == "testbedrijf"
+            assert replacement["user"]["id"] != old_user_id
+            assert db.companies.documents[0]["id"] != old_company_id
+
+    asyncio.run(scenario())
+
+
+def test_deleted_google_user_session_is_identified_without_overriding_valid_sessions(monkeypatch):
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.user_sessions.documents.append({"session_token": "old-session", "user_id": "deleted-user"})
+        monkeypatch.setattr(server, "db", db)
+        request = SimpleNamespace(
+            cookies={"session_token": "old-session"}, headers={}, query_params={},
+            url=SimpleNamespace(path="/api/auth/me"), method="GET",
+        )
+        with pytest.raises(HTTPException) as error:
+            await server.get_current_user(request)
+        assert error.value.status_code == 401
+        assert error.value.detail == "Gebruiker niet gevonden"
+        request.headers = {"Authorization": "Bearer " + server.create_token({"sub": "other-user", "type": "access"}, 60)}
+        db.users.documents.append({"id": "other-user", "name": "Other", "role": "admin"})
+        assert (await server.get_current_user(request))["id"] == "other-user"
+        request.headers = {}
+        request.cookies = {}
+        with pytest.raises(HTTPException) as error:
+            await server.get_current_user(request)
+        assert error.value.detail == "Niet ingelogd"
 
     asyncio.run(scenario())
 
@@ -263,7 +309,10 @@ def test_google_trial_skips_payment_and_invoice(monkeypatch):
         }))
         payment = AsyncMock()
         monkeypatch.setattr(server, "_require_registration_payment_method", payment)
-        company = await server._create_google_pending_company("Tester", "test@example.com", "tester", "starter", "trial")
+        company = await server._create_google_pending_company(
+            "Tester", "test@example.com", "tester", "starter", "trial",
+            telefoon="+597 880 1001", address="Teststraat 1",
+        )
         assert company["billing_status"] == "trial"
         assert company["trial_requires_consent"] is True
         assert datetime.fromisoformat(company["trial_ends_at"]) - datetime.fromisoformat(company["trial_started_at"]) == timedelta(days=14)
@@ -273,7 +322,7 @@ def test_google_trial_skips_payment_and_invoice(monkeypatch):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("existing", ["new", "existing", "orphan", "insert_failure"])
+@pytest.mark.parametrize("existing", ["new", "existing", "orphan", "insert_failure", "missing_contact", "missing_address"])
 def test_google_trial_callback_preserves_existing_accounts(monkeypatch, existing):
     import httpx
     import server
@@ -316,9 +365,20 @@ def test_google_trial_callback_preserves_existing_accounts(monkeypatch, existing
         monkeypatch.setattr(server, "_require_registration_payment_method", payment)
         monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
         monkeypatch.setattr(server, "_invalidate_prior_sessions", AsyncMock())
-        body = server.GoogleCallbackIn(session_id="test", plan="starter", registration_mode="trial")
+        contact = {} if existing in ("existing", "orphan", "missing_contact") else {
+            "telefoon": " +597 880 1001 ", "address": " Teststraat 1 ", "company_name": "Testbedrijf",
+        }
+        if existing == "missing_address":
+            contact["address"] = "   "
+        body = server.GoogleCallbackIn(session_id="test", plan="starter", registration_mode="trial", **contact)
         request = SimpleNamespace(cookies={})
-        if existing == "orphan":
+        if existing in ("missing_contact", "missing_address"):
+            with pytest.raises(HTTPException) as error:
+                await server.google_auth_callback(body, request, Response())
+            assert error.value.status_code == 400
+            assert db.companies.documents == []
+            assert len(db.users.documents) == 1
+        elif existing == "orphan":
             with pytest.raises(HTTPException) as error:
                 await server.google_auth_callback(body, request, Response())
             assert error.value.status_code == 409
@@ -334,8 +394,37 @@ def test_google_trial_callback_preserves_existing_accounts(monkeypatch, existing
             if existing == "new":
                 assert result["email"] == "test@example.com"
                 assert db.companies.documents[0]["trial_requires_consent"] is True
+                assert db.companies.documents[0]["name"] == "Testbedrijf"
+                assert db.companies.documents[0]["telefoon"] == "+597 880 1001"
+                assert db.companies.documents[0]["billing_sms_phone"] == "+597 880 1001"
+                assert db.companies.documents[0]["address"] == "Teststraat 1"
         assert db.subscription_invoices.documents == []
         payment.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("phone,address", [
+    ("", "Teststraat 1"), ("   ", "Teststraat 1"), ("abc", "Teststraat 1"),
+    ("12345", "Teststraat 1"), ("+597 880 1001", ""), ("+597 880 1001", "   "),
+])
+def test_registration_rejects_missing_or_invalid_contact_before_writing(monkeypatch, phone, address):
+    import server
+    from models import RegisterIn
+
+    async def scenario():
+        db = _Database()
+        monkeypatch.setattr(server, "db", db)
+        body = RegisterIn(
+            name="Tester", email="test@example.com", password="password",
+            company_name="Testbedrijf", telefoon=phone, address=address,
+        )
+        with pytest.raises(HTTPException) as error:
+            await server.register(body, None, None)
+        assert error.value.status_code == 400
+        assert db.users.documents == []
+        assert db.companies.documents == []
+        assert db.subscription_invoices.documents == []
 
     asyncio.run(scenario())
 

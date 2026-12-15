@@ -33,6 +33,8 @@ De Coolify-deployment gebruikt de services uit `docker-compose.yml`:
 
 Alleen `web` hoeft publiek bereikbaar te zijn. Coolify verzorgt HTTPS en routeert beide domeinen naar containerpoort `80`; de API (`app`) en database blijven intern op het Compose-netwerk. De React-app toont de marketingwebsite op `REACT_APP_MARKETING_HOST` en de inlog-/beheerapp op `REACT_APP_APP_URL`. Nginx geeft `/api/` intern door aan `app`. De backend-healthcheck gebruikt `/api/health`; Nginx geeft die route publiek door als `/api/health`.
 
+De frontend-build maakt voor openbare marketingroutes pagina-specifieke SEO-metadata, een korte tekst voor bezoekers zonder JavaScript en een sitemap. Nginx gebruikt deze pagina's alleen op `REACT_APP_MARKETING_HOST` (standaard `surirent.sr`); app- en bedrijfsroutes houden hun normale SPA-shell. De metadata en samenvattingen zonder JavaScript zijn buildstandaarden uit `frontend/src/lib/marketing-seo.json`: wijzigingen in de live landing-editor worden met JavaScript zichtbaar, maar veranderen deze statische buildstandaarden niet. Werk bij blijvende tekstwijzigingen ook de standaarden bij en maak een nieuwe build.
+
 ## Deployen met Coolify
 
 1. Maak in Coolify een **Docker Compose**-resource aan voor deze repository en gebruik `docker-compose.yml`.

@@ -279,8 +279,8 @@ export default function DesktopRegisterWizard({ onClose, initialPlan }) {
                           </div>
                         )}
                       </Field>
-                      <Field icon={MapPin} label={t.address} optional={t.optional} hint={t.addressHint}>
-                        <IconInput icon={MapPin} value={w.address} onChange={(e) => w.setAddress(e.target.value)} placeholder={t.addressPh} data-testid="register-address" />
+                      <Field icon={MapPin} label={t.address} required>
+                        <IconInput icon={MapPin} value={w.address} onChange={(e) => w.setAddress(e.target.value)} placeholder={t.addressPh} data-testid="register-address" required />
                       </Field>
                     </div>
                   </>
@@ -290,8 +290,8 @@ export default function DesktopRegisterWizard({ onClose, initialPlan }) {
                     <Field icon={User} label={t.name} required hint={t.nameHint}>
                       <IconInput icon={User} value={w.name} onChange={(e) => w.setName(e.target.value)} placeholder={t.namePh} data-testid="register-name" autoFocus />
                     </Field>
-                    <Field icon={Phone} label={t.phone} optional={t.optional} hint={t.phoneHint}>
-                      <IconInput icon={Phone} type="tel" value={w.telefoon} onChange={(e) => w.setTelefoon(e.target.value)} placeholder={t.phonePh} data-testid="register-phone" />
+                    <Field icon={Phone} label={t.phone} required hint={t.phoneHint}>
+                      <IconInput icon={Phone} type="tel" value={w.telefoon} onChange={(e) => w.setTelefoon(e.target.value)} placeholder={t.phonePh} data-testid="register-phone" required />
                     </Field>
                   </div>
                 )}

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from './api';
 import { bootstrapAdminEvents, closeAdminEvents } from './admin-events';
 import { prefetchApi } from './swr';
@@ -29,6 +29,12 @@ function cacheUser(user) {
     if (user?.id) localStorage.setItem(CACHED_USER_KEY, JSON.stringify(user));
     else localStorage.removeItem(CACHED_USER_KEY);
   } catch { /* cached login display is best-effort */ }
+}
+
+function pendingRegistration(user) {
+  return user?._billing_status === 'pending_payment'
+    || user?.active_company?.billing_status === 'pending_payment'
+    || user?.company?.billing_status === 'pending_payment';
 }
 
 /**
@@ -83,8 +89,14 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [activeCompanyId, setActiveCompanyIdState] = useState(() => localStorage.getItem(ACTIVE_COMPANY_KEY) || null);
   const [activeCompany, setActiveCompanyMeta] = useState(null);
+  const [registrationReset, setRegistrationReset] = useState(false);
+  const currentUser = useRef(user);
+  currentUser.current = user;
+  const revalidatingRegistration = useRef(false);
 
   const refresh = useCallback(async () => {
+    const userAtStart = readCachedUser();
+    const tokenAtStart = localStorage.getItem('admin_token');
     try {
       const { data } = await api.get('/auth/me');
       try {
@@ -94,6 +106,7 @@ export function AuthProvider({ children }) {
       } catch { /* cookie authentication remains available */ }
       const userData = { ...data };
       delete userData.access_token;
+      setRegistrationReset(false);
       setUser(userData);
       cacheUser(userData);
       // Resolve active company meta from /me
@@ -119,7 +132,23 @@ export function AuthProvider({ children }) {
         }
       } catch { /* ignore */ }
       return userData;
-    } catch {
+    } catch (error) {
+      if (error?.response?.status === 401
+          && error.response.data?.detail === 'Gebruiker niet gevonden'
+          && pendingRegistration(userAtStart)
+          && readCachedUser()?.id === userAtStart.id
+          && localStorage.getItem('admin_token') === tokenAtStart) {
+        localStorage.removeItem('admin_token');
+        localStorage.removeItem(ACTIVE_COMPANY_KEY);
+        localStorage.setItem('auto_login_paused', '1');
+        cacheUser(null);
+        setActiveCompanyIdState(null);
+        setActiveCompanyMeta(null);
+        setUser(null);
+        setRegistrationReset(true);
+        closeAdminEvents();
+        return null;
+      }
       const me = await autoLoginWithSaved();
       const retainedUser = me || readCachedUser();
       setUser(retainedUser);
@@ -134,6 +163,19 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  useEffect(() => {
+    const revalidate = (event) => {
+      if (event.detail?.reason !== 'gebruiker niet gevonden'
+          || event.detail?.url?.startsWith('/auth/me')
+          || !pendingRegistration(currentUser.current)
+          || revalidatingRegistration.current) return;
+      revalidatingRegistration.current = true;
+      refresh().finally(() => { revalidatingRegistration.current = false; });
+    };
+    window.addEventListener('surirent:auth-error', revalidate);
+    return () => window.removeEventListener('surirent:auth-error', revalidate);
+  }, [refresh]);
 
   const setActiveCompany = useCallback((cid) => {
     if (cid) {
@@ -159,6 +201,7 @@ export function AuthProvider({ children }) {
       return data;
     }
     if (data?.token) localStorage.setItem('admin_token', data.token);
+    setRegistrationReset(false);
     localStorage.removeItem('kiosk_staff');
     const userData = {
       ...data.user,
@@ -215,6 +258,7 @@ export function AuthProvider({ children }) {
       throw new Error('Dit account heeft geen superadmin-PIN ingesteld.');
     }
     localStorage.setItem('admin_token', data.access_token);
+    setRegistrationReset(false);
     cacheUser(data.user);
     localStorage.removeItem(ACTIVE_COMPANY_KEY);
     setActiveCompanyIdState(null);
@@ -233,6 +277,8 @@ export function AuthProvider({ children }) {
   const register = async (payload) => {
     const { data } = await api.post('/auth/register', payload);
     if (data?.token) localStorage.setItem('admin_token', data.token);
+    setRegistrationReset(false);
+    try { localStorage.removeItem('auto_login_paused'); } catch { /* ignore */ }
     const userData = {
       ...data.user,
       active_company: data.company || null,
@@ -291,7 +337,7 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider value={{
       user, loading, login, loginSuperadminPin, register, logout, refresh,
-      activeCompanyId, activeCompany, setActiveCompany,
+      activeCompanyId, activeCompany, setActiveCompany, registrationReset,
     }}>
       {children}
     </AuthContext.Provider>
