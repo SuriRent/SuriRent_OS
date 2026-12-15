@@ -4374,13 +4374,8 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
         };
         return (
           <div data-testid="kasgeld-fx" data-kasgeld-desktop={desktop || undefined} className="space-y-4">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Kasgeld per valuta</h3>
-              <div data-testid="cash-balance-history-control">{cashBalanceHistoryControl}</div>
-            </div>
             <CashMethodSummary summary={methodSummary} loading={loading} error={err} desktop={desktop} CurrencyFlag={CurrencyFlag} />
             {cashReconciliationPanel}
-            {cashBalanceHistoryPanel}
             <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
