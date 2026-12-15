@@ -37,7 +37,7 @@ const CashArt = () => (
 );
 
 // Vaste acties staan buiten de scrollinhoud om geneste fixed-voetbalken op iOS te vermijden.
-export default function KioskUiAdminPage({ title, label, subtitle = 'Beheer deze gegevens', Icon, newItem, newItemFixed = false, onBack, onClose, testId, children, art, bare }) {
+export default function KioskUiAdminPage({ title, label, subtitle = 'Beheer deze gegevens', Icon, newItem, newItemFixed = false, onBack, onClose, testId, children, art, bare, headerExtra }) {
   useEffect(() => {
     document.body.classList.add('kiosk-popup-active');
     return () => document.body.classList.remove('kiosk-popup-active');
@@ -69,10 +69,13 @@ export default function KioskUiAdminPage({ title, label, subtitle = 'Beheer deze
                 <p className="mt-1 truncate text-sm leading-tight text-slate-500">{subtitle}</p>
               </div>
             </div>
-            <button type="button" onClick={onClose} data-testid={`${testId}-close`} aria-label="Sluiten"
-              className="w-10 h-10 shrink-0 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
-              <X className="w-5 h-5 text-slate-700" strokeWidth={2.5} />
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {headerExtra}
+              <button type="button" onClick={onClose} data-testid={`${testId}-close`} aria-label="Sluiten"
+                className="w-10 h-10 shrink-0 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
+                <X className="w-5 h-5 text-slate-700" strokeWidth={2.5} />
+              </button>
+            </div>
           </div>
         ) : <UiBar title={title} onBack={onBack} testId="kiosk-admin-page-back" />)}
         {!bare && !onClose && <UiHero art={art === 'cash' ? <CashArt /> : undefined} icon={Icon ? <Icon className="w-7 h-7" strokeWidth={2} /> : null} title={`${label || title} Overzicht`} />}

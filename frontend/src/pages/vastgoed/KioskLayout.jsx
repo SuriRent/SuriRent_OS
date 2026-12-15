@@ -4170,7 +4170,7 @@ function CurrencyFlag({ currency }) {
 //   GET /kiosk/kasgeld         → laatste 200 mutations (shared endpoint)
 //   POST /kiosk/kasgeld        → nieuwe mutatie via KasgeldMutationModal
 // =====================================================================
-export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) {
+export function KasgeldPanel({ embedded = false, ui = false, desktop = false, cashHeaderTarget }) {
   const [uiQ, setUiQ] = useState('');
   const [balances, setBalances] = useState({ SRD: 0, USD: 0, EUR: 0 });
   const [methodSummary, setMethodSummary] = useState(null);
@@ -4348,7 +4348,7 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
   const cashChangeHistoryPanel = cashChangeHistoryOpen && <CashChangeHistory revision={cashHistoryRevision}
     compact hideTrigger open label="Geschiedenis" />;
   const cashReconciliationPanel = (role === 'admin' || role === 'superadmin')
-    ? <CashReconciliation onChanged={() => load({ quiet: true })} />
+    ? <CashReconciliation onChanged={() => load({ quiet: true })} triggerTarget={cashHeaderTarget} />
     : null;
 
   return (
@@ -6336,7 +6336,7 @@ function KioskUiAdminStep({ id, onBack, children }) {
   );
 }
 
-function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, footerClassName = '', headerAction, wide = false, tall = false, xwide = false, fullscreenMobile = false, clipMobileOverflow = false, surfaceClassName = '' }) {
+function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testId, onClose, children, footer, footerClassName = '', headerAction, headerExtra, wide = false, tall = false, xwide = false, fullscreenMobile = false, clipMobileOverflow = false, surfaceClassName = '' }) {
   const [host, setHost] = useState(null);
   const modalRef = useRef(null);
   const { colorMode } = useContext(KioskThemeCtx);
@@ -6361,15 +6361,18 @@ function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testI
               <Icon className="w-7 h-7 text-orange-600" strokeWidth={2.5} />
             </div>
             <div className="min-w-0">
-              <h3 className="text-xl font-black leading-tight text-slate-900"
+              <h3 className={`text-xl font-black leading-tight text-slate-900 ${headerExtra ? 'truncate' : ''}`}
                 data-testid={`${testId}-title`}>{title}</h3>
-              <p className="mt-1 text-sm leading-tight text-slate-500">{subtitle}</p>
+              <p className={`mt-1 text-sm leading-tight text-slate-500 ${headerExtra ? 'truncate' : ''}`}>{subtitle}</p>
             </div>
           </div>
-          {headerAction || <button onClick={onClose} aria-label="Sluiten" data-testid={`${testId}-close`}
-            className="w-14 h-14 shrink-0 rounded-2xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
-            <X className="w-7 h-7 text-slate-700" strokeWidth={2.5} />
-          </button>}
+          <div className="flex shrink-0 items-center gap-2">
+            {headerExtra}
+            {headerAction || <button onClick={onClose} aria-label="Sluiten" data-testid={`${testId}-close`}
+              className="w-14 h-14 shrink-0 rounded-2xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
+              <X className="w-7 h-7 text-slate-700" strokeWidth={2.5} />
+            </button>}
+          </div>
         </div>
         <div ref={tall ? setHost : undefined} data-kiosk-host={tall ? '' : undefined} style={tall ? { transform: 'translateZ(0)' } : undefined} className="relative flex-1 min-h-0 flex flex-col">
         {/* Body — witte scrollbare content. `overscroll-contain` voorkomt
@@ -6920,6 +6923,7 @@ export default function KioskLayout() {
   const { user, activeCompany } = useAuth();
   const hasPowerAccess = activeCompany?.limits?.allow_power === true;
   const [isMobileViewport, setIsMobileViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
+  const [cashHeaderTarget, setCashHeaderTarget] = useState(null);
   useEffect(() => {
     const updateViewport = () => setIsMobileViewport(window.innerWidth < 768);
     window.addEventListener('resize', updateViewport);
@@ -7948,20 +7952,21 @@ export default function KioskLayout() {
             isMobileViewport && isUi ? (
               <KioskUiPageShell testId="kiosk-popup-kasgeld" fixedAction>
                 <KioskUiAdminPage title="Kasgeld" label="Kasgeld" subtitle="Kasoverzicht en mutaties"
-                  Icon={Wallet} newItem={UI_NEW.kasgeld} newItemFixed onClose={goBack} testId="kiosk-ui-kasgeld">
-                  <div className="kiosk-ui w-full overflow-x-hidden"><KasgeldPanel embedded ui /></div>
+                  Icon={Wallet} newItem={UI_NEW.kasgeld} newItemFixed onClose={goBack} testId="kiosk-ui-kasgeld"
+                  headerExtra={<span ref={setCashHeaderTarget} />}>
+                  <div className="kiosk-ui w-full overflow-x-hidden"><KasgeldPanel embedded ui cashHeaderTarget={cashHeaderTarget} /></div>
                 </KioskUiAdminPage>
               </KioskUiPageShell>
             ) : (
               <KioskModalShell title="Kasgeld" Icon={Wallet} testId="kiosk-popup-kasgeld" onClose={goBack} surfaceClassName="kiosk-management-popup"
-                wide xwide tall fullscreenMobile
+                wide xwide tall fullscreenMobile headerExtra={<span ref={setCashHeaderTarget} />}
                 footer={(
                   <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('kiosk-kasgeld-new'))} data-testid="kiosk-popup-kasgeld-new"
                     className="w-full h-12 rounded-xl bg-[#FF5C00] text-white font-black text-sm inline-flex items-center justify-center gap-2">
                     <Wallet className="w-4 h-4" /> Nieuwe mutatie
                   </button>
                 )}>
-                <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4"><KasgeldPanel embedded desktop={!isMobileViewport} /></div></KioskFxCtx.Provider>
+                <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4"><KasgeldPanel embedded desktop={!isMobileViewport} cashHeaderTarget={cashHeaderTarget} /></div></KioskFxCtx.Provider>
               </KioskModalShell>
             )
           )}
