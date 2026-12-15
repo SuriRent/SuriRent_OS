@@ -222,7 +222,7 @@ function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollR
   );
 }
 
-export default function RegisterModal({ open, onClose, initialPlan, initialMode }) {
+export default function RegisterModal({ open, onClose, initialPlan, initialMode = 'trial' }) {
   const [invoiceId, setInvoiceId] = useState(null);
   const { user } = useAuth();
   const company = user?.active_company || user?.company;
