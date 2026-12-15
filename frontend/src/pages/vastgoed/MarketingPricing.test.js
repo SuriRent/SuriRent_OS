@@ -1,12 +1,20 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { PricingSection } from './MarketingLandingV2';
+import MarketingLandingV2, { PricingSection } from './MarketingLandingV2';
 
 jest.mock('react-router-dom', () => ({
   useLocation: () => ({ pathname: '/', search: '', hash: '' }),
   useNavigate: () => jest.fn(),
   Link: ({ children, ...props }) => <a {...props}>{children}</a>,
 }));
+jest.mock('../../components/MarketingWhatsAppButton', () => ({
+  __esModule: true,
+  default: () => null,
+  MarketingHelpLink: () => null,
+}));
+jest.mock('../../components/RegisterModal', () => ({ open, initialMode, initialPlan, onClose }) => open
+  ? <button data-testid="mock-registration" data-plan={initialPlan || ''} onClick={onClose}>{initialMode}</button>
+  : null);
 
 test('shows configured modules instead of duplicate feature descriptions', async () => {
   const previousFetch = global.fetch;
@@ -23,6 +31,7 @@ test('shows configured modules instead of duplicate feature descriptions', async
       { id: 'new', name: 'New', amount: 1000, currency: 'SRD', features: ['Old benefit'], limits: {} },
     ],
   });
+
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
@@ -43,6 +52,44 @@ test('shows configured modules instead of duplicate feature descriptions', async
   } finally {
     await act(async () => root.unmount());
     global.fetch = previousFetch;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('opens the trial by default from the registration link, header and plan', async () => {
+  const previousFetch = global.fetch;
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const previousResizeObserver = globalThis.ResizeObserver;
+  const originalUrl = window.location.href;
+  const cachedContent = localStorage.getItem('sr_landing_content_v2');
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  global.fetch = jest.fn().mockImplementation((url) => Promise.resolve({
+    ok: true,
+    json: async () => String(url).includes('/billing/plans')
+      ? [{ id: 'starter', name: 'Starter', amount: 3000, currency: 'SRD', features: [], limits: {} }]
+      : { content: {} },
+  }));
+  window.history.replaceState({}, '', '/?register=1');
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MarketingLandingV2 />));
+    expect(host.querySelector('[data-testid="mock-registration"]').textContent).toBe('trial');
+    await act(async () => host.querySelector('[data-testid="mock-registration"]').click());
+    await act(async () => host.querySelector('[data-testid="topheader-register"]').click());
+    expect(host.querySelector('[data-testid="mock-registration"]').textContent).toBe('trial');
+    await act(async () => host.querySelector('[data-testid="mock-registration"]').click());
+    await act(async () => host.querySelector('[data-testid="plan-cta-starter"]').click());
+    expect(host.querySelector('[data-testid="mock-registration"]').textContent).toBe('trial');
+    expect(host.querySelector('[data-testid="mock-registration"]').getAttribute('data-plan')).toBe('starter');
+  } finally {
+    await act(async () => root.unmount());
+    window.history.replaceState({}, '', originalUrl);
+    if (cachedContent === null) localStorage.removeItem('sr_landing_content_v2');
+    else localStorage.setItem('sr_landing_content_v2', cachedContent);
+    global.fetch = previousFetch;
+    globalThis.ResizeObserver = previousResizeObserver;
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
