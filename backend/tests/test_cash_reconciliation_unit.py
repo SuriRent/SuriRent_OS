@@ -173,3 +173,100 @@ def test_count_route_is_idempotent_and_rejects_stale_approval():
         assert records[-1]["status"] == "stale"
 
     asyncio.run(run())
+
+
+def test_delete_count_preserves_audit_and_rejects_approved_or_other_company():
+    source = Path(__file__).resolve().parents[1] / "server.py"
+    names = {"_cash_reconciliation_company", "delete_cash_reconciliation"}
+    nodes = [node for node in ast.parse(source.read_text(encoding="utf-8")).body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
+    for node in nodes:
+        node.decorator_list = []
+
+    records = [
+        {"id": "pending", "company_id": "company-a", "status": "pending_approval", "note": "Test"},
+        {"id": "stale", "company_id": "company-a", "status": "stale"},
+        {"id": "approved", "company_id": "company-a", "status": "approved"},
+        {"id": "other", "company_id": "company-b", "status": "pending_approval"},
+    ]
+
+    class Reconciliations:
+        async def find_one_and_update(self, query, update, **_kwargs):
+            for record in records:
+                if (record["id"] == query["id"] and record["company_id"] == query["company_id"]
+                        and record["status"] in query["status"]["$in"]):
+                    record.update(update["$set"])
+                    return dict(record)
+            return None
+
+    namespace = {
+        "db": SimpleNamespace(cash_reconciliations=Reconciliations()),
+        "HTTPException": HTTPException,
+        "Depends": lambda value: None,
+        "get_current_user": lambda: None,
+        "company_id_of": lambda user: user.get("company_id"),
+        "iso": lambda _value: "2026-01-01T10:00:00Z",
+        "now_utc": lambda: None,
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), namespace)
+
+    async def run():
+        admin = {"id": "admin-1", "name": "Beheerder", "role": "admin", "company_id": "company-a"}
+        for count_id in ("pending", "stale"):
+            assert await namespace["delete_cash_reconciliation"](count_id, admin) == {"ok": True}
+        assert records[0]["status"] == "deleted"
+        assert records[0]["note"] == "Test"
+        assert records[0]["deleted_by"] == "admin-1"
+        assert records[0]["deleted_at"] == "2026-01-01T10:00:00Z"
+        for count_id in ("pending", "approved", "other"):
+            with pytest.raises(HTTPException) as error:
+                await namespace["delete_cash_reconciliation"](count_id, admin)
+            assert error.value.status_code == 409
+        assert records[2]["status"] == "approved"
+        with pytest.raises(HTTPException) as error:
+            await namespace["delete_cash_reconciliation"](
+                "other", {"id": "staff", "role": "staff", "company_id": "company-b"},
+            )
+        assert error.value.status_code == 403
+
+    asyncio.run(run())
+
+
+def test_deleted_counts_are_hidden_from_reconciliation_history():
+    source = Path(__file__).resolve().parents[1] / "server.py"
+    names = {"_cash_reconciliation_company", "get_cash_reconciliation"}
+    nodes = [node for node in ast.parse(source.read_text(encoding="utf-8")).body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
+    for node in nodes:
+        node.decorator_list = []
+    records = [
+        {"id": "visible", "company_id": "company-a", "status": "pending_approval"},
+        {"id": "deleted", "company_id": "company-a", "status": "deleted"},
+        {"id": "other", "company_id": "company-b", "status": "pending_approval"},
+    ]
+
+    class Cursor:
+        def __init__(self, query):
+            self.query = query
+
+        def sort(self, *_args):
+            return self
+
+        async def to_list(self, _limit):
+            return [record for record in records
+                    if record["company_id"] == self.query["company_id"]
+                    and record["status"] != self.query["status"]["$ne"]]
+
+    namespace = {
+        "db": SimpleNamespace(cash_reconciliations=SimpleNamespace(find=lambda query, _projection: Cursor(query))),
+        "cash_reconciliation": SimpleNamespace(expected_balances=AsyncMock(return_value={})),
+        "HTTPException": HTTPException,
+        "Depends": lambda value: None,
+        "get_current_user": lambda: None,
+        "company_id_of": lambda user: user.get("company_id"),
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), namespace)
+    result = asyncio.run(namespace["get_cash_reconciliation"](
+        {"id": "admin-1", "role": "admin", "company_id": "company-a"},
+    ))
+    assert [record["id"] for record in result["counts"]] == ["visible"]

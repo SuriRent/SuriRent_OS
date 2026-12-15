@@ -106,6 +106,25 @@ export default function CashReconciliation() {
     }
   };
 
+  const removeCount = async (count) => {
+    if (!window.confirm('Deze telling verwijderen? Het kassaldo verandert niet.')) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/kasgeld/reconciliation/${encodeURIComponent(count.id)}`);
+      await mutate();
+    } catch (requestError) {
+      setError(formatError(requestError));
+      try {
+        await mutate();
+      } catch (refreshError) {
+        setError(`${formatError(requestError)} · Vernieuwen mislukt: ${formatError(refreshError)}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5"
       data-testid="cash-reconciliation">
@@ -241,6 +260,11 @@ export default function CashReconciliation() {
                   onClick={() => approve(count)} data-testid={`cash-reconciliation-approve-${count.id}`}
                   className="mt-3 min-h-9 rounded-lg bg-emerald-700 px-3 font-bold text-white disabled:opacity-50">
                   Verschil goedkeuren
+                </button>}
+                {['pending_approval', 'stale'].includes(count.status) && <button type="button" disabled={busy}
+                  onClick={() => removeCount(count)} data-testid={`cash-reconciliation-delete-${count.id}`}
+                  className="ml-2 mt-3 min-h-9 rounded-lg border border-red-200 px-3 font-bold text-red-700 disabled:opacity-50">
+                  Telling verwijderen
                 </button>}
               </article>
             ))}

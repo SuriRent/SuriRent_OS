@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import CashReconciliation from './CashReconciliation';
 
 jest.mock('../../../lib/api', () => ({
-  api: { post: jest.fn() },
+  api: { post: jest.fn(), delete: jest.fn() },
   formatError: (error) => error?.message || 'Fout',
   fmtMoney: (amount, currency) => `${currency} ${Number(amount || 0).toFixed(2)}`,
 }));
@@ -16,6 +16,48 @@ jest.mock('../../../lib/swr', () => ({
     mutate: globalThis.__cashReconciliationMutate,
   }),
 }));
+
+test('verwijdert alleen onbevestigde tellingen na bevestiging', async () => {
+  const mockApi = require('../../../lib/api').api;
+  const mockMutate = jest.fn().mockResolvedValue();
+  globalThis.__cashReconciliationMutate = mockMutate;
+  globalThis.__cashReconciliationData = {
+    expected_balances: { SRD: 10, USD: 0, EUR: 0 },
+    counts: [
+      { id: 'pending', status: 'pending_approval', counted_balances: {}, differences: {}, note: 'Test' },
+      { id: 'stale', status: 'stale', counted_balances: {}, differences: {}, note: 'Oud' },
+      { id: 'approved', status: 'approved', counted_balances: {}, differences: {}, note: 'Goedgekeurd' },
+    ],
+  };
+  mockApi.delete.mockResolvedValue({ data: {} });
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const previousConfirm = window.confirm;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.confirm = jest.fn(() => false);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<CashReconciliation />));
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-start"]').click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-delete-stale"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-delete-approved"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-delete-pending"]').click());
+    expect(mockApi.delete).not.toHaveBeenCalled();
+    window.confirm.mockReturnValue(true);
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-delete-pending"]').click());
+    expect(mockApi.delete).toHaveBeenCalledWith('/kasgeld/reconciliation/pending');
+    expect(mockMutate).toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+    window.confirm = previousConfirm;
+    mockApi.delete.mockReset();
+    delete globalThis.__cashReconciliationData;
+    delete globalThis.__cashReconciliationMutate;
+  }
+});
 
 test('toont het kasverschil en vraagt expliciete goedkeuring voordat het wordt geboekt', async () => {
   const mockApi = require('../../../lib/api').api;

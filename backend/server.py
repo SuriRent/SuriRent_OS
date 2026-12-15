@@ -22127,7 +22127,7 @@ def _cash_reconciliation_company(user: dict) -> str:
 async def get_cash_reconciliation(user=Depends(get_current_user)):
     cid = _cash_reconciliation_company(user)
     counts = await db.cash_reconciliations.find(
-        {"company_id": cid}, {"_id": 0},
+        {"company_id": cid, "status": {"$ne": "deleted"}}, {"_id": 0},
     ).sort("recorded_at", -1).to_list(20)
     return {
         "expected_balances": await cash_reconciliation.expected_balances(db, cid),
@@ -22235,6 +22235,25 @@ async def approve_cash_reconciliation(reconciliation_id: str, user=Depends(get_c
     if latest and latest.get("status") == "approved":
         return latest
     raise HTTPException(status_code=409, detail="De kas-telling is intussen gewijzigd. Vernieuw het overzicht.")
+
+
+@api.delete("/kasgeld/reconciliation/{reconciliation_id}")
+async def delete_cash_reconciliation(reconciliation_id: str, user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    record = await db.cash_reconciliations.find_one_and_update(
+        {"id": reconciliation_id, "company_id": cid, "status": {"$in": ["pending_approval", "stale"]}},
+        {"$set": {
+            "status": "deleted",
+            "deleted_at": iso(now_utc()),
+            "deleted_by": user.get("id"),
+            "deleted_by_name": user.get("name") or user.get("email") or "Beheerder",
+        }},
+        projection={"_id": 0},
+        return_document=True,
+    )
+    if not record:
+        raise HTTPException(status_code=409, detail="Deze telling kan niet worden verwijderd of is intussen gewijzigd.")
+    return {"ok": True}
 
 
 @api.get("/kasgeld/history")
