@@ -64,13 +64,20 @@ test.each([
     return Promise.resolve({ data: url === '/kiosk/kasgeld' ? items : [] });
   });
   const host = document.createElement('div');
+  const header = document.createElement('header');
+  document.body.appendChild(header);
   document.body.appendChild(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<KioskThemeCtx.Provider value={{ isAdmin: true }}><KasgeldPanel embedded {...props} /></KioskThemeCtx.Provider>));
+    await act(async () => root.render(<KioskThemeCtx.Provider value={{ isAdmin: true }}><KasgeldPanel embedded {...props} cashHeaderTarget={header} /></KioskThemeCtx.Provider>));
     expect(host.querySelector('[data-testid="kasgeld-fx"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="cash-reconciliation"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="cash-reconciliation-status"]').textContent).toContain('Nog niet geteld');
+    expect(host.querySelector('[data-testid="cash-reconciliation-start"]')).toBeNull();
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').disabled).toBe(false);
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').textContent).toBe('Kascontrole');
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').getAttribute('aria-label')).toContain('Nog niet geteld');
+    expect(header.querySelector('[data-testid="cash-reconciliation-indicator"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-status"]')).toBeNull();
     expect(host.querySelector('[data-testid="cash-vault-expected"]')).toBeNull();
     expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).toBeNull();
     expect(host.querySelector('[data-testid="cash-change-history-control"]')).toBeNull();
@@ -101,8 +108,9 @@ test.each([
     expect(host.querySelector(`[data-testid="kasgeld-month-toggle-${currentMonth}"]`).getAttribute('aria-expanded')).toBe('true');
     expect(host.querySelector('[data-testid="kasgeld-row-m0"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kasgeld-filter-deposit"]')).not.toBeNull();
-    await act(async () => host.querySelector('[data-testid="cash-reconciliation-start"]').click());
+    await act(async () => header.querySelector('[data-testid="cash-reconciliation-start"]').click());
     expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-status"]').textContent).toContain('Nog niet geteld');
     await act(async () => host.querySelector('[data-testid="cash-reconciliation-close"]').click());
     expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).toBeNull();
     if (layout === 'desktop') {
@@ -129,6 +137,33 @@ test.each([
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    header.remove();
+    get.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('staff sees no cash count action in the header', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => {
+    if (url === '/auth/me') return Promise.resolve({ data: { role: 'staff' } });
+    return Promise.resolve({ data: url === '/kiosk/kasgeld' ? [] : {} });
+  });
+  const header = document.createElement('header');
+  const host = document.createElement('div');
+  document.body.append(header, host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<KioskThemeCtx.Provider value={{ isAdmin: true }}>
+      <KasgeldPanel embedded ui cashHeaderTarget={header} />
+    </KioskThemeCtx.Provider>));
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    header.remove();
     get.mockRestore();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }

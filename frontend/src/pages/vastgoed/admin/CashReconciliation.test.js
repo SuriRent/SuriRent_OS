@@ -115,19 +115,61 @@ test('toont een compacte foutstatus en blokkeert tellen als de kluisgegevens nie
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div');
+  const header = document.createElement('header');
+  document.body.appendChild(header);
   document.body.appendChild(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<CashReconciliation />));
-    expect(host.querySelector('[data-testid="cash-reconciliation-status"]').textContent).toContain('Tijdelijk niet beschikbaar');
+    await act(async () => root.render(<CashReconciliation triggerTarget={header} />));
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').getAttribute('aria-label')).toContain('Tijdelijk niet beschikbaar');
+    expect(header.querySelector('[data-testid="cash-reconciliation-indicator"]')).not.toBeNull();
     expect(host.querySelector('[role="alert"]').textContent).toContain('Method Not Allowed');
-    expect(host.querySelector('[data-testid="cash-reconciliation-start"]').disabled).toBe(true);
+    expect(header.querySelector('[data-testid="cash-reconciliation-start"]').disabled).toBe(true);
     expect(host.querySelector('[data-testid="cash-vault-expected"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    header.remove();
     delete globalThis.__cashReconciliationData;
     delete globalThis.__cashReconciliationError;
+    delete globalThis.__cashReconciliationMutate;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('toont een melding bij een openstaand kasverschil, maar niet na een afgeronde telling', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.__cashReconciliationMutate = jest.fn();
+  globalThis.__cashReconciliationData = {
+    expected_balances: { SRD: 10, USD: 0, EUR: 0 },
+    counts: [{ id: 'count', status: 'pending_approval', counted_balances: {}, differences: {} }],
+  };
+  const header = document.createElement('header');
+  const host = document.createElement('div');
+  document.body.append(header, host);
+  const root = createRoot(host);
+  try {
+    const render = () => root.render(<CashReconciliation triggerTarget={header} />);
+    await act(async () => render());
+    const button = header.querySelector('[data-testid="cash-reconciliation-start"]');
+    expect(button.getAttribute('aria-label')).toContain('Wacht op goedkeuring');
+    expect(button.querySelector('[data-testid="cash-reconciliation-indicator"]')).not.toBeNull();
+    await act(async () => button.click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-status"]').textContent).toContain('Wacht op goedkeuring');
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-close"]').click());
+    globalThis.__cashReconciliationData = {
+      expected_balances: { SRD: 10, USD: 0, EUR: 0 },
+      counts: [{ id: 'count', status: 'balanced', counted_balances: {}, differences: {} }],
+    };
+    await act(async () => render());
+    expect(button.getAttribute('aria-label')).toContain('In balans');
+    expect(button.querySelector('[data-testid="cash-reconciliation-indicator"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    header.remove();
+    delete globalThis.__cashReconciliationData;
     delete globalThis.__cashReconciliationMutate;
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }

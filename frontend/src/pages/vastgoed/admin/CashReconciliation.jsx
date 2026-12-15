@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckCircle2, Loader2, Wallet, X } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
@@ -36,7 +37,7 @@ function formatCountDate(value) {
     : 'tijdstip onbekend';
 }
 
-export default function CashReconciliation({ onChanged }) {
+export default function CashReconciliation({ onChanged, triggerTarget }) {
   const { data, error: loadError, isLoading, mutate } = useApiSWR('/kasgeld/reconciliation');
   const [editing, setEditing] = useState(false);
   const [counted, setCounted] = useState(EMPTY_BALANCES);
@@ -47,6 +48,18 @@ export default function CashReconciliation({ onChanged }) {
   const requestPayload = useRef(null);
   const counts = data?.counts || [];
   const latestCount = counts[0];
+  const status = loadError || data?.cash_error
+    ? 'Tijdelijk niet beschikbaar'
+    : isLoading
+      ? 'Status laden…'
+      : latestCount
+        ? `${STATUS_LABELS[latestCount.status] || 'Telling vastgelegd'} · ${formatCountDate(latestCount.recorded_at)}`
+        : data?.expected_balances
+          ? 'Nog niet geteld'
+          : 'Verwacht kassaldo niet beschikbaar';
+  const needsAttention = Boolean(loadError || data?.cash_error || (!isLoading && (
+    !data?.expected_balances || !latestCount || ['pending_approval', 'stale'].includes(latestCount.status)
+  )));
   const closeDialog = () => {
     setEditing(false);
     setError('');
@@ -126,33 +139,33 @@ export default function CashReconciliation({ onChanged }) {
     }
   };
 
+  const triggerLabel = triggerTarget ? 'Kascontrole' : data?.cash_error ? 'Tellingen bekijken' : 'Kas tellen';
+  const trigger = <button type="button" onClick={() => { setEditing(true); setError(''); }}
+    disabled={(!data?.expected_balances && !data?.cash_error) || loadError || isLoading}
+    aria-label={triggerTarget ? `${triggerLabel} — ${status}` : undefined}
+    title={triggerTarget ? `Kluiscontrole: ${status}` : undefined}
+    data-testid="cash-reconciliation-start"
+    className={`min-h-9 shrink-0 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 ${triggerTarget ? '!w-auto whitespace-nowrap' : ''}`}>
+    {triggerLabel}
+    {triggerTarget && needsAttention && <span aria-hidden="true" data-testid="cash-reconciliation-indicator"
+      className="ml-2 inline-block h-2.5 w-2.5 rounded-full bg-orange-400 align-middle motion-safe:animate-pulse" />}
+  </button>;
+
   return (
-    <section className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5"
+    <section className={triggerTarget ? 'contents' : 'rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5'}
       data-testid="cash-reconciliation">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {!triggerTarget && <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <Wallet className="h-4 w-4 shrink-0 text-amber-700" />
           <h2 className="shrink-0 text-xs font-black text-slate-900">Kluiscontrole</h2>
           <span className={`truncate text-xs font-semibold ${loadError ? 'text-red-700' : 'text-slate-600'}`}
             aria-live="polite" data-testid="cash-reconciliation-status">
-            {loadError || data?.cash_error
-              ? 'Tijdelijk niet beschikbaar'
-              : isLoading
-                ? 'Status laden…'
-                : latestCount
-                  ? `${STATUS_LABELS[latestCount.status] || 'Telling vastgelegd'} · ${formatCountDate(latestCount.recorded_at)}`
-                  : data?.expected_balances
-                    ? 'Nog niet geteld'
-                    : 'Verwacht kassaldo niet beschikbaar'}
+            {status}
           </span>
         </div>
-        <button type="button" onClick={() => { setEditing(true); setError(''); }}
-          disabled={(!data?.expected_balances && !data?.cash_error) || loadError || isLoading}
-          data-testid="cash-reconciliation-start"
-          className="min-h-9 shrink-0 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
-          {data?.cash_error ? 'Tellingen bekijken' : 'Kas tellen'}
-        </button>
-      </div>
+        {trigger}
+      </div>}
+      {triggerTarget && createPortal(trigger, triggerTarget)}
 
       {loadError && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">
         Kluiscontrole tijdelijk niet beschikbaar: {formatError(loadError)}
@@ -181,6 +194,10 @@ export default function CashReconciliation({ onChanged }) {
             </button>
           </div>
 
+          {triggerTarget && <p className="mt-4 rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700"
+            aria-live="polite" data-testid="cash-reconciliation-status">
+            Kluiscontrole: {status}
+          </p>}
           {data?.cash_error && <p className="mt-4 text-sm text-red-700">{data.cash_error}</p>}
           {data?.expected_balances && <div className="mt-4 grid grid-cols-3 gap-2" data-testid="cash-vault-expected">
             {CURRENCIES.map((currency) => (
