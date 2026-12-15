@@ -1874,6 +1874,15 @@ export function Footer({ onLogin }) {
                 </li>
               ))}
             </ul>
+            <p className="mt-6 mb-3 text-xs font-black tracking-[0.22em] uppercase text-white">Praktische gidsen</p>
+            <ul className="space-y-2.5 text-sm" data-testid="footer-guides">
+              {Object.entries(MARKETING_SEO).filter(([, page]) => page.sections).map(([href, page]) => (
+                <li key={href}>
+                  <a href={href} onClick={editMode ? (event) => event.preventDefault() : undefined}
+                    className="hover:text-[#FF5C00] transition-colors">{page.heading}</a>
+                </li>
+              ))}
+            </ul>
           </div>
           <div>
             <EditableText path="marketing.footer.contact_heading" fallback="Contact" as="p" label="Footer · Contactkop" className="text-xs font-black tracking-[0.22em] uppercase text-white mb-4" />
@@ -1942,6 +1951,35 @@ export function Footer({ onLogin }) {
   );
 }
 
+export function KnowledgePage({ page, onRegister }) {
+  return (
+    <main lang="nl" data-testid="knowledge-page" className="bg-white">
+      <article className="mx-auto max-w-4xl px-5 py-14 sm:px-8 sm:py-20">
+        <p className="text-xs font-black uppercase tracking-widest text-[#D94B00]">Praktische gids voor verhuurders</p>
+        <h1 className="mt-4 text-3xl font-black tracking-tight text-[#0B1B3F] sm:text-5xl">{page.heading}</h1>
+        <p className="mt-5 text-lg leading-8 text-slate-600">{page.summary}</p>
+        <div className="mt-10 space-y-8">
+          {page.sections.map(({ heading, body }) => (
+            <section key={heading}>
+              <h2 className="text-xl font-black text-[#0B1B3F] sm:text-2xl">{heading}</h2>
+              <p className="mt-3 leading-7 text-slate-600">{body}</p>
+            </section>
+          ))}
+        </div>
+        <div className="mt-12 rounded-2xl bg-orange-50 p-6 sm:p-8">
+          <h2 className="text-xl font-black">Bekijk hoe SuriRent werkt</h2>
+          <p className="mt-2 leading-7 text-slate-600">Ontdek de functies of neem contact op met vragen over de software.</p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <a href="/functies" className="rounded-xl bg-[#FF5C00] px-5 py-3 font-bold text-white hover:bg-[#E65300]">Bekijk de functies</a>
+            <a href="/contact" className="rounded-xl border border-orange-200 px-5 py-3 font-bold text-[#0B1B3F]">Neem contact op</a>
+            <button type="button" onClick={onRegister} className="rounded-xl border border-orange-200 px-5 py-3 font-bold text-[#0B1B3F]">Registreren</button>
+          </div>
+        </div>
+      </article>
+    </main>
+  );
+}
+
 export function MarketingSeo({ pathname }) {
   const { content, language } = useEditable();
   const normalizedPath = pathname.replace(/\/+$/, '') || '/';
@@ -1951,6 +1989,8 @@ export function MarketingSeo({ pathname }) {
     '/contact': 'contact',
     '/over-ons': 'about',
     '/handleiding': 'manual',
+    '/kennisbank/huuradministratie-suriname': 'rentalAdministration',
+    '/kennisbank/huurinkomsten-bijhouden': 'rentalIncome',
     '/app/download': 'download',
     '/algemene-voorwaarden': 'terms',
     '/privacy': 'privacy',
@@ -2012,6 +2052,8 @@ export default function MarketingLandingV2() {
   const showManualPage = location.pathname === '/handleiding';
   const showDownloadPage = location.pathname === '/app/download';
   const showLegalPage = Boolean(LEGAL_CONTENT[location.pathname]);
+  const knowledgePage = MARKETING_SEO[location.pathname.replace(/\/+$/, '') || '/'];
+  const showKnowledgePage = Boolean(knowledgePage?.sections);
 
   useEffect(() => {
     document.body.style.backgroundColor = '#FFFFFF';
@@ -2019,10 +2061,10 @@ export default function MarketingLandingV2() {
   }, []);
 
   useEffect(() => {
-    if (['/functies', '/contact', '/over-ons', '/handleiding', '/app/download', '/algemene-voorwaarden', '/privacy'].includes(location.pathname)) {
+    if (showKnowledgePage || ['/functies', '/contact', '/over-ons', '/handleiding', '/app/download', '/algemene-voorwaarden', '/privacy'].includes(location.pathname)) {
       window.scrollTo(0, 0);
     }
-  }, [location.pathname]);
+  }, [location.pathname, showKnowledgePage]);
 
   useEffect(() => {
     if (editMode) return undefined;
@@ -2148,7 +2190,12 @@ export default function MarketingLandingV2() {
             onInstall={pwaInstall.install} />
         )}
         <LandingHeader onLogin={onLogin} onRegister={onRegister} />
-        {showDownloadPage ? (
+        {showKnowledgePage ? (
+          <>
+            <KnowledgePage page={knowledgePage} onRegister={() => onRegister()} />
+            <Footer onLogin={onLogin} />
+          </>
+        ) : showDownloadPage ? (
           <>
             <DownloadPage apk={apk} apkLoading={apkLoading} apkError={apkError} exe={exe} exeLoading={exeLoading} exeError={exeError} tenantExe={tenantExe} tenantExeLoading={tenantExeLoading} tenantExeError={tenantExeError} tenantApk={tenantApk} tenantApkLoading={tenantApkLoading} tenantApkError={tenantApkError} customerExe={customerExe} customerExeLoading={customerExeLoading} customerExeError={customerExeError} customerApk={customerApk} customerApkLoading={customerApkLoading} customerApkError={customerApkError} pwaInstall={pwaInstall} editMode={editMode} />
             <Footer onLogin={onLogin} />
