@@ -160,13 +160,13 @@ export default function CashReconciliation({ onChanged }) {
       {data?.cash_error && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">{data.cash_error}</p>}
       {error && !editing && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">{error}</p>}
 
-      {editing && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-3 sm:p-5"
+      {editing && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-0 sm:p-5"
         data-testid="cash-reconciliation-backdrop"
         onClick={(event) => { if (event.target === event.currentTarget) closeDialog(); }}
         onKeyDown={(event) => { if (event.key === 'Escape') closeDialog(); }}>
         <section role="dialog" aria-modal="true" aria-labelledby="cash-reconciliation-title"
           data-testid="cash-reconciliation-dialog"
-          className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-6">
+          className="h-[100dvh] w-full max-w-2xl overflow-y-auto overscroll-contain bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1rem,env(safe-area-inset-top))] shadow-2xl sm:h-auto sm:max-h-[92dvh] sm:rounded-2xl sm:p-6">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id="cash-reconciliation-title" className="text-lg font-black text-slate-900">Kluis tellen</h2>
