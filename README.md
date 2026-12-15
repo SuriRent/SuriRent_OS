@@ -27,7 +27,7 @@ De Coolify-deployment gebruikt de services uit `docker-compose.yml`:
 | `web` | React Single-Page Application, gebouwd met Node.js en geserveerd door Nginx op containerpoort `80`. Zowel het marketingdomein als het app-domein wijzen naar deze service. Nginx routeert `/api/`-verkeer en WebSockets door naar de backend en ondersteunt frontend-routes. |
 | `app` | FastAPI-backend op poort `8000`, gestart met één Uvicorn-worker. |
 | `database` | MongoDB 7 als single-node replica set `rs0`. Data staat in de persistente Docker-volume `mongo_data`; één node biedt geen redundantie. |
-| `mongo-keyfile-init` | Kopieert het MongoDB-keyfile naar een beschermde persistente volume. |
+| `mongo-keyfile-init` | Maakt bij eerste initialisatie een MongoDB-keyfile in een beschermde persistente volume. |
 | `mongo-keyfile-init` | Blokkeert automatisch starten als de bestaande datavolume geen eerder door deze setup geplaatst initialisatiemarkering bevat. |
 | `mongo-replica-init` | Initialiseert de nieuwe, lege database als replica set. |
 
@@ -42,7 +42,7 @@ Alleen `web` hoeft publiek bereikbaar te zijn. Coolify verzorgt HTTPS en routeer
 5. Laat `REACT_APP_BACKEND_URL` leeg voor API-verkeer via dezelfde origin. De Nginx-proxy op `web` stuurt `/api/` door naar de interne API. De waarden met `REACT_APP_` worden tijdens de Docker-imagebuild ingebakken; voer na wijziging een nieuwe build/deploy uit.
 6. Deploy de resource.
 
-Gebruik voor `MONGO_ROOT_PASSWORD` een hexadecimaal wachtwoord, zodat het veilig in de MongoDB-connection-URI kan worden gebruikt. Genereer het interne MongoDB-keyfile met `openssl rand -base64 756 > secrets/mongo-internal-key` en stel `MONGO_REPLICA_SET_KEYFILE` in op dat bestandspad; houd het bestand geheim en stabiel. Houd MongoDB-inloggegevens en encryptiesecrets stabiel voor een bestaande database: veranderen van de MongoDB-wachtwoorden zonder de database mee te werken maakt de verbinding stuk; veranderen van de encryptiesleutel kan opgeslagen integratiegegevens onleesbaar maken.
+Gebruik voor `MONGO_ROOT_PASSWORD` een hexadecimaal wachtwoord, zodat het veilig in de MongoDB-connection-URI kan worden gebruikt. Het interne MongoDB-keyfile wordt eenmalig gemaakt in de persistente volume `mongo_keyfile`; bewaar daarvan een beveiligde back-up en vervang de sleutel niet zomaar. Houd MongoDB-inloggegevens en encryptiesecrets stabiel voor een bestaande database: veranderen van de MongoDB-wachtwoorden zonder de database mee te werken maakt de verbinding stuk; veranderen van de encryptiesleutel kan opgeslagen integratiegegevens onleesbaar maken.
 
 De keyfile-initializer controleert de MongoDB-datavolume voordat MongoDB start. Als die al data bevat en de keyfile-volume geen initialisatiemarkering heeft, stopt Compose bewust; zo wordt een bestaande standalone database niet automatisch omgezet. Voer eerst een afzonderlijk geteste migratie uit; deploy deze configuratie niet rechtstreeks op bestaande productiegegevens.
 
@@ -110,7 +110,6 @@ Vul placeholders met eigen waarden in voordat je deployt. Zet geen productiegehe
 | --- | --- | --- |
 | `MONGO_ROOT_USERNAME` | Ja | MongoDB root-gebruikersnaam, gebruikt door de backend-connection-URI. |
 | `MONGO_ROOT_PASSWORD` | Ja | MongoDB root-wachtwoord; gebruik hexadecimale tekens. |
-| `MONGO_REPLICA_SET_KEYFILE` | Ja | Pad naar het geheime keyfile voor interne replica-setauthenticatie; standaard `./secrets/mongo-internal-key`. |
 | `DB_NAME` | Nee | Databasenaam; standaard `vastgoed_kiosk`. |
 | `JWT_SECRET` | Ja | Geheim voor ondertekening van authenticatietokens. |
 | `PDF_AES_PASSWORD` | Ja | Geheim voor PDF-beveiliging. |

@@ -5,13 +5,13 @@ This repository includes a Docker Compose stack for Coolify with five services:
 - `web`: the React single-page app, served by Nginx and proxying `/api` requests to the API.
 - `app`: the FastAPI backend.
 - `database`: MongoDB 7 as a single-node replica set with persistent storage.
-- `mongo-keyfile-init`: copies the host keyfile into a protected persistent volume.
+- `mongo-keyfile-init`: generates an internal key in a protected persistent volume on first initialization.
 - `mongo-replica-init`: initializes a fresh, empty application database as a replica set.
 
 ## Deploy
 
 1. Create a Docker Compose resource in Coolify for this repository and select `docker-compose.yml`.
-2. Set the required environment variables from `.env.example` in the resource's environment settings. Generate unique secrets; for example, use `openssl rand -hex 32` for `JWT_SECRET`, `PDF_AES_PASSWORD`, and `MONGO_ROOT_PASSWORD`. Create a separate MongoDB keyfile with `openssl rand -base64 756 > secrets/mongo-internal-key`, then set `MONGO_REPLICA_SET_KEYFILE` to its path. Use hexadecimal characters for the MongoDB password so it is safe in the connection URI. Keep MongoDB credentials, replica-set keyfile, and encryption secrets stable for this database.
+2. Set the required environment variables from `.env.example` in the resource's environment settings. Generate unique secrets; for example, use `openssl rand -hex 32` for `JWT_SECRET`, `PDF_AES_PASSWORD`, and `MONGO_ROOT_PASSWORD`. Use hexadecimal characters for the MongoDB password so it is safe in the connection URI. Keep MongoDB credentials, the persistent `mongo_keyfile` volume, and encryption secrets stable for this database.
 3. Configure both public domains on the Coolify `web` service using container port `80`: the marketing hostname (for example, `https://example.com`) and the app hostname (for example, `https://app.example.com`). Do not assign a public domain to the internal `app` API service.
 4. Set `APP_PUBLIC_URL` and `APP_PUBLIC_HOST` to the app domain, `CORS_ORIGINS` to both origins separated by a comma, `REACT_APP_MARKETING_HOST` to the marketing hostname without a scheme, and `REACT_APP_APP_URL` to the full app URL. Leave `REACT_APP_BACKEND_URL` empty so each domain uses the same-origin `/api` proxy.
 5. Coolify supplies HTTPS and routes both hostnames to Nginx on `web`; Nginx serves the frontend and forwards API and WebSocket traffic internally to `app`.
@@ -40,7 +40,7 @@ Use the Coolify resource to redeploy, inspect logs, and restart services. Back u
 
 Compose configures MongoDB 7 as a single-node replica set (`rs0`) with an internal keyfile, so it supports the snapshot transactions used for daily cash balances. A single-node replica set enables transactions but does not provide redundancy. A snapshot records the actual capture time, not an exact end-of-day balance. The task runs at 23:59 Suriname time while the API is running; missed or failed captures are not automatically recreated.
 
-The keyfile initializer checks the MongoDB data volume before startup and refuses existing data unless this setup's marker is present. The replica-set initializer then configures the new, empty database. Existing standalone databases require a planned migration; simply adding `--replSet` is insufficient. The migration must preserve internal authentication, the stable member address (`database:27017`), and the compatible client URI.
+The keyfile initializer checks the MongoDB data volume before startup and refuses existing data unless this setup's marker is present. It also refuses to replace a missing key when the marker exists. Back up the `mongo_keyfile` volume securely along with the database; it contains the internal authentication secret. The replica-set initializer then configures the new, empty database. Existing standalone databases require a planned migration; simply adding `--replSet` is insufficient. The migration must preserve internal authentication, the stable member address (`database:27017`), and the compatible client URI.
 
 Before any production migration:
 
