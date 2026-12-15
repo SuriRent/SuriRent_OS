@@ -1,19 +1,23 @@
 # SuriRent deployment on Coolify
 
-This repository includes a Docker Compose stack for Coolify with three services:
+This repository includes a Docker Compose stack for Coolify with five services:
 
 - `web`: the React single-page app, served by Nginx and proxying `/api` requests to the API.
 - `app`: the FastAPI backend.
-- `database`: MongoDB 7 with persistent storage.
+- `database`: MongoDB 7 as a single-node replica set with persistent storage.
+- `mongo-keyfile-init`: copies the host keyfile into a protected persistent volume.
+- `mongo-replica-init`: initializes a fresh, empty application database as a replica set.
 
 ## Deploy
 
 1. Create a Docker Compose resource in Coolify for this repository and select `docker-compose.yml`.
-2. Set the required environment variables from `.env.example` in the resource's environment settings. Generate unique secrets; for example, use `openssl rand -hex 32` for `JWT_SECRET`, `PDF_AES_PASSWORD`, and `MONGO_ROOT_PASSWORD`. Use hexadecimal characters for the MongoDB password so it is safe in the connection URI. Keep MongoDB credentials and encryption secrets stable for this database.
+2. Set the required environment variables from `.env.example` in the resource's environment settings. Generate unique secrets; for example, use `openssl rand -hex 32` for `JWT_SECRET`, `PDF_AES_PASSWORD`, and `MONGO_ROOT_PASSWORD`. Create a separate MongoDB keyfile with `openssl rand -base64 756 > secrets/mongo-internal-key`, then set `MONGO_REPLICA_SET_KEYFILE` to its path. Use hexadecimal characters for the MongoDB password so it is safe in the connection URI. Keep MongoDB credentials, replica-set keyfile, and encryption secrets stable for this database.
 3. Configure both public domains on the Coolify `web` service using container port `80`: the marketing hostname (for example, `https://example.com`) and the app hostname (for example, `https://app.example.com`). Do not assign a public domain to the internal `app` API service.
 4. Set `APP_PUBLIC_URL` and `APP_PUBLIC_HOST` to the app domain, `CORS_ORIGINS` to both origins separated by a comma, `REACT_APP_MARKETING_HOST` to the marketing hostname without a scheme, and `REACT_APP_APP_URL` to the full app URL. Leave `REACT_APP_BACKEND_URL` empty so each domain uses the same-origin `/api` proxy.
 5. Coolify supplies HTTPS and routes both hostnames to Nginx on `web`; Nginx serves the frontend and forwards API and WebSocket traffic internally to `app`.
-6. Deploy. MongoDB data is stored in the `mongo_data` volume and survives container replacement.
+6. For a new, empty database, deploy. The initializer configures the one-member `rs0` replica set before the backend starts. MongoDB data is stored in the `mongo_data` volume and survives container replacement.
+
+Do not deploy this Compose change against an existing standalone production database. Before MongoDB starts, the keyfile initializer refuses a non-empty data volume without this setup's initialization marker; the backend stays stopped until a separately backed-up and rehearsed migration is completed.
 
 The API starts with one worker because background jobs and PIN throttling are process-local. The admin account's password is synchronized from `ADMIN_PASSWORD` at each startup; keep that value as the source of truth. The superadmin is created once from `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD`. Set the optional `SUPERADMIN_PIN` in Coolify to bootstrap a four-digit PIN when creating the superadmin or when its database record has no PIN hash. The value is hashed before storage and does not overwrite an existing PIN; remove it from Coolify after the first successful startup. If the database already has a PIN hash, changing this variable will not reset it. If you are reusing an existing database with the old seeded superadmin, change its password before exposing the deployment.
 
@@ -31,6 +35,19 @@ and does not replace these server credentials.
 ## Operations
 
 Use the Coolify resource to redeploy, inspect logs, and restart services. Back up MongoDB regularly; the named volume is persistent storage, not a backup. Before restoring or moving data, back up the `mongo_data` volume using `mongodump` with the configured MongoDB root credentials.
+
+### Cash snapshots and database migration
+
+Compose configures MongoDB 7 as a single-node replica set (`rs0`) with an internal keyfile, so it supports the snapshot transactions used for daily cash balances. A single-node replica set enables transactions but does not provide redundancy. A snapshot records the actual capture time, not an exact end-of-day balance. The task runs at 23:59 Suriname time while the API is running; missed or failed captures are not automatically recreated.
+
+The keyfile initializer checks the MongoDB data volume before startup and refuses existing data unless this setup's marker is present. The replica-set initializer then configures the new, empty database. Existing standalone databases require a planned migration; simply adding `--replSet` is insufficient. The migration must preserve internal authentication, the stable member address (`database:27017`), and the compatible client URI.
+
+Before any production migration:
+
+1. Agree on a maintenance window and rollback procedure; stop application writes for the final standalone backup.
+2. Take a complete database backup, store it separately and securely, and verify a restore to an isolated instance with compatible MongoDB and Database Tools versions. Check business data, indexes, authentication, and cash balances. A company JSON export alone is not a full database backup.
+3. Rehearse the replica-set configuration and recovery on an isolated copy, using an appropriately protected persistent keyfile or another supported internal authentication method. Verify authentication, member discovery, transaction support, monitoring, and application connectivity. Never expose the database publicly.
+4. Only after explicit production approval, migrate with the tested procedure, validate the restored data and application behavior, and monitor `[cash-snapshot]` logs. If validation fails, stop and follow the tested rollback procedure.
 
 The public health endpoint is `https://<your-domain>/api/health`.
 

@@ -187,21 +187,13 @@ class TestDeposits:
         d = r.json()
         assert d["status"] == "held"
         did = d["id"]
-        # Refund with deduction
+        # The legacy route must not close a deposit without booking the settlement.
         r = session.post(f"{API}/deposits/{did}/refund",
                          json={"deduction": 150.0, "refund_note": "schade"},
                          headers=admin_headers)
-        assert r.status_code == 200
-        ref = r.json()
-        assert ref["status"] == "refunded"
-        assert ref["refund_amount"] == 850.0
-        # Double refund -> 400
-        r = session.post(f"{API}/deposits/{did}/refund", json={"deduction": 0}, headers=admin_headers)
-        assert r.status_code == 400
-        # Refund PDF
-        r = requests.get(f"{API}/deposits/{did}/refund-pdf")
-        assert r.status_code == 200
-        assert r.headers["content-type"].startswith("application/pdf")
+        assert r.status_code == 409
+        assert next(item for item in session.get(f"{API}/deposits", headers=admin_headers).json()
+                    if item["id"] == did)["status"] == "held"
         # Cleanup
         session.delete(f"{API}/deposits/{did}", headers=admin_headers)
 

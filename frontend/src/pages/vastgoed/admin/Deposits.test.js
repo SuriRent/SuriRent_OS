@@ -164,6 +164,16 @@ test('desktop opent nieuwe borg als popup en bewaart de registratie', async () =
       const tenant = modal.querySelector('[data-testid="dep-tenant"]');
       tenant.value = 'tenant-a';
       tenant.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    for (const value of ['0', '-10']) {
+      await act(async () => {
+        const amount = modal.querySelector('[data-testid="dep-amount"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(amount, value);
+        amount.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(modal.querySelector('[data-testid="dep-save"]').disabled).toBe(true);
+    }
+    await act(async () => {
       const amount = modal.querySelector('[data-testid="dep-amount"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(amount, '250');
       amount.dispatchEvent(new Event('input', { bubbles: true }));

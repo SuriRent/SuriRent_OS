@@ -96,6 +96,11 @@ export default function ContractSignPage() {
           <h1 className="text-3xl font-black text-slate-900 mb-1 tracking-tight">Huurovereenkomst</h1>
           <p className="text-sm text-slate-500 mb-6">Nr. {contract.contract_number}</p>
 
+          {info.deposit_warning && <p role="alert" data-testid="sign-deposit-warning"
+            className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">
+            {info.deposit_warning} Neem contact op met de verhuurder voordat u ondertekent.
+          </p>}
+
           <div className="space-y-4 mb-6">
             <div className="flex items-start gap-3 p-3 bg-slate-50 rounded-xl">
               <Home className="w-5 h-5 text-[#FF5C00] mt-0.5 shrink-0" />

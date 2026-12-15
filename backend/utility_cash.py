@@ -1,12 +1,16 @@
 """Recoverable utility cash bookings for standalone MongoDB."""
 
 import logging
+from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 from pymongo.errors import DuplicateKeyError
 
 
-VISIBLE_CASH = {"utility_cash_state": {"$in": [None, "committed"]}}
+VISIBLE_CASH = {
+    "utility_cash_state": {"$in": [None, "committed", "link_preparing", "link_cancelled"]},
+    "cash_deleted": {"$ne": True},
+}
 
 
 def _revision_filter(bill):
@@ -67,7 +71,12 @@ async def _release(db, operation):
 async def process(db, operation):
     """Complete or compensate an operation; concurrent replays are fenced by bill revisions."""
     key = {"_id": operation["_id"], "company_id": operation["company_id"]}
-    if operation["utility_cash_state"] == "preparing":
+    existing = operation.get("utility_cash_existing") is True
+    if existing:
+        key["utility_request_id"] = operation["utility_request_id"]
+    preparing = "link_preparing" if existing else "preparing"
+    cancelled = "link_cancelled" if existing else "cancelled"
+    if operation["utility_cash_state"] == preparing:
         for bill in operation["utility_bills"]:
             result = await db.utility_bills.update_one(
                 {"company_id": operation["company_id"], "id": bill["id"], "status": "open",
@@ -83,23 +92,25 @@ async def process(db, operation):
                 }, {"_id": 1})
                 if not owned:
                     await db.kasgeld.update_one(
-                        {**key, "utility_cash_state": "preparing"},
-                        {"$set": {"utility_cash_state": "cancelled"}},
+                        {**key, "utility_cash_state": preparing},
+                        {"$set": {"utility_cash_state": cancelled}},
                     )
                     break
         else:
-            all_open = await db.utility_bills.find({
-                "company_id": operation["company_id"], "status": "open",
-            }, {"_id": 0}).to_list(None)
-            all_open = await effective_bills(db, operation["company_id"], all_open)
-            extra = any(bill["status"] == "open" and bill.get("utility_cash_id") != operation["id"]
-                        for bill in all_open)
+            extra = False
+            if not existing:
+                all_open = await db.utility_bills.find({
+                    "company_id": operation["company_id"], "status": "open",
+                }, {"_id": 0}).to_list(None)
+                all_open = await effective_bills(db, operation["company_id"], all_open)
+                extra = any(bill["status"] == "open" and bill.get("utility_cash_id") != operation["id"]
+                            for bill in all_open)
             await db.kasgeld.update_one(
-                {**key, "utility_cash_state": "preparing"},
-                {"$set": {"utility_cash_state": "cancelled" if extra else "committed"}},
+                {**key, "utility_cash_state": preparing},
+                {"$set": {"utility_cash_state": cancelled if extra else "committed"}},
             )
     current = await db.kasgeld.find_one(key)
-    if current and current["utility_cash_state"] in ("cancelled", "reversed") and not current.get("utility_cash_cleanup_complete"):
+    if current and current["utility_cash_state"] in ("cancelled", "link_cancelled", "reversed") and not current.get("utility_cash_cleanup_complete"):
         await _release(db, current)
         remaining = await db.utility_bills.find_one({
             "company_id": current["company_id"], "utility_cash_id": current["id"],
@@ -113,10 +124,91 @@ async def process(db, operation):
     return current
 
 
+async def link_existing(db, company_id, entry_id, request_id, request_data, user_id, now):
+    entry = await db.kasgeld.find_one({"company_id": company_id, "id": entry_id, "cash_deleted": {"$ne": True}})
+    if not entry:
+        raise HTTPException(status_code=404, detail="Kasuitgave niet gevonden.")
+    if entry.get("utility_request_id") == request_id:
+        if entry.get("utility_request") != request_data:
+            raise HTTPException(status_code=409, detail="Deze aanvraag is al met andere gegevens gebruikt.")
+        if entry.get("utility_cash_state") == "committed":
+            return entry
+        if entry.get("utility_cash_state") == "link_preparing":
+            result = await process(db, entry)
+            if result and result["utility_cash_state"] == "committed":
+                return result
+        raise HTTPException(status_code=409, detail="De koppeling is niet voltooid. Vernieuw het overzicht.")
+    if entry.get("utility_cash_state") not in (None, "link_cancelled") or (
+        entry.get("utility_cash_state") == "link_cancelled" and not entry.get("utility_cash_cleanup_complete")
+    ):
+        raise HTTPException(status_code=409, detail="Deze kasuitgave is al gekoppeld of wordt verwerkt.")
+    if entry.get("type") != "out" or entry.get("currency") != "SRD":
+        raise HTTPException(status_code=400, detail="Kies een bestaande kasuitgave in SRD.")
+    try:
+        expense = Decimal(str(entry["amount"])) * 100
+        if not expense.is_finite() or expense != expense.to_integral_value() or expense <= 0:
+            raise InvalidOperation
+    except (KeyError, ValueError, InvalidOperation):
+        raise HTTPException(status_code=409, detail="De kasuitgave heeft geen geldig bedrag.")
+    if expense != request_data["expected_expense_cents"]:
+        raise HTTPException(status_code=409, detail="Het bedrag van de kasuitgave is gewijzigd. Controleer opnieuw.")
+    if entry.get("cash_revision") != request_data.get("expected_cash_revision"):
+        raise HTTPException(status_code=409, detail="De kasuitgave is gewijzigd. Controleer opnieuw.")
+
+    bill_ids = request_data["bill_ids"]
+    bills = await db.utility_bills.find({
+        "company_id": company_id, "id": {"$in": bill_ids}, "status": "open",
+        "utility_cash_id": {"$exists": False},
+    }, {"_id": 0}).to_list(None)
+    if len(bills) != len(bill_ids):
+        raise HTTPException(status_code=409, detail="Een geselecteerde rekening is gewijzigd of niet meer open.")
+    if any(bill["amount_cents"] != request_data["expected_bill_cents"].get(bill["id"]) for bill in bills):
+        raise HTTPException(status_code=409, detail="Een rekeningbedrag is gewijzigd. Controleer opnieuw.")
+    total = sum(bill["amount_cents"] for bill in bills)
+    if total != request_data["expected_total_cents"]:
+        raise HTTPException(status_code=409, detail="Het totaal van de rekeningen is gewijzigd. Controleer opnieuw.")
+    if total != request_data["expected_expense_cents"] and not request_data["confirm_difference"]:
+        raise HTTPException(status_code=400, detail="Bevestig het verschil tussen de kasuitgave en de rekeningen.")
+
+    previous_state = entry.get("utility_cash_state")
+    claim = await db.kasgeld.find_one_and_update(
+        {"_id": entry["_id"], "company_id": company_id, "type": "out", "currency": "SRD",
+         "amount": entry["amount"], "utility_cash_state": previous_state, "cash_deleted": {"$ne": True},
+         "cash_revision": request_data.get("expected_cash_revision"),
+         **({"utility_cash_cleanup_complete": True} if previous_state == "link_cancelled" else {})},
+        {"$set": {
+            "utility_cash_state": "link_preparing", "utility_cash_existing": True,
+            "utility_cash_cleanup_complete": False, "utility_request_id": request_id,
+            "utility_request": request_data, "utility_linked_by": user_id, "utility_linked_at": now,
+            "utility_link_difference_cents": request_data["expected_expense_cents"] - total,
+            "utility_bills": [
+                {"id": bill["id"], "amount_cents": bill["amount_cents"],
+                 **({"utility_revision": bill["utility_revision"]} if "utility_revision" in bill else {})}
+                for bill in bills
+            ],
+        }}, return_document=True,
+    )
+    if not claim:
+        raise HTTPException(status_code=409, detail="De kasuitgave is gewijzigd of wordt al gekoppeld.")
+    result = await process(db, claim)
+    if not result or result["utility_cash_state"] != "committed":
+        raise HTTPException(status_code=409, detail="De rekeningen zijn gewijzigd. Er is geen nieuwe kasuitgave geboekt.")
+    return result
+
+
 async def book(db, doc, request_id, request_data, amount_cents):
     company_id = doc["company_id"]
+    request_id = str(request_id)
     operation_key = f"utility-cash:{company_id}:{request_id}"
     existing = await db.kasgeld.find_one({"_id": operation_key, "company_id": company_id})
+    if not existing:
+        restored = await db.kasgeld.find({
+            "company_id": company_id, "utility_cash_existing": {"$ne": True},
+            "utility_cash_state": {"$exists": True}, "utility_request.request_id": request_id,
+        }).limit(2).to_list(2)
+        if len(restored) > 1:
+            raise HTTPException(status_code=409, detail="Meerdere kasmutaties hebben hetzelfde aanvraagnummer. Controleer het kasoverzicht.")
+        existing = restored[0] if restored else None
     if existing:
         if existing["utility_request"] != request_data:
             raise HTTPException(status_code=409, detail="Deze kasmutatie is al met andere gegevens aangevraagd.")
@@ -150,10 +242,14 @@ async def book(db, doc, request_id, request_data, amount_cents):
     return operation
 
 
-async def reverse(db, company_id, entry_id):
+async def reverse(db, company_id, entry_id, audit=None, expected_revision=None):
+    update = {"$set": {"utility_cash_state": "reversed", "utility_cash_cleanup_complete": False}}
+    if audit:
+        update["$push"] = {"cash_audit": audit}
+    revision = {"cash_revision": expected_revision} if audit else {}
     operation = await db.kasgeld.find_one_and_update(
-        {"company_id": company_id, "id": entry_id, "utility_cash_state": "committed"},
-        {"$set": {"utility_cash_state": "reversed", "utility_cash_cleanup_complete": False}}, return_document=True,
+        {"company_id": company_id, "id": entry_id, "utility_cash_state": "committed", **revision},
+        update, return_document=True,
     )
     if not operation:
         operation = await db.kasgeld.find_one(
@@ -166,8 +262,8 @@ async def reverse(db, company_id, entry_id):
 
 async def recover(db):
     operations = await db.kasgeld.find({"$or": [
-        {"utility_cash_state": "preparing"},
-        {"utility_cash_state": {"$in": ["cancelled", "reversed"]},
+        {"utility_cash_state": {"$in": ["preparing", "link_preparing"]}},
+        {"utility_cash_state": {"$in": ["cancelled", "link_cancelled", "reversed"]},
          "utility_cash_cleanup_complete": {"$ne": True}},
     ]}).to_list(None)
     for operation in operations:

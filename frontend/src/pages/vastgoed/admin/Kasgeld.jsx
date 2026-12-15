@@ -4,6 +4,8 @@ import {
 } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
+import CashBalanceHistory from '../../../components/CashBalanceHistory';
+import CashChangeHistory, { CashHistoryToggle } from '../../../components/CashChangeHistory';
 import CashReconciliation from './CashReconciliation';
 
 // =====================================================================
@@ -308,7 +310,11 @@ export default function Kasgeld() {
   const balances = balRaw || { SRD: 0, USD: 0, EUR: 0 };
   const [filter, setFilter] = useState('all'); // all | manual | payment
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [cashHistoryRevision, setCashHistoryRevision] = useState(0);
+  const [cashBalanceHistoryOpen, setCashBalanceHistoryOpen] = useState(false);
+  const [cashChangeHistoryOpen, setCashChangeHistoryOpen] = useState(false);
   const load = useCallback(async () => {
+    setCashHistoryRevision((value) => value + 1);
     await Promise.all([refetchItems(), refetchBal()]);
   }, [refetchItems, refetchBal]);
   const del = async (id) => {
@@ -331,6 +337,14 @@ export default function Kasgeld() {
     salary: items.filter((c) => c.source === 'salary').length,
     deposit: items.filter((c) => c.source === 'deposit').length,
   };
+  const cashBalanceHistoryControl = <CashHistoryToggle label="Oud saldo" open={cashBalanceHistoryOpen}
+    onClick={() => setCashBalanceHistoryOpen((open) => !open)} testId="cash-balance-history-toggle" />;
+  const cashChangeHistoryControl = <CashHistoryToggle label="Geschiedenis" open={cashChangeHistoryOpen}
+    onClick={() => setCashChangeHistoryOpen((open) => !open)} testId="cash-change-history-toggle" />;
+  const cashBalanceHistoryPanel = cashBalanceHistoryOpen && <CashBalanceHistory revision={cashHistoryRevision}
+    sourceItems={itemsRaw} sourceBalances={balRaw} compact hideTrigger open label="Oud saldo" />;
+  const cashChangeHistoryPanel = cashChangeHistoryOpen && <CashChangeHistory revision={cashHistoryRevision}
+    sourceItems={itemsRaw} sourceBalances={balRaw} compact hideTrigger open label="Geschiedenis" />;
 
   return (
     <div>
@@ -346,6 +360,10 @@ export default function Kasgeld() {
 
       {/* Saldo — mobiel: één card met 3 kolommen (SRD · USD · EUR naast
           elkaar); desktop: klassieke 3 saldo-cards. */}
+      <div className="mb-2 flex items-center justify-between">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Huidige saldi</h2>
+        <div data-testid="cash-balance-history-control">{cashBalanceHistoryControl}</div>
+      </div>
       <div className="md:hidden mb-4" data-testid="cash-balance-mobile">
         <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_1px_4px_-2px_rgba(15,23,42,0.06)] p-4">
           <div className="grid grid-cols-3 divide-x divide-slate-100">
@@ -391,38 +409,42 @@ export default function Kasgeld() {
           );
         })}
       </div>
+      <CashReconciliation />
+      {cashBalanceHistoryPanel}
 
       {/* Inline invoer — desktop only (mobile heeft de "Nieuwe mutatie"
           knop bovenaan die de full-screen NewCashSheet opent). */}
-      <CashReconciliation />
-
       <div className="hidden md:block">
         <InlineCashForm onSaved={() => load()} />
       </div>
 
       {/* Filter per bron — Alles / Alleen handmatig / Alleen betalingen */}
-      <div className="flex items-center gap-1.5 mb-3 overflow-x-auto pb-1" data-testid="cash-source-filter">
-        {[
-          { k: 'all', label: 'Alles' },
-          { k: 'manual', label: 'Alleen handmatig' },
-          { k: 'payment', label: 'Alleen betalingen' },
-          { k: 'deposit', label: 'Borg' },
-          { k: 'salary', label: 'Salaris' },
-        ].map((f) => (
-          <button key={f.k} onClick={() => setFilter(f.k)}
-            data-testid={`cash-filter-${f.k}`}
-            className={`h-8 px-3 rounded-lg text-xs font-black uppercase tracking-wider transition inline-flex items-center gap-1.5 shrink-0 ${
-              filter === f.k
-                ? 'bg-slate-900 text-white shadow'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}>
-            {f.label}
-            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${filter === f.k ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>
-              {counts[f.k]}
-            </span>
-          </button>
-        ))}
+      <div className="mb-3 flex items-center gap-2" data-testid="cash-filter-toolbar">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1" data-testid="cash-source-filter">
+          {[
+            { k: 'all', label: 'Alles' },
+            { k: 'manual', label: 'Alleen handmatig' },
+            { k: 'payment', label: 'Alleen betalingen' },
+            { k: 'deposit', label: 'Borg' },
+            { k: 'salary', label: 'Salaris' },
+          ].map((f) => (
+            <button key={f.k} onClick={() => setFilter(f.k)}
+              data-testid={`cash-filter-${f.k}`}
+              className={`h-8 px-3 rounded-lg text-xs font-black uppercase tracking-wider transition inline-flex items-center gap-1.5 shrink-0 ${
+                filter === f.k
+                  ? 'bg-slate-900 text-white shadow'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}>
+              {f.label}
+              <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${filter === f.k ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>
+                {counts[f.k]}
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="shrink-0" data-testid="cash-change-history-control">{cashChangeHistoryControl}</div>
       </div>
+      {cashChangeHistoryPanel}
 
       {/* Mobile card-lijst */}
       <div className="md:hidden space-y-2" data-testid="cash-list-mobile">

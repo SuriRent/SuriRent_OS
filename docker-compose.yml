@@ -6,7 +6,7 @@ services:
       target: app
     restart: unless-stopped
     environment:
-      MONGO_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}@database:27017/${DB_NAME:-vastgoed_kiosk}?authSource=admin
+      MONGO_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}@database:27017/${DB_NAME:-vastgoed_kiosk}?authSource=admin&replicaSet=rs0
       DB_NAME: ${DB_NAME:-vastgoed_kiosk}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
       PDF_AES_PASSWORD: ${PDF_AES_PASSWORD:?Set PDF_AES_PASSWORD}
@@ -48,6 +48,8 @@ services:
     depends_on:
       database:
         condition: service_healthy
+      mongo-replica-init:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD
@@ -83,19 +85,82 @@ services:
   database:
     image: mongo:7.0
     restart: unless-stopped
+    depends_on:
+      mongo-keyfile-init:
+        condition: service_completed_successfully
+    command: ["mongod", "--replSet", "rs0", "--keyFile", "/run/secrets/mongo_internal_key", "--bind_ip_all"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}
     volumes:
       - mongo_data:/data/db
+      - mongo_keyfile:/run/secrets:ro
     healthcheck:
       test:
         - CMD-SHELL
-        - mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}" --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.adminCommand('ping').ok"
+        - 'mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}" --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "if (!db.adminCommand({hello: 1}).isWritablePrimary) quit(1)"'
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 30s
 
+  mongo-keyfile-init:
+    image: mongo:7.0
+    restart: "no"
+    volumes:
+      - ${MONGO_REPLICA_SET_KEYFILE:?Set MONGO_REPLICA_SET_KEYFILE}:/run/keyfile-source:ro
+      - mongo_keyfile:/keyfile
+      - mongo_data:/data/db:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ ! -f /keyfile/initialized ]; then
+          existing_files=$$(find /data/db -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)
+          if [ -n "$$existing_files" ]; then
+            echo "Existing MongoDB data detected; refusing automatic replica-set migration." >&2
+            exit 1
+          fi
+        fi
+        if [ ! -s /keyfile/mongo_internal_key ]; then
+          umask 077
+          cp /run/keyfile-source /keyfile/mongo_internal_key
+        elif ! cmp -s /run/keyfile-source /keyfile/mongo_internal_key; then
+          echo "Mongo replica-set key changed; refusing automatic key rotation." >&2
+          exit 1
+        fi
+        chown 999:999 /keyfile/mongo_internal_key
+        chmod 400 /keyfile/mongo_internal_key
+        if [ ! -f /keyfile/initialized ]; then
+          printf 'rs0\n' > /keyfile/initialized
+          chown 999:999 /keyfile/initialized
+          chmod 400 /keyfile/initialized
+        fi
+
+  mongo-replica-init:
+    image: mongo:7.0
+    restart: "no"
+    depends_on:
+      database:
+        condition: service_started
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}
+    volumes:
+      - ./docker/mongo-init-replica-set.js:/scripts/init-replica-set.js:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        attempts=0
+        until mongosh --quiet --host database --username "$$MONGO_INITDB_ROOT_USERNAME" --password "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.adminCommand('ping').ok" >/dev/null 2>&1; do
+          attempts=$$((attempts + 1))
+          if [ "$$attempts" -ge 60 ]; then
+            echo "MongoDB did not become reachable for replica-set initialization." >&2
+            exit 1
+          fi
+          sleep 2
+        done
+        mongosh --quiet --host database --username "$$MONGO_INITDB_ROOT_USERNAME" --password "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --file /scripts/init-replica-set.js
+
 volumes:
   mongo_data:
+  mongo_keyfile:

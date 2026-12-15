@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { fetchKioskSelect, readKioskSelectCache } from '../../lib/kiosk-cache';
 import { api } from '../../lib/api';
 import { useApiSWR } from '../../lib/swr';
-import { ApartmentSelect } from './KioskLayout';
+import { ApartmentSelect, KioskThemeCtx } from './KioskLayout';
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(), useLocation: () => ({ pathname: '/kiosk' }),
@@ -47,6 +47,45 @@ test('toont een verbindingsfout en ververst het overzicht na opnieuw proberen', 
     await act(async () => retry.click());
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(fetchKioskSelect).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    window.matchMedia = previousMatchMedia;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('toont op desktop vier appartementen naast elkaar en maximaal twee rijen per pagina', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const previousMatchMedia = window.matchMedia;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.matchMedia = (query) => ({
+    matches: query === '(min-width: 768px)', addEventListener: jest.fn(), removeEventListener: jest.fn(),
+  });
+  const selection = {
+    apartments: Array.from({ length: 9 }, (_, index) => ({ id: `${index + 1}`, number: `${index + 1}` })),
+    locations: [],
+  };
+  readKioskSelectCache.mockReturnValue(selection);
+  fetchKioskSelect.mockResolvedValue(selection);
+  useApiSWR.mockReturnValue({ mutate: jest.fn() });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <KioskThemeCtx.Provider value={{ isUi: true }}>
+        <ApartmentSelect selectedLocationId="__any__" onLocationSelectionChange={() => {}} onSelect={() => {}} />
+      </KioskThemeCtx.Provider>
+    ));
+    const first = host.querySelector('[data-testid="apt-1-vacant"]');
+    expect(first.parentElement.className).toContain('md:grid-cols-4');
+    expect(first.parentElement.className).toContain('grid-rows-2');
+    expect(first.parentElement.querySelectorAll('[data-testid$="-vacant"]')).toHaveLength(8);
+    expect(host.querySelector('[data-testid="apt-9-vacant"]')).toBeNull();
+    await act(async () => host.querySelector('[aria-label="Volgende pagina"]').click());
+    expect(host.querySelector('[data-testid="apt-9-vacant"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="apt-1-vacant"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

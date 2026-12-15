@@ -101,9 +101,10 @@ class TestRefundSettlement:
         body = {"damage_items": [{"description": "Kapotte deur", "amount": 4000},
                                  {"description": "Muur schilderen", "amount": 3000},
                                  {"description": "leeg", "amount": 0}], "refund_note": "TEST note"}
-        r = admin.post(f"{BASE_URL}/api/deposits/{S['did']}/refund", json=body)
+        body["move_out_date"] = NOW.date().isoformat()
+        r = admin.post(f"{BASE_URL}/api/tenants/{S['tid']}/move-out", json=body)
         assert r.status_code == 200, r.text
-        d = r.json()
+        d = r.json()["deposit"]
         expected_due = round(7000 + S["arrears"] - 6000, 2)
         assert d["status"] == "partial"
         assert d["amount_due"] == expected_due
@@ -117,9 +118,9 @@ class TestRefundSettlement:
         d = next(x for x in lst if x["id"] == S["did"])
         assert d["status"] == "partial" and d["amount_due"] > 0
 
-    def test_second_refund_400(self, admin):
+    def test_legacy_refund_is_blocked(self, admin):
         r = admin.post(f"{BASE_URL}/api/deposits/{S['did']}/refund", json={"damage_items": []})
-        assert r.status_code == 400
+        assert r.status_code == 409
 
     def test_print_data_refund(self, kiosk):
         r = kiosk.get(f"{BASE_URL}/api/kiosk/deposits/{S['did']}/print-data")
@@ -145,10 +146,10 @@ class TestRefundSettlement:
         did = r.json()["id"]
         S["deps"].append(did)
         arrears = admin.get(f"{BASE_URL}/api/deposits/{did}/refund-preview").json()["arrears_total"]
-        r = admin.post(f"{BASE_URL}/api/deposits/{did}/refund",
-                       json={"damage_items": [{"description": "Raam", "amount": 500}]})
+        r = admin.post(f"{BASE_URL}/api/tenants/{tid}/move-out",
+                       json={"move_out_date": NOW.date().isoformat(), "damage_items": [{"description": "Raam", "amount": 500}]})
         assert r.status_code == 200, r.text
-        d = r.json()
+        d = r.json()["deposit"]
         assert d["amount_due"] == 0
         assert d["refund_amount"] == round(5000 - 500 - arrears, 2)
         texts = "\n".join(l["text"] for l in kiosk.get(f"{BASE_URL}/api/kiosk/deposits/{did}/print-data").json()["lines"])
@@ -158,8 +159,8 @@ class TestRefundSettlement:
         aid, tid = _mk(admin, "TEST-REF-3", 1000)
         did = admin.post(f"{BASE_URL}/api/deposits", json={"tenant_id": tid, "amount": 1000, "currency": "SRD"}).json()["id"]
         S["deps"].append(did)
-        r = admin.post(f"{BASE_URL}/api/deposits/{did}/refund",
-                       json={"damage_items": [{"description": "x", "amount": -500}]})
+        r = admin.post(f"{BASE_URL}/api/tenants/{tid}/move-out",
+                       json={"move_out_date": NOW.date().isoformat(), "damage_items": [{"description": "x", "amount": -500}]})
         assert r.status_code == 200
-        assert r.json()["damage_items"] == []  # negative amounts filtered out
-        assert r.json()["refund_amount"] <= 1000
+        assert r.json()["deposit"]["damage_items"] == []  # negative amounts filtered out
+        assert r.json()["deposit"]["refund_amount"] <= 1000

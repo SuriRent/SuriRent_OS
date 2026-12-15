@@ -32,3 +32,31 @@ test('beheer toont uitgesloten borg als niet in saldo op mobiel en desktop', asy
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+test('plaatst saldo-acties inline bij de saldi en mutatiefilters', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Kasgeld />));
+    const balance = host.querySelector('[data-testid="cash-balance-mobile"]');
+    const balanceHistory = host.querySelector('[data-testid="cash-balance-history-control"]');
+    const auditHistory = host.querySelector('[data-testid="cash-change-history-control"]');
+    const pageTitle = host.querySelector('h1');
+    const filters = host.querySelector('[data-testid="cash-source-filter"]');
+    const filterToolbar = host.querySelector('[data-testid="cash-filter-toolbar"]');
+    expect(pageTitle.compareDocumentPosition(balanceHistory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(balanceHistory.compareDocumentPosition(balance) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(balanceHistory.compareDocumentPosition(filters) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filterToolbar.contains(filters)).toBe(true);
+    expect(filterToolbar.contains(auditHistory)).toBe(true);
+    expect(auditHistory.querySelector('button').textContent).toContain('Geschiedenis');
+    expect(balanceHistory.querySelector('button').textContent).toContain('Oud saldo');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});

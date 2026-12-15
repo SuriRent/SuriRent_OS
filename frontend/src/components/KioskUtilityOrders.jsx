@@ -4,6 +4,7 @@ import { api, formatError } from '../lib/api';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from './KioskTablePagination';
 import { DesktopAccounts, DesktopHistory, DesktopOrder, UtilityCell, UtilityTable, utilityRowClass } from './KioskUtilityDesktop';
 import { hostConfirm } from './EmbedConfirm';
+import ExistingUtilityCashLink from './ExistingUtilityCashLink';
 
 const input = 'mt-1 h-12 w-full min-w-0 max-w-full rounded-xl border-2 border-slate-200 px-3 text-base text-slate-900 focus:border-orange-500 outline-none';
 const button = 'min-h-11 rounded-xl bg-[#FF5C00] px-4 py-2 font-bold text-white disabled:opacity-50';
@@ -307,6 +308,7 @@ export default function KioskUtilityOrders({ Shell, onClose }) {
       {tab === 'accounts' && <DesktopAccounts accounts={data.accounts} labels={labels} form={showAccountForm && accountForm}
         onNew={() => { cancelAccount(); setShowAccountForm(true); }} onEdit={editAccount} />}
       {tab === 'bills' && <section className="space-y-4">
+        <ExistingUtilityCashLink openBills={openBills} onRefresh={load} makeRequestId={requestId} />
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex min-h-14 min-w-0 basis-full flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-[#FF5C00] md:min-w-[220px] md:basis-auto">
             <Search className="h-5 w-5 shrink-0 text-slate-400" />
