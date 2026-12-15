@@ -22114,9 +22114,11 @@ async def cash_balance(user=Depends(get_current_user)):
     return await _cash_balance_snapshot_values(scope(user))
 
 
-def _cash_reconciliation_company(user: dict) -> str:
-    if user.get("role") not in ("admin", "superadmin") or user.get("staff") or user.get("original_user_id"):
-        raise HTTPException(status_code=403, detail="Alleen een beheerder kan kas-tellingen registreren.")
+def _cash_reconciliation_company(user: dict, allow_staff: bool = False) -> str:
+    if (user.get("original_user_id")
+            or (user.get("staff") and not allow_staff)
+            or (not user.get("staff") and user.get("role") not in ("admin", "superadmin"))):
+        raise HTTPException(status_code=403, detail="Geen toegang tot deze kascontrole.")
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd.")
@@ -22125,7 +22127,7 @@ def _cash_reconciliation_company(user: dict) -> str:
 
 @api.get("/kasgeld/reconciliation")
 async def get_cash_reconciliation(user=Depends(get_current_user)):
-    cid = _cash_reconciliation_company(user)
+    cid = _cash_reconciliation_company(user, allow_staff=True)
     counts = await db.cash_reconciliations.find(
         {"company_id": cid, "status": {"$ne": "deleted"}}, {"_id": 0},
     ).sort("recorded_at", -1).to_list(20)
@@ -22146,7 +22148,7 @@ async def get_cash_reconciliation(user=Depends(get_current_user)):
 
 @api.post("/kasgeld/reconciliation")
 async def create_cash_reconciliation(body: CashReconciliationCountIn, user=Depends(get_current_user)):
-    cid = _cash_reconciliation_company(user)
+    cid = _cash_reconciliation_company(user, allow_staff=True)
     note = body.note.strip()
     if len(note) < 3:
         raise HTTPException(status_code=422, detail="Beschrijf kort de telling of het kasverschil.")
@@ -22173,7 +22175,7 @@ async def create_cash_reconciliation(body: CashReconciliationCountIn, user=Depen
         "cash_basis_version": cash_reconciliation.CASH_BASIS_VERSION,
         "recorded_at": now,
         "counted_at": now,
-        "recorded_by": user.get("id"),
+        "recorded_by": user.get("kiosk_account_id") or user.get("id"),
         "recorded_by_name": user.get("name") or user.get("email") or "Beheerder",
         "expected_balances": expected,
         "counted_balances": {currency: float(value) for currency, value in counted.items()},
