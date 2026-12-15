@@ -78,9 +78,16 @@ test.each([
     expect(host.querySelector('[data-testid="cash-method-SRD-cash"]')).toBeNull();
     expect(host.querySelector('[data-testid="cash-method-SRD-bank"]')).toBeNull();
     const methodsToggle = host.querySelector('[data-testid="cash-methods-toggle"]');
+    expect(host.querySelector('[data-testid="cash-balance-history-control"]')).toBeNull();
+    expect(methodsToggle.closest('div').textContent).toContain('Kasgeld per valuta');
+    expect(methodsToggle.compareDocumentPosition(host.querySelector('[data-testid="kasgeld-bal-SRD"]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(methodsToggle.textContent).toContain('Details tonen');
+    expect(methodsToggle.getAttribute('aria-label')).toBe('Betaalmethoden tonen');
     expect(methodsToggle.getAttribute('aria-expanded')).toBe('false');
     await act(async () => methodsToggle.click());
     expect(methodsToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(methodsToggle.textContent).toContain('Details verbergen');
+    expect(methodsToggle.getAttribute('aria-label')).toBe('Betaalmethoden verbergen');
     expect(host.querySelector('[data-testid="cash-method-SRD-cash"]').textContent).toContain('125,00');
     expect(host.querySelector('[data-testid="cash-method-SRD-bank"]').textContent).toContain('50,00');
     expect(host.querySelector('[data-testid="cash-method-SRD-mope"]').textContent).toContain('10,00');
