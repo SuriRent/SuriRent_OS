@@ -132,3 +132,32 @@ test('toont een compacte foutstatus en blokkeert tellen als de kluisgegevens nie
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+test('laat oude tellingen bekijken maar blokkeert tellen en goedkeuren bij een verouderde kasbasis', async () => {
+  globalThis.__cashReconciliationData = {
+    expected_balances: null,
+    cash_error: 'Controleer eerdere goedgekeurde tellingen.',
+    counts: [{ id: 'legacy', status: 'pending_approval', counted_balances: {}, differences: {}, note: 'Oud' }],
+  };
+  globalThis.__cashReconciliationMutate = jest.fn();
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<CashReconciliation />));
+    expect(host.textContent).toContain('Controleer eerdere goedgekeurde tellingen.');
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-start"]').click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-history"]').textContent).toContain('Oud');
+    expect(host.querySelector('[data-testid="cash-reconciliation-form"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-approve-legacy"]').disabled).toBe(true);
+    expect(host.querySelector('[data-testid="cash-reconciliation-delete-legacy"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    delete globalThis.__cashReconciliationData;
+    delete globalThis.__cashReconciliationMutate;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});

@@ -69,6 +69,7 @@ import { KasgeldReceiptScreen } from '../../components/KasgeldReceipt';
 import CashBalanceHistory from '../../components/CashBalanceHistory';
 import CashChangeHistory, { CashHistoryToggle } from '../../components/CashChangeHistory';
 import CashReconciliation from './admin/CashReconciliation';
+import CashMethodSummary from '../../components/CashMethodSummary';
 import { methodLabel as kasgeldMethodLabel } from '../../components/KioskKasgeldDesktop';
 import KioskKasgeldPaymentDelete from '../../components/KioskKasgeldPaymentDelete';
 import { KioskReceiptImageButton } from '../../components/KioskReceiptImageButton';
@@ -4172,6 +4173,7 @@ function CurrencyFlag({ currency }) {
 export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) {
   const [uiQ, setUiQ] = useState('');
   const [balances, setBalances] = useState({ SRD: 0, USD: 0, EUR: 0 });
+  const [methodSummary, setMethodSummary] = useState(null);
   const [items, setItems] = useState([]);
   const [cashHistoryRevision, setCashHistoryRevision] = useState(0);
   const [cashBalanceHistoryOpen, setCashBalanceHistoryOpen] = useState(false);
@@ -4253,13 +4255,15 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
     if (!quiet) setLoading(true);
     setErr('');
     try {
-      const [b, l] = await Promise.all([
+      const [b, l, summary] = await Promise.all([
         api.get('/kiosk/kasgeld/balance'),
         api.get('/kiosk/kasgeld'),
+        api.get('/kiosk/kasgeld/method-summary'),
       ]);
       setBalances(b.data || { SRD: 0, USD: 0, EUR: 0 });
       setItems(Array.isArray(l.data) ? l.data : []);
-    } catch (e) { setErr(formatError(e)); }
+      setMethodSummary(summary.data);
+    } catch (e) { setMethodSummary(null); setErr(formatError(e)); }
     finally { setLoading(false); }
   }, []);
 
@@ -4344,7 +4348,7 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
   const cashChangeHistoryPanel = cashChangeHistoryOpen && <CashChangeHistory revision={cashHistoryRevision}
     compact hideTrigger open label="Geschiedenis" />;
   const cashReconciliationPanel = (role === 'admin' || role === 'superadmin')
-    ? <CashReconciliation />
+    ? <CashReconciliation onChanged={() => load({ quiet: true })} />
     : null;
 
   return (
@@ -4360,7 +4364,6 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
           ...group,
           items: q ? group.items.filter((it) => `${it.description || ''} ${it.category || ''} ${it.method || ''} ${it.created_by_name || ''} ${desktop ? `${it.payment_ref || ''} ${it.currency || ''} ${kasgeldMethodLabel(it)}` : ''}`.toLowerCase().includes(q)) : group.items,
         })).filter((group) => group.items.length > 0);
-        const money = (n) => Number(n || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const filteredCount = groups.reduce((count, group) => count + group.items.length, 0);
         const sourceCounts = {
           all: items.length,
@@ -4369,31 +4372,13 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
           deposit: items.filter((it) => it.source === 'deposit').length,
           salary: items.filter((it) => it.source === 'salary').length,
         };
-        const kStat = (cur, cardTone, glowTone, codeTone) => (
-          <div key={cur} className={`kiosk-ui-stat relative min-w-0 overflow-hidden rounded-2xl border shadow-[0_10px_22px_-16px_rgba(15,23,42,0.5)] ${desktop ? 'px-5 py-4' : 'px-2.5 py-3'} ${cardTone}`} data-testid={`kasgeld-bal-${cur}`}>
-            <span aria-hidden="true" className={`absolute -right-5 -top-6 h-16 w-16 rounded-full ${glowTone}`} />
-            <div className="relative flex items-center justify-between gap-1.5">
-              <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-white/80 bg-white shadow-sm ${desktop ? 'h-10 w-14' : 'h-7 w-9'}`}><CurrencyFlag currency={cur} /></span>
-              <span className={`rounded-full bg-white/75 px-2 py-1 font-extrabold tracking-wider ${desktop ? 'text-sm' : 'text-[9px]'} ${codeTone}`}>{cur}</span>
-            </div>
-            <p className={`relative mt-3 font-semibold text-slate-500 ${desktop ? 'text-sm' : 'text-[9px]'}`}>Huidig saldo</p>
-            <p className={`relative mt-0.5 truncate font-black leading-tight tabular-nums text-[#1B2A5C] ${desktop ? 'text-2xl' : 'text-[14px]'}`} title={money(balances[cur])}>{money(balances[cur])}</p>
-          </div>
-        );
-        const balancesCards = (
-          <div className="grid grid-cols-3 gap-1.5 px-0.5">
-            {kStat('SRD', 'border-orange-100 bg-gradient-to-br from-orange-50 to-white', 'bg-orange-200/35', 'text-orange-700')}
-            {kStat('USD', 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-white', 'bg-emerald-200/35', 'text-emerald-700')}
-            {kStat('EUR', 'border-sky-100 bg-gradient-to-br from-sky-50 to-white', 'bg-sky-200/35', 'text-sky-700')}
-          </div>
-        );
         return (
           <div data-testid="kasgeld-fx" data-kasgeld-desktop={desktop || undefined} className="space-y-4">
             <div className="flex items-center justify-between px-1">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Huidige saldi</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Kasgeld per valuta</h3>
               <div data-testid="cash-balance-history-control">{cashBalanceHistoryControl}</div>
             </div>
-            {balancesCards}
+            <CashMethodSummary summary={methodSummary} loading={loading} error={err} desktop={desktop} CurrencyFlag={CurrencyFlag} />
             {cashReconciliationPanel}
             {cashBalanceHistoryPanel}
             <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]">
@@ -4406,12 +4391,10 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
                   <span className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-[#FF5C00]" data-testid="kasgeld-count-badge">
                     {filteredCount} {filteredCount === 1 ? 'mutatie' : 'mutaties'}
                   </span>
-                  {cashChangeHistoryControl && <div data-testid="cash-change-history-control">{cashChangeHistoryControl}</div>}
                   {desktop && <button type="button" onClick={() => setShowForm(true)} data-testid="kasgeld-new-btn"
                     className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#FF5C00] px-4 text-sm font-black text-white"><Plus className="h-4 w-4" /> Nieuwe mutatie</button>}
                 </div>
               </div>
-              {cashChangeHistoryPanel}
               <label className="flex h-12 min-w-0 items-center gap-2 rounded-2xl border border-slate-100 bg-slate-50 px-3.5 transition focus-within:border-orange-200 focus-within:bg-white focus-within:ring-2 focus-within:ring-orange-100">
                 <Search className="h-5 w-5 shrink-0 text-[#1B2A5C]" />
                 <input value={uiQ} onChange={(e) => setUiQ(e.target.value)} placeholder="Zoek mutatie..." data-testid="kasgeld-search"

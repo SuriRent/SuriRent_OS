@@ -42,7 +42,7 @@ def test_expected_physical_cash_only_includes_cash_sources_and_approved_correcti
         [{"differences": {"SRD": -3, "USD": 2}}],
     )
 
-    assert expected == {"SRD": 85.0, "USD": 2.0, "EUR": 0.0}
+    assert expected == {"SRD": 75.0, "USD": 2.0, "EUR": 0.0}
 
 
 def test_counted_balances_require_all_supported_currencies_and_cent_precision():
@@ -110,12 +110,13 @@ def test_count_route_is_idempotent_and_rejects_stale_approval():
             if record:
                 record.update(update["$set"])
 
-    current_expected = {"SRD": 60365.0, "USD": 10.0, "EUR": 0.0}
+    current_expected = {"SRD": 60365.0, "USD": 10.0, "EUR": -60.0}
     expected_balances = AsyncMock(side_effect=lambda *_args: dict(current_expected))
     reconciliation_module = SimpleNamespace(
         normalize_counted_balances=cash_reconciliation.normalize_counted_balances,
         calculate_differences=cash_reconciliation.calculate_differences,
         expected_balances=expected_balances,
+        CASH_BASIS_VERSION=cash_reconciliation.CASH_BASIS_VERSION,
     )
     namespace = {
         "db": SimpleNamespace(cash_reconciliations=Reconciliations()),
@@ -157,6 +158,7 @@ def test_count_route_is_idempotent_and_rejects_stale_approval():
         approved = await namespace["approve_cash_reconciliation"](first["id"], admin)
         assert approved["status"] == "approved"
         assert approved["differences"]["SRD"] == -7040
+        assert approved["differences"]["EUR"] == 60
 
         second = await namespace["create_cash_reconciliation"](
             SimpleNamespace(
@@ -171,6 +173,80 @@ def test_count_route_is_idempotent_and_rejects_stale_approval():
             await namespace["approve_cash_reconciliation"](second["id"], admin)
         assert stale.value.status_code == 409
         assert records[-1]["status"] == "stale"
+
+        records.append({
+            "id": "legacy", "company_id": "company-a", "status": "pending_approval",
+        })
+        with pytest.raises(HTTPException) as legacy:
+            await namespace["approve_cash_reconciliation"]("legacy", admin)
+        assert legacy.value.status_code == 409
+        assert records[-1]["status"] == "pending_approval"
+
+    asyncio.run(run())
+
+
+def test_method_summary_separates_unknown_and_protects_legacy_approvals():
+    rows = {
+        "kasgeld": [{"type": "in", "amount": 100, "currency": "SRD"}],
+        "payments": [
+            {"status": "approved", "method": "contant", "amount": 20, "currency": "SRD"},
+            {"status": "approved", "method": "bank", "amount": 30, "currency": "SRD"},
+            {"status": "approved", "method": "pin", "amount": 40, "currency": "USD"},
+            {"status": "approved", "method": "uni5pay_qr", "amount": 50, "currency": "SRD"},
+            {"status": "approved", "method": "uni5pay_link", "amount": 5, "currency": "SRD"},
+            {"status": "approved", "method": "mope", "amount": 9, "currency": "SRD"},
+            {"status": "approved", "method": "creditcard", "amount": 11, "currency": "USD"},
+            {"status": "approved", "method": "ideal", "amount": 12, "currency": "EUR"},
+            {"status": "approved", "method": "stripe", "amount": 13, "currency": "EUR"},
+            {"status": "approved", "method": " Borgverrekening ", "amount": 60, "currency": "SRD"},
+            {"status": "approved", "method": "new-provider", "amount": 5, "currency": "EUR"},
+        ],
+        "deposits": [
+            {"amount": 10, "currency": "SRD", "method": None},
+            {"amount": 7, "currency": "SRD", "method": "bank"},
+            {"amount": 1000, "currency": "SRD", "method": None, "cash_excluded": True},
+        ],
+        "salary_periods": [],
+        "cash_reconciliations": [],
+    }
+
+    class Collection:
+        def __init__(self, name):
+            self.name = name
+
+        def find(self, query, _projection):
+            assert query["company_id"] == "company-a"
+            return self
+
+        async def to_list(self, _limit):
+            return rows[self.name]
+
+    db = SimpleNamespace(**{name: Collection(name) for name in rows})
+
+    async def run():
+        result = await cash_reconciliation.method_summary(db, "company-a")
+        assert result["cash"]["SRD"] == 120
+        assert result["unknown"]["SRD"] == 10
+        assert result["unknown"]["EUR"] == 5
+        assert result["bank"]["SRD"] == 37
+        assert result["pin"]["USD"] == 40
+        assert result["online"]["SRD"] == 64
+        assert result["online_details"]["uni5pay"]["SRD"] == 55
+        assert result["online_details"]["mope"]["SRD"] == 9
+        assert result["online_details"]["creditcard"]["USD"] == 11
+        assert result["online_details"]["ideal"]["EUR"] == 12
+        assert result["online_details"]["stripe"]["EUR"] == 13
+        assert result["registered_total"] == {"SRD": 221.0, "USD": 51.0, "EUR": 25.0}
+        rows["cash_reconciliations"].append({"differences": {"SRD": 3}})
+        result = await cash_reconciliation.method_summary(db, "company-a")
+        assert result["cash"] is None
+        assert result["registered_total"] is None
+        assert result["cash_error"] == cash_reconciliation.LEGACY_APPROVAL_MESSAGE
+        with pytest.raises(HTTPException) as error:
+            await cash_reconciliation.expected_balances(db, "company-a")
+        assert error.value.status_code == 409
+        rows["cash_reconciliations"][0]["cash_basis_version"] = cash_reconciliation.CASH_BASIS_VERSION
+        assert (await cash_reconciliation.expected_balances(db, "company-a"))["SRD"] == 123
 
     asyncio.run(run())
 
@@ -257,16 +333,30 @@ def test_deleted_counts_are_hidden_from_reconciliation_history():
                     if record["company_id"] == self.query["company_id"]
                     and record["status"] != self.query["status"]["$ne"]]
 
+    expected = AsyncMock(return_value={})
     namespace = {
         "db": SimpleNamespace(cash_reconciliations=SimpleNamespace(find=lambda query, _projection: Cursor(query))),
-        "cash_reconciliation": SimpleNamespace(expected_balances=AsyncMock(return_value={})),
+        "cash_reconciliation": SimpleNamespace(
+            expected_balances=expected,
+            LEGACY_APPROVAL_MESSAGE=cash_reconciliation.LEGACY_APPROVAL_MESSAGE,
+        ),
         "HTTPException": HTTPException,
         "Depends": lambda value: None,
         "get_current_user": lambda: None,
         "company_id_of": lambda user: user.get("company_id"),
     }
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), namespace)
-    result = asyncio.run(namespace["get_cash_reconciliation"](
-        {"id": "admin-1", "role": "admin", "company_id": "company-a"},
-    ))
-    assert [record["id"] for record in result["counts"]] == ["visible"]
+    async def run():
+        admin = {"id": "admin-1", "role": "admin", "company_id": "company-a"}
+        result = await namespace["get_cash_reconciliation"](admin)
+        assert [record["id"] for record in result["counts"]] == ["visible"]
+        expected.side_effect = HTTPException(status_code=409, detail=cash_reconciliation.LEGACY_APPROVAL_MESSAGE)
+        result = await namespace["get_cash_reconciliation"](admin)
+        assert result["expected_balances"] is None
+        assert result["cash_error"] == cash_reconciliation.LEGACY_APPROVAL_MESSAGE
+        assert [record["id"] for record in result["counts"]] == ["visible"]
+        expected.side_effect = HTTPException(status_code=409, detail="Invalid amount")
+        with pytest.raises(HTTPException, match="Invalid amount"):
+            await namespace["get_cash_reconciliation"](admin)
+
+    asyncio.run(run())

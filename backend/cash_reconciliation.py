@@ -9,6 +9,11 @@ from utility_cash import VISIBLE_CASH
 CURRENCIES = ("SRD", "USD", "EUR")
 CENT = Decimal("0.01")
 MAX_AMOUNT = Decimal("999999999999999.99")
+CASH_BASIS_VERSION = 2
+LEGACY_APPROVAL_MESSAGE = (
+    "Eerdere goedgekeurde kluistellingen moeten eerst worden gecontroleerd voordat "
+    "de nieuwe contante stand betrouwbaar kan worden gebruikt."
+)
 
 
 def _amount(value):
@@ -40,7 +45,7 @@ def normalize_counted_balances(values):
 
 def calculate_differences(counted_balances, expected):
     return {
-        currency: float((counted_balances[currency] - _amount(expected[currency])).quantize(CENT))
+        currency: float((_amount(counted_balances[currency]) - _amount(expected[currency])).quantize(CENT))
         for currency in CURRENCIES
     }
 
@@ -60,13 +65,13 @@ def calculate_expected_balances(manual_rows, payment_rows, deposit_rows, salary_
         add(row.get("currency"), row.get("amount"), 1 if row["type"] == "in" else -1)
 
     for row in payment_rows:
-        if row.get("status") == "approved" and row.get("method") == "contant":
+        if row.get("status") == "approved" and str(row.get("method") or "").strip().lower() in ("cash", "contant"):
             add(row.get("currency"), row.get("amount"))
 
     for row in deposit_rows:
-        method = row.get("method")
+        method = str(row.get("method") or "").strip().lower()
         if (row.get("cash_excluded") is not True
-                and method in (None, "cash", "contant")
+                and method in ("cash", "contant")
                 and _amount(row.get("amount")) > 0):
             add(row.get("currency"), row.get("amount"))
 
@@ -82,7 +87,7 @@ def calculate_expected_balances(manual_rows, payment_rows, deposit_rows, salary_
     return {currency: float(value.quantize(CENT)) for currency, value in balances.items()}
 
 
-async def expected_balances(db, company_id):
+async def _sources(db, company_id):
     scoped = {"company_id": company_id}
     manual_rows = await db.kasgeld.find(
         {**scoped, **VISIBLE_CASH}, {"_id": 0, "type": 1, "amount": 1, "currency": 1},
@@ -98,8 +103,77 @@ async def expected_balances(db, company_id):
         {"_id": 0, "currency": 1, "payouts.cash_enabled": 1, "payouts.reversed": 1, "payouts.amount_cents": 1},
     ).to_list(None)
     approved_counts = await db.cash_reconciliations.find(
-        {**scoped, "status": "approved"}, {"_id": 0, "differences": 1},
+        {**scoped, "status": "approved"}, {"_id": 0, "differences": 1, "cash_basis_version": 1},
     ).to_list(None)
+    return manual_rows, payment_rows, deposit_rows, salary_periods, approved_counts
+
+
+def _check_approved_basis(approved_counts):
+    if any(count.get("cash_basis_version") != CASH_BASIS_VERSION for count in approved_counts):
+        raise HTTPException(status_code=409, detail=LEGACY_APPROVAL_MESSAGE)
+
+
+async def expected_balances(db, company_id):
+    manual_rows, payment_rows, deposit_rows, salary_periods, approved_counts = await _sources(db, company_id)
+    _check_approved_basis(approved_counts)
     return calculate_expected_balances(
         manual_rows, payment_rows, deposit_rows, salary_periods, approved_counts,
     )
+
+
+async def method_summary(db, company_id):
+    manual, payments, deposits, salaries, approved = await _sources(db, company_id)
+    totals = {key: {currency: Decimal("0.00") for currency in CURRENCIES}
+              for key in ("bank", "pin", "online", "unknown")}
+    details = {key: {currency: Decimal("0.00") for currency in CURRENCIES}
+               for key in ("creditcard", "ideal", "mope", "uni5pay", "stripe")}
+
+    def add(method, currency, amount):
+        currency = currency or "SRD"
+        if currency not in CURRENCIES:
+            raise HTTPException(status_code=409, detail=f"Onbekende kasvaluta: {currency}.")
+        key = str(method or "").strip().lower()
+        if key in ("cash", "contant"):
+            return
+        if key in ("bank", "bankoverschrijving"):
+            category = "bank"
+        elif key == "pin":
+            category = "pin"
+        elif key in ("creditcard", "ideal", "mope", "uni5pay_qr", "uni5pay_link", "stripe"):
+            category = "online"
+            detail_key = "uni5pay" if key in ("uni5pay_qr", "uni5pay_link") else key
+            details[detail_key][currency] += _amount(amount)
+        else:
+            category = "unknown"
+        totals[category][currency] += _amount(amount)
+
+    for row in payments:
+        if row.get("status") == "approved" and str(row.get("method") or "").strip().lower() != "borgverrekening":
+            add(row.get("method"), row.get("currency"), row.get("amount"))
+    for row in deposits:
+        if row.get("cash_excluded") is not True and _amount(row.get("amount")) > 0:
+            add(row.get("method"), row.get("currency"), row.get("amount"))
+
+    cash_error = None
+    try:
+        _check_approved_basis(approved)
+        cash = calculate_expected_balances(manual, payments, deposits, salaries, approved)
+    except HTTPException as error:
+        if error.detail != LEGACY_APPROVAL_MESSAGE:
+            raise
+        cash = None
+        cash_error = error.detail
+    registered_total = None if cash is None else {
+        currency: float((_amount(cash[currency]) + totals["bank"][currency]
+                         + totals["pin"][currency] + totals["online"][currency]).quantize(CENT))
+        for currency in CURRENCIES
+    }
+    return {
+        "cash": cash,
+        "cash_error": cash_error,
+        "registered_total": registered_total,
+        "online_details": {key: {currency: float(value.quantize(CENT)) for currency, value in values.items()}
+                           for key, values in details.items()},
+        **{key: {currency: float(value.quantize(CENT)) for currency, value in values.items()}
+           for key, values in totals.items()},
+    }

@@ -36,7 +36,7 @@ function formatCountDate(value) {
     : 'tijdstip onbekend';
 }
 
-export default function CashReconciliation() {
+export default function CashReconciliation({ onChanged }) {
   const { data, error: loadError, isLoading, mutate } = useApiSWR('/kasgeld/reconciliation');
   const [editing, setEditing] = useState(false);
   const [counted, setCounted] = useState(EMPTY_BALANCES);
@@ -94,6 +94,7 @@ export default function CashReconciliation() {
     try {
       await api.post(`/kasgeld/reconciliation/${encodeURIComponent(count.id)}/approve`);
       await mutate();
+      if (onChanged) await onChanged();
     } catch (requestError) {
       setError(formatError(requestError));
       try {
@@ -134,7 +135,7 @@ export default function CashReconciliation() {
           <h2 className="shrink-0 text-xs font-black text-slate-900">Kluiscontrole</h2>
           <span className={`truncate text-xs font-semibold ${loadError ? 'text-red-700' : 'text-slate-600'}`}
             aria-live="polite" data-testid="cash-reconciliation-status">
-            {loadError
+            {loadError || data?.cash_error
               ? 'Tijdelijk niet beschikbaar'
               : isLoading
                 ? 'Status laden…'
@@ -146,16 +147,17 @@ export default function CashReconciliation() {
           </span>
         </div>
         <button type="button" onClick={() => { setEditing(true); setError(''); }}
-          disabled={!data?.expected_balances || loadError || isLoading}
+          disabled={(!data?.expected_balances && !data?.cash_error) || loadError || isLoading}
           data-testid="cash-reconciliation-start"
           className="min-h-9 shrink-0 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
-          Kas tellen
+          {data?.cash_error ? 'Tellingen bekijken' : 'Kas tellen'}
         </button>
       </div>
 
       {loadError && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">
         Kluiscontrole tijdelijk niet beschikbaar: {formatError(loadError)}
       </p>}
+      {data?.cash_error && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">{data.cash_error}</p>}
       {error && !editing && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">{error}</p>}
 
       {editing && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-3 sm:p-5"
@@ -169,7 +171,7 @@ export default function CashReconciliation() {
             <div>
               <h2 id="cash-reconciliation-title" className="text-lg font-black text-slate-900">Kluis tellen</h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                Verwacht contant geld, apart van het brede Kasgeld-overzicht. Een verschil wordt pas na goedkeuring meegenomen.
+                Tel al het contante geld, ook buiten de kluis. Een verschil wordt pas na goedkeuring meegenomen.
               </p>
             </div>
             <button type="button" onClick={closeDialog} autoFocus aria-label="Kluiscontrole sluiten"
@@ -179,7 +181,8 @@ export default function CashReconciliation() {
             </button>
           </div>
 
-          <div className="mt-4 grid grid-cols-3 gap-2" data-testid="cash-vault-expected">
+          {data?.cash_error && <p className="mt-4 text-sm text-red-700">{data.cash_error}</p>}
+          {data?.expected_balances && <div className="mt-4 grid grid-cols-3 gap-2" data-testid="cash-vault-expected">
             {CURRENCIES.map((currency) => (
               <div key={currency} className="rounded-xl border border-amber-100 bg-amber-50/60 px-3 py-2">
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">{currency} verwacht</p>
@@ -188,11 +191,11 @@ export default function CashReconciliation() {
                 </p>
               </div>
             ))}
-          </div>
+          </div>}
 
-          <form onSubmit={submitCount} className="mt-4 rounded-xl border border-slate-200 bg-white p-3 sm:p-4"
+          {data?.expected_balances && <form onSubmit={submitCount} className="mt-4 rounded-xl border border-slate-200 bg-white p-3 sm:p-4"
             data-testid="cash-reconciliation-form">
-            <h3 className="text-sm font-black text-slate-900">Tel het geld in de kluis</h3>
+            <h3 className="text-sm font-black text-slate-900">Tel al het contante geld</h3>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
               {CURRENCIES.map((currency) => (
                 <label key={currency} className="text-xs font-bold text-slate-700">
@@ -224,7 +227,7 @@ export default function CashReconciliation() {
                 Sluiten
               </button>
             </div>
-          </form>
+          </form>}
 
           <section className="mt-5 space-y-2" data-testid="cash-reconciliation-history">
             <h3 className="text-sm font-black text-slate-900">Tellinggeschiedenis</h3>
@@ -256,7 +259,7 @@ export default function CashReconciliation() {
                   ))}
                 </div>
                 <p className="mt-2 text-slate-500">{count.note}</p>
-                {count.status === 'pending_approval' && <button type="button" disabled={busy}
+                {count.status === 'pending_approval' && <button type="button" disabled={busy || Boolean(data?.cash_error)}
                   onClick={() => approve(count)} data-testid={`cash-reconciliation-approve-${count.id}`}
                   className="mt-3 min-h-9 rounded-lg bg-emerald-700 px-3 font-bold text-white disabled:opacity-50">
                   Verschil goedkeuren

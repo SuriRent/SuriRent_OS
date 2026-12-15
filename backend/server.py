@@ -22129,8 +22129,17 @@ async def get_cash_reconciliation(user=Depends(get_current_user)):
     counts = await db.cash_reconciliations.find(
         {"company_id": cid, "status": {"$ne": "deleted"}}, {"_id": 0},
     ).sort("recorded_at", -1).to_list(20)
+    try:
+        expected = await cash_reconciliation.expected_balances(db, cid)
+        cash_error = None
+    except HTTPException as error:
+        if error.detail != cash_reconciliation.LEGACY_APPROVAL_MESSAGE:
+            raise
+        expected = None
+        cash_error = error.detail
     return {
-        "expected_balances": await cash_reconciliation.expected_balances(db, cid),
+        "expected_balances": expected,
+        "cash_error": cash_error,
         "counts": counts,
     }
 
@@ -22161,6 +22170,7 @@ async def create_cash_reconciliation(body: CashReconciliationCountIn, user=Depen
         "request_id": request_id,
         "status": "balanced" if is_balanced else "pending_approval",
         "recorded_status": "balanced" if is_balanced else "pending_approval",
+        "cash_basis_version": cash_reconciliation.CASH_BASIS_VERSION,
         "recorded_at": now,
         "counted_at": now,
         "recorded_by": user.get("id"),
@@ -22195,11 +22205,12 @@ async def approve_cash_reconciliation(reconciliation_id: str, user=Depends(get_c
         return record
     if record.get("status") != "pending_approval":
         raise HTTPException(status_code=409, detail="Deze kas-telling kan niet worden goedgekeurd.")
+    if record.get("cash_basis_version") != cash_reconciliation.CASH_BASIS_VERSION:
+        raise HTTPException(status_code=409, detail="Deze oudere telling gebruikt een andere kasberekening. Verwijder deze en voer een nieuwe telling uit.")
 
     current_expected = await cash_reconciliation.expected_balances(db, cid)
     current_changes = cash_reconciliation.calculate_differences(
-        cash_reconciliation.normalize_counted_balances(current_expected),
-        record.get("expected_balances") or {},
+        current_expected, record.get("expected_balances") or {},
     )
     if any(amount != 0 for amount in current_changes.values()):
         await db.cash_reconciliations.update_one(
@@ -22350,6 +22361,14 @@ async def kiosk_cash_balance(_session=Depends(get_kiosk_session)):
     if not sc:
         return {"SRD": 0.0, "USD": 0.0, "EUR": 0.0}
     return await _cash_balance_snapshot_values(sc)
+
+
+@api.get("/kiosk/kasgeld/method-summary")
+async def kiosk_cash_method_summary(_session=Depends(get_kiosk_session)):
+    sc = kiosk_scope(_session)
+    if not sc.get("company_id"):
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd.")
+    return await cash_reconciliation.method_summary(db, sc["company_id"])
 
 
 @api.get("/kiosk/kasgeld", response_model=List[CashEntryOut])
