@@ -3,6 +3,29 @@ import { createRoot } from 'react-dom/client';
 import KioskUiAdminPage, { UI_NEW } from './KioskUiAdminPage';
 import { UiInvoicesList } from './KioskInvoicesUi';
 
+test('places an extra header action next to the close button', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onClose = jest.fn();
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(
+      <KioskUiAdminPage title="Kasgeld" onClose={onClose} testId="cash"
+        headerExtra={<button type="button">Kas tellen</button>}>
+        Inhoud
+      </KioskUiAdminPage>,
+    ));
+    const close = host.querySelector('[data-testid="cash-close"]');
+    expect(close.previousElementSibling.textContent).toBe('Kas tellen');
+    await act(async () => close.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('keeps the fixed create action after the scroll area while its content loads', async () => {
   let resolveContent;
   const Content = lazy(() => new Promise((resolve) => { resolveContent = resolve; }));
