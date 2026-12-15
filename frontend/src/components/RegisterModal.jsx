@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Building2, Check, Eye, EyeOff, Info, KeyRound, Loader2, Lock, Mail, MapPin, Package, Phone, User } from 'lucide-react';
 import { useRegisterWizard } from './MobileAuthShell';
-import { savePendingGoogleRegistration } from '../lib/registration-payment';
+import { savePendingGoogleRegistration, validRegistrationPhone } from '../lib/registration-payment';
 import { useAuth } from '../lib/auth';
 import RegistrationShell from './RegistrationShell';
 import PasswordStrength from './PasswordStrength';
@@ -41,8 +41,9 @@ function Field({ icon: Icon, label, optional, hint, lang, children }) {
   );
 }
 
-function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollRef }) {
+function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollRef, restartNotice }) {
   const w = useRegisterWizard({ onClose, initialPlan, initialMode, onRegistered });
+  const [googleError, setGoogleError] = useState('');
   const [lang, setLang] = useState(() => {
     try { return localStorage.getItem('register_lang') === 'en' ? 'en' : 'nl'; } catch { return 'nl'; }
   });
@@ -57,7 +58,12 @@ function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollR
   const selectedPlan = w.plans.find((item) => item.id === w.plan);
   const money = (plan) => `${plan.currency || 'SRD'} ${Number(plan.amount).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const google = () => {
-    savePendingGoogleRegistration(w.plan, w.registrationMode);
+    if (!savePendingGoogleRegistration(w.plan, w.registrationMode, {
+      telefoon: w.telefoon.trim(), address: w.address.trim(), company_name: w.companyName.trim(),
+    })) {
+      setGoogleError(tr('Registratie met Google is niet beschikbaar. Sta sessieopslag toe en probeer opnieuw.', 'Google registration is unavailable. Allow session storage and try again.'));
+      return;
+    }
     window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(`${window.location.origin}/auth/callback`)}`;
   };
   const StepIcon = STEP_ICONS[w.step];
@@ -114,6 +120,8 @@ function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollR
             </div>
           </div>
           {w.error && <div role="alert" data-testid="register-error" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{w.error}</div>}
+          {restartNotice && <div role="status" className="mt-4 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900">{tr('Je vorige registratie is verwijderd. Je kunt je bedrijf opnieuw registreren.', 'Your previous registration was removed. You can register your company again.')}</div>}
+          {googleError && <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{googleError}</div>}
           <div className="registration-fields mt-4 space-y-3 sm:mt-5 sm:space-y-4 lg:mt-3 lg:space-y-3">
             {w.step === 0 && (
               <>
@@ -128,24 +136,12 @@ function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollR
                     ))}
                   </div>
                 </fieldset>
-                <button type="button" onClick={google} data-testid="register-google-btn"
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-800 hover:border-orange-300">
-                  <span className="text-lg font-black text-[#4285F4] lg:hidden">G</span>
-                  <svg aria-hidden="true" className="hidden h-6 w-6 shrink-0 lg:block" viewBox="0 0 24 24">
-                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-                  </svg>
-                  {tr('Snel registreren met Google', 'Quick sign-up with Google')} <ArrowRight className="h-4 w-4" />
-                </button>
-                <div className="flex items-center gap-3 text-xs font-bold text-slate-400"><span className="h-px flex-1 bg-slate-200" /> {tr('OF', 'OR')} <span className="h-px flex-1 bg-slate-200" /></div>
                 <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
                   <Field icon={Building2} label={tr('Bedrijfsnaam', 'Company name')} hint={tr('Vul de volledige bedrijfsnaam in.', 'Enter the full company name.')} lang={lang}>
                     <input className={inputClass} value={w.companyName} onChange={(e) => w.setCompanyName(e.target.value)} data-testid="register-company" autoComplete="organization" placeholder="Bijv. Demo Vastgoed N.V." />
                   </Field>
-                  <Field icon={MapPin} label={tr('Adres', 'Address')} hint={tr('Je kunt het adres later nog toevoegen.', 'You can add the address later.')} optional lang={lang}>
-                    <input className={inputClass} value={w.address} onChange={(e) => w.setAddress(e.target.value)} data-testid="register-address" autoComplete="street-address" placeholder={tr('Straat, huisnummer en plaats', 'Street, house number and city')} />
+                  <Field icon={MapPin} label={tr('Adres', 'Address')} lang={lang}>
+                    <input required className={inputClass} value={w.address} onChange={(e) => w.setAddress(e.target.value)} data-testid="register-address" autoComplete="street-address" placeholder={tr('Straat, huisnummer en plaats', 'Street, house number and city')} />
                   </Field>
                 </div>
                 {w.portalPreview.slug && (
@@ -156,10 +152,26 @@ function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollR
               </>
             )}
             {w.step === 1 && (
-              <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
-                <Field icon={User} label={tr('Voor- en achternaam', 'Full name')} hint={tr('Deze naam zie je terug in je account.', 'This name is shown in your account.')} lang={lang}><input className={inputClass} value={w.name} onChange={(e) => w.setName(e.target.value)} data-testid="register-name" autoComplete="name" placeholder={tr('Voor- en achternaam', 'Full name')} /></Field>
-                <Field icon={Phone} label={tr('Telefoonnummer', 'Phone')} hint={tr('Voor support en WhatsApp-meldingen.', 'For support and WhatsApp notifications.')} optional lang={lang}><input className={inputClass} type="tel" value={w.telefoon} onChange={(e) => w.setTelefoon(e.target.value)} data-testid="register-phone" autoComplete="tel" placeholder="+597 880 1001" /></Field>
-              </div>
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
+                  <Field icon={User} label={tr('Voor- en achternaam', 'Full name')} hint={tr('Deze naam zie je terug in je account.', 'This name is shown in your account.')} lang={lang}><input className={inputClass} value={w.name} onChange={(e) => w.setName(e.target.value)} data-testid="register-name" autoComplete="name" placeholder={tr('Voor- en achternaam', 'Full name')} /></Field>
+                  <Field icon={Phone} label={tr('Telefoonnummer', 'Phone')} hint={tr('Vul 6 tot 15 cijfers in.', 'Enter 6 to 15 digits.')} lang={lang}><input required className={inputClass} type="tel" value={w.telefoon} onChange={(e) => w.setTelefoon(e.target.value)} data-testid="register-phone" autoComplete="tel" placeholder="+597 880 1001" /></Field>
+                </div>
+                {w.telefoon && !validRegistrationPhone(w.telefoon) && <p role="alert" className="text-xs font-semibold text-red-700">
+                  {tr('Vul een geldig telefoonnummer in met 6 tot 15 cijfers.', 'Enter a valid phone number with 6 to 15 digits.')}
+                </p>}
+                <button type="button" onClick={google} disabled={!w.stepValid} data-testid="register-google-btn"
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-800 hover:border-orange-300 disabled:cursor-not-allowed disabled:opacity-50">
+                  <span className="text-lg font-black text-[#4285F4] lg:hidden">G</span>
+                  <svg aria-hidden="true" className="hidden h-6 w-6 shrink-0 lg:block" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                  </svg>
+                  {tr('Snel registreren met Google', 'Quick sign-up with Google')} <ArrowRight className="h-4 w-4" />
+                </button>
+              </>
             )}
             {w.step === 2 && (
               <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
@@ -224,12 +236,15 @@ function Registration({ onClose, initialPlan, initialMode, onRegistered, scrollR
 
 export default function RegisterModal({ open, onClose, initialPlan, initialMode = 'trial' }) {
   const [invoiceId, setInvoiceId] = useState(null);
-  const { user } = useAuth();
+  const { user, registrationReset } = useAuth();
   const company = user?.active_company || user?.company;
   const pendingInvoiceId = (user?._billing_status === 'pending_payment' || company?.billing_status === 'pending_payment')
     ? company?.pending_invoice_id : null;
-  const activeInvoiceId = invoiceId || pendingInvoiceId;
+  const activeInvoiceId = registrationReset ? null : invoiceId || pendingInvoiceId;
   const scrollRef = useRef(null);
+  useEffect(() => {
+    if (registrationReset) setInvoiceId(null);
+  }, [registrationReset]);
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [activeInvoiceId]);
@@ -238,7 +253,7 @@ export default function RegisterModal({ open, onClose, initialPlan, initialMode 
     <div ref={scrollRef} className="fixed inset-0 z-[200] overflow-y-auto" data-testid="registration-flow">
       {activeInvoiceId
         ? <SaaSRegistrationPayment invoiceId={activeInvoiceId} onBack={onClose} />
-        : <Registration onClose={onClose} initialPlan={initialPlan} initialMode={initialMode} onRegistered={setInvoiceId} scrollRef={scrollRef} />}
+        : <Registration onClose={onClose} initialPlan={initialPlan} initialMode={registrationReset ? 'paid' : initialMode} onRegistered={setInvoiceId} scrollRef={scrollRef} restartNotice={registrationReset} />}
     </div>
   );
 }

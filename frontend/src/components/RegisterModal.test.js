@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import * as registrationPayment from '../lib/registration-payment';
 import RegisterModal from './RegisterModal';
 
 jest.mock('react-router-dom', () => ({
@@ -113,6 +114,9 @@ test('desktop navigation preserves entered details and closes without registerin
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(company, 'Testbedrijf');
       company.dispatchEvent(new Event('input', { bubbles: true }));
+      const address = host.querySelector('[data-testid="register-address"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(address, 'Teststraat 1');
+      address.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => host.querySelector('[data-testid="register-desktop-lang-toggle"]').click());
     await act(async () => host.querySelector('[data-testid="register-lang-en"]').click());
@@ -181,8 +185,10 @@ test('continues from the registration form to payment in the same flow', async (
     expect(flow.querySelector('[data-testid="registration-progress-step-1"]').getAttribute('aria-current')).toBe('step');
     expect(flow.querySelector('[data-testid="registration-progress-step-5"]').textContent).toContain('Betaling');
     await fill('register-company', 'Testbedrijf');
+    await fill('register-address', 'Teststraat 1');
     await next();
     await fill('register-name', 'Test Gebruiker');
+    await fill('register-phone', '+597 880 1001');
     await next();
     await fill('register-email', 'test@example.com');
     await fill('register-password', 'password123');
@@ -203,6 +209,14 @@ test('continues from the registration form to payment in the same flow', async (
     expect(flow.querySelector('[data-testid="registration-desktop-brand"]')).not.toBeNull();
     expect(flow.querySelector('[data-testid="registration-payment-stripe-card"]')).not.toBeNull();
     expect(flow.querySelector('[data-testid="registration-payment-bank-bank"]')).not.toBeNull();
+    useAuth.mockReturnValue({ register, user: null, registrationReset: true });
+    await act(async () => root.render(<RegisterModal open initialPlan="starter" onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-company"]')).not.toBeNull();
+    expect(host.textContent).toContain('Je vorige registratie is verwijderd.');
+    expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(true);
+    useAuth.mockReturnValue({ register, user: null, registrationReset: false });
+    await act(async () => root.render(<RegisterModal open initialPlan="starter" onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-company"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -231,8 +245,10 @@ test('starts a 14-day trial without opening the payment flow', async () => {
     expect(host.textContent).toContain('Stap 1 van 4');
     expect(host.querySelector('[data-testid="registration-payment-brand"]').textContent).toContain('Gratis proberen');
     await fill('register-company', 'Testbedrijf');
+    await fill('register-address', 'Teststraat 1');
     await next();
     await fill('register-name', 'Test Gebruiker');
+    await fill('register-phone', '+597 880 1001');
     await next();
     await fill('register-email', 'test@example.com');
     await fill('register-password', 'password123');
@@ -241,7 +257,9 @@ test('starts a 14-day trial without opening the payment flow', async () => {
     await next();
     expect(host.querySelector('[data-testid="register-next"]').textContent).toContain('Proefperiode starten');
     await next();
-    expect(register).toHaveBeenCalledWith(expect.objectContaining({ registration_mode: 'trial' }));
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({
+      registration_mode: 'trial', address: 'Teststraat 1', telefoon: '+597 880 1001',
+    }));
     expect(host.querySelector('[data-testid="register-trial-success"]').textContent).toContain('zonder bevestiging volgt geen factuur');
     expect(host.querySelector('[data-testid="registration-payment-brand"]').textContent).toContain('Gratis proberen');
     expect(host.querySelector('[data-testid="registration-payment-stripe-card"]')).toBeNull();
@@ -249,5 +267,64 @@ test('starts a 14-day trial without opening the payment flow', async () => {
     await act(async () => root.unmount());
     host.remove();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('requires a nonblank address and a valid phone before continuing or using Google', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const fill = async (id, value) => {
+    const input = host.querySelector(`[data-testid="${id}"]`);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  };
+  try {
+    await act(async () => root.render(<RegisterModal open onClose={jest.fn()} />));
+    await fill('register-company', 'Testbedrijf');
+    await fill('register-address', '   ');
+    expect(host.querySelector('[data-testid="register-next"]').disabled).toBe(true);
+    await fill('register-address', 'Teststraat 1');
+    await act(async () => host.querySelector('[data-testid="register-next"]').click());
+    await fill('register-name', 'Test Gebruiker');
+    for (const phone of ['', '   ', 'abc', '12345']) {
+      await fill('register-phone', phone);
+      expect(host.querySelector('[data-testid="register-next"]').disabled).toBe(true);
+      expect(host.querySelector('[data-testid="register-google-btn"]').disabled).toBe(true);
+    }
+    await fill('register-phone', '+597 880 1001');
+    expect(host.querySelector('[data-testid="register-next"]').disabled).toBe(false);
+    expect(host.querySelector('[data-testid="register-google-btn"]').disabled).toBe(false);
+    const save = jest.spyOn(registrationPayment, 'savePendingGoogleRegistration').mockReturnValue(false);
+    await act(async () => host.querySelector('[data-testid="register-google-btn"]').click());
+    expect(save).toHaveBeenCalledWith('starter', 'trial', {
+      telefoon: '+597 880 1001', address: 'Teststraat 1', company_name: 'Testbedrijf',
+    });
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Sta sessieopslag toe');
+    save.mockRestore();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('stores Google registration details only for the pending session and clears them for login', () => {
+  const contact = { telefoon: '+597 880 1001', address: 'Teststraat 1', company_name: 'Testbedrijf' };
+  try {
+    expect(registrationPayment.savePendingGoogleRegistration('starter', 'trial', contact)).toBe(true);
+    expect(JSON.parse(sessionStorage.getItem('pending_google_registration_contact'))).toEqual(contact);
+    expect(sessionStorage.getItem('pending_google_registration_mode')).toBe('trial');
+    registrationPayment.clearPendingGoogleRegistration();
+    expect(sessionStorage.getItem('pending_google_registration_contact')).toBeNull();
+    expect(sessionStorage.getItem('pending_google_registration_plan')).toBeNull();
+    expect(sessionStorage.getItem('pending_google_registration_mode')).toBeNull();
+  } finally {
+    sessionStorage.clear();
   }
 });

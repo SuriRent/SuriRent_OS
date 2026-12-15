@@ -1,5 +1,6 @@
 import { Calculator, CreditCard, FileText, Info, Landmark, LayoutDashboard, ShieldCheck, Users, Wallet } from 'lucide-react';
 import { fmtMoney } from '../lib/api';
+import { publicMarketingUrl } from '../lib/env';
 import CardBrands from './CardBrands';
 import IdealBrand from './IdealBrand';
 import BankBrand from './BankBrand';
@@ -83,7 +84,7 @@ export default function RegistrationPaymentLayout({ payment, provider = 'stripe'
       <footer className="registration-card-footer">
         <span className="registration-card-assurance"><ShieldCheck aria-hidden="true" />Veilige en beveiligde betaling</span>
         {providerBrand}
-        <span className="registration-card-support"><Info aria-hidden="true" />Hulp nodig? <a href="/contact" target="_blank" rel="noopener noreferrer">Neem contact op</a></span>
+        <span className="registration-card-support"><Info aria-hidden="true" />Hulp nodig? <a href={`${publicMarketingUrl()}/contact`} target="_blank" rel="noopener noreferrer">Neem contact op</a></span>
       </footer>
     </div>
   );

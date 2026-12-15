@@ -24,7 +24,7 @@ import { useAuth } from '../lib/auth';
 import { RESERVED_SLUGS, useBrandedNavigate } from '../lib/branded-nav';
 import { setPreferredRole } from '../lib/pwaRole';
 import { publicMarketingUrl } from '../lib/env';
-import { savePendingGoogleRegistration } from '../lib/registration-payment';
+import { clearPendingGoogleRegistration, savePendingGoogleRegistration, validRegistrationPhone } from '../lib/registration-payment';
 import { saveRegistrationCredentials } from '../lib/registrationCredentialsPdf';
 import PasswordStrength from './PasswordStrength';
 
@@ -238,6 +238,12 @@ export function MobileEmailLogin({ onBack, onForgot, branding, onLoginStart, sho
             </div>
           </div>
           <button type="button" onClick={() => {
+            try {
+              clearPendingGoogleRegistration();
+            } catch {
+              setError('Google-inloggen is niet beschikbaar. Sta browseropslag toe en probeer opnieuw.');
+              return;
+            }
             const redirectUrl = `${window.location.origin}/auth/callback`;
             window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
           }} data-testid="mobile-login-google"
@@ -377,8 +383,8 @@ export function useRegisterWizard({ onClose, initialPlan, initialMode, onRegiste
 
   // Wat moet ingevuld zijn om naar volgende stap te mogen?
   const stepValid = (() => {
-    if (step === 0) return companyName.trim().length >= 2 && slugStatus !== 'taken';
-    if (step === 1) return name.trim().length >= 2;
+    if (step === 0) return companyName.trim().length >= 2 && address.trim().length > 0 && slugStatus !== 'taken';
+    if (step === 1) return name.trim().length >= 2 && validRegistrationPhone(telefoon);
     if (step === 2) return /\S+@\S+\.\S+/.test(email) && password.length >= 6
       && /^\d{4}$/.test(personalPin) && personalPin === confirmPersonalPin;
     if (step === 3) {
@@ -615,7 +621,7 @@ export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan
             )}
             <input type="text" value={address} onChange={(e) => setAddress(e.target.value)}
               data-testid="register-address"
-              placeholder="Adres (optioneel)"
+              required placeholder="Adres"
               className="w-full h-14 px-5 rounded-full bg-white text-slate-900 text-base font-medium placeholder:text-slate-400 outline-none shadow-[0_4px_12px_-4px_rgba(0,0,0,0.2)] focus:ring-4 focus:ring-white/30" />
           </div>
         )}
@@ -629,7 +635,7 @@ export function MobileRegisterWizard({ onClose, primary = '#FF5C00', initialPlan
               className="w-full h-14 px-5 rounded-full bg-white text-slate-900 text-base font-medium placeholder:text-slate-400 outline-none shadow-[0_4px_12px_-4px_rgba(0,0,0,0.2)] focus:ring-4 focus:ring-white/30" />
             <input type="tel" value={telefoon} onChange={(e) => setTelefoon(e.target.value)}
               data-testid="register-phone"
-              placeholder="Telefoon (optioneel)"
+              required placeholder="Telefoon"
               className="w-full h-14 px-5 rounded-full bg-white text-slate-900 text-base font-medium placeholder:text-slate-400 outline-none shadow-[0_4px_12px_-4px_rgba(0,0,0,0.2)] focus:ring-4 focus:ring-white/30" />
           </div>
         )}

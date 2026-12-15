@@ -45,6 +45,7 @@ COPY docker/mongo-init-replica-set.js /scripts/init-replica-set.js
 FROM nginx:stable-alpine AS web
 
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=frontend-build /src/frontend/build/marketing-seo-nginx.conf /etc/nginx/marketing-seo-map.conf
 COPY --from=frontend-build /src/frontend/build /usr/share/nginx/html
 
 EXPOSE 80

@@ -5,7 +5,8 @@ import { AdminRoute, Protected } from './App';
 
 const mockNavigate = jest.fn();
 const mockLogout = jest.fn();
-const mockUser = { role: 'admin', staff: true };
+let mockUser = { role: 'admin', staff: true };
+let mockRegistrationReset = false;
 const mockLocation = { pathname: '/c/bedrijf/admin/payments', search: '?filter=open', hash: '#invoice-123' };
 
 jest.mock('react-router-dom', () => ({
@@ -14,7 +15,7 @@ jest.mock('react-router-dom', () => ({
   Navigate: ({ to }) => require('react').createElement('span', { 'data-testid': 'redirect' }, to),
 }));
 jest.mock('./lib/auth', () => ({
-  useAuth: () => ({ user: mockUser, logout: mockLogout }),
+  useAuth: () => ({ user: mockUser, logout: mockLogout, registrationReset: mockRegistrationReset }),
 }));
 jest.mock('./lib/api', () => ({
   api: { post: jest.fn() },
@@ -116,6 +117,27 @@ test('an expired trial can reach subscription settings without a redirect loop',
     Object.assign(mockUser, previous);
     delete mockUser._billing_trial_choice;
     Object.assign(mockLocation, previousLocation);
+  }
+});
+
+test('a removed unpaid registration redirects to a new registration', async () => {
+  const previousUser = mockUser;
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockUser = null;
+  mockRegistrationReset = true;
+  try {
+    await act(async () => root.render(<Protected><span>Betaling</span></Protected>));
+    expect(host.querySelector('[data-testid="redirect"]').textContent).toBe('/login?view=register');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    mockUser = previousUser;
+    mockRegistrationReset = false;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
 

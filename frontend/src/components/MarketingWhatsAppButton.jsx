@@ -23,18 +23,18 @@ export function MarketingHelpLink() {
   const { digits } = useMarketingWhatsApp();
   const { editMode, language } = useEditable();
   const message = language === 'en'
-    ? 'Hello, I need help with SuriRent.'
-    : 'Hallo, ik heb hulp nodig met SuriRent.';
+    ? 'Hello, I have a question about the SuriRent software.'
+    : 'Hallo, ik heb een vraag over de SuriRent software.';
 
   if (editMode) {
     return <span className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline">
-      <EditableText path="marketing.help.whatsapp" fallback="Hulp nodig? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
+      <EditableText path="marketing.help.whatsapp" fallback="Vragen over de software? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
     </span>;
   }
   if (!digits) {
     return (
       <a href="/contact" className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline" data-testid="marketing-help-contact">
-        <EditableText path="marketing.help.contact" fallback="Hulp nodig? Neem contact met ons op." as="span" label="Startpagina · Contact hulp" />
+        <EditableText path="marketing.help.contact" fallback="Vragen over de software? Neem contact op." as="span" label="Startpagina · Contact hulp" />
       </a>
     );
   }
@@ -42,18 +42,20 @@ export function MarketingHelpLink() {
     <a href={`https://wa.me/${digits}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer"
       data-testid="marketing-help-whatsapp"
       className="mt-2 inline-block text-sm font-semibold text-[#0B1B3F] underline">
-      <EditableText path="marketing.help.whatsapp" fallback="Hulp nodig? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
+      <EditableText path="marketing.help.whatsapp" fallback="Vragen over de software? WhatsApp ons." as="span" label="Startpagina · WhatsApp hulp" />
     </a>
   );
 }
 
 export default function MarketingWhatsAppButton() {
   const { digits } = useMarketingWhatsApp();
+  const { language } = useEditable();
   if (!digits) return null;
 
   return (
     <a href={`https://wa.me/${digits}`} target="_blank" rel="noopener noreferrer"
-      aria-label="Neem contact op via WhatsApp" title="WhatsApp ons"
+      aria-label={language === 'en' ? 'Ask about the software on WhatsApp' : 'Vraag over de software via WhatsApp'}
+      title={language === 'en' ? 'Ask about the software on WhatsApp' : 'Vraag over de software via WhatsApp'}
       data-testid="marketing-whatsapp"
       className="fixed right-5 z-40 flex h-16 w-16 items-center justify-center rounded-full bg-[#25D366] text-white shadow-[0_8px_30px_rgba(0,0,0,0.2)] transition-transform hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-green-600 sm:right-8 sm:h-20 sm:w-20"
       style={{ bottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>

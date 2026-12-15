@@ -78,7 +78,7 @@
     <!-- (specifieke variant zodat Android Chrome PWA dezelfde status-bar
          kleur gebruikt als de iPhone PWA standalone — brand cream voor de
          admin, oranje wordt dynamisch gezet door KioskLayout). -->
-    <meta name="description" content="SuriRent — Digitaal vastgoedbeheer voor Suriname. Beheer vastgoed, huurders, contracten, facturen en betalingen vanuit één centraal platform. Eenvoudig, professioneel en digitaal." />
+    <meta name="description" content="Software voor verhuurders en vastgoedbeheerders in Suriname. Beheer zelf huurwoningen, huurders, contracten, facturen en betalingen." />
     <meta name="application-name" content="Beheer" />
     <meta name="keywords" content="vastgoedbeheer Suriname, verhuursoftware, property management Suriname, huurderbeheer, huurcontracten, facturatie huur, betalingsherinneringen, appartementenbeheer, SuriRent" />
     <meta name="author" content="SuriRent N.V." />
@@ -88,8 +88,8 @@
     <!-- Open Graph (Facebook, LinkedIn, WhatsApp) -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="SuriRent" />
-    <meta property="og:title" content="SuriRent — Vastgoedbeheer eenvoudig, professioneel en digitaal" />
-    <meta property="og:description" content="Complete verhuur- en vastgoedbeheer-software voor Suriname. Vastgoed, huurders, contracten, facturen en betalingen in één platform." />
+    <meta property="og:title" content="SuriRent — Software voor verhuurders en vastgoedbeheerders" />
+    <meta property="og:description" content="Beheer zelf uw huurwoningen, huurders, contracten en betalingen met SuriRent software." />
     <meta property="og:url" content="https://surirent.sr/" />
     <meta property="og:locale" content="nl_NL" />
     <meta property="og:image" content="https://surirent.sr/kiosk-icons/kioskapp-512.png" />
@@ -97,8 +97,8 @@
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="SuriRent — Vastgoedbeheer voor Suriname" />
-    <meta name="twitter:description" content="Beheer vastgoed, huurders, facturen en betalingen digitaal via SuriRent." />
+    <meta name="twitter:title" content="SuriRent — Software voor verhuurders en vastgoedbeheerders" />
+    <meta name="twitter:description" content="Beheer zelf uw huurwoningen, huurders, contracten en betalingen met SuriRent software." />
     <meta name="twitter:image" content="https://surirent.sr/kiosk-icons/kioskapp-512.png" />
 
     <!-- Gestructureerde data — Organization + SoftwareApplication zodat
@@ -134,37 +134,11 @@
             "Vastgoedbeheer per gebouw, complex, verdieping en verhuureenheid",
             "Huurderbeheer met contractkoppeling",
             "Contractbeheer met huurprijs en looptijd",
-            "Automatische maandelijkse facturatie",
+            "Maandelijkse facturatie met instelbare automatisering",
             "Betalingsbeheer met status betaald/openstaand/achterstallig",
-            "Automatische betalingsherinneringen via WhatsApp en e-mail",
+            "Betalingsherinneringen via WhatsApp en e-mail",
             "Financiële rapportages en overzichten",
             "PWA voor iPhone, iPad, Android en desktop"
-          ],
-          "offers": [
-            {
-              "@type": "Offer",
-              "name": "Starter",
-              "price": "3000",
-              "priceCurrency": "SRD",
-              "priceSpecification": {
-                "@type": "UnitPriceSpecification",
-                "price": "3000",
-                "priceCurrency": "SRD",
-                "unitCode": "MON"
-              }
-            },
-            {
-              "@type": "Offer",
-              "name": "Professional",
-              "price": "5000",
-              "priceCurrency": "SRD",
-              "priceSpecification": {
-                "@type": "UnitPriceSpecification",
-                "price": "5000",
-                "priceCurrency": "SRD",
-                "unitCode": "MON"
-              }
-            }
           ],
           "audience": {
             "@type": "BusinessAudience",
@@ -257,7 +231,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-    <title>App</title>
+    <title>SuriRent | Software voor verhuurders en vastgoedbeheerders</title>
     <script>
       // ===========================================================
       // PWA STANDALONE ROOT REDIRECT — draait ALS ALLERSTE, vóór React
@@ -349,7 +323,7 @@
           }
           // Belangrijk: zet <title> EERSTE — iOS gebruikt dit als default in
           // "Voeg toe aan beginscherm" dialoog.
-          document.title = cfg.name;
+          if (isStandalone || (p !== '/' && !document.documentElement.hasAttribute('data-marketing-page'))) document.title = cfg.name;
 
           var manifest = document.querySelector('link[rel="manifest"]');
           // Detecteer bedrijfs-slug uit pad: /<slug>/login etc.

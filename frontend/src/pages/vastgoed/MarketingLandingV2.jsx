@@ -17,6 +17,7 @@ import MarketingWhatsAppButton from '../../components/MarketingWhatsAppButton';
 import RegisterModal from '../../components/RegisterModal';
 import { useHidePwaSplash } from '../../lib/use-hide-pwa-splash';
 import { translateMarketingText } from '../../lib/marketing-language';
+import { MARKETING_SEO, updateMarketingMeta } from '../../lib/marketing-seo';
 import { PLAN_MODULES } from '../../lib/plan-modules';
 import { MARKETING_HERO_BACKGROUND } from '../../lib/marketing-assets';
 import { landingEditorParentOrigin } from '../../lib/env';
@@ -276,7 +277,7 @@ function FeatureDetailsPage({ onDemo, onRegister }) {
               <EditableText path="marketing.features.hero.title_accent" fallback="eindelijk eenvoudig." as="span" label="Functies · Titel accent" className="text-[#FF5C00]" />
             </h1>
             <EditableText path="marketing.features.hero.description"
-              fallback="Van locaties en huurders tot betalingen en facturen: alles wat je nodig hebt voor overzichtelijk vastgoedbeheer, samengebracht op één plek."
+              fallback="Met onze verhuursoftware beheer je zelf locaties, huurders, contracten, facturen en betalingen op één plek."
               as="p" multiline label="Functies · Introductie"
               className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg" />
             <div className="mt-8 flex flex-wrap gap-3">
@@ -857,7 +858,7 @@ function FAQSection() {
   );
 }
 
-function ContactPage({ editMode }) {
+export function ContactPage({ editMode }) {
   const { language } = useEditable();
   const [form, setForm] = useState({ name: '', email: '', phone: '', message: '' });
   const [submitting, setSubmitting] = useState(false);
@@ -902,8 +903,10 @@ function ContactPage({ editMode }) {
               <EditableText path="marketing.contact.title" fallback="Een vraag?" as="span" label="Contact · Titel" />{' '}
               <EditableText path="marketing.contact.title_accent" fallback="We denken met je mee." as="span" label="Contact · Titel accent" className="text-[#FF5C00]" />
             </h1>
-            <EditableText path="marketing.contact.intro" fallback="Vraag een demo aan, stel je vraag of ontdek hoe SuriRent jouw verhuurbeheer makkelijker maakt."
+            <EditableText path="marketing.contact.intro" fallback="Heb je een vraag over onze software voor verhuurders en vastgoedbeheerders? Neem contact op of vraag een softwaredemo aan."
               as="p" multiline label="Contact · Introductie" className="mt-5 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg" />
+            <EditableText path="marketing.contact.positioning_notice" fallback="SuriRent is software en biedt zelf geen woningen of percelen te huur of te koop aan."
+              as="p" multiline label="Contact · Wat SuriRent aanbiedt" className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-600" />
           </div>
           <EditableLink path="marketing.contact.email_href" href="mailto:info@surirent.sr" label="Contact · E-mailadreslink"
             className="group flex min-w-0 items-center gap-4 rounded-2xl border border-white bg-white/85 p-4 shadow-[0_22px_55px_-35px_rgba(11,27,63,0.35)] transition-transform hover:-translate-y-1 sm:p-5">
@@ -1046,7 +1049,7 @@ function AboutPage({ onDemo, onRegister }) {
               <EditableText path="marketing.about.title_accent" fallback="overzicht" as="span" label="Over ons · Titelaccent" className="text-[#FF5C00]" />{' '}
               <EditableText path="marketing.about.title_post" fallback="en rust." as="span" label="Over ons · Titel vervolg" />
             </h1>
-            <EditableText path="marketing.about.intro" fallback="SuriRent helpt verhuurders en vastgoedbeheerders in Suriname om hun dagelijkse beheer eenvoudiger te organiseren — van vastgoed en huurders tot contracten en betalingen."
+            <EditableText path="marketing.about.intro" fallback="SuriRent ontwikkelt software waarmee verhuurders en vastgoedbeheerders in Suriname zelf hun woningen, huurders, contracten en betalingen beheren."
               as="p" multiline label="Over ons · Introductie" className="mt-6 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg sm:leading-8" />
             <div className="mt-8 flex flex-wrap gap-3">
               <button type="button" onClick={onDemo}
@@ -1826,6 +1829,11 @@ export function DownloadPage({ apk, apkLoading, apkError, exe, exeLoading, exeEr
 // Footer
 // =============================================================================
 export function Footer({ onLogin }) {
+  const { content, editMode } = useEditable();
+  const phone = getPath(content, 'v2.footer.phone', '');
+  const digits = typeof phone === 'string' ? phone.replace(/[\s()+.-]/g, '').replace(/^00/, '') : '';
+  const phoneHref = /^[1-9]\d{6,14}$/.test(digits) ? `tel:+${digits}` : '';
+  const hasPhoneLink = Boolean(getPath(content, 'marketing.footer.phone_href', '') || phoneHref);
   return (
     <footer className="bg-[#0B1B3F] text-white/60">
       <div className="max-w-[1280px] xl:max-w-[1340px] 2xl:max-w-[1480px] mx-auto px-5 lg:px-10 2xl:px-[70px] py-12 lg:py-16">
@@ -1842,7 +1850,7 @@ export function Footer({ onLogin }) {
               </span>
             </div>
             <EditableText path="v2.footer.tagline"
-              fallback="Het volledige vastgoedplatform voor Surinaamse verhuurders. White-label SaaS met Kiosk, automatische facturatie en AI-OCR."
+              fallback="Software waarmee verhuurders en vastgoedbeheerders hun eigen huuradministratie beheren."
               as="p" multiline
               className="text-sm leading-relaxed max-w-md" />
             <div className="mt-5 flex items-center gap-1">
@@ -1876,9 +1884,11 @@ export function Footer({ onLogin }) {
                 </EditableLink>
               </li>
               <li className="flex items-center gap-2"><Phone className="w-4 h-4 text-[#FF8A3D]" />
-                <EditableLink path="marketing.footer.phone_href" href="tel:+5970000000" label="Footer · Telefoonlink" className="hover:text-white">
-                  <EditableText path="v2.footer.phone" fallback="+597 XXX XXX" as="span" label="Footer · Telefoonnummer" />
-                </EditableLink>
+                {hasPhoneLink || editMode ? (
+                  <EditableLink path="marketing.footer.phone_href" href={phoneHref || '#'} label="Footer · Telefoonlink" className="hover:text-white">
+                    <EditableText path="v2.footer.phone" fallback="Telefoonnummer niet beschikbaar" as="span" label="Footer · Telefoonnummer" />
+                  </EditableLink>
+                ) : <EditableText path="v2.footer.phone" fallback="Telefoonnummer niet beschikbaar" as="span" label="Footer · Telefoonnummer" />}
               </li>
               <li className="flex items-start gap-2"><Users className="w-4 h-4 text-[#FF8A3D] mt-0.5 shrink-0" />
                 <EditableText path="v2.footer.address"
@@ -1932,43 +1942,9 @@ export function Footer({ onLogin }) {
   );
 }
 
-const SEO_DEFAULTS = {
-  '/': {
-    title: 'SuriRent | Vastgoedbeheer en verhuursoftware',
-    description: 'Beheer woningen, huurders, contracten, facturen en betalingen met SuriRent, het vastgoedbeheerplatform voor verhuurders in Suriname.',
-  },
-  '/functies': {
-    title: 'Functies | SuriRent vastgoedbeheer',
-    description: 'Ontdek de functies van SuriRent voor vastgoed, huurders, contracten, facturen, betalingen en kioskbeheer.',
-  },
-  '/contact': {
-    title: 'Contact | SuriRent',
-    description: 'Neem contact op met SuriRent voor vragen, ondersteuning of een demonstratie van het vastgoedbeheerplatform.',
-  },
-  '/over-ons': {
-    title: 'Over ons | SuriRent',
-    description: 'Lees meer over SuriRent en onze aanpak voor overzichtelijk vastgoed- en verhuurbeheer in Suriname.',
-  },
-  '/handleiding': {
-    title: 'Handleiding | SuriRent',
-    description: 'Bekijk de SuriRent-handleiding voor de inrichting, medewerkerskiosk, huurdersportaal en het beheer.',
-  },
-  '/app/download': {
-    title: 'Download de app | SuriRent',
-    description: 'Download SuriRent voor Android of installeer de webapp op iPhone, iPad en desktop.',
-  },
-  '/algemene-voorwaarden': {
-    title: 'Algemene voorwaarden | SuriRent',
-    description: 'Bekijk de algemene voorwaarden voor het gebruik van SuriRent.',
-  },
-  '/privacy': {
-    title: 'Privacyverklaring | SuriRent',
-    description: 'Lees hoe persoonsgegevens bij het gebruik van SuriRent kunnen worden verwerkt.',
-  },
-};
-
-function MarketingSeo({ pathname }) {
+export function MarketingSeo({ pathname }) {
   const { content, language } = useEditable();
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   const pageKey = ({
     '/': 'home',
     '/functies': 'features',
@@ -1978,8 +1954,8 @@ function MarketingSeo({ pathname }) {
     '/app/download': 'download',
     '/algemene-voorwaarden': 'terms',
     '/privacy': 'privacy',
-  })[pathname] || 'home';
-  const fallback = SEO_DEFAULTS[pathname] || SEO_DEFAULTS['/'];
+  })[normalizedPath] || 'home';
+  const fallback = MARKETING_SEO[normalizedPath] || MARKETING_SEO['/'];
   const sourceTitle = content?.marketing?.seo?.[pageKey]?.title || fallback.title;
   const sourceDescription = content?.marketing?.seo?.[pageKey]?.description || fallback.description;
   const title = language === 'en'
@@ -1990,15 +1966,8 @@ function MarketingSeo({ pathname }) {
     : sourceDescription;
 
   useEffect(() => {
-    document.title = title;
-    let meta = document.querySelector('meta[name="description"]');
-    if (!meta) {
-      meta = document.createElement('meta');
-      meta.setAttribute('name', 'description');
-      document.head.appendChild(meta);
-    }
-    meta.setAttribute('content', description);
-  }, [description, title]);
+    updateMarketingMeta(normalizedPath, title, description);
+  }, [description, normalizedPath, title]);
 
   return (
     <div className="sr-only" aria-hidden="true">

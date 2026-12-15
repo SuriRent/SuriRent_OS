@@ -76,7 +76,8 @@ def test_count_difference_is_signed_per_currency():
 
 def test_count_route_is_idempotent_and_rejects_stale_approval():
     source = Path(__file__).resolve().parents[1] / "server.py"
-    names = {"_cash_reconciliation_company", "create_cash_reconciliation", "approve_cash_reconciliation"}
+    names = {"_cash_reconciliation_company", "create_cash_reconciliation", "approve_cash_reconciliation",
+             "delete_cash_reconciliation"}
     nodes = [node for node in ast.parse(source.read_text(encoding="utf-8")).body
              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
     for node in nodes:
@@ -181,6 +182,29 @@ def test_count_route_is_idempotent_and_rejects_stale_approval():
             await namespace["approve_cash_reconciliation"]("legacy", admin)
         assert legacy.value.status_code == 409
         assert records[-1]["status"] == "pending_approval"
+
+        staff = {
+            "id": "admin-1", "role": "admin", "company_id": "company-a", "staff": True,
+            "kiosk_account_id": "employee:staff-1", "name": "Medewerker",
+        }
+        staff_count = await namespace["create_cash_reconciliation"](
+            SimpleNamespace(
+                request_id=uuid.UUID("d20cc141-4bd0-4c33-80b1-e77bb38747a9"),
+                counted_balances={"SRD": 53325, "USD": 10, "EUR": 0},
+                note="Geteld door medewerker",
+            ), staff,
+        )
+        assert staff_count["status"] == "pending_approval"
+        assert staff_count["recorded_by"] == "employee:staff-1"
+        assert staff_count["recorded_by_name"] == "Medewerker"
+        for action in ("approve_cash_reconciliation", "delete_cash_reconciliation"):
+            with pytest.raises(HTTPException) as denied:
+                await namespace[action](staff_count["id"], staff)
+            assert denied.value.status_code == 403
+        assert records[-1]["status"] == "pending_approval"
+        with pytest.raises(HTTPException) as impersonation:
+            await namespace["create_cash_reconciliation"](body, {**staff, "original_user_id": "support"})
+        assert impersonation.value.status_code == 403
 
     asyncio.run(run())
 
@@ -350,6 +374,20 @@ def test_deleted_counts_are_hidden_from_reconciliation_history():
         admin = {"id": "admin-1", "role": "admin", "company_id": "company-a"}
         result = await namespace["get_cash_reconciliation"](admin)
         assert [record["id"] for record in result["counts"]] == ["visible"]
+        staff = {"id": "admin-1", "role": "admin", "staff": True, "company_id": "company-a",
+                 "kiosk_account_id": "employee:staff-1"}
+        result = await namespace["get_cash_reconciliation"](staff)
+        assert [record["id"] for record in result["counts"]] == ["visible"]
+        other_staff = {**staff, "company_id": "company-b"}
+        result = await namespace["get_cash_reconciliation"](other_staff)
+        assert [record["id"] for record in result["counts"]] == ["other"]
+        for forbidden in (
+            {"id": "bookkeeper", "role": "boekhouder", "company_id": "company-a"},
+            {**staff, "original_user_id": "support"},
+        ):
+            with pytest.raises(HTTPException) as denied:
+                await namespace["get_cash_reconciliation"](forbidden)
+            assert denied.value.status_code == 403
         expected.side_effect = HTTPException(status_code=409, detail=cash_reconciliation.LEGACY_APPROVAL_MESSAGE)
         result = await namespace["get_cash_reconciliation"](admin)
         assert result["expected_balances"] is None

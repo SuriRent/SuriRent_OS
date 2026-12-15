@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { SWRConfig } from 'swr';
 import { api } from '../../lib/api';
 import { KasgeldEditModal, KasgeldMutationModal, KasgeldPanel, KioskThemeCtx } from './KioskLayout';
 
@@ -144,28 +145,51 @@ test.each([
   }
 });
 
-test('staff sees no cash count action in the header', async () => {
+test('staff can view and submit a cash count without approving or deleting it', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const get = jest.spyOn(api, 'get').mockImplementation((url) => {
-    if (url === '/auth/me') return Promise.resolve({ data: { role: 'staff' } });
+    if (url === '/auth/me') return Promise.resolve({ data: { role: 'admin', staff: true } });
+    if (url === '/kasgeld/reconciliation') return Promise.resolve({ data: {
+      expected_balances: { SRD: 125, USD: 10, EUR: 5 },
+      counts: [{ id: 'pending', status: 'pending_approval', counted_balances: {}, differences: {} }],
+    } });
     return Promise.resolve({ data: url === '/kiosk/kasgeld' ? [] : {} });
   });
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: {} });
   const header = document.createElement('header');
   const host = document.createElement('div');
   document.body.append(header, host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<KioskThemeCtx.Provider value={{ isAdmin: true }}>
-      <KasgeldPanel embedded ui cashHeaderTarget={header} />
-    </KioskThemeCtx.Provider>));
-    expect(header.querySelector('[data-testid="cash-reconciliation-start"]')).toBeNull();
-    expect(host.querySelector('[data-testid="cash-reconciliation"]')).toBeNull();
+    await act(async () => root.render(<SWRConfig value={{ provider: () => new Map() }}>
+      <KioskThemeCtx.Provider value={{ isAdmin: true }}>
+        <KasgeldPanel embedded ui cashHeaderTarget={header} />
+      </KioskThemeCtx.Provider>
+    </SWRConfig>));
+    const start = header.querySelector('[data-testid="cash-reconciliation-start"]');
+    expect(start.disabled).toBe(false);
+    await act(async () => start.click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-status"]').textContent).toContain('Wacht op goedkeuring');
+    expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]').textContent).toContain('Alleen een beheerder');
+    expect(host.querySelector('[data-testid="cash-reconciliation-approve-pending"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-delete-pending"]')).toBeNull();
+    await act(async () => {
+      setValue(host.querySelector('[data-testid="cash-reconciliation-count-SRD"]'), '120');
+      setValue(host.querySelector('[data-testid="cash-reconciliation-count-USD"]'), '10');
+      setValue(host.querySelector('[data-testid="cash-reconciliation-count-EUR"]'), '5');
+      setValue(host.querySelector('[data-testid="cash-reconciliation-note"]'), 'Kluis geteld');
+    });
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-form"]').requestSubmit());
+    expect(post).toHaveBeenCalledWith('/kasgeld/reconciliation', expect.objectContaining({
+      counted_balances: { SRD: 120, USD: 10, EUR: 5 }, note: 'Kluis geteld',
+    }));
   } finally {
     await act(async () => root.unmount());
     host.remove();
     header.remove();
     get.mockRestore();
+    post.mockRestore();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });

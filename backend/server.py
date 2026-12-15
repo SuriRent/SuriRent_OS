@@ -274,6 +274,7 @@ async def get_current_user(request: Request) -> dict:
         auth_header[7:] if auth_header.startswith("Bearer ") else None
     )
     is_staff_token = False
+    google_user_missing = False
     if access_candidate:
         try:
             access_payload = decode_token(access_candidate, verify_exp=False)
@@ -291,6 +292,7 @@ async def get_current_user(request: Request) -> dict:
                 gu.setdefault("role", "admin")
                 gu["active_company_id"] = gu.get("company_id")
                 return await _enforce_user_billing_access(gu, request)
+            google_user_missing = True
 
     # EventSource cannot send Authorization headers. On the admin SSE route,
     # the frontend supplies its current bearer token as ?token=...; prefer it
@@ -306,7 +308,7 @@ async def get_current_user(request: Request) -> dict:
     tokens = [event_token] if event_token else [cookie_token, bearer_token, query_token]
     tokens = list(dict.fromkeys(token for token in tokens if token))
     if not tokens:
-        raise HTTPException(status_code=401, detail="Niet ingelogd")
+        raise HTTPException(status_code=401, detail="Gebruiker niet gevonden" if google_user_missing else "Niet ingelogd")
 
     payload = None
     auth_error = None
@@ -330,6 +332,8 @@ async def get_current_user(request: Request) -> dict:
         break
 
     if payload is None:
+        if google_user_missing:
+            raise HTTPException(status_code=401, detail="Gebruiker niet gevonden")
         if auth_error:
             raise auth_error
         raise HTTPException(status_code=401, detail="Niet ingelogd")
@@ -1655,8 +1659,19 @@ async def _require_registration_payment_method() -> None:
         )
 
 
+def _registration_contact(telefoon: Optional[str], address: Optional[str]) -> tuple[str, str]:
+    phone = (telefoon or "").strip()
+    company_address = (address or "").strip()
+    if not phone or not re.fullmatch(r"\+?[0-9\s().-]+", phone) or not 6 <= len(re.sub(r"[^0-9]", "", phone)) <= 15:
+        raise HTTPException(status_code=400, detail="Vul een geldig telefoonnummer in met 6 tot 15 cijfers.")
+    if not company_address:
+        raise HTTPException(status_code=400, detail="Bedrijfsadres is verplicht.")
+    return phone, company_address
+
+
 @api.post("/auth/register")
 async def register(body: RegisterIn, request: Request, response: Response):
+    phone, address = _registration_contact(body.telefoon, body.address)
     email = body.email.lower().strip()
     existing = await db.users.find_one({"email": email})
     if existing:
@@ -1719,7 +1734,7 @@ async def register(body: RegisterIn, request: Request, response: Response):
         elif body.country == "SR":
             country, currency = "SR", "SRD"
         else:
-            country, currency = _detect_country_currency(body.telefoon)
+            country, currency = _detect_country_currency(phone)
         if country != "SR" or currency != "SRD":
             raise HTTPException(
                 status_code=400,
@@ -1731,9 +1746,9 @@ async def register(body: RegisterIn, request: Request, response: Response):
             "slug": slug,
             "plan": body.plan or "starter",  # selected package
             "billing_status": "trial" if body.registration_mode == "trial" else "pending_payment",
-            "telefoon": (body.telefoon or "").strip(),
-            "billing_sms_phone": (body.telefoon or "").strip(),
-            "address": (body.address or "").strip(),
+            "telefoon": phone,
+            "billing_sms_phone": phone,
+            "address": address,
             "owner_email": email,
             "country": country,
             "currency": currency,
@@ -2646,9 +2661,14 @@ class GoogleCallbackIn(BaseModel):
     company_slug: Optional[str] = None  # scope naar deze company als opgegeven
     plan: Optional[str] = None
     registration_mode: Literal["paid", "trial"] = "paid"
+    telefoon: Optional[str] = None
+    address: Optional[str] = None
+    company_name: Optional[str] = None
 
 
-async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str, registration_mode: str = "paid") -> dict:
+async def _create_google_pending_company(name: str, email: str, slug: str, plan_id: str, registration_mode: str = "paid", *,
+                                         telefoon: Optional[str] = None, address: Optional[str] = None) -> dict:
+    phone, company_address = _registration_contact(telefoon, address)
     await _seed_plan_catalog()
     plan = await _fetch_plan_by_id(plan_id)
     if not plan or plan.get("active") is False:
@@ -2666,6 +2686,9 @@ async def _create_google_pending_company(name: str, email: str, slug: str, plan_
         "plan": plan_id,
         "billing_status": "trial" if registration_mode == "trial" else "pending_payment",
         "owner_email": email,
+        "telefoon": phone,
+        "billing_sms_phone": phone,
+        "address": company_address,
         "country": "SR",
         "currency": "SRD",
         "needs_onboarding": True,
@@ -2756,14 +2779,16 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         if role != "superadmin" and not company_still_exists:
             if body.registration_mode == "trial":
                 raise HTTPException(status_code=409, detail="Voor een bestaand account kan niet opnieuw een proefperiode worden gestart.")
-            base_slug = _slugify(name or email.split("@")[0])[:30] or "user"
+            company_name = (body.company_name or "").strip() or name
+            base_slug = _slugify(company_name or email.split("@")[0])[:30] or "user"
             slug = base_slug
             suffix = 1
             while await db.companies.find_one({"slug": slug}, {"_id": 1}):
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
             company = await _create_google_pending_company(
-                name, email, slug, body.plan or "starter", body.registration_mode,
+                company_name, email, slug, body.plan or "starter", body.registration_mode,
+                telefoon=body.telefoon, address=body.address,
             )
             new_company_id = company["id"]
             await _notify_superadmins(
@@ -2787,14 +2812,16 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
         if not company_id:
             # Genereer slug uit email of naam. Val terug op random suffix
             # bij collision.
-            base_slug = _slugify(name or email.split("@")[0])[:30] or "user"
+            company_name = (body.company_name or "").strip() or name
+            base_slug = _slugify(company_name or email.split("@")[0])[:30] or "user"
             slug = base_slug
             suffix = 1
             while await db.companies.find_one({"slug": slug}, {"_id": 1}):
                 suffix += 1
                 slug = f"{base_slug}-{suffix}"
             company = await _create_google_pending_company(
-                name, email, slug, body.plan or "starter", body.registration_mode,
+                company_name, email, slug, body.plan or "starter", body.registration_mode,
+                telefoon=body.telefoon, address=body.address,
             )
             company_id = company["id"]
             created_trial_company = body.registration_mode == "trial"
@@ -22114,9 +22141,11 @@ async def cash_balance(user=Depends(get_current_user)):
     return await _cash_balance_snapshot_values(scope(user))
 
 
-def _cash_reconciliation_company(user: dict) -> str:
-    if user.get("role") not in ("admin", "superadmin") or user.get("staff") or user.get("original_user_id"):
-        raise HTTPException(status_code=403, detail="Alleen een beheerder kan kas-tellingen registreren.")
+def _cash_reconciliation_company(user: dict, allow_staff: bool = False) -> str:
+    if (user.get("original_user_id")
+            or (user.get("staff") and not allow_staff)
+            or (not user.get("staff") and user.get("role") not in ("admin", "superadmin"))):
+        raise HTTPException(status_code=403, detail="Geen toegang tot deze kascontrole.")
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd.")
@@ -22125,7 +22154,7 @@ def _cash_reconciliation_company(user: dict) -> str:
 
 @api.get("/kasgeld/reconciliation")
 async def get_cash_reconciliation(user=Depends(get_current_user)):
-    cid = _cash_reconciliation_company(user)
+    cid = _cash_reconciliation_company(user, allow_staff=True)
     counts = await db.cash_reconciliations.find(
         {"company_id": cid, "status": {"$ne": "deleted"}}, {"_id": 0},
     ).sort("recorded_at", -1).to_list(20)
@@ -22146,7 +22175,7 @@ async def get_cash_reconciliation(user=Depends(get_current_user)):
 
 @api.post("/kasgeld/reconciliation")
 async def create_cash_reconciliation(body: CashReconciliationCountIn, user=Depends(get_current_user)):
-    cid = _cash_reconciliation_company(user)
+    cid = _cash_reconciliation_company(user, allow_staff=True)
     note = body.note.strip()
     if len(note) < 3:
         raise HTTPException(status_code=422, detail="Beschrijf kort de telling of het kasverschil.")
@@ -22173,7 +22202,7 @@ async def create_cash_reconciliation(body: CashReconciliationCountIn, user=Depen
         "cash_basis_version": cash_reconciliation.CASH_BASIS_VERSION,
         "recorded_at": now,
         "counted_at": now,
-        "recorded_by": user.get("id"),
+        "recorded_by": user.get("kiosk_account_id") or user.get("id"),
         "recorded_by_name": user.get("name") or user.get("email") or "Beheerder",
         "expected_balances": expected,
         "counted_balances": {currency: float(value) for currency, value in counted.items()},
