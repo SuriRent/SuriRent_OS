@@ -66,6 +66,14 @@ def test_concurrent_credit_applications_cannot_spend_the_same_balance(monkeypatc
             assert payment["credit_remaining"] == 0
             assert len(payment["allocations"]) == 1
             assert "credit_application_claim" not in payment
+            audit_actions = [event["action"] for event in payment["payment_audit"]]
+            assert audit_actions == [
+                "payment_credit_application_started",
+                "payment_allocated",
+                "payment_credit_applied",
+            ]
+            assert payment["payment_audit"][1]["details"]["applied"] == 100
+            assert payment["payment_audit"][2]["details"]["remaining_after"] == 0
         finally:
             await client.drop_database(name)
             client.close()
@@ -105,6 +113,10 @@ def test_interrupted_credit_application_remains_locked_and_visible(monkeypatch):
             payment = await db.payments.find_one({"id": "credit"})
             assert payment["credit_application_state"] == "review"
             assert payment["credit_application_claim"]
+            assert [event["action"] for event in payment["payment_audit"]] == [
+                "payment_credit_application_started",
+                "payment_credit_application_review",
+            ]
             result = await server.payment_review_needed(Response(), {"active_company_id": "company"})
             assert any(item["id"] == "credit" and "tegoed" in item["reason"] for item in result["items"])
             checkout = next(item for item in result["items"] if item["id"] == "checkout")

@@ -56,6 +56,10 @@ from billing_access import billing_access_state, company_billing_access
 from messente_service import whatsapp_variables
 from utility_receipt import render_utility_receipt_png, utility_receipt_lines
 import utility_cash
+import cash_history
+import cash_reconciliation
+import deposit_audit
+import payment_audit
 
 # =====================================================================
 # Config
@@ -526,7 +530,7 @@ DEFAULT_COMPANY_NAME = "SuriRent N.V."
 TENANT_SCOPED_COLLECTIONS = [
     "apartments", "tenants", "payments", "contracts", "invoices",
     "employees", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "deposits", "maintenance", "kasgeld",
-    "push_subs", "locations",
+    "push_subs", "locations", "cash_reconciliations",
 ]
 
 # Extra collections die in een volledige backup (v2) meegaan: instellingen,
@@ -540,7 +544,9 @@ BACKUP_EXTRA_COLLECTIONS = {
     "kiosk_emp_state": "emp_key", "kiosk_stripe_payments": "id", "kiosk_mope_payments": "id",
     "rent_checkouts": "id",
     "kiosk_print_log": "id", "kiosk_uni5pay_payments": "id",
-    "bank_statements": "id", "landing_assets": "id", "audit_log": "id",
+    "bank_statements": "id", "landing_assets": "id", "audit_log": "id", "payment_audit": "id",
+    "deposit_audit": "id",
+    "cash_balance_snapshots": "snapshot_date",
     "notifications": "id", "fcm_tokens": "id", "sent_invoice_reminders": "invoice_id",
     "kiosk_devices_seen": "key",
     "subscription_invoices": "id", "subscription_payments": "id",
@@ -662,6 +668,8 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index("paid_at")
     await db.payments.create_index("receipt_number", unique=True)
     await db.payments.create_index([("company_id", 1), ("paid_at", -1)])
+    await db.payment_audit.create_index([("company_id", 1), ("at", -1)])
+    await db.deposit_audit.create_index([("company_id", 1), ("at", -1)])
     await db.sms_history.create_index([("company_id", 1), ("created_at", -1)])
     await db.platform_sms_events.create_index([("created_at", -1)])
     await db.sms_receipt_links.create_index("expires_at", expireAfterSeconds=0)
@@ -669,6 +677,12 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index([("tenant_id", 1), ("paid_at", -1)])
     await db.payments.create_index([("company_id", 1), ("status", 1)])
     await db.payments.create_index([("company_id", 1), ("status", 1), ("paid_at", -1)])
+    await db.cash_balance_snapshots.create_index(
+        [("company_id", 1), ("snapshot_date", 1)], unique=True,
+    )
+    await db.cash_reconciliations.create_index([("company_id", 1), ("recorded_at", -1)])
+    await db.cash_reconciliations.create_index([("company_id", 1), ("id", 1)], unique=True)
+    await db.cash_reconciliations.create_index([("company_id", 1), ("request_id", 1)], unique=True)
     await db.payments.create_index("invoice_id")
     await db.payments.create_index("id")
     await db.payments.create_index("rent_checkout_id", unique=True, sparse=True)
@@ -924,6 +938,9 @@ async def lifespan(app: FastAPI):
         import logging as _l
         _l.getLogger("uvicorn.error").warning(f"event_bus startup: {_exc}")
 
+    cash_snapshot_task = None
+    if os.environ.get("DISABLE_CASH_BALANCE_SNAPSHOTS") != "1":
+        cash_snapshot_task = asyncio.create_task(_daily_cash_balance_snapshot_loop())
     asyncio.create_task(_auto_approve_pending_kiosk_payments())
     await db.windows_chunks.create_index([("upload_id", 1), ("index", 1)], unique=True)
     await db.windows_uploads.create_index("id", unique=True)
@@ -999,6 +1016,12 @@ async def lifespan(app: FastAPI):
         await sms_fallback_task
     except asyncio.CancelledError:
         pass
+    if cash_snapshot_task:
+        cash_snapshot_task.cancel()
+        try:
+            await cash_snapshot_task
+        except asyncio.CancelledError:
+            pass
     contract_delivery_task.cancel()
     try:
         await contract_delivery_task
@@ -1035,6 +1058,34 @@ async def lifespan(app: FastAPI):
     if _billing_cron_handle:
         _billing_cron_handle.cancel()
     client.close()
+
+
+async def _daily_cash_balance_snapshot_loop():
+    logger = _logging.getLogger("uvicorn.error")
+    while True:
+        now = datetime.now(timezone.utc)
+        local_now = now.astimezone(cash_history.SURINAME)
+        target = local_now.replace(hour=23, minute=59, second=0, microsecond=0)
+        if target <= local_now:
+            target += timedelta(days=1)
+        await asyncio.sleep(max(1.0, (target - local_now).total_seconds()))
+        try:
+            companies = await db.companies.find(
+                {"id": {"$exists": True}}, {"_id": 0, "id": 1},
+            ).to_list(None)
+        except Exception:
+            logger.exception("[cash-snapshot] company list failed")
+            continue
+        for company in companies:
+            company_id = company.get("id")
+            if not company_id:
+                continue
+            try:
+                await cash_history.capture_snapshot(
+                    db, client, company_id, _cash_balance_snapshot_values,
+                )
+            except Exception:
+                logger.exception("[cash-snapshot] failed for company %s", company_id)
 
 
 async def _daily_billing_checks_loop():
@@ -3268,7 +3319,7 @@ async def superadmin_wipe_all_companies(
     scoped_collections = [
         "ai_sessions", "apartments", "audit_log", "bank_statements",
         "cash_book", "company_settings", "contract_templates", "contracts", "customer_display", "customer_displays",
-        "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld",
+        "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld", "cash_reconciliations",
         "kiosk_pins", "landing_leads", "locations", "maintenance",
         "payment_plan_installments", "payment_plans", "payments", "push_subs",
         "saas_payment_requests", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "subscription_invoices",
@@ -3612,6 +3663,7 @@ async def change_plan(body: ChangePlanIn, user=Depends(get_current_user)):
     inv = {
         "id": new_id(),
         "company_id": cid,
+        "request_id": request_id,
         "company_name": c.get("name", ""),
         "plan": new_plan,
         "amount": _saas_invoice_amount(target_doc, price_difference if monthly_change else new_price["amount"], period_start, period_end),
@@ -9128,7 +9180,16 @@ async def _ocr_and_auto_approve_payment(*, payment_id: str, statement_id: str,
     if matched_invoice:
         update["invoice_id"] = matched_invoice["id"]
         update["invoice_number"] = matched_invoice.get("invoice_number")
-    await db.payments.update_one({"id": payment_id}, {"$set": update})
+    approval_event = payment_audit.status_event(
+        p, "payment_approved", "ocr", "OCR auto-approve", "approved",
+        {"approved_via": "ocr"}, changes=update,
+    )
+    approved = await db.payments.update_one(
+        {"id": payment_id, "status": "pending_approval"},
+        {"$set": update, "$push": {"payment_audit": approval_event}},
+    )
+    if approved.matched_count != 1:
+        return
 
     if matched_invoice:
         try:
@@ -9166,7 +9227,19 @@ async def _ocr_and_auto_approve_payment(*, payment_id: str, statement_id: str,
                         receipt_number=p.get("receipt_number"),
                     )
         except Exception as e:
-            await db.payments.update_one({"id": payment_id}, {"$set": {"status": "allocation_review"}})
+            current_payment = await db.payments.find_one(
+                {"id": payment_id, "status": "approved"}, {"_id": 0}
+            )
+            if current_payment:
+                review_event = payment_audit.status_event(
+                    current_payment, "payment_approval_review", "ocr",
+                    "OCR auto-approve", "allocation_review",
+                )
+                await db.payments.update_one(
+                    {"id": payment_id, "status": "approved"},
+                    {"$set": {"status": "allocation_review"},
+                     "$push": {"payment_audit": review_event}},
+                )
             print(f"[ocr.auto-approve] invoice apply failed, manual review required: {e}")
             return
 
@@ -10441,12 +10514,19 @@ async def update_tenant(tenant_id: str, body: TenantIn, user=Depends(get_current
     if payload.get("email"):
         payload["email"] = payload["email"].strip().lower()
     payload["phone_digits"] = "".join(ch for ch in (payload.get("phone") or "") if ch.isdigit())
+    current = await db.tenants.find_one({"id": tenant_id, **scope(user)}, {"_id": 0, "apartment_id": 1})
+    if current is None:
+        raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+    current_apartment = current.get("apartment_id")
+    if (payload.get("apartment_id") or None) != (current_apartment or None):
+        raise HTTPException(status_code=409, detail="Een appartement wijzigen kan niet via dit formulier. Gebruik de vertrek- en koppelprocedure.")
+    payload["apartment_id"] = current_apartment
     res = await db.tenants.find_one_and_update(
-        {"id": tenant_id, **scope(user)}, {"$set": payload},
+        {"id": tenant_id, **scope(user), "apartment_id": current_apartment}, {"$set": payload},
         projection={"_id": 0}, return_document=ReturnDocument.AFTER,
     )
     if not res:
-        raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+        raise HTTPException(status_code=409, detail="De huurder is intussen gewijzigd. Vernieuw het overzicht.")
     return await _enrich_tenant(res)
 
 
@@ -11535,16 +11615,40 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
     # niet bestaat, wat we al hebben gecontroleerd).
     if payment_id:
         try:
-            tracked = await db.payments.update_one(
-                {"id": payment_id},
-                {"$push": {"allocations": {
+            payment_before = await db.payments.find_one({"id": payment_id}, {"_id": 0})
+            if not payment_before:
+                raise RuntimeError("Betalingsdocument voor allocatie ontbreekt")
+            allocation = {
+                "invoice_id": invoice_id,
+                "amount": round(float(amount or 0), 2),
+                "applied_at": iso(now_utc()),
+            }
+            audit_event = payment_audit.status_event(
+                payment_before, "payment_allocated", None, "Systeem",
+                payment_before.get("status") or "unknown",
+                details={
                     "invoice_id": invoice_id,
-                    "amount": round(float(amount or 0), 2),
-                    "applied_at": iso(now_utc()),
-                }}},
+                    "invoice_number": inv.get("invoice_number"),
+                    "applied": allocation["amount"],
+                },
+                changes={"allocations": [*(payment_before.get("allocations") or []), allocation]},
+            )
+            tracking_query = {
+                "id": payment_id,
+                "allocations.invoice_id": {"$ne": invoice_id},
+            }
+            if payment_before.get("company_id"):
+                tracking_query["company_id"] = payment_before["company_id"]
+            if "allocations" in payment_before:
+                tracking_query["allocations"] = payment_before["allocations"]
+            else:
+                tracking_query["allocations"] = {"$exists": False}
+            tracked = await db.payments.update_one(
+                tracking_query,
+                {"$push": {"allocations": allocation, "payment_audit": audit_event}},
             )
             if not tracked.modified_count:
-                raise RuntimeError("Betalingsdocument voor allocatie ontbreekt")
+                raise RuntimeError("Betalingsdocument of allocatie is intussen gewijzigd")
         except Exception as _e:  # noqa: BLE001
             print(f"[apply] allocation tracking failed, manual review required: {_e}")
             raise HTTPException(status_code=502, detail="Factuurtoewijzing vereist controle. Betaal niet opnieuw.") from _e
@@ -11928,6 +12032,8 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
     doc["created_at"] = iso(now_utc())
+    payment_audit.record_creation(doc, approved_by_user_id or kiosk_employee_id,
+                                  approved_by or kiosk_employee_name or "Systeem")
     await db.payments.insert_one(doc)
     doc.pop("_id", None)
     # Factuur sluiten — alleen voor approved payments. Pending betalingen krijgen
@@ -11952,7 +12058,18 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         allocation_update = {"status": "approved"}
         if credit > 0:
             allocation_update.update({"credit_remaining": credit, "credit_origin": "overflow"})
-        await db.payments.update_one({"id": doc["id"]}, {"$set": allocation_update})
+        current_payment = await db.payments.find_one({"id": doc["id"]}, {"_id": 0}) or doc
+        approval_event = payment_audit.status_event(
+            current_payment, "payment_approved", approved_by_user_id or kiosk_employee_id,
+            approved_by or kiosk_employee_name or "Systeem", "approved",
+            {"approved_via": "direct_registration"}, changes=allocation_update,
+        )
+        approved = await db.payments.update_one(
+            {"id": doc["id"], "status": "allocation_review"},
+            {"$set": allocation_update, "$push": {"payment_audit": approval_event}},
+        )
+        if approved.matched_count != 1:
+            raise HTTPException(status_code=502, detail="De ontvangen betaling vereist controle voordat opnieuw wordt betaald.")
         doc.update(allocation_update)
     elif matched_invoice and status == "approved":
         try:
@@ -12017,13 +12134,45 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                 # facturen → bewaar als krediet op de huurder voor de
                 # volgende auto-generatie.
                 if leftover and leftover > 0:
-                    await db.payments.update_one(
-                        {"id": doc["id"]},
-                        {"$set": {"credit_remaining": float(leftover),
-                                  "credit_origin": "overflow"}},
+                    current_payment = await db.payments.find_one(
+                        {"id": doc["id"], "company_id": doc.get("company_id")},
+                        {"_id": 0},
                     )
+                    if not current_payment:
+                        raise HTTPException(status_code=502, detail="De ontvangen betaling vereist controle voordat opnieuw wordt betaald.")
+                    previous_credit = float(current_payment.get("credit_remaining") or 0)
+                    credit_changes = {
+                        "credit_remaining": float(leftover),
+                        "credit_origin": "overflow",
+                    }
+                    credit_event = payment_audit.status_event(
+                        current_payment, "payment_credit_adjusted", None, "Systeem",
+                        current_payment.get("status") or "unknown",
+                        details={
+                            "adjustment": round(float(leftover) - previous_credit, 2),
+                            "reason": "unallocated_overflow",
+                            "invoice_id": matched_invoice["id"],
+                        },
+                        changes=credit_changes,
+                    )
+                    updated_credit = await db.payments.update_one(
+                        {"id": doc["id"], "company_id": doc.get("company_id"),
+                         "credit_remaining": current_payment.get("credit_remaining"),
+                         "credit_application_claim": {"$exists": False}},
+                        {"$set": credit_changes, "$push": {"payment_audit": credit_event}},
+                    )
+                    if not updated_credit.matched_count:
+                        raise HTTPException(status_code=502, detail="De ontvangen betaling vereist controle voordat opnieuw wordt betaald.")
         except Exception as e:
-            await db.payments.update_one({"id": doc["id"]}, {"$set": {"status": "allocation_review"}})
+            current_payment = await db.payments.find_one({"id": doc["id"]}, {"_id": 0}) or doc
+            review_event = payment_audit.status_event(
+                current_payment, "payment_allocation_review", approved_by_user_id or kiosk_employee_id,
+                approved_by or kiosk_employee_name or "Systeem", "allocation_review",
+            )
+            await db.payments.update_one(
+                {"id": doc["id"], "status": current_payment.get("status")},
+                {"$set": {"status": "allocation_review"}, "$push": {"payment_audit": review_event}},
+            )
             print(f"[payments] invoice apply failed, manual review required: {e}")
             raise HTTPException(status_code=502, detail="De betaling vereist controle: factuurtoewijzing is niet bevestigd.") from e
     if auto_invoice_created:
@@ -12275,8 +12424,24 @@ async def delete_payment(
         if not current or any(current.get(key) != pay.get(key) for key in
                               ("invoice_id", "invoice_ids", "allocations", "plan_items", "status", "amount", "credit_remaining")):
             raise HTTPException(409, "De betaling is gewijzigd. Vernieuw het overzicht en probeer opnieuw.")
+        for item in current.get("plan_items") or []:
+            seq = item.get("sequence") if item.get("sequence") is not None else item.get("seq")
+            try:
+                seq = int(seq)
+            except (TypeError, ValueError):
+                raise HTTPException(409, "Een gekoppelde regelingtermijn is ongeldig. Controleer de betaling.")
+            if not item.get("plan_id") or not await db.payment_plan_installments.find_one({
+                "company_id": current["company_id"], "plan_id": item["plan_id"],
+                "sequence": seq, "payment_id": payment_id,
+            }, {"_id": 1}):
+                raise HTTPException(409, "Een gekoppelde regelingtermijn ontbreekt of hoort niet bij dit bedrijf. Controleer de betaling.")
+        await payment_audit.start_correction(
+            db, claim["id"], current, user, "delete", {"also_delete_invoices": also_delete_invoices},
+        )
         claim["started"] = True
-        return await _delete_payment_claimed(payment_id, also_delete_invoices, user, current)
+        result = await _delete_payment_claimed(payment_id, also_delete_invoices, user, current)
+        await payment_audit.complete_correction(db, claim["id"], current["company_id"], result)
+        return result
 
 
 async def _delete_payment_claimed(payment_id: str, also_delete_invoices: bool, user: dict, pay: dict):
@@ -12301,14 +12466,17 @@ async def _delete_payment_claimed(payment_id: str, also_delete_invoices: bool, u
             alloc_map[a["invoice_id"]] = float(a.get("amount") or 0)
 
     for inv_id in inv_ids:
-        inv = await db.invoices.find_one({"id": inv_id}, {"_id": 0})
+        inv = await db.invoices.find_one(
+            {"id": inv_id, "company_id": pay["company_id"], "tenant_id": pay["tenant_id"]}, {"_id": 0},
+        )
         if not inv:
-            continue
+            raise HTTPException(409, "Een gekoppelde factuur ontbreekt; de verwijdering vereist controle.")
         # Hoeveel deze betaling naar deze factuur stuurde
         share = alloc_map.get(inv_id, pay_amount if len(inv_ids) == 1 else 0)
         # Andere approved payments die naar deze factuur verwijzen?
         other_count = await db.payments.count_documents({
             "id": {"$ne": payment_id},
+            "company_id": pay["company_id"],
             "status": {"$ne": "pending_approval"},
             "$or": [
                 {"invoice_id": inv_id},
@@ -12318,7 +12486,11 @@ async def _delete_payment_claimed(payment_id: str, also_delete_invoices: bool, u
         })
         if other_count == 0 and also_delete_invoices:
             # Geen andere betalingen → verwijder factuur volledig
-            await db.invoices.delete_one({"id": inv_id})
+            changed = await db.invoices.delete_one(
+                {"id": inv_id, "company_id": pay["company_id"], "tenant_id": pay["tenant_id"]},
+            )
+            if changed.deleted_count != 1:
+                raise HTTPException(409, "De factuur is gewijzigd; de verwijdering vereist controle.")
             deleted_invoices.append({"id": inv_id, "invoice_number": inv.get("invoice_number")})
         else:
             # Andere betalingen bestaan of admin wil factuur behouden:
@@ -12331,34 +12503,45 @@ async def _delete_payment_claimed(payment_id: str, also_delete_invoices: bool, u
                 new_status = "paid"
             else:
                 new_status = "partial"
-            await db.invoices.update_one(
-                {"id": inv_id},
+            changed = await db.invoices.update_one(
+                {"id": inv_id, "company_id": pay["company_id"], "tenant_id": pay["tenant_id"]},
                 {"$set": {
                     "paid_amount": round(new_paid, 2),
                     "status": new_status,
                     "remaining_amount": round(max(amount - new_paid, 0), 2),
                 }},
             )
+            if changed.matched_count != 1:
+                raise HTTPException(409, "De factuur is gewijzigd; de verwijdering vereist controle.")
             reverted_invoices.append({"id": inv_id, "invoice_number": inv.get("invoice_number"), "new_status": new_status})
 
     # Plan-installments terugzetten (als betaling daaraan gekoppeld was)
     plan_items = pay.get("plan_items") or []
     for item in plan_items:
         pid = item.get("plan_id")
-        seq = item.get("sequence") or item.get("seq")
+        seq = item.get("sequence") if item.get("sequence") is not None else item.get("seq")
         if pid and seq is not None:
-            await db.payment_plan_installments.update_one(
-                {"plan_id": pid, "sequence": int(seq)},
+            changed = await db.payment_plan_installments.update_one(
+                {"company_id": pay["company_id"], "plan_id": pid, "sequence": int(seq), "payment_id": payment_id},
                 {"$set": {"status": "pending", "paid_at": None, "payment_id": None}},
             )
+            if changed.matched_count != 1:
+                raise HTTPException(409, "De regelingtermijn is gewijzigd; de verwijdering vereist controle.")
             # Decrement plan.paid_installments
-            await db.payment_plans.update_one(
-                {"id": pid},
+            changed = await db.payment_plans.update_one(
+                {"id": pid, "company_id": pay["company_id"], "payment_claim_id": pay["credit_application_claim"]},
                 {"$inc": {"paid_installments": -1}, "$set": {"status": "active"}},
             )
+            if changed.matched_count != 1:
+                raise HTTPException(409, "De betalingsregeling is gewijzigd; de verwijdering vereist controle.")
 
     # Verwijder de betaling zelf
-    await db.payments.delete_one({"id": payment_id})
+    deleted = await db.payments.delete_one({
+        "id": payment_id, "company_id": pay["company_id"],
+        "credit_application_claim": pay["credit_application_claim"],
+    })
+    if deleted.deleted_count != 1:
+        raise HTTPException(409, "De betaling is gewijzigd en de verwijdering vereist controle.")
     await _kiosk_overview_invalidate(company_id_of(user), None)
 
     return {
@@ -12476,7 +12659,13 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
     try:
         return await _approve_claimed(p, signature, uid, uname, via)
     except BaseException:
-        await db.payments.update_one({"id": p["id"], "status": "approving"}, {"$set": {"status": "allocation_review"}})
+        review_event = payment_audit.status_event(
+            p, "payment_approval_review", uid, uname, "allocation_review",
+        )
+        await db.payments.update_one(
+            {"id": p["id"], "status": "approving"},
+            {"$set": {"status": "allocation_review"}, "$push": {"payment_audit": review_event}},
+        )
         raise
 
 
@@ -12630,7 +12819,16 @@ async def _approve_claimed(p: dict, signature: str | None, uid: str, uname: str,
         except Exception as e:  # noqa: BLE001
             print(f"[payments.approve] plan allocation failed, manual review required: {e}")
             raise HTTPException(status_code=502, detail="De termijnbetaling vereist controle. Betaal niet opnieuw.") from e
-    await db.payments.update_one({"id": pid}, {"$set": update})
+    approval_event = payment_audit.status_event(
+        p, "payment_approved", uid, uname, "approved",
+        {"approved_via": via} if via else None, changes=update,
+    )
+    saved = await db.payments.update_one(
+        {"id": pid, "status": "approving"},
+        {"$set": update, "$push": {"payment_audit": approval_event}},
+    )
+    if saved.matched_count != 1:
+        raise HTTPException(status_code=409, detail="De betaling is gewijzigd; controleer de goedkeuring.")
     p.update(update)
     await _reconcile_power_after_payment(p.get("company_id"))
     asyncio.create_task(_notify_tenant_payment(dict(p)))
@@ -12645,12 +12843,15 @@ async def _approve_claimed(p: dict, signature: str | None, uid: str, uname: str,
 @api.post("/payments/{pid}/reject", response_model=PaymentOut)
 async def reject_payment(pid: str, body: PaymentRejectIn, user=Depends(require_role("admin", "boekhouder"))):
     """Beheerder wijst een pending betaling af. Bedrag telt nooit mee in totalen."""
-    out = await _reject_payment_core({"id": pid, **scope(user)}, body.reason or "", user.get("id") or user.get("sub"))
+    out = await _reject_payment_core(
+        {"id": pid, **scope(user)}, body.reason or "", user.get("id") or user.get("sub"),
+        user.get("name") or user.get("email") or "Beheerder",
+    )
     await _kiosk_overview_invalidate(company_id_of(user), (out or {}).get("tenant_id"))
     return out
 
 
-async def _reject_payment_core(q: dict, reason: str, uid: str):
+async def _reject_payment_core(q: dict, reason: str, uid: str, uname: str = "Beheerder"):
     p = await db.payments.find_one(q, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="Betaling niet gevonden")
@@ -12672,7 +12873,17 @@ async def _reject_payment_core(q: dict, reason: str, uid: str):
             )
         except Exception as e:  # noqa: BLE001
             print(f"[payments.reject] plan revert failed: {e}")
-    await db.payments.update_one({"id": pid}, {"$set": update})
+    rejection_event = payment_audit.status_event(
+        p, "payment_rejected", uid, uname,
+        "rejected", {"reason": update["rejected_reason"]} if update["rejected_reason"] else None,
+        changes=update,
+    )
+    saved = await db.payments.update_one(
+        {"id": pid, "status": "pending_approval"},
+        {"$set": update, "$push": {"payment_audit": rejection_event}},
+    )
+    if saved.matched_count != 1:
+        raise HTTPException(status_code=409, detail="De betaling is gewijzigd; vernieuw het overzicht.")
     p.update(update)
     if p.get("kiosk_employee_id"):
         asyncio.create_task(_notify_kiosk_employees(
@@ -12705,7 +12916,10 @@ async def create_payment(body: PaymentIn, user=Depends(get_current_user)):
         body.uni5pay_transaction_id, method=body.method, company_id=cid,
         tenant_id=body.tenant_id, amount=body.amount, currency=body.currency,
     )
-    doc = await _create_payment_doc(body, cid, approved_by=user.get("name") or user.get("email"))
+    doc = await _create_payment_doc(
+        body, cid, approved_by=user.get("name") or user.get("email"),
+        approved_by_user_id=user.get("id") or user.get("sub"),
+    )
     enriched = await _enrich_payment(doc)
     await _kiosk_overview_invalidate(cid, doc.get("tenant_id"))
     # Push-notificatie naar andere admins van deze company. FIRE-AND-FORGET:
@@ -12766,6 +12980,24 @@ async def reassign_payment_invoice(
     if not new_inv:
         raise HTTPException(status_code=404, detail="Nieuwe factuur niet gevonden of niet van deze huurder")
     old_inv_id = p.get("invoice_id")
+    if old_inv_id == new_inv_id:
+        raise HTTPException(400, "De betaling is al aan deze factuur gekoppeld.")
+    try:
+        amount = Decimal(str(p.get("amount")))
+        credit = Decimal(str(p.get("credit_remaining") or 0))
+        allocations = p.get("allocations") or []
+        allocated = sum((Decimal(str(item.get("amount"))) for item in allocations), Decimal("0"))
+        complex_payment = (
+            not amount.is_finite() or not credit.is_finite() or not allocated.is_finite()
+            or credit != 0
+            or bool(p.get("invoice_ids"))
+            or any(item.get("invoice_id") != old_inv_id for item in allocations)
+            or bool(allocations) and abs(allocated - amount) >= Decimal("0.005")
+        )
+    except (InvalidOperation, TypeError, ValueError, AttributeError):
+        complex_payment = True
+    if complex_payment:
+        raise HTTPException(409, "Deze betaling is verdeeld of bevat tegoed en kan niet veilig worden verplaatst. Controleer de toewijzingen.")
     referenced = {new_inv_id}
     if old_inv_id:
         old_invoice = await db.invoices.find_one(
@@ -12786,8 +13018,15 @@ async def reassign_payment_invoice(
         )
         if not new_inv:
             raise HTTPException(409, "De nieuwe factuur is gewijzigd. Vernieuw het overzicht.")
+        await payment_audit.start_correction(
+            db, claim["id"], current, user, "reassign", {"invoice_id": new_inv_id},
+        )
         claim["started"] = True
-        return await _reassign_payment_invoice_claimed(pid, new_inv_id, new_inv, current, user)
+        result = await _reassign_payment_invoice_claimed(pid, new_inv_id, new_inv, current, user)
+        await payment_audit.complete_correction(
+            db, claim["id"], current["company_id"], result["report"], result["payment"],
+        )
+        return result
 
 
 async def _reassign_payment_invoice_claimed(pid: str, new_inv_id: str, new_inv: dict, p: dict, user: dict):
@@ -12797,7 +13036,11 @@ async def _reassign_payment_invoice_claimed(pid: str, new_inv_id: str, new_inv: 
 
     # 1) Trek van OUDE factuur af
     if old_inv_id and old_inv_id != new_inv_id:
-        old_inv = await db.invoices.find_one({"id": old_inv_id}, {"_id": 0})
+        old_inv = await db.invoices.find_one(
+            {"id": old_inv_id, "company_id": p["company_id"], "tenant_id": p["tenant_id"]}, {"_id": 0},
+        )
+        if not old_inv:
+            raise HTTPException(409, "De oorspronkelijke factuur ontbreekt; controleer de betaling.")
         if old_inv:
             old_amt = float(old_inv.get("amount") or 0)
             old_paid = float(old_inv.get("paid_amount") or 0)
@@ -12808,11 +13051,13 @@ async def _reassign_payment_invoice_claimed(pid: str, new_inv_id: str, new_inv: 
                 new_old_status = "partial"
             else:
                 new_old_status = "open"
-            await db.invoices.update_one(
-                {"id": old_inv_id},
+            changed = await db.invoices.update_one(
+                {"id": old_inv_id, "company_id": p["company_id"], "tenant_id": p["tenant_id"]},
                 {"$set": {"paid_amount": new_old_paid, "status": new_old_status,
                           "paid_at": None if new_old_status != "paid" else old_inv.get("paid_at")}},
             )
+            if changed.matched_count != 1:
+                raise HTTPException(409, "De oorspronkelijke factuur is gewijzigd; controleer de betaling.")
             report["old_invoice"] = {
                 "id": old_inv_id,
                 "invoice_number": old_inv.get("invoice_number"),
@@ -12825,8 +13070,8 @@ async def _reassign_payment_invoice_claimed(pid: str, new_inv_id: str, new_inv: 
     #    de idempotency-guard bij de nieuwe apply niet blokkeert.
     new_allocations = [a for a in (p.get("allocations") or [])
                        if a.get("invoice_id") != new_inv_id and a.get("invoice_id") != old_inv_id]
-    await db.payments.update_one(
-        {"id": pid},
+    changed = await db.payments.update_one(
+        {"id": pid, "company_id": p["company_id"], "credit_application_claim": p["credit_application_claim"]},
         {"$set": {
             "invoice_id": new_inv_id,
             "invoice_number": new_inv.get("invoice_number"),
@@ -12835,6 +13080,8 @@ async def _reassign_payment_invoice_claimed(pid: str, new_inv_id: str, new_inv: 
             "allocations": new_allocations,
         }},
     )
+    if changed.matched_count != 1:
+        raise HTTPException(409, "De betaling is gewijzigd; de verplaatsing vereist controle.")
 
     # 3) Pas toe op NIEUWE factuur — herbereken paid_amount + status.
     #    We doen dit direct via update i.p.v. _apply_payment_to_invoice
@@ -12854,15 +13101,21 @@ async def _reassign_payment_invoice_claimed(pid: str, new_inv_id: str, new_inv: 
     upd = {"paid_amount": new_new_paid, "status": new_new_status}
     if new_paid_at:
         upd["paid_at"] = new_paid_at
-    await db.invoices.update_one({"id": new_inv_id}, {"$set": upd})
+    changed = await db.invoices.update_one(
+        {"id": new_inv_id, "company_id": p["company_id"], "tenant_id": p["tenant_id"]}, {"$set": upd},
+    )
+    if changed.matched_count != 1:
+        raise HTTPException(409, "De nieuwe factuur is gewijzigd; controleer de betaling.")
     # Log allocatie op payment.allocations
-    await db.payments.update_one(
-        {"id": pid},
+    changed = await db.payments.update_one(
+        {"id": pid, "company_id": p["company_id"], "credit_application_claim": p["credit_application_claim"]},
         {"$push": {"allocations": {
             "invoice_id": new_inv_id, "amount": pay_amt,
             "applied_at": iso(now_utc()),
         }}},
     )
+    if changed.matched_count != 1:
+        raise HTTPException(409, "De betaling is gewijzigd; de verplaatsing vereist controle.")
     report["new_invoice"] = {
         "id": new_inv_id,
         "invoice_number": new_inv.get("invoice_number"),
@@ -12870,7 +13123,7 @@ async def _reassign_payment_invoice_claimed(pid: str, new_inv_id: str, new_inv: 
         "old_status": new_inv.get("status"), "new_status": new_new_status,
     }
     # Return updated payment
-    updated = await db.payments.find_one({"id": pid}, {"_id": 0})
+    updated = await db.payments.find_one({"id": pid, "company_id": p["company_id"]}, {"_id": 0})
     await _kiosk_overview_invalidate(company_id_of(user), (updated or {}).get("tenant_id"))
     return {"payment": await _enrich_payment(updated), "report": report}
 
@@ -15771,26 +16024,7 @@ async def _compute_admin_stats(user: dict, sc: dict) -> dict:
     # Bank/Kas balance per valuta — combineert handmatige kasmutaties met
     # alle approved payments (Betalingen / Facturen / Kiosk). Zelfde bron als
     # de Kasgeld-pagina zodat de widget op Overzicht 1:1 klopt.
-    cash_balance: dict[str, float] = {}
-    async for r in db.kasgeld.aggregate([
-        {"$match": {**sc, **utility_cash.VISIBLE_CASH}},
-        {"$group": {
-            "_id": "$currency",
-            "total": {"$sum": {"$cond": [
-                {"$eq": ["$type", "in"]}, "$amount", {"$multiply": ["$amount", -1]},
-            ]}},
-        }},
-    ]):
-        cur = r["_id"] or "SRD"
-        cash_balance[cur] = cash_balance.get(cur, 0.0) + round(r["total"], 2)
-    async for r in db.payments.aggregate([
-        {"$match": {**sc, "status": "approved", "method": {"$ne": "borgverrekening"}}},
-        {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}},
-    ]):
-        cur = r["_id"] or "SRD"
-        cash_balance[cur] = round(cash_balance.get(cur, 0.0) + float(r.get("total") or 0), 2)
-    await _add_salary_cash_balance(cash_balance, sc)
-    await _add_deposit_cash_balance(cash_balance, sc)
+    cash_balance = await _cash_balance_snapshot_values(sc)
 
     return {
         "apartments_total": total_apts,
@@ -17087,6 +17321,7 @@ class ContractOut(BaseModel):
     end_date: Optional[str] = ""
     payment_day: Optional[int] = None
     deposit_amount: float = 0.0
+    deposit_warning: Optional[str] = None
     landlord: Optional[str] = ""
     terms: Optional[str] = ""
     status: str
@@ -17119,13 +17354,46 @@ async def _next_seq(key: str) -> int:
 
 
 async def _enrich_contract(c: dict) -> dict:
-    tn = await db.tenants.find_one({"id": c["tenant_id"]}, {"_id": 0, "name": 1})
-    apt = await db.apartments.find_one({"id": c["apartment_id"]}, {"_id": 0, "number": 1})
+    tn = await db.tenants.find_one({"id": c["tenant_id"]}, {"_id": 0, "name": 1, "apartment_id": 1})
+    apt = await db.apartments.find_one({"id": c["apartment_id"]}, {"_id": 0, "number": 1, "currency": 1})
+    deposits = await db.deposits.find(
+        {"company_id": c["company_id"], "tenant_id": c["tenant_id"], "status": "held"},
+        {"_id": 0, "tenant_id": 1, "apartment_id": 1, "status": 1, "amount": 1, "currency": 1},
+    ).to_list(None)
     return {
         **c,
         "tenant_name": tn["name"] if tn else None,
         "apartment_number": apt["number"] if apt else None,
+        "deposit_warning": _contract_deposit_warning(
+            c, deposits, (apt or {}).get("currency") or "SRD", (tn or {}).get("apartment_id")),
     }
+
+
+def _contract_deposit_warning(contract: dict, deposits: list, currency: str, tenant_apartment_id: Optional[str] = None) -> Optional[str]:
+    if contract.get("status") != "draft" or contract.get("signed_at"):
+        return None
+    if tenant_apartment_id and tenant_apartment_id != contract.get("apartment_id"):
+        return "Het appartement in dit concept verschilt van de huidige huurdersregistratie. Controleer dit voor ondertekening."
+    matches = [
+        d for d in deposits
+        if d.get("tenant_id") == contract.get("tenant_id")
+        and d.get("status") == "held"
+        and d.get("apartment_id") in (None, contract.get("apartment_id"))
+    ]
+    if not matches:
+        if any(d.get("tenant_id") == contract.get("tenant_id") and d.get("status") == "held" for d in deposits):
+            return "De geregistreerde borg hoort bij een ander appartement. Controleer dit voor ondertekening."
+        if contract.get("auto_created_from_tenant"):
+            return "Dit concept bevat een standaardborg op basis van de huur. Controleer het borgbedrag voor ondertekening."
+        return None
+    if len(matches) != 1:
+        return "Er zijn meerdere openstaande borgen. Controleer het borgbedrag voor ondertekening."
+    deposit = matches[0]
+    if (deposit.get("currency") or "SRD") != currency:
+        return "De valuta van de geregistreerde borg verschilt van het contract. Controleer dit voor ondertekening."
+    if round(float(deposit.get("amount") or 0), 2) != round(float(contract.get("deposit_amount") or 0), 2):
+        return "De geregistreerde borg verschilt van het contract. Controleer beide bedragen voor ondertekening."
+    return None
 
 
 @api.get("/contracts", response_model=List[ContractOut])
@@ -17136,10 +17404,18 @@ async def list_contracts(user=Depends(get_current_user), tenant_id: Optional[str
     async def compute():
         docs = await db.contracts.find(q, {"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0}).sort("created_at", -1).to_list(500)
         t_by, a_by = await asyncio.gather(
-            _by_id("tenants", [d.get("tenant_id") for d in docs], {"name": 1}),
-            _by_id("apartments", [d.get("apartment_id") for d in docs], {"number": 1}))
+            _by_id("tenants", [d.get("tenant_id") for d in docs], {"name": 1, "apartment_id": 1}),
+            _by_id("apartments", [d.get("apartment_id") for d in docs], {"number": 1, "currency": 1}))
+        deposits = await db.deposits.find(
+            {**scope(user), "tenant_id": {"$in": [d["tenant_id"] for d in docs]}, "status": "held"},
+            {"_id": 0, "tenant_id": 1, "apartment_id": 1, "status": 1, "amount": 1, "currency": 1},
+        ).to_list(None)
         return [{**d, "tenant_name": t_by.get(d.get("tenant_id"), {}).get("name"),
-                 "apartment_number": a_by.get(d.get("apartment_id"), {}).get("number")} for d in docs]
+                 "apartment_number": a_by.get(d.get("apartment_id"), {}).get("number"),
+                 "deposit_warning": _contract_deposit_warning(
+                     d, deposits, a_by.get(d.get("apartment_id"), {}).get("currency") or "SRD",
+                     t_by.get(d.get("tenant_id"), {}).get("apartment_id"))}
+                for d in docs]
     return await _list_cached("contracts", user, compute, tenant_id or "")
 
 
@@ -17383,12 +17659,17 @@ async def contract_sign_info(token: str):
         raise HTTPException(status_code=404, detail="Ondertekenlink ongeldig")
     t = await db.tenants.find_one({"id": c["tenant_id"]}, {"_id": 0}) or {}
     a = await db.apartments.find_one({"id": c["apartment_id"]}, {"_id": 0}) or {}
+    deposits = await db.deposits.find(
+        {"company_id": c["company_id"], "tenant_id": c["tenant_id"], "status": "held"},
+        {"_id": 0, "tenant_id": 1, "apartment_id": 1, "status": 1, "amount": 1, "currency": 1},
+    ).to_list(None)
     return {
         "contract": c,
         "tenant": {"name": t.get("name"), "phone": t.get("phone")},
         "apartment": {"number": a.get("number"), "address": a.get("address"),
                       "rent_amount": a.get("rent_amount"), "currency": a.get("currency")},
         "already_signed": bool(c.get("signed_at")),
+        "deposit_warning": _contract_deposit_warning(c, deposits, a.get("currency") or "SRD", t.get("apartment_id")),
     }
 
 
@@ -18124,16 +18405,24 @@ async def _rebalance_tenant_credits_claimed(tenant_id: str, cid: str, claim_id: 
              "$or": [{"invoice_id": inv["id"]},
                      {"period_month": inv.get("period_month"),
                       "period_year": inv.get("period_year")}]},
-            {"_id": 0, "id": 1, "credit_remaining": 1, "credit_origin": 1},
+            {"_id": 0},
             sort=[("paid_at", -1)],
         )
         if target_pay:
             cur_credit = float(target_pay.get("credit_remaining") or 0)
+            new_credit = round(cur_credit + excess, 2)
+            credit_origin = target_pay.get("credit_origin") or "rebalance"
+            credit_event = payment_audit.status_event(
+                target_pay, "payment_credit_adjusted", None, "Systeem",
+                target_pay.get("status") or "unknown",
+                details={"adjustment": excess, "reason": "overpayment_rebalance", "invoice_id": inv["id"]},
+                changes={"credit_remaining": new_credit, "credit_origin": credit_origin},
+            )
             updated_credit = await db.payments.update_one(
                 {"id": target_pay["id"], "company_id": cid, "credit_application_claim": {"$exists": False},
                  "credit_remaining": target_pay.get("credit_remaining")},
-                {"$set": {"credit_remaining": round(cur_credit + excess, 2),
-                          "credit_origin": target_pay.get("credit_origin") or "rebalance"}},
+                {"$set": {"credit_remaining": new_credit, "credit_origin": credit_origin},
+                 "$push": {"payment_audit": credit_event}},
             )
             if not updated_credit.matched_count:
                 raise HTTPException(409, "Tegoed wordt verwerkt; de correctie vereist controle.")
@@ -18315,16 +18604,33 @@ async def _repair_overpaid_invoices_claimed(cid: str, apply: bool, invoice_ids: 
             #    (zoek de meest recente approved payment van deze huurder op deze factuur)
             if leftover_credit > 0:
                 pay = await db.payments.find_one(
-                    {"tenant_id": tenant_id, "invoice_id": inv["id"], "status": "approved"},
-                    {"_id": 0, "id": 1, "credit_remaining": 1},
+                    {"tenant_id": tenant_id, "company_id": cid,
+                     "invoice_id": inv["id"], "status": "approved"},
+                    {"_id": 0},
                     sort=[("paid_at", -1)],
                 )
                 if pay:
+                    previous_credit = float(pay.get("credit_remaining") or 0)
+                    credit_delta = round(leftover_credit - previous_credit, 2)
+                    credit_event = payment_audit.status_event(
+                        pay, "payment_credit_adjusted", None, "Systeem",
+                        pay.get("status") or "unknown",
+                        details={
+                            "adjustment": credit_delta,
+                            "reason": "overpayment_repair",
+                            "invoice_id": inv["id"],
+                        },
+                        changes={
+                            "credit_remaining": leftover_credit,
+                            "credit_origin": "migration_repair",
+                        },
+                    )
                     updated_credit = await db.payments.update_one(
                         {"id": pay["id"], "company_id": cid, "credit_application_claim": {"$exists": False},
                          "credit_remaining": pay.get("credit_remaining")},
                         {"$set": {"credit_remaining": leftover_credit,
-                                  "credit_origin": "migration_repair"}},
+                                  "credit_origin": "migration_repair"},
+                         "$push": {"payment_audit": credit_event}},
                     )
                     if not updated_credit.matched_count:
                         raise HTTPException(409, "Tegoed wordt verwerkt; de correctie vereist controle.")
@@ -18494,8 +18800,7 @@ async def _apply_tenant_credit_to_invoice(
         {"tenant_id": tenant_id, "company_id": company_id, "currency": cur,
          "credit_remaining": {"$gt": 0},
          "status": "approved"},
-        {"_id": 0, "id": 1, "credit_remaining": 1, "credit_applied_at": 1, "method": 1,
-         "receipt_number": 1, "allocations": 1, "credit_application_claim": 1},
+        {"_id": 0},
     ).sort("paid_at", 1):
         if open_amt <= 0:
             break
@@ -18508,12 +18813,24 @@ async def _apply_tenant_credit_to_invoice(
         if any(item.get("invoice_id") == invoice_id for item in credit.get("allocations") or []):
             continue
         claim_id = f"credit-application:{uuid.uuid4()}"
+        started_at = iso(now_utc())
+        started_event = payment_audit.status_event(
+            credit, "payment_credit_application_started", None, "Systeem",
+            credit.get("status") or "unknown",
+            details={"invoice_id": invoice_id, "amount": round(chunk, 2)},
+            changes={
+                "credit_application_state": "processing",
+                "credit_application_started_at": started_at,
+                "credit_application_invoice_id": invoice_id,
+            },
+        )
         claimed = await db.payments.find_one_and_update(
             {"id": credit["id"], "company_id": company_id, "tenant_id": tenant_id,
              "status": "approved", "credit_remaining": credit["credit_remaining"],
              "credit_application_claim": {"$exists": False}},
             {"$set": {"credit_application_claim": claim_id, "credit_application_state": "processing",
-                      "credit_application_started_at": iso(now_utc()), "credit_application_invoice_id": invoice_id}},
+                      "credit_application_started_at": started_at, "credit_application_invoice_id": invoice_id},
+             "$push": {"payment_audit": started_event}},
         )
         if not claimed:
             raise HTTPException(409, "Tegoed wordt verwerkt of is gewijzigd. Probeer niet opnieuw zonder controle.")
@@ -18525,22 +18842,57 @@ async def _apply_tenant_credit_to_invoice(
                 reservation_id=reservation_id,
             )
             new_remaining = round(avail - chunk, 2)
+            applied_at = iso(now_utc())
+            payment_before = await db.payments.find_one(
+                {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id},
+                {"_id": 0},
+            )
+            if not payment_before:
+                raise HTTPException(409, "Tegoed is tijdens de verwerking gewijzigd.")
+            changes = {"credit_remaining": new_remaining}
+            if new_remaining == 0:
+                changes["credit_applied_at"] = applied_at
+            elif "credit_applied_at" not in payment_before:
+                changes["credit_applied_at"] = credit.get("credit_applied_at")
+            applied_event = payment_audit.status_event(
+                payment_before, "payment_credit_applied", None, "Systeem",
+                payment_before.get("status") or "unknown",
+                details={
+                    "invoice_id": invoice_id,
+                    "applied": round(chunk, 2),
+                    "remaining_before": avail,
+                    "remaining_after": new_remaining,
+                },
+                changes=changes,
+            )
             updated = await db.payments.update_one(
                 {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id,
                  "status": "approved", "credit_remaining": credit["credit_remaining"]},
-                {"$set": {"credit_remaining": new_remaining,
-                          "credit_applied_at": iso(now_utc()) if new_remaining == 0 else credit.get("credit_applied_at")},
+                {"$set": changes,
                  "$unset": {"credit_application_claim": "", "credit_application_state": "",
-                            "credit_application_started_at": "", "credit_application_invoice_id": ""}},
+                            "credit_application_started_at": "", "credit_application_invoice_id": ""},
+                 "$push": {"payment_audit": applied_event}},
             )
             if not updated.matched_count:
                 raise HTTPException(409, "Tegoed is tijdens de verwerking gewijzigd.")
         except Exception as error:
             try:
-                await db.payments.update_one(
+                payment_before = await db.payments.find_one(
                     {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id},
-                    {"$set": {"credit_application_state": "review"}},
+                    {"_id": 0},
                 )
+                if payment_before:
+                    review_event = payment_audit.status_event(
+                        payment_before, "payment_credit_application_review", None, "Systeem",
+                        payment_before.get("status") or "unknown",
+                        details={"invoice_id": invoice_id, "amount": round(chunk, 2)},
+                        changes={"credit_application_state": "review"},
+                    )
+                    await db.payments.update_one(
+                        {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id},
+                        {"$set": {"credit_application_state": "review"},
+                         "$push": {"payment_audit": review_event}},
+                    )
             except Exception:
                 _logging.exception("Markeren tegoedverrekening voor controle mislukt: %s", credit["id"])
             raise HTTPException(502, "De tegoedverrekening vereist controle. Probeer niet opnieuw.") from error
@@ -20106,6 +20458,17 @@ class UtilityOrderIn(BaseModel):
     employee_ids: List[str] = Field(min_length=1, max_length=30)
 
 
+class UtilityExistingCashLinkIn(BaseModel):
+    request_id: uuid.UUID
+    entry_id: str = Field(min_length=1, max_length=128)
+    bill_ids: List[str] = Field(min_length=1, max_length=100)
+    expected_expense_cents: int = Field(gt=0)
+    expected_total_cents: int = Field(gt=0)
+    expected_bill_cents: dict[str, int]
+    expected_cash_revision: Optional[int] = Field(default=None, ge=0)
+    confirm_difference: bool = False
+
+
 def _utility_company(user: dict) -> str:
     if user.get("role") not in ("admin", "owner", "superadmin", "boekhouder"):
         raise HTTPException(status_code=403, detail="Onvoldoende rechten")
@@ -20126,6 +20489,46 @@ async def utility_orders_overview(user=Depends(get_current_user)):
     )
     bills = await utility_cash.effective_bills(db, cid, bills)
     return {"company_id": cid, "accounts": accounts, "bills": bills, "orders": orders, "employees": employees}
+
+
+def _utility_link_company(user: dict) -> str:
+    cid = _utility_company(user)
+    if user.get("staff") or user.get("role") not in ("admin", "owner", "superadmin"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder kan een bestaande kasuitgave koppelen.")
+    return cid
+
+
+@api.get("/utility-orders/cash-candidates")
+async def utility_cash_candidates(user=Depends(get_current_user)):
+    cid = _utility_link_company(user)
+    return await db.kasgeld.find(
+        {"company_id": cid, "type": "out", "currency": "SRD", "cash_deleted": {"$ne": True}, "$or": [
+            {"utility_cash_state": None},
+            {"utility_cash_state": "link_cancelled", "utility_cash_cleanup_complete": True},
+        ]},
+        {"_id": 0, "id": 1, "amount": 1, "currency": 1, "description": 1, "entry_date": 1, "created_at": 1,
+         "cash_revision": 1},
+    ).sort("created_at", -1).to_list(None)
+
+
+@api.post("/utility-orders/link-existing-cash")
+async def utility_link_existing_cash(body: UtilityExistingCashLinkIn, user=Depends(get_current_user)):
+    cid = _utility_link_company(user)
+    bill_ids = sorted(set(body.bill_ids))
+    if len(bill_ids) != len(body.bill_ids):
+        raise HTTPException(status_code=400, detail="Selecteer elke rekening slechts eenmaal.")
+    if set(body.expected_bill_cents) != set(bill_ids) or any(value <= 0 for value in body.expected_bill_cents.values()):
+        raise HTTPException(status_code=400, detail="Controleer de bedragen van de geselecteerde rekeningen.")
+    request_data = {
+        "bill_ids": bill_ids, "expected_expense_cents": body.expected_expense_cents,
+        "expected_total_cents": body.expected_total_cents, "confirm_difference": body.confirm_difference,
+        "expected_bill_cents": body.expected_bill_cents, "expected_cash_revision": body.expected_cash_revision,
+    }
+    entry = await utility_cash.link_existing(
+        db, cid, body.entry_id, str(body.request_id), request_data,
+        user.get("kiosk_account_id") or user.get("id"), iso(now_utc()),
+    )
+    return {"ok": True, "entry_id": entry["id"], "difference_cents": entry["utility_link_difference_cents"]}
 
 
 @api.delete("/utility-orders/{order_id}")
@@ -20502,7 +20905,7 @@ async def salary_pdf_endpoint(sid: str):
 # =====================================================================
 class DepositIn(BaseModel):
     tenant_id: str
-    amount: float
+    amount: float = Field(gt=0, allow_inf_nan=False)
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
     note: Optional[str] = ""
 
@@ -20576,13 +20979,20 @@ async def update_deposit_cash_status(did: str, body: DepositCashStatusIn, user=D
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
     from pymongo import ReturnDocument
-    match = {"id": did, "company_id": cid, "amount": {"$gt": 0},
+    current = await db.deposits.find_one(
+        {"id": did, "company_id": cid, "amount": {"$gt": 0}}, {"_id": 0}
+    )
+    if not current:
+        raise HTTPException(status_code=404, detail="Borgontvangst niet gevonden")
+    match = {"id": did, "company_id": cid, "amount": current["amount"], "currency": current.get("currency"),
              "cash_excluded": {"$ne": True} if body.excluded else True}
     updated = await db.deposits.find_one_and_update(
         match,
         {"$set": {"cash_excluded": body.excluded},
          "$push": {"cash_status_history": {"excluded": body.excluded, "changed_at": iso(now_utc()),
-                                          "changed_by": user.get("id"), "changed_by_name": user.get("name")}}},
+                                          "changed_by": user.get("id"), "changed_by_name": user.get("name"),
+                                          "before_excluded": current.get("cash_excluded") is True,
+                                          "amount": current["amount"], "currency": current.get("currency") or "SRD"}}},
         projection={"_id": 0}, return_document=ReturnDocument.AFTER,
     )
     if not updated:
@@ -20612,6 +21022,8 @@ async def create_deposit(body: DepositIn, user=Depends(get_current_user)):
         "refund_note": "", "note": body.note or "",
         "created_at": iso(now_utc()), "refunded_at": None,
     }
+    deposit_audit.record_creation(doc, user.get("id") or user.get("sub"),
+                                  user.get("name") or user.get("email") or "Beheerder")
     await db.deposits.insert_one(doc)
     doc.pop("_id", None)
     if t.get("deposit_required") and t.get("deposit_status") != "paid":
@@ -20687,32 +21099,10 @@ async def refund_deposit(did: str, body: DepositRefundIn, user=Depends(get_curre
     d = await db.deposits.find_one({"id": did, **scope(user)}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="Borg niet gevonden")
-    if d["status"] != "held":
-        raise HTTPException(status_code=400, detail="Borg is al gerestitueerd")
-    damage_items = [{"description": (i.description or "").strip() or "Schade", "amount": round(i.amount, 2)}
-                    for i in body.damage_items if i.amount > 0]
-    damage = round(sum(i["amount"] for i in damage_items), 2)
-    arrears_items = [i for i in await _tenant_open_invoices(d["company_id"], d["tenant_id"], d.get("currency") or "SRD")
-                     if i["invoice_id"] not in set(body.exclude_invoice_ids)]
-    arrears = round(sum(i["amount"] for i in arrears_items), 2)
-    calc = _settle_deposit(float(d["amount"]), damage, arrears)
-    from pymongo import ReturnDocument
-    updated = await db.deposits.find_one_and_update(
-        {"id": did, "status": "held", **scope(user)},
-        {"$set": {
-            "status": "partial" if calc["deduction"] > 0 else "refunded", **calc,
-            "deduction_damage": damage, "deduction_arrears": arrears,
-            "damage_items": damage_items, "arrears_items": arrears_items,
-            "refund_note": body.refund_note or "",
-            "refunded_at": iso(now_utc()),
-        }},
-        projection={"_id": 0}, return_document=ReturnDocument.AFTER,
+    raise HTTPException(
+        status_code=409,
+        detail="Losse borgrestitutie is niet beschikbaar. Gebruik de vertrekprocedure om de borg, huur en kas samen te verwerken.",
     )
-    if not updated:
-        raise HTTPException(status_code=400, detail="Borg is al gerestitueerd")
-    t = await db.tenants.find_one({"id": updated["tenant_id"]}, {"_id": 0, "name": 1})
-    asyncio.create_task(_notify_deposit(updated["company_id"], t, updated, "refund"))
-    return await _enrich_deposit(updated)
 
 
 class MoveOutIn(BaseModel):
@@ -20801,14 +21191,14 @@ async def _tenant_move_out_claimed(tenant_id: str, body: MoveOutIn, user: dict, 
     settle = round(min(amount, arrears), 2)
     if settle > 0:
         pid, rno, paid_at = new_id(), await _next_receipt_number(), iso(now_utc())
-        await db.payments.insert_one({
+        await db.payments.insert_one(payment_audit.record_creation({
             "id": pid, "company_id": cid, "tenant_id": tenant_id, "apartment_id": t.get("apartment_id"),
             "amount": settle, "currency": cur, "method": "borgverrekening", "category": "huur",
             "note": "Verrekend met borg bij vertrek", "received_by": user.get("name") or "",
             "approved_by": user.get("name") or user.get("email") or "Beheerder",
             "settled_labels": [i["label"] for i in arrears_items],
             "receipt_number": rno, "paid_at": paid_at, "status": "approved", "created_at": paid_at,
-        })
+        }, user.get("id") or user.get("sub"), user.get("name") or user.get("email") or "Beheerder"))
         await _allocate_payment_to_invoices([i["invoice_id"] for i in arrears_items], settle, pid,
                                             paid_at=paid_at, method="borgverrekening", receipt_number=rno,
                                             reservation_id=claim["id"])
@@ -20826,12 +21216,31 @@ async def _tenant_move_out_claimed(tenant_id: str, body: MoveOutIn, user: dict, 
               "damage_items": damage_items, "arrears_items": arrears_items,
               "refund_note": body.refund_note or "", "refunded_at": iso(now_utc()), "move_out": True}
     if dep:
-        await db.deposits.update_one({"id": dep["id"]}, {"$set": fields})
+        event = deposit_audit.status_event(
+            dep, "deposit_settled", user.get("id") or user.get("sub"),
+            user.get("name") or user.get("email") or "Beheerder",
+            changes=fields, at=fields["refunded_at"],
+            details={"refund_amount": calc["refund_amount"], "deduction": calc["deduction"]},
+        )
+        updated = await db.deposits.update_one(
+            {"id": dep["id"], "company_id": cid},
+            {"$set": fields, "$push": {"deposit_audit": event}},
+        )
+        if updated.modified_count != 1:
+            raise HTTPException(409, "De borg is intussen gewijzigd. Controleer de vertrekverwerking voordat u opnieuw probeert.")
         did = dep["id"]
     else:
         did = new_id()
-        await db.deposits.insert_one({"id": did, "company_id": cid, "tenant_id": tenant_id, "amount": 0,
-                                      "currency": cur, "note": "Vertrek zonder borg", "created_at": iso(now_utc()), **fields})
+        empty_deposit = {"id": did, "company_id": cid, "tenant_id": tenant_id, "amount": 0,
+                         "currency": cur, "status": "held", "note": "Vertrek zonder borg",
+                         "created_at": iso(now_utc())}
+        event = deposit_audit.status_event(
+            empty_deposit, "deposit_settled", user.get("id") or user.get("sub"),
+            user.get("name") or user.get("email") or "Beheerder", changes=fields,
+            at=fields["refunded_at"],
+            details={"refund_amount": calc["refund_amount"], "deduction": calc["deduction"]},
+        )
+        await db.deposits.insert_one({**empty_deposit, **fields, "deposit_audit": [event]})
     date_s = ctx["date"].isoformat()
     await db.contracts.update_many({"company_id": cid, "tenant_id": tenant_id},
                                    {"$set": {"active": False, "status": "ended", "end_date": date_s}})
@@ -21021,7 +21430,7 @@ async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *,
         }, {"$set": {"outstanding_after_move_out": due}, "$unset": {"debt_settled_at": "", "debt_collection_id": ""}})
         raise
     rno = await _next_receipt_number()
-    await db.payments.insert_one({
+    await db.payments.insert_one(payment_audit.record_creation({
         "id": pid, "company_id": cid, "tenant_id": tenant_id, "apartment_id": t.get("archived_apartment_id"),
         "amount": due, "currency": cur, "method": body.method, "category": "huur",
         "note": "Restschuld na vertrek", "receipt_number": rno, "paid_at": paid_at, "created_at": paid_at,
@@ -21032,7 +21441,7 @@ async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *,
         "uni5pay_transaction_id": body.uni5pay_transaction_id,
         "kiosk_employee_name": (body.operator_name or "").strip()[:80] or None,
         "approved_by": "Online betaallink" if checkout else "Kiosk",
-    })
+    }, actor_name="Online betaallink" if checkout else (body.operator_name or "Kiosk")))
     # Restanten van gearchiveerde facturen afboeken (oudste eerst).
     left = due
     async for inv in db.invoices.find({"company_id": cid, "tenant_id": tenant_id, "archived": True, "status": "archived"},
@@ -21130,7 +21539,15 @@ async def tenant_reactivate(tenant_id: str, body: ReactivateIn, user=Depends(req
 
 @api.delete("/deposits/{did}")
 async def delete_deposit(did: str, user=Depends(get_current_user)):
-    await db.deposits.delete_one({"id": did, **scope(user)})
+    current = await db.deposits.find_one({"id": did, **scope(user)}, {"_id": 0})
+    if current:
+        claim_id = new_id()
+        await deposit_audit.start_deletion(db, claim_id, current, user)
+        deleted = await db.deposits.delete_one({"id": did, "company_id": current["company_id"]})
+        if deleted.deleted_count:
+            await deposit_audit.complete_deletion(db, claim_id, current["company_id"])
+        else:
+            await deposit_audit.cancel_deletion(db, claim_id, current["company_id"])
     # Borg verwijderd → huurder weer "wacht op borg" (alleen nieuwe-huurder-flow).
     await db.tenants.update_one({"deposit_id": did, "deposit_required": True, **scope(user)},
                                 {"$set": {"deposit_status": "pending"}, "$unset": {"deposit_id": ""}})
@@ -21267,6 +21684,12 @@ class CashEntryOut(CashEntryIn):
     utility_linked: bool = False
 
 
+class CashReconciliationCountIn(BaseModel):
+    request_id: uuid.UUID
+    counted_balances: dict[str, float]
+    note: str = Field(min_length=3, max_length=500)
+
+
 async def _salary_cash_entries(sc: dict) -> list:
     entries = []
     async for period in db.salary_periods.find({**sc, "payouts.cash_enabled": True}, {"_id": 0}):
@@ -21287,12 +21710,14 @@ async def _salary_cash_entries(sc: dict) -> list:
     return entries
 
 
-async def _add_salary_cash_balance(balances: dict, sc: dict) -> None:
-    async for row in db.salary_periods.aggregate([
+async def _add_salary_cash_balance(balances: dict, sc: dict, session=None) -> None:
+    pipeline = [
         {"$match": sc}, {"$unwind": "$payouts"},
         {"$match": {"payouts.cash_enabled": True, "payouts.reversed": False}},
         {"$group": {"_id": "$currency", "total": {"$sum": "$payouts.amount_cents"}}},
-    ]):
+    ]
+    options = {"session": session} if session is not None else {}
+    async for row in db.salary_periods.aggregate(pipeline, **options):
         cur = row["_id"] or "SRD"
         balances[cur] = round(balances.get(cur, 0) - row["total"] / 100, 2)
 
@@ -21314,13 +21739,39 @@ async def _deposit_cash_entries(sc: dict, limit: Optional[int] = None) -> list:
     } for d in docs]
 
 
-async def _add_deposit_cash_balance(balances: dict, sc: dict) -> None:
-    async for row in db.deposits.aggregate([
+async def _add_deposit_cash_balance(balances: dict, sc: dict, session=None) -> None:
+    pipeline = [
         {"$match": {**sc, "amount": {"$gt": 0}, "cash_excluded": {"$ne": True}}},
         {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}},
-    ]):
+    ]
+    options = {"session": session} if session is not None else {}
+    async for row in db.deposits.aggregate(pipeline, **options):
         cur = row["_id"] or "SRD"
         balances[cur] = balances.get(cur, 0) + float(row.get("total") or 0)
+
+
+async def _cash_balance_snapshot_values(sc: dict, session=None) -> dict[str, float]:
+    balances: dict[str, float] = {"SRD": 0.0, "USD": 0.0, "EUR": 0.0}
+    options = {"session": session} if session is not None else {}
+    async for row in db.kasgeld.aggregate([
+        {"$match": {**sc, **utility_cash.VISIBLE_CASH}},
+        {"$group": {
+            "_id": {"currency": "$currency", "type": "$type"},
+            "total": {"$sum": "$amount"},
+        }},
+    ], **options):
+        currency = row["_id"].get("currency") or "SRD"
+        sign = 1 if row["_id"]["type"] == "in" else -1
+        balances[currency] = round(balances.get(currency, 0) + sign * row["total"], 2)
+    async for row in db.payments.aggregate([
+        {"$match": {**sc, "status": "approved", "method": {"$ne": "borgverrekening"}}},
+        {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}},
+    ], **options):
+        currency = row["_id"] or "SRD"
+        balances[currency] = round(balances.get(currency, 0) + float(row.get("total") or 0), 2)
+    await _add_salary_cash_balance(balances, sc, session=session)
+    await _add_deposit_cash_balance(balances, sc, session=session)
+    return balances
 
 
 # =====================================================================
@@ -21536,6 +21987,12 @@ async def create_cash(body: CashEntryIn, user=Depends(get_current_user)):
         "created_by_name": user.get("name") or user.get("email") or "Beheerder",
         "created_via": "admin",
     }
+    doc["cash_audit"] = [{
+        "action": "create", "at": now_iso, "by": user.get("id"),
+        "by_name": doc["created_by_name"],
+        "after": {key: doc.get(key) for key in
+                  ("type", "amount", "currency", "description", "category", "entry_date")},
+    }]
     if body.type == "out" and body.category == "nutsvoorzieningen":
         if body.currency != "SRD" or not body.request_id:
             raise HTTPException(status_code=400, detail="Nutsvoorzieningen moeten in SRD met een uniek aanvraagnummer worden geboekt.")
@@ -21564,6 +22021,10 @@ async def update_cash(eid: str, body: CashEntryIn, user=Depends(require_role("ad
     current = await db.kasgeld.find_one({"id": eid, **scope(user), **utility_cash.VISIBLE_CASH}, {"_id": 0})
     if not current:
         raise HTTPException(status_code=404, detail="Mutatie niet gevonden")
+    if current.get("utility_cash_state") not in (None, "committed") and not (
+        current.get("utility_cash_state") == "link_cancelled" and current.get("utility_cash_cleanup_complete")
+    ):
+        raise HTTPException(status_code=409, detail="Deze kasmutatie wordt gekoppeld. Probeer het later opnieuw.")
     linked = current.get("utility_cash_state") == "committed"
     if linked:
         if (body.type != current["type"] or body.category != current["category"]
@@ -21583,11 +22044,17 @@ async def update_cash(eid: str, body: CashEntryIn, user=Depends(require_role("ad
     upd["description"] = upd["description"].strip()
     upd["updated_at"] = iso(now_utc())
     upd["updated_by_name"] = user.get("name") or user.get("email") or "Beheerder"
-    doc = await db.kasgeld.find_one_and_update({"id": eid, **scope(user), **utility_cash.VISIBLE_CASH},
-                                               {"$set": upd},
+    audit_fields = ("type", "amount", "currency", "description", "category", "entry_date")
+    audit = {"action": "update", "at": upd["updated_at"], "by": user.get("id"),
+             "by_name": upd["updated_by_name"],
+             "before": {key: current.get(key) for key in audit_fields},
+             "after": {key: upd.get(key, current.get(key)) for key in audit_fields}}
+    doc = await db.kasgeld.find_one_and_update({"id": eid, **scope(user), "utility_cash_state": current.get("utility_cash_state"),
+                                                "cash_revision": current.get("cash_revision"), "cash_deleted": {"$ne": True}},
+                                               {"$set": upd, "$push": {"cash_audit": audit}, "$inc": {"cash_revision": 1}},
                                                projection={"_id": 0}, return_document=True)
     if not doc:
-        raise HTTPException(status_code=404, detail="Mutatie niet gevonden")
+        raise HTTPException(status_code=409, detail="Mutatie is gewijzigd. Vernieuw het overzicht.")
     doc["utility_linked"] = linked
     return doc
 
@@ -21603,13 +22070,39 @@ async def delete_cash(cid: str, user=Depends(require_role("admin", "superadmin")
         )
     if cid.startswith("salary-"):
         raise HTTPException(status_code=400, detail="Beheer salarisuitbetalingen via Werknemers.")
-    entry = await db.kasgeld.find_one({"id": cid, **scope(user)}, {"_id": 0, "company_id": 1, "utility_cash_state": 1})
+    entry = await db.kasgeld.find_one({"id": cid, **scope(user), "cash_deleted": {"$ne": True}},
+                                      {"_id": 0, "company_id": 1, "utility_cash_state": 1, "utility_cash_cleanup_complete": 1,
+                                       "cash_revision": 1, "type": 1, "amount": 1, "currency": 1,
+                                       "description": 1, "category": 1, "entry_date": 1})
+    deleted_at = iso(now_utc())
+    audit = {"action": "delete", "at": deleted_at, "by": user.get("id"),
+             "by_name": user.get("name") or user.get("email") or "Beheerder",
+             "before": {key: entry.get(key) for key in
+                        ("type", "amount", "currency", "description", "category", "entry_date")} if entry else None}
     if entry and entry.get("utility_cash_state") in ("committed", "reversed"):
-        await utility_cash.reverse(db, entry["company_id"], cid)
+        if not await utility_cash.reverse(db, entry["company_id"], cid, audit=audit,
+                                          expected_revision=entry.get("cash_revision")):
+            raise HTTPException(status_code=409, detail="De kasmutatie is intussen gewijzigd. Vernieuw het overzicht.")
+    elif entry and entry.get("utility_cash_state") == "link_cancelled" and entry.get("utility_cash_cleanup_complete"):
+        result = await db.kasgeld.update_one(
+            {"id": cid, **scope(user), "utility_cash_state": "link_cancelled", "utility_cash_cleanup_complete": True,
+             "cash_revision": entry.get("cash_revision"), "cash_deleted": {"$ne": True}},
+            {"$set": {"cash_deleted": True, "cash_deleted_at": deleted_at},
+             "$push": {"cash_audit": audit}, "$inc": {"cash_revision": 1}},
+        )
+        if not result.modified_count:
+            raise HTTPException(status_code=409, detail="De kasmutatie is intussen gewijzigd. Vernieuw het overzicht.")
     elif entry and entry.get("utility_cash_state"):
         raise HTTPException(status_code=409, detail="Deze kasmutatie wordt nog verwerkt. Probeer het later opnieuw.")
     else:
-        await db.kasgeld.delete_one({"id": cid, **scope(user), "utility_cash_state": {"$exists": False}})
+        result = await db.kasgeld.update_one(
+            {"id": cid, **scope(user), "utility_cash_state": None,
+             "cash_revision": (entry or {}).get("cash_revision"), "cash_deleted": {"$ne": True}},
+            {"$set": {"cash_deleted": True, "cash_deleted_at": deleted_at},
+             "$push": {"cash_audit": audit}, "$inc": {"cash_revision": 1}},
+        )
+        if entry and not result.modified_count:
+            raise HTTPException(status_code=409, detail="De kasmutatie is intussen gewijzigd. Vernieuw het overzicht.")
     return {"ok": True}
 
 
@@ -21618,31 +22111,222 @@ async def cash_balance(user=Depends(get_current_user)):
     """Per-valuta saldo. Combineert handmatige kasmutaties (in/uit) met alle
     goedgekeurde binnenkomende betalingen — zodat het saldo overeenkomt met
     de totale ontvangsten die in de kasgeld-lijst zichtbaar zijn."""
-    balances: dict[str, float] = {"SRD": 0.0, "USD": 0.0, "EUR": 0.0}
-    # Handmatige mutaties
-    pipeline = [
-        {"$match": {**scope(user), **utility_cash.VISIBLE_CASH}},
-        {"$group": {
-            "_id": {"currency": "$currency", "type": "$type"},
-            "total": {"$sum": "$amount"},
+    return await _cash_balance_snapshot_values(scope(user))
+
+
+def _cash_reconciliation_company(user: dict) -> str:
+    if user.get("role") not in ("admin", "superadmin") or user.get("staff") or user.get("original_user_id"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder kan kas-tellingen registreren.")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd.")
+    return cid
+
+
+@api.get("/kasgeld/reconciliation")
+async def get_cash_reconciliation(user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    counts = await db.cash_reconciliations.find(
+        {"company_id": cid, "status": {"$ne": "deleted"}}, {"_id": 0},
+    ).sort("recorded_at", -1).to_list(20)
+    try:
+        expected = await cash_reconciliation.expected_balances(db, cid)
+        cash_error = None
+    except HTTPException as error:
+        if error.detail != cash_reconciliation.LEGACY_APPROVAL_MESSAGE:
+            raise
+        expected = None
+        cash_error = error.detail
+    return {
+        "expected_balances": expected,
+        "cash_error": cash_error,
+        "counts": counts,
+    }
+
+
+@api.post("/kasgeld/reconciliation")
+async def create_cash_reconciliation(body: CashReconciliationCountIn, user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    note = body.note.strip()
+    if len(note) < 3:
+        raise HTTPException(status_code=422, detail="Beschrijf kort de telling of het kasverschil.")
+    counted = cash_reconciliation.normalize_counted_balances(body.counted_balances)
+    request_id = str(body.request_id)
+    existing = await db.cash_reconciliations.find_one(
+        {"company_id": cid, "request_id": request_id}, {"_id": 0},
+    )
+    if existing:
+        if (existing.get("counted_balances") == {currency: float(value) for currency, value in counted.items()}
+                and existing.get("note") == note):
+            return existing
+        raise HTTPException(status_code=409, detail="Dit verzoeknummer is al gebruikt voor een andere kas-telling.")
+    expected = await cash_reconciliation.expected_balances(db, cid)
+    differences = cash_reconciliation.calculate_differences(counted, expected)
+    now = iso(now_utc())
+    is_balanced = all(amount == 0 for amount in differences.values())
+    record = {
+        "id": new_id(),
+        "company_id": cid,
+        "request_id": request_id,
+        "status": "balanced" if is_balanced else "pending_approval",
+        "recorded_status": "balanced" if is_balanced else "pending_approval",
+        "cash_basis_version": cash_reconciliation.CASH_BASIS_VERSION,
+        "recorded_at": now,
+        "counted_at": now,
+        "recorded_by": user.get("id"),
+        "recorded_by_name": user.get("name") or user.get("email") or "Beheerder",
+        "expected_balances": expected,
+        "counted_balances": {currency: float(value) for currency, value in counted.items()},
+        "differences": differences,
+        "note": note,
+    }
+    try:
+        await db.cash_reconciliations.insert_one(record)
+    except DuplicateKeyError:
+        existing = await db.cash_reconciliations.find_one(
+            {"company_id": cid, "request_id": request_id}, {"_id": 0},
+        )
+        if (existing
+                and existing.get("counted_balances") == record["counted_balances"]
+                and existing.get("note") == note):
+            return existing
+        raise HTTPException(status_code=409, detail="De kas-telling is intussen gewijzigd. Vernieuw het overzicht.")
+    return record
+
+
+@api.post("/kasgeld/reconciliation/{reconciliation_id}/approve")
+async def approve_cash_reconciliation(reconciliation_id: str, user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    query = {"id": reconciliation_id, "company_id": cid}
+    record = await db.cash_reconciliations.find_one(query, {"_id": 0})
+    if not record:
+        raise HTTPException(status_code=404, detail="Kas-telling niet gevonden.")
+    if record.get("status") in ("approved", "balanced"):
+        return record
+    if record.get("status") != "pending_approval":
+        raise HTTPException(status_code=409, detail="Deze kas-telling kan niet worden goedgekeurd.")
+    if record.get("cash_basis_version") != cash_reconciliation.CASH_BASIS_VERSION:
+        raise HTTPException(status_code=409, detail="Deze oudere telling gebruikt een andere kasberekening. Verwijder deze en voer een nieuwe telling uit.")
+
+    current_expected = await cash_reconciliation.expected_balances(db, cid)
+    current_changes = cash_reconciliation.calculate_differences(
+        current_expected, record.get("expected_balances") or {},
+    )
+    if any(amount != 0 for amount in current_changes.values()):
+        await db.cash_reconciliations.update_one(
+            {**query, "status": "pending_approval"},
+            {"$set": {
+                "status": "stale",
+                "stale_at": iso(now_utc()),
+                "stale_by": user.get("id"),
+                "stale_by_name": user.get("name") or user.get("email") or "Beheerder",
+            }},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="Het kassaldo is gewijzigd sinds deze telling. Voer een nieuwe telling uit voordat u het verschil boekt.",
+        )
+
+    approved_at = iso(now_utc())
+    update = {
+        "status": "approved",
+        "approved_at": approved_at,
+        "approved_by": user.get("id"),
+        "approved_by_name": user.get("name") or user.get("email") or "Beheerder",
+    }
+    saved = await db.cash_reconciliations.find_one_and_update(
+        {**query, "status": "pending_approval"},
+        {"$set": update},
+        projection={"_id": 0},
+        return_document=True,
+    )
+    if saved:
+        return saved
+    latest = await db.cash_reconciliations.find_one(query, {"_id": 0})
+    if latest and latest.get("status") == "approved":
+        return latest
+    raise HTTPException(status_code=409, detail="De kas-telling is intussen gewijzigd. Vernieuw het overzicht.")
+
+
+@api.delete("/kasgeld/reconciliation/{reconciliation_id}")
+async def delete_cash_reconciliation(reconciliation_id: str, user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    record = await db.cash_reconciliations.find_one_and_update(
+        {"id": reconciliation_id, "company_id": cid, "status": {"$in": ["pending_approval", "stale"]}},
+        {"$set": {
+            "status": "deleted",
+            "deleted_at": iso(now_utc()),
+            "deleted_by": user.get("id"),
+            "deleted_by_name": user.get("name") or user.get("email") or "Beheerder",
         }},
-    ]
-    async for r in db.kasgeld.aggregate(pipeline):
-        cur = r["_id"]["currency"]
-        t = r["_id"]["type"]
-        sign = 1 if t == "in" else -1
-        balances[cur] = balances.get(cur, 0) + sign * r["total"]
-    # Goedgekeurde betalingen (Betalingen / Facturen / Kiosk) — allemaal 'in'
-    pay_pipeline = [
-        {"$match": {**scope(user), "status": "approved", "method": {"$ne": "borgverrekening"}}},
-        {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}},
-    ]
-    async for r in db.payments.aggregate(pay_pipeline):
-        cur = r["_id"] or "SRD"
-        balances[cur] = balances.get(cur, 0) + float(r.get("total") or 0)
-    await _add_salary_cash_balance(balances, scope(user))
-    await _add_deposit_cash_balance(balances, scope(user))
-    return balances
+        projection={"_id": 0},
+        return_document=True,
+    )
+    if not record:
+        raise HTTPException(status_code=409, detail="Deze telling kan niet worden verwijderd of is intussen gewijzigd.")
+    return {"ok": True}
+
+
+@api.get("/kasgeld/history")
+async def cash_balance_history(date: str, user=Depends(get_current_user)):
+    return await cash_history.history(db, scope(user), date)
+
+
+@api.get("/kasgeld/audit")
+async def cash_change_history(user=Depends(require_role("admin", "superadmin"))):
+    cid = company_id_of(user)
+    if not cid or user.get("staff"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder kan de wijzigingsgeschiedenis bekijken.")
+    rows = await db.kasgeld.find(
+        {"company_id": cid, "cash_audit.0": {"$exists": True}},
+        {"_id": 0, "id": 1, "type": 1, "amount": 1, "currency": 1, "description": 1,
+         "category": 1, "entry_date": 1, "cash_audit": 1},
+    ).to_list(None)
+    entries = []
+    for row in rows:
+        for event in row.get("cash_audit", []):
+            entries.append({
+                "entry_id": row["id"], "source": "manual", **event,
+                "before": event.get("before"),
+            })
+    entries.extend(await cash_history.recorded_source_events(db, cid))
+    entries.extend(await deposit_audit.recorded_deletions(db, cid))
+    entries.extend(await payment_audit.recorded_payment_events(db, cid))
+    entries.extend(await payment_audit.recorded_corrections(db, cid))
+    reconciliations = await db.cash_reconciliations.find(
+        {"company_id": cid}, {"_id": 0},
+    ).sort("recorded_at", -1).limit(201).to_list(201)
+    for count in reconciliations:
+        entries.append({
+            "entry_id": count["id"], "source": "cash_reconciliation", "action": "cash_count_recorded",
+            "at": count.get("recorded_at"), "by": count.get("recorded_by"),
+            "by_name": count.get("recorded_by_name"), "expected_balances": count.get("expected_balances"),
+            "counted_balances": count.get("counted_balances"), "differences": count.get("differences"),
+            "note": count.get("note"), "status": count.get("recorded_status") or count.get("status"),
+        })
+        if count.get("status") == "approved":
+            entries.append({
+                "entry_id": count["id"], "source": "cash_reconciliation", "action": "cash_difference_approved",
+                "at": count.get("approved_at"), "by": count.get("approved_by"),
+                "by_name": count.get("approved_by_name"), "expected_balances": count.get("expected_balances"),
+                "counted_balances": count.get("counted_balances"), "differences": count.get("differences"),
+                "note": count.get("note"), "status": count.get("status"),
+            })
+        elif count.get("status") == "stale":
+            entries.append({
+                "entry_id": count["id"], "source": "cash_reconciliation", "action": "cash_count_staled",
+                "at": count.get("stale_at"), "by": count.get("stale_by"),
+                "by_name": count.get("stale_by_name"), "expected_balances": count.get("expected_balances"),
+                "counted_balances": count.get("counted_balances"), "differences": count.get("differences"),
+                "note": count.get("note"), "status": count.get("status"),
+            })
+    entries.sort(key=lambda event: event.get("at") or "", reverse=True)
+    return {"items": entries[:200], "has_more": len(entries) > 200}
+
+
+@api.get("/kiosk/kasgeld/history")
+async def kiosk_cash_balance_history(date: str, session=Depends(get_kiosk_session)):
+    return await cash_history.history(db, kiosk_scope(session), date)
 
 
 async def _utility_cash_total(cid: str):
@@ -21674,25 +22358,17 @@ async def kiosk_cash_utility_total(session=Depends(get_kiosk_session)):
 @api.get("/kiosk/kasgeld/balance")
 async def kiosk_cash_balance(_session=Depends(get_kiosk_session)):
     sc = kiosk_scope(_session)
-    balances: dict[str, float] = {"SRD": 0.0, "USD": 0.0, "EUR": 0.0}
     if not sc:
-        return balances
-    async for r in db.kasgeld.aggregate([
-        {"$match": {**sc, **utility_cash.VISIBLE_CASH}},
-        {"$group": {"_id": {"currency": "$currency", "type": "$type"}, "total": {"$sum": "$amount"}}},
-    ]):
-        cur = r["_id"]["currency"]
-        sign = 1 if r["_id"]["type"] == "in" else -1
-        balances[cur] = balances.get(cur, 0) + sign * r["total"]
-    async for r in db.payments.aggregate([
-        {"$match": {**sc, "status": "approved", "method": {"$ne": "borgverrekening"}}},
-        {"$group": {"_id": "$currency", "total": {"$sum": "$amount"}}},
-    ]):
-        cur = r["_id"] or "SRD"
-        balances[cur] = balances.get(cur, 0) + float(r.get("total") or 0)
-    await _add_salary_cash_balance(balances, sc)
-    await _add_deposit_cash_balance(balances, sc)
-    return balances
+        return {"SRD": 0.0, "USD": 0.0, "EUR": 0.0}
+    return await _cash_balance_snapshot_values(sc)
+
+
+@api.get("/kiosk/kasgeld/method-summary")
+async def kiosk_cash_method_summary(_session=Depends(get_kiosk_session)):
+    sc = kiosk_scope(_session)
+    if not sc.get("company_id"):
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd.")
+    return await cash_reconciliation.method_summary(db, sc["company_id"])
 
 
 @api.get("/kiosk/kasgeld", response_model=List[CashEntryOut])
@@ -21835,7 +22511,7 @@ async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = 
 
 
 class KioskDepositPayIn(BaseModel):
-    amount: float
+    amount: float = Field(allow_inf_nan=False)
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
     method: Literal["cash", "pin", "bank"] = "cash"
     note: Optional[str] = ""
@@ -21845,18 +22521,6 @@ async def _activate_after_deposit(cid: str, tenant_id: str, deposit: dict) -> in
     """Borg ontvangen → contract actief + facturen huidige maand starten."""
     await db.tenants.update_one({"id": tenant_id, "company_id": cid},
                                 {"$set": {"deposit_status": "paid", "deposit_id": deposit["id"]}})
-    if deposit.get("apartment_id"):
-        apartment = await db.apartments.find_one(
-            {"id": deposit["apartment_id"], "company_id": cid}, {"_id": 0, "currency": 1})
-        if apartment and (apartment.get("currency") or "SRD") == deposit.get("currency"):
-            await db.contracts.update_one(
-                {"company_id": cid, "tenant_id": tenant_id, "apartment_id": deposit["apartment_id"],
-                 "auto_created_from_tenant": True, "status": "draft", "signed_at": None,
-                 "deposit_amount": {"$ne": float(deposit["amount"])}},
-                {"$set": {"deposit_amount": float(deposit["amount"]), "sign_token": secrets.token_urlsafe(24)}},
-            )
-        else:
-            print(f"[deposit] Contractborg niet bijgewerkt: appartement of valuta komt niet overeen voor borg {deposit['id']}")
     await db.contracts.update_many({"tenant_id": tenant_id, "company_id": cid}, {"$set": {"active": True}})
     n = now_utc()
     gen = await _generate_month_invoices_for_company(
@@ -21889,6 +22553,8 @@ async def kiosk_deposit_payment(tenant_id: str, body: KioskDepositPayIn, _sessio
         "created_by_name": _session.get("employee_name") or _session.get("name") or "",
         "created_at": iso(now_utc()), "refunded_at": None,
     }
+    deposit_audit.record_creation(doc, _session.get("employee_id"),
+                                  _session.get("employee_name") or _session.get("name") or "Kioskmedewerker")
     await db.deposits.insert_one(doc)
     doc.pop("_id", None)
     created = await _activate_after_deposit(cid, tenant_id, doc)
@@ -22788,7 +23454,9 @@ async def push_action(body: PushActionIn):
                                             u.get("name") or u.get("email") or "Beheerder", via="notification")
             msg = f"Goedgekeurd: {p.get('tenant_name', '')} {p.get('currency', '')} {float(p.get('amount') or 0):,.2f}"
         else:
-            p = await _reject_payment_core(q, "Afgewezen via melding", u["id"])
+            p = await _reject_payment_core(
+                q, "Afgewezen via melding", u["id"], u.get("name") or u.get("email") or "Beheerder",
+            )
             msg = f"Afgewezen: {p.get('tenant_name', '')} {p.get('currency', '')} {float(p.get('amount') or 0):,.2f}"
     except HTTPException as e:
         if e.status_code == 400:

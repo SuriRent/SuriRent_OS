@@ -133,14 +133,15 @@ class TestDepositFlow:
 
     def test_refund_partial(self, admin):
         ex = [i["invoice_id"] for i in admin.get(f"{BASE_URL}/api/deposits/{STATE['did']}/refund-preview").json()["arrears_items"]]
-        r = admin.post(f"{BASE_URL}/api/deposits/{STATE['did']}/refund",
-                       json={"damage_items": [{"description": "a", "amount": 100}, {"description": "b", "amount": 200}],
+        r = admin.post(f"{BASE_URL}/api/tenants/{STATE['tid']}/move-out",
+                       json={"move_out_date": NOW.date().isoformat(),
+                             "damage_items": [{"description": "a", "amount": 100}, {"description": "b", "amount": 200}],
                              "exclude_invoice_ids": ex, "refund_note": "TEST"})
         assert r.status_code == 200, r.text
-        d = r.json()
+        d = r.json()["deposit"]
         assert d["status"] == "partial" and d["refund_amount"] == 700 and d["deduction"] == 300
         r = admin.post(f"{BASE_URL}/api/deposits/{STATE['did']}/refund", json={})
-        assert r.status_code == 400
+        assert r.status_code == 409
 
     def test_refund_full(self, kiosk, admin):
         r = kiosk.post(f"{BASE_URL}/api/kiosk/tenants/{STATE['tid2']}/deposit-payment",
@@ -149,6 +150,7 @@ class TestDepositFlow:
         did = r.json()["deposit"]["id"]
         STATE["deposits"].append(did)
         ex = [i["invoice_id"] for i in admin.get(f"{BASE_URL}/api/deposits/{did}/refund-preview").json()["arrears_items"]]
-        r = admin.post(f"{BASE_URL}/api/deposits/{did}/refund", json={"exclude_invoice_ids": ex})
+        r = admin.post(f"{BASE_URL}/api/tenants/{STATE['tid2']}/move-out",
+                       json={"move_out_date": NOW.date().isoformat(), "exclude_invoice_ids": ex})
         assert r.status_code == 200
-        assert r.json()["status"] == "refunded" and r.json()["refund_amount"] == 1000
+        assert r.json()["deposit"]["status"] == "refunded" and r.json()["deposit"]["refund_amount"] == 1000

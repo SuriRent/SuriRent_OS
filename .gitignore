@@ -6,6 +6,7 @@ credentials.json
 *.pem
 *.key
 .credentials
+/secrets/mongo-internal-key
 node_modules/
 **/node_modules/
 build/

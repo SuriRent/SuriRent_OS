@@ -36,3 +36,25 @@ test('shows the same token-protected PDF before and after signing', async () => 
   globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   jest.restoreAllMocks();
 });
+
+test('warns before signing when the recorded deposit differs', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  jest.spyOn(api, 'get').mockResolvedValue({ data: {
+    contract: { id: 'contract-id', contract_number: 'HC1', start_date: '2026-01-01' },
+    tenant: { name: 'Test huurder' }, apartment: { number: '1' }, already_signed: false,
+    deposit_warning: 'De geregistreerde borg verschilt van het contract.',
+  } });
+  try {
+    await act(async () => root.render(<ContractSignPage />));
+    expect(host.querySelector('[data-testid="sign-deposit-warning"]').textContent).toContain('Neem contact op');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+    jest.restoreAllMocks();
+  }
+});

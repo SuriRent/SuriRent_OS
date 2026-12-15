@@ -26,7 +26,10 @@ De Coolify-deployment gebruikt de services uit `docker-compose.yml`:
 | --- | --- |
 | `web` | React Single-Page Application, gebouwd met Node.js en geserveerd door Nginx op containerpoort `80`. Zowel het marketingdomein als het app-domein wijzen naar deze service. Nginx routeert `/api/`-verkeer en WebSockets door naar de backend en ondersteunt frontend-routes. |
 | `app` | FastAPI-backend op poort `8000`, gestart met één Uvicorn-worker. |
-| `database` | MongoDB 7. Data staat in de persistente Docker-volume `mongo_data`. |
+| `database` | MongoDB 7 als single-node replica set `rs0`. Data staat in de persistente Docker-volume `mongo_data`; één node biedt geen redundantie. |
+| `mongo-keyfile-init` | Maakt bij eerste initialisatie een MongoDB-keyfile in een beschermde persistente volume. |
+| `mongo-keyfile-init` | Blokkeert automatisch starten als de bestaande datavolume geen eerder door deze setup geplaatst initialisatiemarkering bevat. |
+| `mongo-replica-init` | Initialiseert de nieuwe, lege database als replica set. |
 
 Alleen `web` hoeft publiek bereikbaar te zijn. Coolify verzorgt HTTPS en routeert beide domeinen naar containerpoort `80`; de API (`app`) en database blijven intern op het Compose-netwerk. De React-app toont de marketingwebsite op `REACT_APP_MARKETING_HOST` en de inlog-/beheerapp op `REACT_APP_APP_URL`. Nginx geeft `/api/` intern door aan `app`. De backend-healthcheck gebruikt `/api/health`; Nginx geeft die route publiek door als `/api/health`.
 
@@ -39,7 +42,9 @@ Alleen `web` hoeft publiek bereikbaar te zijn. Coolify verzorgt HTTPS en routeer
 5. Laat `REACT_APP_BACKEND_URL` leeg voor API-verkeer via dezelfde origin. De Nginx-proxy op `web` stuurt `/api/` door naar de interne API. De waarden met `REACT_APP_` worden tijdens de Docker-imagebuild ingebakken; voer na wijziging een nieuwe build/deploy uit.
 6. Deploy de resource.
 
-Gebruik voor `MONGO_ROOT_PASSWORD` een hexadecimaal wachtwoord, zodat het veilig in de MongoDB-connection-URI kan worden gebruikt. Houd MongoDB-inloggegevens en encryptiesecrets stabiel voor een bestaande database: veranderen van de MongoDB-wachtwoorden zonder de database mee te werken maakt de verbinding stuk; veranderen van de encryptiesleutel kan opgeslagen integratiegegevens onleesbaar maken.
+Gebruik voor `MONGO_ROOT_PASSWORD` een hexadecimaal wachtwoord, zodat het veilig in de MongoDB-connection-URI kan worden gebruikt. Het interne MongoDB-keyfile wordt eenmalig gemaakt in de persistente volume `mongo_keyfile`; bewaar daarvan een beveiligde back-up en vervang de sleutel niet zomaar. Houd MongoDB-inloggegevens en encryptiesecrets stabiel voor een bestaande database: veranderen van de MongoDB-wachtwoorden zonder de database mee te werken maakt de verbinding stuk; veranderen van de encryptiesleutel kan opgeslagen integratiegegevens onleesbaar maken.
+
+De keyfile-initializer controleert de MongoDB-datavolume voordat MongoDB start. Als die al data bevat en de keyfile-volume geen initialisatiemarkering heeft, stopt Compose bewust; zo wordt een bestaande standalone database niet automatisch omgezet. Voer eerst een afzonderlijk geteste migratie uit; deploy deze configuratie niet rechtstreeks op bestaande productiegegevens.
 
 De backend draait bewust met één worker: achtergrondtaken en PIN-throttling gebruiken proceslokale status. Meerdere workers zouden die status per worker opsplitsen.
 
@@ -268,6 +273,8 @@ De foto wordt naar Azure gestuurd voor verwerking. Controleer de privacyvoorwaar
 5. Stop de services met `docker compose -f docker-compose.yml -f docker-compose.local.yml down`. De databasevolume blijft behouden. Om ook de databasegegevens te verwijderen, voeg je bewust `--volumes` toe.
 
 De Compose-stack vereist dezelfde secrets en URL-variabelen als de Coolify-deployment. Gebruik voor lokale ontwikkeling `APP_PUBLIC_URL=http://localhost:8080`, `CORS_ORIGINS=http://localhost:8080` en laat `REACT_APP_BACKEND_URL`, `REACT_APP_MARKETING_HOST` en `REACT_APP_APP_URL` leeg. Publiceer in Coolify geen hostpoort; laat Coolify naar de interne webpoort `80` routeren.
+
+Dagelijkse kassaldo-momentopnames gebruiken MongoDB-transacties. De Compose-configuratie start daarom MongoDB als een single-node replica set; dit biedt geen redundantie. Momentopnames leggen de werkelijke vastlegtijd vast, niet exact de kassastand aan het einde van de dag. Gemiste of mislukte momentopnames worden niet automatisch opnieuw aangemaakt. Voor dagen zonder momentopname toont de kasgeschiedenis een reconstructie, geen vastgelegde historische stand. Zet een bestaande database niet zonder migratie en afzonderlijke validatie om naar een replica set.
 
 ### Frontend en backend afzonderlijk
 

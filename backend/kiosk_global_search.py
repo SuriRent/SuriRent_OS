@@ -4,6 +4,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from utility_cash import VISIBLE_CASH
 
 # Only fields shown in the corresponding management pages are searchable.
 # Credentials, tokens, attachments and integration configuration are excluded.
@@ -93,6 +94,7 @@ SEARCH_TYPES = {
         "collection": "kasgeld", "label": "Kasgeldmutaties", "page": "kasgeld",
         "fields": ("description", "category", "type", "created_by_name", "currency", "entry_date"),
         "numbers": ("amount",), "title": ("description",), "secondary": ("entry_date", "category"),
+        "filter": VISIBLE_CASH,
     },
     "sms": {
         "collection": "sms_history", "label": "SMS-status", "page": "sms",

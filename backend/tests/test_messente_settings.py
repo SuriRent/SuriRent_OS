@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
@@ -770,17 +770,19 @@ def test_auto_invoice_sms_always_uses_sms_and_private_invoice_link(monkeypatch):
     assert asyncio.run(request()).status_code == 404
 
 
-def test_auto_invoice_sms_failure_does_not_break_invoice_creation(monkeypatch, caplog):
+def test_auto_invoice_sms_failure_does_not_break_invoice_creation(monkeypatch):
     import server
 
     invoice = {"id": "invoice-1", "company_id": "company-1", "invoice_number": "F1",
                "currency": "SRD", "amount": 100}
     monkeypatch.setattr(server, "get_company_section", AsyncMock(return_value={"enabled": False}))
     send = AsyncMock()
+    warning = Mock()
     monkeypatch.setattr(server, "_send_company_sms", send)
+    monkeypatch.setattr(server._logging.getLogger("uvicorn.error"), "warning", warning)
     asyncio.run(server._notify_auto_invoice_sms(invoice, {"phone": "+5971234567"}))
     send.assert_not_awaited()
-    assert "Automatische factuur-SMS niet verzonden" in caplog.text
+    assert "Automatische factuur-SMS niet verzonden" in warning.call_args.args[0]
 
 
 @pytest.mark.parametrize("notify", [True, False])
@@ -894,41 +896,7 @@ def test_automatic_invoice_triggers_enable_sms(monkeypatch):
     assert generate.await_args.kwargs == {"only_tenant_id": "tenant-1", "notify_sms": True}
 
 
-@pytest.mark.parametrize("changes, should_update", [
-    ({}, True),
-    ({"signed_at": "2026-01-01"}, False),
-    ({"status": "active"}, False),
-    ({"auto_created_from_tenant": False}, False),
-    ({"apartment_id": "another-apartment"}, False),
-    ({"company_id": "another-company"}, False),
-])
-def test_deposit_updates_only_matching_unsigned_auto_contract(monkeypatch, changes, should_update):
-    import server
-
-    contract = {"company_id": "company-1", "tenant_id": "tenant-1", "apartment_id": "apt-1",
-                "auto_created_from_tenant": True, "status": "draft", "signed_at": None,
-                "deposit_amount": 2500, "sign_token": "old"}
-    contract.update(changes)
-
-    async def update_one(query, update):
-        if all(contract.get(key) != value["$ne"] if isinstance(value, dict) and "$ne" in value
-               else contract.get(key) == value for key, value in query.items()):
-            contract.update(update["$set"])
-
-    monkeypatch.setattr(server, "db", SimpleNamespace(
-        tenants=SimpleNamespace(update_one=AsyncMock()),
-        apartments=SimpleNamespace(find_one=AsyncMock(return_value={"currency": "SRD"})),
-        contracts=SimpleNamespace(update_one=AsyncMock(side_effect=update_one), update_many=AsyncMock()),
-    ))
-    monkeypatch.setattr(server, "_generate_month_invoices_for_company", AsyncMock(return_value={"created": 1}))
-    asyncio.run(server._activate_after_deposit("company-1", "tenant-1", {
-        "id": "deposit-1", "apartment_id": "apt-1", "amount": 5000, "currency": "SRD",
-    }))
-    assert contract["deposit_amount"] == (5000 if should_update else 2500)
-    assert (contract["sign_token"] != "old") is should_update
-
-
-def test_deposit_does_not_copy_amount_in_another_currency(monkeypatch, capsys):
+def test_deposit_does_not_change_contract_terms_automatically(monkeypatch):
     import server
 
     contracts = SimpleNamespace(update_one=AsyncMock(), update_many=AsyncMock())
@@ -942,7 +910,9 @@ def test_deposit_does_not_copy_amount_in_another_currency(monkeypatch, capsys):
         "id": "deposit-1", "apartment_id": "apt-1", "amount": 5000, "currency": "SRD",
     }))
     contracts.update_one.assert_not_awaited()
-    assert "valuta" in capsys.readouterr().out
+    contracts.update_many.assert_awaited_once_with(
+        {"tenant_id": "tenant-1", "company_id": "company-1"}, {"$set": {"active": True}}
+    )
 
 
 def test_kiosk_sms_custom_message_uses_only_tenant_phone_and_company(monkeypatch):
@@ -1208,6 +1178,7 @@ def test_kiosk_print_log_resolves_apartment_from_payment_or_tenant(monkeypatch):
 
     monkeypatch.setattr(server, "_by_id", by_id)
     monkeypatch.setattr(server, "db", SimpleNamespace(
+        company_settings=SimpleNamespace(find_one=AsyncMock(return_value={})),
         invoices=SimpleNamespace(find=find_invoices),
         payments=SimpleNamespace(find=find_payments),
         kiosk_print_log=SimpleNamespace(find=lambda *_args: Cursor([])),

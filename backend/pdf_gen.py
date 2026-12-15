@@ -1830,6 +1830,12 @@ def contract_pdf(contract: dict, tenant: dict, apartment: dict,
         body,
     ))
 
+    if contract.get("deposit_amount") is not None and (not contract.get("signed_at") or contract.get("_generating_signature")):
+        el.append(Paragraph(
+            f"De overeengekomen waarborgsom bedraagt <b>{_fmt_money(contract['deposit_amount'], cur)}</b>.",
+            body,
+        ))
+
     if contract.get("template_articles"):
         _append_contract_template_articles(el, contract["template_articles"], body, art, {
             "adres": apt_address,

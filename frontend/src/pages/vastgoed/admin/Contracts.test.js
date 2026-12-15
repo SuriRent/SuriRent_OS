@@ -94,6 +94,15 @@ describe('contracts in the desktop kiosk popup', () => {
     expect(row.querySelector('[title="Controleer verzending"]')).not.toBeNull();
   });
 
+  test('shows a deposit mismatch in the contract overview', async () => {
+    useApiSWR.mockImplementation((key) => ({
+      data: key === '/contracts' ? [{ ...contracts[0], deposit_warning: 'Controleer de geregistreerde borg.' }] : [],
+      mutate: refresh, isLoading: false,
+    }));
+    await act(async () => renderPage());
+    expect(host.querySelector('[data-testid="contract-row-contract-1"]').textContent).toContain('Controleer de geregistreerde borg.');
+  });
+
   test('edits and saves the company contract template', async () => {
     await act(async () => renderPage());
     await act(async () => host.querySelector('[data-testid="contract-template-edit"]').click());

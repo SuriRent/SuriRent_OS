@@ -170,6 +170,14 @@ def test_real_mongodb_searches_related_names_numbers_and_all_pages():
             assert not (await search_group(db, "company-a", "facturen", "Geheim", 0))["items"]
             assert (await search_group(db, "company-a", "facturen", "1234.5", 0))["items"]
             assert not (await search_group(db, "company-a", "facturen", ".*", 0))["items"]
+            await db.kasgeld.insert_many([
+                {"id": "visible", "company_id": "company-a", "description": "Kosten voorbeeld"},
+                {"id": "deleted", "company_id": "company-a", "description": "Kosten verwijderd", "cash_deleted": True},
+                {"id": "pending", "company_id": "company-a", "description": "Kosten bezig", "utility_cash_state": "preparing"},
+                {"id": "link", "company_id": "company-a", "description": "Kosten koppeling", "utility_cash_state": "link_preparing"},
+            ])
+            cash = await search_group(db, "company-a", "kasgeld", "Kosten", 0)
+            assert {row["id"] for row in cash["items"]} == {"visible", "link"}
         finally:
             await client.drop_database(name)
             client.close()

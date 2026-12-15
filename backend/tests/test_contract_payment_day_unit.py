@@ -181,3 +181,19 @@ def test_pdf_uses_payment_day_and_preserves_legacy_signed_text():
     assert "10e dag" in text({**contract, "signed_at": "2026-01-02"})
     assert "Betaal op 5" in text({**contract, "template_articles": [
         {"title": "Eigen", "paragraphs": ["Betaal op {{betaaldag}}"]}]})
+
+
+def test_pdf_shows_deposit_in_new_standard_and_custom_contracts_but_not_legacy_signed_documents():
+    tenant = {"id": "t1", "name": "Huurder"}
+    apartment = {"id": "a1", "number": "1", "rent_amount": 100, "currency": "SRD"}
+    contract = {"id": "c1", "start_date": "2026-01-01", "payment_day": 5, "deposit_amount": 17000}
+
+    def text(doc):
+        with pymupdf.open(stream=contract_pdf(doc, tenant, apartment), filetype="pdf") as pdf:
+            return " ".join(page.get_text() for page in pdf)
+
+    for doc in (contract, {**contract, "template_articles": [{"title": "Eigen", "paragraphs": ["Voorwaarden"]}]},
+                {**contract, "signed_at": "2026-01-02", "_generating_signature": True}):
+        assert "17,000.00" in text(doc)
+        assert "waarborgsom bedraagt" in text(doc)
+    assert "17,000.00" not in text({**contract, "signed_at": "2026-01-02"})
