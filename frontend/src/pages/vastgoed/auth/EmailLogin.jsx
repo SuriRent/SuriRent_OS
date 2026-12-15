@@ -16,6 +16,7 @@ import ForgotPasswordModal from './ForgotPasswordModal';
 import RegisterSuccess from './RegisterSuccess';
 import Header from './LoginHeader';
 import RegisterModal from '../../../components/RegisterModal';
+import { clearPendingGoogleRegistration } from '../../../lib/registration-payment';
 
 function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStart, branding, showSuperadminLink = true }) {
   const navigate = useBrandedNavigate();
@@ -603,7 +604,14 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
           </div>
           <button type="button" onClick={() => {
               if (mode === 'register') {
-                try { localStorage.setItem('pending_google_registration_plan', plan || 'starter'); } catch { /* ignore */ }
+                setShowRegisterWizard(true);
+                return;
+              }
+              try {
+                clearPendingGoogleRegistration();
+              } catch {
+                setError('Google-inloggen is niet beschikbaar. Sta browseropslag toe en probeer opnieuw.');
+                return;
               }
               const redirectUrl = window.location.origin + '/auth/callback';
               window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;

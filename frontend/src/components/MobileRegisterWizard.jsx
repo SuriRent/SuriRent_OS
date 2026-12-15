@@ -184,9 +184,9 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
                     {slugStatus === 'taken' && <span>Bezet</span>}
                   </div>
                 )}
-                <LabeledInput id="register-address" label="Adres" icon={MapPin} optional>
+                <LabeledInput id="register-address" label="Adres" icon={MapPin}>
                   <input id="register-address" type="text" value={address} onChange={(e) => setAddress(e.target.value)}
-                    data-testid="register-address" autoComplete="street-address" placeholder="Straat, huisnummer en plaats" className={inputClass} />
+                    data-testid="register-address" autoComplete="street-address" required placeholder="Straat, huisnummer en plaats" className={inputClass} />
                 </LabeledInput>
               </div>
             )}
@@ -197,9 +197,9 @@ export default function MobileRegisterWizard({ onClose, primary = '#FF5C00', ini
                   <input id="register-name" type="text" value={name} onChange={(e) => setName(e.target.value)}
                     data-testid="register-name" autoComplete="name" required placeholder="Bijv. Anita Sewdas" className={inputClass} />
                 </LabeledInput>
-                <LabeledInput id="register-phone" label="Telefoonnummer" icon={Phone} optional>
+                <LabeledInput id="register-phone" label="Telefoonnummer" icon={Phone}>
                   <input id="register-phone" type="tel" value={telefoon} onChange={(e) => setTelefoon(e.target.value)}
-                    data-testid="register-phone" autoComplete="tel" inputMode="tel" placeholder="+597 880 1001" className={inputClass} />
+                    data-testid="register-phone" autoComplete="tel" inputMode="tel" required placeholder="+597 880 1001" className={inputClass} />
                 </LabeledInput>
                 <p className="rounded-xl bg-orange-50 p-3 text-xs leading-relaxed text-slate-600">We gebruiken je telefoonnummer alleen voor support en belangrijke meldingen.</p>
               </div>

@@ -23,7 +23,7 @@
   "scripts": {
     "start": "craco start",
     "build": "craco build",
-    "postbuild": "node scripts/inline-landing-content.js && node scripts/version-service-worker.js",
+    "postbuild": "node scripts/inline-landing-content.js && node scripts/version-service-worker.js && node scripts/generate-marketing-seo.js",
     "test": "craco test"
   },
   "proxy": "https://develop.surirent.sr",

@@ -50,12 +50,12 @@ test.each([
     if (digits) {
       const url = new URL(link.href);
       expect(url.origin + url.pathname).toBe(`https://wa.me/${digits}`);
-      expect(url.searchParams.get('text')).toContain('hulp');
+      expect(url.searchParams.get('text')).toContain('software');
       expect(link.getAttribute('rel')).toContain('noopener');
     } else {
       expect(link).toBeNull();
       expect(host.querySelector('[data-testid="marketing-help-contact"]').getAttribute('href')).toBe('/contact');
-      expect(host.textContent).toContain('Hulp nodig?');
+      expect(host.textContent).toContain('Vragen over de software?');
     }
   } finally {
     await act(async () => root.unmount());

@@ -88,6 +88,29 @@ async function setup(component = <SaaSRegistrationPayment invoiceId="invoice-123
   } };
 }
 
+test('registration and checkout links use the configured marketing domain', async () => {
+  const previousHost = process.env.REACT_APP_MARKETING_HOST;
+  process.env.REACT_APP_MARKETING_HOST = 'surirent.sr';
+  let cleanup;
+  try {
+    const result = await setup();
+    cleanup = result.cleanup;
+    const { host } = result;
+    expect(host.querySelector('a[href$="/algemene-voorwaarden"]').getAttribute('href'))
+      .toBe('https://surirent.sr/algemene-voorwaarden');
+    expect(host.querySelector('[data-testid="registration-footer"] a').getAttribute('href'))
+      .toBe('https://surirent.sr/contact');
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(host.querySelector('.registration-card-support a').getAttribute('href'))
+      .toBe('https://surirent.sr/contact');
+  } finally {
+    if (cleanup) await cleanup();
+    if (previousHost === undefined) delete process.env.REACT_APP_MARKETING_HOST;
+    else process.env.REACT_APP_MARKETING_HOST = previousHost;
+  }
+});
+
 test('iDEAL uses the shared software popup and completes with a registration return URL', async () => {
   mockConfirmPayment.mockResolvedValue({});
   const { host, cleanup } = await setup();
@@ -187,7 +210,7 @@ test.each([
     await act(async () => saveCard.click());
     expect(saveCard.checked).toBe(true);
     expect(api.post).toHaveBeenCalledWith('/saas-stripe/intent-save-card', { payment_intent_id: 'pi-123', save: true });
-    const contact = dialog.querySelector('a[href="/contact"]');
+    const contact = dialog.querySelector('a[href$="/contact"]');
     expect(contact.target).toBe('_blank');
     expect(document.activeElement.getAttribute('aria-label')).toBe('Betaalvenster sluiten');
     await act(async () => dialog.querySelector('[aria-label="Betaalvenster sluiten"]').click());
@@ -833,7 +856,7 @@ test.each(['card', 'ideal'])('embedded %s checkout completes locally and refresh
     expect(host.textContent).not.toContain('Je account is aangemaakt');
     expect(host.textContent).not.toMatch(/SSL Beveiligd|Je gegevens zijn veilig|Factuur direct|Direct beschikbaar|Directe activatie|Na succesvolle betaling/);
     expect(footerHost.contains(host.querySelector('[data-testid="registration-payment-submit"]'))).toBe(true);
-    expect(host.querySelector('a[href="/algemene-voorwaarden"]').target).toBe('_blank');
+    expect(host.querySelector('a[href$="/algemene-voorwaarden"]').target).toBe('_blank');
     await act(async () => host.querySelector(`[data-testid="registration-payment-stripe-${method}"]`).click());
     expect(api.post).not.toHaveBeenCalled();
     const pay = host.querySelector('[data-testid="registration-payment-submit"]');

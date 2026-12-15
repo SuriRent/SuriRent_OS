@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { publicMarketingUrl } from '../lib/env';
 import { REGISTRATION_PAYMENT_OPTIONS, billingInvoiceBalance, registrationPaymentEnabled } from '../lib/registration-payment';
 import { kioskCheckoutPaymentPath, kioskCheckoutReturnPath, kioskCheckoutSavedPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
@@ -411,7 +412,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   const selectedOption = availableOptions.find((option) => `${option.provider}-${option.method}` === selected);
   const terms = <p className={embedded ? 'mb-3 text-center text-xs text-slate-500' : 'mt-2 text-center text-xs text-slate-500 sm:mt-3 lg:mt-2'}>
     Door te betalen ga je akkoord met onze{' '}
-    <a className="font-semibold text-[#D94B00] underline" href="/algemene-voorwaarden"
+    <a className="font-semibold text-[#D94B00] underline" href={`${publicMarketingUrl()}/algemene-voorwaarden`}
       target={embedded ? '_blank' : undefined} rel={embedded ? 'noopener noreferrer' : undefined}>algemene voorwaarden</a>.
   </p>;
   const paymentActions = availableOptions.length > 0 && (
