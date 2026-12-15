@@ -31,6 +31,9 @@ test('generates route-specific no-JavaScript content, metadata and host-scoped r
       expect(html).toContain(`<link rel="canonical" href="https://example.sr${route}" />`);
       expect(html).toContain(`<h1>${page.heading}</h1>`);
       expect(html).toContain(page.summary);
+      (page.sections || []).forEach(({ heading, body }) => {
+        expect(html).toContain(`<h2>${heading}</h2><p>${body}</p>`);
+      });
       expect(map).toContain(`"1:${route}" /__marketing-seo/${index}.html;`);
       expect(sitemap).toContain(`<loc>https://example.sr${route}</loc>`);
     });
@@ -61,6 +64,9 @@ test('updates canonical and sharing metadata during navigation and respects edit
     expect(document.title).toBe(pages['/contact'].title);
     expect(document.querySelector('link[rel="canonical"]').href).toBe('https://surirent.sr/contact');
     expect(document.querySelector('meta[name="twitter:description"]').content).toBe(pages['/contact'].description);
+    await act(async () => root.render(<EditableProvider initialContent={{ marketing: { seo: { home: { title: 'Homepage title' } } } }}><MarketingSeo pathname="/kennisbank/huuradministratie-suriname/" /></EditableProvider>));
+    expect(document.title).toBe(pages['/kennisbank/huuradministratie-suriname'].title);
+    expect(document.querySelector('link[rel="canonical"]').href).toBe('https://surirent.sr/kennisbank/huuradministratie-suriname');
   } finally {
     await act(async () => root.unmount());
     document.head.innerHTML = previousHead;

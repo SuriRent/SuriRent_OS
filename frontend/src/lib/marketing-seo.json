@@ -35,6 +35,54 @@
     "heading": "SuriRent handleiding",
     "summary": "De handleiding helpt u met de eerste inrichting, het registreren van betalingen, de medewerkerskiosk, het huurdersportaal en het beheer."
   },
+  "/kennisbank/huuradministratie-suriname": {
+    "title": "Huuradministratie in Suriname | SuriRent",
+    "description": "Lees hoe u woningen, huurders, contracten en huurbetalingen overzichtelijk kunt organiseren met verhuursoftware in Suriname.",
+    "heading": "Huuradministratie in Suriname organiseren",
+    "summary": "Een goede huuradministratie brengt woningen, huurders, afspraken en betalingen samen. Zo vindt u informatie terug en kunt u openstaande bedragen opvolgen.",
+    "sections": [
+      {
+        "heading": "Begin met een overzicht per woning",
+        "body": "Leg per woning of appartement de locatie, de huurder en de afgesproken huurprijs vast. Houd ook bij wanneer een woning leegstaat of een nieuwe huurder krijgt. Een actueel overzicht helpt u om informatie niet over verschillende bestanden te verspreiden."
+      },
+      {
+        "heading": "Bewaar huurafspraken en contracten",
+        "body": "Noteer de looptijd, betaalafspraken en eventuele waarborgsom bij de juiste huurder. Bewaar documenten zorgvuldig en beperk de toegang tot medewerkers die ze nodig hebben. Controleer zelf welke afspraken en regels voor uw situatie gelden."
+      },
+      {
+        "heading": "Volg facturen en betalingen",
+        "body": "Vergelijk per periode de verschuldigde huur met ontvangen betalingen. Controleer ook gedeeltelijke betalingen en houd bewijsstukken bij. Bekijk openstaande bedragen regelmatig, zodat u vragen met uw huurder kunt bespreken."
+      },
+      {
+        "heading": "Hoe helpt SuriRent?",
+        "body": "SuriRent is software waarmee verhuurders en vastgoedbeheerders hun eigen woningen, huurders, contracten, facturen en betalingen beheren. De beschikbare functies hangen af van uw pakket en instellingen. SuriRent verhuurt zelf geen woningen of percelen."
+      }
+    ]
+  },
+  "/kennisbank/huurinkomsten-bijhouden": {
+    "title": "Huurinkomsten bijhouden in Suriname | SuriRent",
+    "description": "Ontdek hoe u huurinkomsten, openstaande bedragen en gedeeltelijke betalingen per woning en periode kunt bijhouden.",
+    "heading": "Huurinkomsten bijhouden in Suriname",
+    "summary": "Door huurinkomsten per woning en periode bij te houden, ziet u beter wat is ontvangen en welke bedragen nog openstaan.",
+    "sections": [
+      {
+        "heading": "Maak een overzicht van verwachte huur",
+        "body": "Begin met de afgesproken huurprijs en betaalperiode per woning. Controleer wijzigingen in contracten en leg vast op welke periode een factuur of afspraak betrekking heeft. Zo kunt u verwachte bedragen naast daadwerkelijke ontvangsten zetten."
+      },
+      {
+        "heading": "Registreer elke ontvangst",
+        "body": "Leg bij een betaling het bedrag, de datum, de betaalmethode en de betreffende huurder of factuur vast. Bewaar het betaalbewijs en controleer bij een gedeeltelijke betaling welk deel nog openstaat. Stem onduidelijkheden af voordat u een bedrag als voldaan beschouwt."
+      },
+      {
+        "heading": "Controleer openstaande bedragen",
+        "body": "Bekijk regelmatig welke bedragen nog niet volledig zijn betaald en over welke periode ze gaan. Neem contact op met de huurder als gegevens niet overeenkomen en leg nieuwe afspraken zorgvuldig vast. Een overzicht is een hulpmiddel en vervangt geen controle van uw administratie."
+      },
+      {
+        "heading": "Werken met SuriRent",
+        "body": "Met SuriRent kunnen verhuurders hun facturen en betalingen in de verhuuradministratie volgen. Welke betaalmethoden en functies beschikbaar zijn, hangt af van uw pakket en instellingen. Bespreek fiscale en juridische vragen met een bevoegde adviseur."
+      }
+    ]
+  },
   "/app/download": {
     "title": "Download SuriRent | Verhuursoftware als app",
     "description": "Download de SuriRent-app voor Windows of Android of installeer de webapp op iPhone, iPad en desktop.",
