@@ -66,6 +66,7 @@ import useVisualViewportPosition from '../../lib/use-visual-viewport-position';
 import { KtpPrintButton } from '../../components/KtpPrintButton';
 import { PrintChoiceMenu, usePrintOptions } from '../../components/PrintChoiceMenu';
 import { KasgeldReceiptScreen } from '../../components/KasgeldReceipt';
+import CashReconciliation from './admin/CashReconciliation';
 import { methodLabel as kasgeldMethodLabel } from '../../components/KioskKasgeldDesktop';
 import KioskKasgeldPaymentDelete from '../../components/KioskKasgeldPaymentDelete';
 import { KioskReceiptImageButton } from '../../components/KioskReceiptImageButton';
@@ -4325,6 +4326,9 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
 
   const totalMutations = visibleItems.length;
   const srdBalance = balances.SRD || 0;
+  const cashReconciliationPanel = (role === 'admin' || role === 'superadmin')
+    ? <CashReconciliation />
+    : null;
 
   return (
     <div className={embedded ? 'w-full flex flex-col' : `h-full w-full bg-[#F4F5F7] flex flex-col pt-[max(var(--kiosk-sat),12px)] md:pt-0`}
@@ -4369,6 +4373,7 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
         return (
           <div data-testid="kasgeld-fx" data-kasgeld-desktop={desktop || undefined} className="space-y-4">
             {balancesCards}
+            {cashReconciliationPanel}
             <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -4467,6 +4472,7 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
             ['SRD', Number(balances.SRD || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'orange'],
             ['USD', Number(balances.USD || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'slate'],
             ['EUR', Number(balances.EUR || 0).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), 'slate']]} />
+          {cashReconciliationPanel}
           <FxTabs testPrefix="kasgeld" value={sourceFilter} onChange={setSourceFilter} tabs={[
             { v: 'all', label: 'Alles', count: items.length },
             { v: 'kasgeld', label: 'Handmatig', count: items.filter((it) => (it.source || 'kasgeld') === 'kasgeld').length },
@@ -4545,6 +4551,8 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false }) 
               </div>
             ))}
           </div>
+
+          {cashReconciliationPanel}
 
           <button onClick={() => setShowForm(true)} data-testid="kasgeld-new-btn"
             className={`${embedded ? 'hidden' : ''} w-full h-12 sm:h-14 rounded-2xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-black text-base inline-flex items-center justify-center gap-2.5 shadow-[0_10px_25px_-5px_            rgba(255,92,0,0.35)] active:scale-[0.98] transition`}>

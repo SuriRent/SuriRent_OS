@@ -47,6 +47,9 @@ test.each([
   const get = jest.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/auth/me') return Promise.resolve({ data: { role: 'admin' } });
     if (url === '/kiosk/kasgeld/balance') return Promise.resolve({ data: { SRD: 125, USD: 10, EUR: 5 } });
+    if (url === '/kasgeld/reconciliation') return Promise.resolve({
+      data: { expected_balances: { SRD: 125, USD: 10, EUR: 5 }, counts: [] },
+    });
     return Promise.resolve({ data: url === '/kiosk/kasgeld' ? items : [] });
   });
   const host = document.createElement('div');
@@ -55,11 +58,19 @@ test.each([
   try {
     await act(async () => root.render(<KioskThemeCtx.Provider value={{ isAdmin: true }}><KasgeldPanel embedded {...props} /></KioskThemeCtx.Provider>));
     expect(host.querySelector('[data-testid="kasgeld-fx"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-status"]').textContent).toContain('Nog niet geteld');
+    expect(host.querySelector('[data-testid="cash-vault-expected"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).toBeNull();
     expect(host.querySelector('[data-testid="kasgeld-bal-SRD"]').textContent).toContain('125,00');
     expect(host.querySelector('[aria-label="Vlag van Suriname"]')).not.toBeNull();
     expect(host.querySelector(`[data-testid="kasgeld-month-toggle-${currentMonth}"]`).getAttribute('aria-expanded')).toBe('true');
     expect(host.querySelector('[data-testid="kasgeld-row-m0"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kasgeld-filter-deposit"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-start"]').click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-close"]').click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).toBeNull();
     if (layout === 'desktop') {
       expect(host.querySelector('[data-testid="kasgeld-payment-image-p0"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="kasgeld-row-p0"]').textContent).toContain('Online betaling');

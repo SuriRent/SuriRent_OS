@@ -56,6 +56,7 @@ from billing_access import billing_access_state, company_billing_access
 from messente_service import whatsapp_variables
 from utility_receipt import render_utility_receipt_png, utility_receipt_lines
 import utility_cash
+import cash_reconciliation
 
 # =====================================================================
 # Config
@@ -526,7 +527,7 @@ DEFAULT_COMPANY_NAME = "SuriRent N.V."
 TENANT_SCOPED_COLLECTIONS = [
     "apartments", "tenants", "payments", "contracts", "invoices",
     "employees", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "deposits", "maintenance", "kasgeld",
-    "push_subs", "locations",
+    "push_subs", "locations", "cash_reconciliations",
 ]
 
 # Extra collections die in een volledige backup (v2) meegaan: instellingen,
@@ -669,6 +670,9 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index([("tenant_id", 1), ("paid_at", -1)])
     await db.payments.create_index([("company_id", 1), ("status", 1)])
     await db.payments.create_index([("company_id", 1), ("status", 1), ("paid_at", -1)])
+    await db.cash_reconciliations.create_index([("company_id", 1), ("recorded_at", -1)])
+    await db.cash_reconciliations.create_index([("company_id", 1), ("id", 1)], unique=True)
+    await db.cash_reconciliations.create_index([("company_id", 1), ("request_id", 1)], unique=True)
     await db.payments.create_index("invoice_id")
     await db.payments.create_index("id")
     await db.payments.create_index("rent_checkout_id", unique=True, sparse=True)
@@ -3268,7 +3272,7 @@ async def superadmin_wipe_all_companies(
     scoped_collections = [
         "ai_sessions", "apartments", "audit_log", "bank_statements",
         "cash_book", "company_settings", "contract_templates", "contracts", "customer_display", "customer_displays",
-        "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld",
+        "deposits", "device_qr_tokens", "employees", "invoices", "kasgeld", "cash_reconciliations",
         "kiosk_pins", "landing_leads", "locations", "maintenance",
         "payment_plan_installments", "payment_plans", "payments", "push_subs",
         "saas_payment_requests", "salaries", "salary_periods", "utility_accounts", "utility_bills", "utility_orders", "subscription_invoices",
@@ -21267,6 +21271,12 @@ class CashEntryOut(CashEntryIn):
     utility_linked: bool = False
 
 
+class CashReconciliationCountIn(BaseModel):
+    request_id: uuid.UUID
+    counted_balances: dict[str, float]
+    note: str = Field(min_length=3, max_length=500)
+
+
 async def _salary_cash_entries(sc: dict) -> list:
     entries = []
     async for period in db.salary_periods.find({**sc, "payouts.cash_enabled": True}, {"_id": 0}):
@@ -21643,6 +21653,129 @@ async def cash_balance(user=Depends(get_current_user)):
     await _add_salary_cash_balance(balances, scope(user))
     await _add_deposit_cash_balance(balances, scope(user))
     return balances
+
+
+def _cash_reconciliation_company(user: dict) -> str:
+    if user.get("role") not in ("admin", "superadmin") or user.get("staff") or user.get("original_user_id"):
+        raise HTTPException(status_code=403, detail="Alleen een beheerder kan kas-tellingen registreren.")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd.")
+    return cid
+
+
+@api.get("/kasgeld/reconciliation")
+async def get_cash_reconciliation(user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    counts = await db.cash_reconciliations.find(
+        {"company_id": cid}, {"_id": 0},
+    ).sort("recorded_at", -1).to_list(20)
+    return {
+        "expected_balances": await cash_reconciliation.expected_balances(db, cid),
+        "counts": counts,
+    }
+
+
+@api.post("/kasgeld/reconciliation")
+async def create_cash_reconciliation(body: CashReconciliationCountIn, user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    note = body.note.strip()
+    if len(note) < 3:
+        raise HTTPException(status_code=422, detail="Beschrijf kort de telling of het kasverschil.")
+    counted = cash_reconciliation.normalize_counted_balances(body.counted_balances)
+    request_id = str(body.request_id)
+    existing = await db.cash_reconciliations.find_one(
+        {"company_id": cid, "request_id": request_id}, {"_id": 0},
+    )
+    if existing:
+        if (existing.get("counted_balances") == {currency: float(value) for currency, value in counted.items()}
+                and existing.get("note") == note):
+            return existing
+        raise HTTPException(status_code=409, detail="Dit verzoeknummer is al gebruikt voor een andere kas-telling.")
+    expected = await cash_reconciliation.expected_balances(db, cid)
+    differences = cash_reconciliation.calculate_differences(counted, expected)
+    now = iso(now_utc())
+    is_balanced = all(amount == 0 for amount in differences.values())
+    record = {
+        "id": new_id(),
+        "company_id": cid,
+        "request_id": request_id,
+        "status": "balanced" if is_balanced else "pending_approval",
+        "recorded_status": "balanced" if is_balanced else "pending_approval",
+        "recorded_at": now,
+        "counted_at": now,
+        "recorded_by": user.get("id"),
+        "recorded_by_name": user.get("name") or user.get("email") or "Beheerder",
+        "expected_balances": expected,
+        "counted_balances": {currency: float(value) for currency, value in counted.items()},
+        "differences": differences,
+        "note": note,
+    }
+    try:
+        await db.cash_reconciliations.insert_one(record)
+    except DuplicateKeyError:
+        existing = await db.cash_reconciliations.find_one(
+            {"company_id": cid, "request_id": request_id}, {"_id": 0},
+        )
+        if (existing
+                and existing.get("counted_balances") == record["counted_balances"]
+                and existing.get("note") == note):
+            return existing
+        raise HTTPException(status_code=409, detail="De kas-telling is intussen gewijzigd. Vernieuw het overzicht.")
+    return record
+
+
+@api.post("/kasgeld/reconciliation/{reconciliation_id}/approve")
+async def approve_cash_reconciliation(reconciliation_id: str, user=Depends(get_current_user)):
+    cid = _cash_reconciliation_company(user)
+    query = {"id": reconciliation_id, "company_id": cid}
+    record = await db.cash_reconciliations.find_one(query, {"_id": 0})
+    if not record:
+        raise HTTPException(status_code=404, detail="Kas-telling niet gevonden.")
+    if record.get("status") in ("approved", "balanced"):
+        return record
+    if record.get("status") != "pending_approval":
+        raise HTTPException(status_code=409, detail="Deze kas-telling kan niet worden goedgekeurd.")
+
+    current_expected = await cash_reconciliation.expected_balances(db, cid)
+    current_changes = cash_reconciliation.calculate_differences(
+        cash_reconciliation.normalize_counted_balances(current_expected),
+        record.get("expected_balances") or {},
+    )
+    if any(amount != 0 for amount in current_changes.values()):
+        await db.cash_reconciliations.update_one(
+            {**query, "status": "pending_approval"},
+            {"$set": {
+                "status": "stale",
+                "stale_at": iso(now_utc()),
+                "stale_by": user.get("id"),
+                "stale_by_name": user.get("name") or user.get("email") or "Beheerder",
+            }},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="Het kassaldo is gewijzigd sinds deze telling. Voer een nieuwe telling uit voordat u het verschil boekt.",
+        )
+
+    approved_at = iso(now_utc())
+    update = {
+        "status": "approved",
+        "approved_at": approved_at,
+        "approved_by": user.get("id"),
+        "approved_by_name": user.get("name") or user.get("email") or "Beheerder",
+    }
+    saved = await db.cash_reconciliations.find_one_and_update(
+        {**query, "status": "pending_approval"},
+        {"$set": update},
+        projection={"_id": 0},
+        return_document=True,
+    )
+    if saved:
+        return saved
+    latest = await db.cash_reconciliations.find_one(query, {"_id": 0})
+    if latest and latest.get("status") == "approved":
+        return latest
+    raise HTTPException(status_code=409, detail="De kas-telling is intussen gewijzigd. Vernieuw het overzicht.")
 
 
 async def _utility_cash_total(cid: str):

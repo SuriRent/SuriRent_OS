@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
+import CashReconciliation from './CashReconciliation';
 
 // =====================================================================
 // InlineCashForm (desktop) — één compacte rij: type-toggle · bedrag ·
@@ -393,6 +394,8 @@ export default function Kasgeld() {
 
       {/* Inline invoer — desktop only (mobile heeft de "Nieuwe mutatie"
           knop bovenaan die de full-screen NewCashSheet opent). */}
+      <CashReconciliation />
+
       <div className="hidden md:block">
         <InlineCashForm onSaved={() => load()} />
       </div>
