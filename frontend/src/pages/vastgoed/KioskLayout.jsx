@@ -4347,8 +4347,9 @@ export function KasgeldPanel({ embedded = false, ui = false, desktop = false, ca
     compact hideTrigger open label="Oud saldo" />;
   const cashChangeHistoryPanel = cashChangeHistoryOpen && <CashChangeHistory revision={cashHistoryRevision}
     compact hideTrigger open label="Geschiedenis" />;
-  const cashReconciliationPanel = (role === 'admin' || role === 'superadmin')
-    ? <CashReconciliation onChanged={() => load({ quiet: true })} triggerTarget={cashHeaderTarget} />
+  const cashReconciliationPanel = ['admin', 'superadmin', 'staff'].includes(role)
+    ? <CashReconciliation onChanged={() => load({ quiet: true })} triggerTarget={cashHeaderTarget}
+        canManage={role !== 'staff'} />
     : null;
 
   return (

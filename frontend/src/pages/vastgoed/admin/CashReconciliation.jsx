@@ -37,7 +37,7 @@ function formatCountDate(value) {
     : 'tijdstip onbekend';
 }
 
-export default function CashReconciliation({ onChanged, triggerTarget }) {
+export default function CashReconciliation({ onChanged, triggerTarget, canManage = true }) {
   const { data, error: loadError, isLoading, mutate } = useApiSWR('/kasgeld/reconciliation');
   const [editing, setEditing] = useState(false);
   const [counted, setCounted] = useState(EMPTY_BALANCES);
@@ -198,6 +198,9 @@ export default function CashReconciliation({ onChanged, triggerTarget }) {
             aria-live="polite" data-testid="cash-reconciliation-status">
             Kluiscontrole: {status}
           </p>}
+          {!canManage && <p className="mt-3 text-xs text-slate-600">
+            Alleen een beheerder kan verschillen goedkeuren en tellingen verwijderen.
+          </p>}
           {data?.cash_error && <p className="mt-4 text-sm text-red-700">{data.cash_error}</p>}
           {data?.expected_balances && <div className="mt-4 grid grid-cols-3 gap-2" data-testid="cash-vault-expected">
             {CURRENCIES.map((currency) => (
@@ -213,15 +216,15 @@ export default function CashReconciliation({ onChanged, triggerTarget }) {
           {data?.expected_balances && <form onSubmit={submitCount} className="mt-4 rounded-xl border border-slate-200 bg-white p-3 sm:p-4"
             data-testid="cash-reconciliation-form">
             <h3 className="text-sm font-black text-slate-900">Tel al het contante geld</h3>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3">
               {CURRENCIES.map((currency) => (
-                <label key={currency} className="text-xs font-bold text-slate-700">
+                <label key={currency} className="min-w-0 text-xs font-bold text-slate-700">
                   Geteld {currency}
                   <input required type="number" min="0" step="0.01" inputMode="decimal"
                     value={counted[currency]}
                     onChange={(event) => setCounted((values) => ({ ...values, [currency]: event.target.value }))}
                     data-testid={`cash-reconciliation-count-${currency}`}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-bold outline-none focus:border-orange-500" />
+                    className="mt-1 h-12 w-full min-w-0 rounded-lg border border-slate-300 px-2 text-base font-bold outline-none focus:border-orange-500 sm:h-10 sm:px-3 sm:text-sm [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
                 </label>
               ))}
             </div>
@@ -276,12 +279,12 @@ export default function CashReconciliation({ onChanged, triggerTarget }) {
                   ))}
                 </div>
                 <p className="mt-2 text-slate-500">{count.note}</p>
-                {count.status === 'pending_approval' && <button type="button" disabled={busy || Boolean(data?.cash_error)}
+                {canManage && count.status === 'pending_approval' && <button type="button" disabled={busy || Boolean(data?.cash_error)}
                   onClick={() => approve(count)} data-testid={`cash-reconciliation-approve-${count.id}`}
                   className="mt-3 min-h-9 rounded-lg bg-emerald-700 px-3 font-bold text-white disabled:opacity-50">
                   Verschil goedkeuren
                 </button>}
-                {['pending_approval', 'stale'].includes(count.status) && <button type="button" disabled={busy}
+                {canManage && ['pending_approval', 'stale'].includes(count.status) && <button type="button" disabled={busy}
                   onClick={() => removeCount(count)} data-testid={`cash-reconciliation-delete-${count.id}`}
                   className="ml-2 mt-3 min-h-9 rounded-lg border border-red-200 px-3 font-bold text-red-700 disabled:opacity-50">
                   Telling verwijderen
