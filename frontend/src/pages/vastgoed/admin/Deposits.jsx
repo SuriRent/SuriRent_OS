@@ -26,10 +26,16 @@ function DepositForm({ tenants, onCancel, onSaved, portalToBody = false }) {
   const [data, setData] = useState({ tenant_id: '', amount: 0, currency: 'SRD', note: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const amount = Number(data.amount);
+  const validAmount = data.amount !== '' && Number.isFinite(amount) && amount > 0;
   const save = async () => {
+    if (!validAmount) {
+      setError('Het borgbedrag moet groter dan 0 zijn.');
+      return;
+    }
     setLoading(true); setError('');
     try {
-      const { data: r } = await api.post('/deposits', { ...data, amount: parseFloat(data.amount) || 0 });
+      const { data: r } = await api.post('/deposits', { ...data, amount });
       onSaved(r);
     } catch (e) { setError(formatError(e)); }
     finally { setLoading(false); }
@@ -63,7 +69,7 @@ function DepositForm({ tenants, onCancel, onSaved, portalToBody = false }) {
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Bedrag *</label>
-              <input type="number" step="0.01" value={data.amount} onChange={(e) => setData({ ...data, amount: e.target.value })}
+              <input type="number" min="0.01" step="0.01" value={data.amount} onChange={(e) => setData({ ...data, amount: e.target.value })}
                 data-testid="dep-amount" required inputMode="decimal"
                 className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
             </div>
@@ -84,7 +90,7 @@ function DepositForm({ tenants, onCancel, onSaved, portalToBody = false }) {
       </KeyboardSafeModal.Body>
       <KeyboardSafeModal.Footer className="flex gap-3">
         <button onClick={onCancel} className="flex-1 h-12 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Annuleren</button>
-        <button onClick={save} disabled={loading || !data.tenant_id || !data.amount} data-testid="dep-save"
+        <button onClick={save} disabled={loading || !data.tenant_id || !validAmount} data-testid="dep-save"
           className="flex-1 h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50">
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
           Registreer
@@ -237,7 +243,7 @@ export default function Deposits({ embedded = false }) {
     await Promise.all([refetchDeposits(), refetchTenants()]);
   }, [refetchDeposits, refetchTenants]);
   const del = async (id) => {
-    if (!(await askConfirm('Borg verwijderen?'))) return false;
+    if (!(await askConfirm('Borg verwijderen? Dit kan het kassaldo wijzigen en de borgregistratie gaat verloren.'))) return false;
     await api.delete(`/deposits/${id}`); load();
     return true;
   };

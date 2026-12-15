@@ -38,6 +38,10 @@ COPY backend/ ./
 EXPOSE 8000
 CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
 
+FROM mongo:7.0 AS mongo-replica-init
+
+COPY docker/mongo-init-replica-set.js /scripts/init-replica-set.js
+
 FROM nginx:stable-alpine AS web
 
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf

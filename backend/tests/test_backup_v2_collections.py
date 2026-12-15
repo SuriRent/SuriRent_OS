@@ -53,7 +53,8 @@ def test_export_contains_new_collections(auth, seeded):
     for k in ["company_settings", "company_landings", "payment_plans", "payment_plan_installments", "payment_plan_reminders",
               "tenant_notes", "fines", "power_devices", "power_log", "kiosk_pins", "kiosk_printers", "kiosk_id_owners",
               "kiosk_emp_state", "kiosk_stripe_payments", "kiosk_print_log", "kiosk_devices_seen", "bank_statements",
-              "audit_log", "notifications", "fcm_tokens", "sent_invoice_reminders", "sent_upcoming_invoice_reminders",
+              "audit_log", "payment_audit", "deposit_audit", "notifications", "fcm_tokens",
+              "sent_invoice_reminders", "sent_upcoming_invoice_reminders",
               "sent_trial_warnings", "landing_assets"]:
         assert k in c, k
     assets = [a for a in c["landing_assets"] if a["id"] == seeded]

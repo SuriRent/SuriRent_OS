@@ -3431,6 +3431,7 @@ function TenantForm({ initial, apartments, onCancel, onSaved, popup = false }) {
           <div>
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Appartement</label>
             <select value={data.apartment_id || ''} onChange={(e) => setData({ ...data, apartment_id: e.target.value })}
+              disabled={!!initial?.id}
               data-testid="tenant-apartment"
               className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
               <option value="">— Geen —</option>
@@ -3440,6 +3441,7 @@ function TenantForm({ initial, apartments, onCancel, onSaved, popup = false }) {
                 </option>
               ))}
             </select>
+            {initial?.id && <p className="mt-1 text-xs text-slate-500">Appartement wijzigen? Gebruik de vertrek- en koppelprocedure.</p>}
           </div>
           {/* "Internet per maand" veld verwijderd op verzoek gebruiker
               (2026-02) — niet meer relevant in het nieuwe-huurder formulier. */}

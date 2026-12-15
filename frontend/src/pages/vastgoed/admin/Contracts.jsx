@@ -426,7 +426,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
       tenantPhotoUrl={tenants.find((tenant) => tenant.id === c.tenant_id)?.avatar_url || ''}
       title={c.apartment_number || 'Geen appartement'}
       sub={[c.tenant_name || 'Onbekende huurder', c.contract_number].filter(Boolean).join(' · ')}
-      meta={<span title={c.delivery?.reason || undefined}>{[c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : '', deliveryLabel(c.delivery)].filter(Boolean).join(' · ')}</span>}
+      meta={<span title={c.deposit_warning || c.delivery?.reason || undefined}>{[c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : '', deliveryLabel(c.delivery), c.deposit_warning].filter(Boolean).join(' · ')}</span>}
       status={signed ? 'Ondertekend' : 'Concept'} tone={signed ? 'green' : 'amber'}
       actions={<>
         <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
@@ -846,6 +846,7 @@ function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
           {c.start_date ? ` · ${c.start_date}` : ''}{c.end_date ? ` → ${c.end_date}` : ''}
         </p>
         {deliveryLabel(c.delivery) && <p className="mt-0.5 text-xs text-slate-600" title={c.delivery.reason || ''}>{deliveryLabel(c.delivery)}</p>}
+        {c.deposit_warning && <p role="alert" className="mt-1 text-xs font-bold text-amber-800">{c.deposit_warning}</p>}
       </div>
       <div className="shrink-0 flex items-center gap-1">
         <a href={`${apiBase}/contracts/${c.id}/pdf`} target="_blank" rel="noreferrer"
@@ -1043,6 +1044,8 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
               <ContractInfo label="Betaaldag" value={contract.payment_day ? `Dag ${contract.payment_day} van de maand` : '—'} />
               <ContractInfo label="Borg" value={fmtMoney(contract.deposit_amount || 0, apartment?.currency || 'SRD')} />
             </div>
+            {contract.deposit_warning && <p role="alert" data-testid="contract-deposit-warning"
+              className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-800">{contract.deposit_warning}</p>}
             {signed && (
               <div className="mt-2 rounded-xl bg-emerald-50 p-3">
                 <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">Ondertekening</p>

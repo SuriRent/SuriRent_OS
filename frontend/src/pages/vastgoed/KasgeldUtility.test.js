@@ -34,7 +34,7 @@ function setValue(input, value) {
 test.each([
   ['mobile', { ui: true }],
   ['desktop', { desktop: true }],
-])('%s cash uses the original mobile balance cards and month accordion', async (layout, props) => {
+])('%s cash separates payment methods and retains the month accordion', async (layout, props) => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const now = new Date();
@@ -47,6 +47,20 @@ test.each([
   const get = jest.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/auth/me') return Promise.resolve({ data: { role: 'admin' } });
     if (url === '/kiosk/kasgeld/balance') return Promise.resolve({ data: { SRD: 125, USD: 10, EUR: 5 } });
+    if (url === '/kiosk/kasgeld/method-summary') return Promise.resolve({ data: {
+      cash: { SRD: 125, USD: 10, EUR: 5 }, bank: { SRD: 50, USD: 0, EUR: 0 },
+      registered_total: { SRD: 185, USD: 10, EUR: 5 },
+      pin: { SRD: 0, USD: 0, EUR: 0 }, online: { SRD: 10, USD: 0, EUR: 0 },
+      unknown: { SRD: 20, USD: 0, EUR: 0 },
+      online_details: {
+        creditcard: { SRD: 0, USD: 0, EUR: 0 }, ideal: { SRD: 0, USD: 0, EUR: 0 },
+        mope: { SRD: 10, USD: 0, EUR: 0 }, uni5pay: { SRD: 0, USD: 0, EUR: 0 },
+        stripe: { SRD: 0, USD: 0, EUR: 0 },
+      },
+    } });
+    if (url === '/kasgeld/reconciliation') return Promise.resolve({
+      data: { expected_balances: { SRD: 125, USD: 10, EUR: 5 }, counts: [] },
+    });
     return Promise.resolve({ data: url === '/kiosk/kasgeld' ? items : [] });
   });
   const host = document.createElement('div');
@@ -55,11 +69,35 @@ test.each([
   try {
     await act(async () => root.render(<KioskThemeCtx.Provider value={{ isAdmin: true }}><KasgeldPanel embedded {...props} /></KioskThemeCtx.Provider>));
     expect(host.querySelector('[data-testid="kasgeld-fx"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="kasgeld-bal-SRD"]').textContent).toContain('125,00');
-    expect(host.querySelector('[aria-label="Vlag van Suriname"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-status"]').textContent).toContain('Nog niet geteld');
+    expect(host.querySelector('[data-testid="cash-vault-expected"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-change-history-control"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-registered-total-SRD"]').textContent).toContain('185,00');
+    expect(host.querySelector('[data-testid="cash-method-SRD-cash"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-method-SRD-bank"]')).toBeNull();
+    const methodsToggle = host.querySelector('[data-testid="cash-methods-toggle"]');
+    expect(methodsToggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => methodsToggle.click());
+    expect(methodsToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[data-testid="cash-method-SRD-cash"]').textContent).toContain('125,00');
+    expect(host.querySelector('[data-testid="cash-method-SRD-bank"]').textContent).toContain('50,00');
+    expect(host.querySelector('[data-testid="cash-method-SRD-mope"]').textContent).toContain('10,00');
+    expect(host.querySelector('[data-testid="cash-method-SRD-unknown"]').textContent).toContain('20,00');
+    expect(host.querySelector('[data-testid="cash-method-SRD-pin"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-method-USD-bank"]')).toBeNull();
+    expect(host.querySelector('[data-testid="cash-method-USD-cash"]').textContent).toContain('10,00');
+    expect(host.querySelector('[data-testid="kasgeld-bal-EUR"]')).not.toBeNull();
+    await act(async () => methodsToggle.click());
+    expect(host.querySelector('[data-testid="cash-method-SRD-bank"]')).toBeNull();
     expect(host.querySelector(`[data-testid="kasgeld-month-toggle-${currentMonth}"]`).getAttribute('aria-expanded')).toBe('true');
     expect(host.querySelector('[data-testid="kasgeld-row-m0"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="kasgeld-filter-deposit"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-start"]').click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).not.toBeNull();
+    await act(async () => host.querySelector('[data-testid="cash-reconciliation-close"]').click());
+    expect(host.querySelector('[data-testid="cash-reconciliation-dialog"]')).toBeNull();
     if (layout === 'desktop') {
       expect(host.querySelector('[data-testid="kasgeld-payment-image-p0"]')).not.toBeNull();
       expect(host.querySelector('[data-testid="kasgeld-row-p0"]').textContent).toContain('Online betaling');

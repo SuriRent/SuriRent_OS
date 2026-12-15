@@ -78,7 +78,8 @@ def png_signature():
 
 def test_signing_saves_exact_signed_pdf_and_rejects_duplicate():
     contracts = Contracts({"id": "c1", "company_id": "co", "tenant_id": "t1",
-                           "apartment_id": "a1", "sign_token": "secret", "signed_at": None})
+                           "apartment_id": "a1", "sign_token": "secret", "signed_at": None,
+                           "payment_day": 10})
     tenant = {"id": "t1", "email": "tenant@example.test", "phone": ""}
     captured = []
 

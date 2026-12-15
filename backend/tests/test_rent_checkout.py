@@ -8,6 +8,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
 from typing import List, Literal, Optional
@@ -27,6 +28,8 @@ _deps.get_tenant_session = lambda: None
 from routes import rent_checkout as checkout
 from messente_service import whatsapp_variables
 from models import PaymentIn
+import payment_audit
+import deposit_audit
 
 METHODS = checkout._methods
 PROVIDER_TX = checkout._provider_tx
@@ -39,7 +42,11 @@ def matches(row, query):
     for key, value in query.items():
         if "." in key:
             field, nested = key.split(".", 1)
-            if not any(item.get(nested) == value for item in row.get(field, [])):
+            values = [item.get(nested) for item in row.get(field, []) if isinstance(item, dict)]
+            if isinstance(value, dict) and "$ne" in value:
+                if any(actual == value["$ne"] for actual in values):
+                    return False
+            elif not any(actual == value for actual in values):
                 return False
         elif key == "$or":
             if not any(matches(row, option) for option in value):
@@ -64,7 +71,10 @@ def matches(row, query):
                 if op == "$regex" and (not isinstance(actual, str) or re.search(expected, actual) is None):
                     return False
         elif isinstance(row.get(key), list):
-            if value not in row[key]:
+            if isinstance(value, list):
+                if row[key] != value:
+                    return False
+            elif value not in row[key]:
                 return False
         elif row.get(key) != value:
             return False
@@ -167,7 +177,7 @@ def store(monkeypatch):
         "invoice_number": "F2026-001", "period_month": 12, "period_year": 2026,
     }
     db = SimpleNamespace(
-        invoices=Collection([invoice]), rent_checkouts=Collection(), payments=Collection(),
+        invoices=Collection([invoice]), rent_checkouts=Collection(), payments=Collection(), payment_audit=Collection(),
         tenants=Collection([{"id": "tenant-a", "company_id": "company-a", "phone": "+5978123456",
                              "name": "Private tenant", "apartment_id": "apartment-a"}]),
         companies=Collection([{"id": "company-a", "name": "Landlord A"}]),
@@ -1048,6 +1058,8 @@ def test_stripe_verifies_original_mode_company_tenant_amount_and_currency(store,
 
 
 def server_function(name, namespace):
+    namespace.setdefault("payment_audit", payment_audit)
+    namespace.setdefault("deposit_audit", deposit_audit)
     tree = ast.parse((Path(__file__).parents[1] / "server.py").read_text(encoding="utf-8-sig"))
     fn = next(node for node in tree.body
               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name)
@@ -1859,6 +1871,7 @@ def test_delete_payment_without_checkout_releases_invoice_claim(store):
         "require_role": lambda *roles: lambda: None, "scope": lambda user: {"company_id": user["company_id"]},
         "company_id_of": lambda user: user["company_id"], "_kiosk_overview_invalidate": AsyncMock(),
         "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "payment_audit": payment_audit,
     }
     context["_claim_invoice_changes"] = asynccontextmanager(server_function("_claim_invoice_changes", context))
     server_function("_delete_payment_claimed", context)
@@ -1867,6 +1880,58 @@ def test_delete_payment_without_checkout_releases_invoice_claim(store):
     assert result["ok"] and not store.payments.rows
     assert store.invoices.rows[0]["paid_amount"] == 0
     assert "rent_checkout_reservation" not in store.invoices.rows[0]
+    audit = store.payment_audit.rows[0]
+    assert audit["state"] == "completed"
+    assert audit["company_id"] == "company-a"
+    assert audit["before"]["amount"] == 30
+    assert audit["report"]["reverted_invoices"][0]["id"] == "invoice-a"
+
+
+def test_delete_payment_does_not_change_invoices_when_audit_insert_fails(store):
+    store.invoices.rows[0].update(paid_amount=30, status="partial")
+    store.payments.rows.append({
+        "id": "payment-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "invoice_id": "invoice-a", "amount": 30, "status": "approved",
+    })
+    store.payment_audit.insert_one = AsyncMock(side_effect=RuntimeError("audit unavailable"))
+    context = {
+        "db": store, "uuid": uuid, "HTTPException": HTTPException, "Depends": Depends, "Query": Query,
+        "require_role": lambda *roles: lambda: None, "scope": lambda user: {"company_id": user["company_id"]},
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now, "payment_audit": payment_audit,
+    }
+    context["_claim_invoice_changes"] = asynccontextmanager(server_function("_claim_invoice_changes", context))
+    delete = server_function("delete_payment", context)
+    with pytest.raises(RuntimeError, match="audit unavailable"):
+        asyncio.run(delete("payment-a", False, USER))
+    assert store.invoices.rows[0]["paid_amount"] == 30
+    assert len(store.payments.rows) == 1
+    assert "credit_application_claim" not in store.payments.rows[0]
+
+
+def test_delete_payment_failure_leaves_audit_in_review(store):
+    store.invoices.rows[0].update(paid_amount=30, status="partial")
+    store.payments.rows.append({
+        "id": "payment-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "invoice_id": "invoice-a", "amount": 30, "status": "approved",
+    })
+    store.payments.delete_one = AsyncMock(side_effect=RuntimeError("delete failed"))
+    context = {
+        "db": store, "uuid": uuid, "HTTPException": HTTPException, "Depends": Depends, "Query": Query,
+        "require_role": lambda *roles: lambda: None, "scope": lambda user: {"company_id": user["company_id"]},
+        "company_id_of": lambda user: user["company_id"], "_kiosk_overview_invalidate": AsyncMock(),
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "payment_audit": payment_audit, "_logging": SimpleNamespace(exception=Mock()),
+    }
+    context["_claim_invoice_changes"] = asynccontextmanager(server_function("_claim_invoice_changes", context))
+    server_function("_delete_payment_claimed", context)
+    delete = server_function("delete_payment", context)
+    with pytest.raises(HTTPException, match="gedeeltelijk uitgevoerd"):
+        asyncio.run(delete("payment-a", False, USER))
+    assert store.payment_audit.rows[0]["state"] == "started"
+    assert store.payments.rows[0]["credit_application_state"] == "review"
+    events = asyncio.run(payment_audit.recorded_corrections(store, "company-a"))
+    assert events[0]["action"] == "payment_deletion_review"
+    assert asyncio.run(payment_audit.recorded_corrections(store, "company-b")) == []
 
 
 def test_delete_payment_cannot_modify_a_claimed_payment_plan(store):
@@ -1903,7 +1968,7 @@ def test_reassign_payment_rejects_reserved_destination_before_modifying_payment(
         "db": store, "uuid": uuid, "HTTPException": HTTPException, "Depends": Depends,
         "require_role": lambda *roles: lambda: None, "scope": lambda user: {"company_id": user["company_id"]},
         "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
-        "_reassign_payment_invoice_claimed": AsyncMock(),
+        "_reassign_payment_invoice_claimed": AsyncMock(), "Decimal": Decimal, "InvalidOperation": InvalidOperation,
     }
     context["_claim_invoice_changes"] = asynccontextmanager(server_function("_claim_invoice_changes", context))
     reassign = server_function("reassign_payment_invoice", context)
@@ -1913,6 +1978,52 @@ def test_reassign_payment_rejects_reserved_destination_before_modifying_payment(
     assert store.payments.rows[0]["invoice_id"] == "invoice-a"
     assert "rent_checkout_reservation" not in store.invoices.rows[0]
     assert store.invoices.rows[1]["rent_checkout_reservation"] == "checkout-a"
+
+
+def test_reassign_payment_to_same_invoice_is_rejected(store):
+    store.invoices.rows[0].update(paid_amount=30, status="partial")
+    store.payments.rows.append({
+        "id": "payment-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "invoice_id": "invoice-a", "amount": 30, "status": "approved",
+    })
+    context = {
+        "db": store, "HTTPException": HTTPException, "Depends": Depends,
+        "require_role": lambda *roles: lambda: None, "scope": lambda user: {"company_id": user["company_id"]},
+    }
+    reassign = server_function("reassign_payment_invoice", context)
+    with pytest.raises(HTTPException, match="al aan deze factuur gekoppeld"):
+        asyncio.run(reassign("payment-a", {"invoice_id": "invoice-a"}, USER))
+    assert store.invoices.rows[0]["paid_amount"] == 30
+    assert store.payment_audit.rows == []
+
+
+@pytest.mark.parametrize("extra", [
+    {"allocations": [{"invoice_id": "invoice-a", "amount": 20}, {"invoice_id": "other", "amount": 10}]},
+    {"allocations": [{"invoice_id": "invoice-a", "amount": 20}]},
+    {"credit_remaining": 10},
+    {"invoice_ids": ["invoice-a"]},
+    {"invoice_ids": ["invoice-a", "other"]},
+])
+def test_reassign_payment_rejects_split_allocations_and_credit(store, extra):
+    store.invoices.rows[0].update(paid_amount=30, status="partial")
+    store.invoices.rows.append({
+        "id": "invoice-b", "company_id": "company-a", "tenant_id": "tenant-a",
+        "amount": 100, "paid_amount": 0, "status": "open",
+    })
+    store.payments.rows.append({
+        "id": "payment-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "invoice_id": "invoice-a", "amount": 30, "status": "approved", **extra,
+    })
+    context = {
+        "db": store, "HTTPException": HTTPException, "Depends": Depends, "Decimal": Decimal,
+        "InvalidOperation": InvalidOperation,
+        "require_role": lambda *roles: lambda: None, "scope": lambda user: {"company_id": user["company_id"]},
+    }
+    reassign = server_function("reassign_payment_invoice", context)
+    with pytest.raises(HTTPException, match="verdeeld of bevat tegoed"):
+        asyncio.run(reassign("payment-a", {"invoice_id": "invoice-b"}, USER))
+    assert [invoice["paid_amount"] for invoice in store.invoices.rows] == [30, 0]
+    assert store.payment_audit.rows == []
 
 
 def test_reassign_payment_without_checkout_updates_both_invoices(store):
@@ -1931,6 +2042,7 @@ def test_reassign_payment_without_checkout_updates_both_invoices(store):
         "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
         "company_id_of": lambda user: user["company_id"], "_kiosk_overview_invalidate": AsyncMock(),
         "_enrich_payment": AsyncMock(side_effect=lambda payment: payment),
+        "payment_audit": payment_audit, "Decimal": Decimal, "InvalidOperation": InvalidOperation,
     }
     context["_claim_invoice_changes"] = asynccontextmanager(server_function("_claim_invoice_changes", context))
     server_function("_reassign_payment_invoice_claimed", context)
@@ -1939,6 +2051,10 @@ def test_reassign_payment_without_checkout_updates_both_invoices(store):
     assert result["payment"]["invoice_id"] == "invoice-b"
     assert [row["paid_amount"] for row in store.invoices.rows] == [0, 30]
     assert all("rent_checkout_reservation" not in row for row in store.invoices.rows)
+    audit = store.payment_audit.rows[0]
+    assert audit["state"] == "completed" and audit["action"] == "reassign"
+    assert audit["before"]["invoice_id"] == "invoice-a"
+    assert audit["after"]["invoice_id"] == "invoice-b"
 
 
 def test_invoice_deletion_is_blocked_by_checkout_reservation(store):
@@ -2068,6 +2184,10 @@ def test_credit_rebalance_does_not_change_a_reserved_invoice(store):
 def test_credit_rebalance_ignores_invoices_created_after_reservation(store):
     claim_id = "invoice-change:rebalance"
     store.invoices.rows[0].update(paid_amount=120, rent_checkout_reservation=claim_id)
+    store.payments.rows.append({
+        "id": "rebalance-credit", "company_id": "company-a", "tenant_id": "tenant-a",
+        "status": "approved", "invoice_id": "invoice-a", "credit_remaining": 0,
+    })
     store.invoices.rows.extend([
         {"id": "claimed-open", "company_id": "company-a", "tenant_id": "tenant-a",
          "amount": 100, "paid_amount": 0, "status": "open", "period_year": 2026, "period_month": 1,
@@ -2087,6 +2207,10 @@ def test_credit_rebalance_ignores_invoices_created_after_reservation(store):
     assert store.invoices.rows[0]["paid_amount"] == 100
     assert store.invoices.rows[2]["paid_amount"] == 120
     apply_credit.assert_awaited_once_with("tenant-a", "claimed-open", "company-a", reservation_id=claim_id)
+    credit_event = store.payments.rows[0]["payment_audit"][-1]
+    assert credit_event["action"] == "payment_credit_adjusted"
+    assert credit_event["details"]["adjustment"] == 20
+    assert credit_event["after"]["credit_remaining"] == 20
 
 
 def test_credit_rebalance_stops_if_invoice_reservation_is_lost(store):
@@ -2146,6 +2270,61 @@ def test_overpayment_repair_preserves_normal_reallocation(store):
     assert result["invoices_repaired"] == 1
     assert [row["paid_amount"] for row in store.invoices.rows] == [100, 20]
     assert all("rent_checkout_reservation" not in row for row in store.invoices.rows)
+
+
+def test_overpayment_repair_audits_leftover_credit(store):
+    store.payment_plans = Collection()
+    store.invoices.rows[0].update(paid_amount=120, period_month=1, period_year=2026)
+    store.payments.rows.append({
+        "id": "repair-credit", "company_id": "company-a", "tenant_id": "tenant-a",
+        "status": "approved", "invoice_id": "invoice-a", "credit_remaining": 0,
+    })
+    context = {
+        "db": store, "uuid": uuid, "HTTPException": HTTPException, "Depends": Depends, "Query": Query,
+        "Optional": Optional,
+        "get_current_user": lambda: None, "company_id_of": lambda user: user["company_id"],
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+    }
+    context["_claim_invoice_changes"] = asynccontextmanager(server_function("_claim_invoice_changes", context))
+    server_function("_repair_overpaid_invoices_claimed", context)
+    repair = server_function("repair_overpaid_invoices", context)
+
+    result = asyncio.run(repair(True, USER))
+
+    assert result["invoices_repaired"] == 1
+    payment = store.payments.rows[0]
+    assert payment["credit_remaining"] == 20
+    event = payment["payment_audit"][-1]
+    assert event["action"] == "payment_credit_adjusted"
+    assert event["details"]["adjustment"] == 20
+    assert event["details"]["reason"] == "overpayment_repair"
+    assert event["after"]["credit_remaining"] == 20
+
+
+def test_invoice_allocation_records_payment_audit_event(store):
+    store.payments.rows.append({
+        "id": "allocated-payment", "company_id": "company-a", "tenant_id": "tenant-a",
+        "status": "approved", "amount": 30, "currency": "SRD",
+    })
+    context = {
+        "db": store, "Optional": Optional, "HTTPException": HTTPException,
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+    }
+    apply = server_function("_apply_payment_to_invoice", context)
+
+    asyncio.run(apply("invoice-a", 30, payment_id="allocated-payment"))
+
+    event = store.payments.rows[0]["payment_audit"][-1]
+    assert event["action"] == "payment_allocated"
+    assert event["details"] == {
+        "invoice_id": "invoice-a",
+        "invoice_number": "F2026-001",
+        "applied": 30,
+    }
+    assert event["before"].get("allocations", []) == []
+    assert event["after"]["allocations"][0]["invoice_id"] == "invoice-a"
 
 
 def test_new_invoice_reservation_between_read_and_update_blocks_payment(store):

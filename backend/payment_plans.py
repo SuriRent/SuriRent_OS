@@ -19,6 +19,7 @@ Termijn-betaling registreert een normale Payment doc met category=
 """
 import asyncio
 import logging
+import payment_audit
 from typing import List, Optional, Literal
 from datetime import datetime, date as date_t, timedelta
 from fastapi import APIRouter, Depends, HTTPException
@@ -599,6 +600,10 @@ def _build_pay_core(db, helpers):
         if not claim:
             from fastapi import HTTPException
             raise HTTPException(status_code=409, detail="De betalingsregeling is gewijzigd; controleer de betaling.")
+        payment_audit.record_creation(
+            payment_doc, kiosk_employee_id,
+            approved_by_label or kiosk_employee_name or "Kiosk",
+        )
         await db.payments.insert_one({**payment_doc})
 
         # Keep the installment pending until the payment is fully allocated.
@@ -640,7 +645,11 @@ def _build_pay_core(db, helpers):
                     from fastapi import HTTPException
                     raise HTTPException(status_code=502, detail="Termijnbetaling vereist controle: factuurtoewijzing ontbreekt.")
             approved = await db.payments.update_one(
-                {"id": payment_doc["id"], "status": "allocation_review"}, {"$set": {"status": "approved"}},
+                {"id": payment_doc["id"], "status": "allocation_review"},
+                {"$set": {"status": "approved"}, "$push": {"payment_audit": payment_audit.status_event(
+                    payment_doc, "payment_approved", kiosk_employee_id,
+                    approved_by_label or kiosk_employee_name or "Kiosk", "approved",
+                )}},
             )
             if not approved.modified_count:
                 from fastapi import HTTPException
