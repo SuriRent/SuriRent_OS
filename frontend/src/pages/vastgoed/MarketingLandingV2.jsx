@@ -2083,7 +2083,7 @@ export default function MarketingLandingV2() {
   const onRegister = (planId, mode) => {
     if (editMode) return;
     setRegisterPlan(planId || null);
-    setRegisterMode(mode === 'trial' ? 'trial' : 'paid');
+    setRegisterMode(mode === 'paid' ? 'paid' : 'trial');
     setRegisterOpen(true);
   };
 
@@ -2092,7 +2092,7 @@ export default function MarketingLandingV2() {
   // dragen we de plan-id door naar de register-wizard zodat het pakket
   // meteen voorgeselecteerd staat op stap 4.
   const [registerPlan, setRegisterPlan] = useState(null);
-  const [registerMode, setRegisterMode] = useState('paid');
+  const [registerMode, setRegisterMode] = useState('trial');
 
   // Auto-open de register popup wanneer iemand binnenkomt via een link
   // met ?register=1 (bijvoorbeeld via een oude bookmark naar /login?register=1

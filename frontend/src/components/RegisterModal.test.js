@@ -53,20 +53,23 @@ beforeEach(() => {
   });
 });
 
-test('trial entry preselects the trial and still permits direct payment', async () => {
+test('preselects the trial by default and still permits direct payment', async () => {
   const host = document.createElement('div');
   const root = createRoot(host);
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
-    await act(async () => root.render(<RegisterModal open initialMode="trial" onClose={jest.fn()} />));
+    await act(async () => root.render(<RegisterModal open onClose={jest.fn()} />));
     expect(host.querySelector('[data-testid="register-mode-trial"]').checked).toBe(true);
     expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(false);
     await act(async () => host.querySelector('[data-testid="register-mode-paid"]').click());
     expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(true);
     await act(async () => root.render(<RegisterModal open={false} onClose={jest.fn()} />));
-    await act(async () => root.render(<RegisterModal open onClose={jest.fn()} />));
+    await act(async () => root.render(<RegisterModal open initialMode="paid" onClose={jest.fn()} />));
     expect(host.querySelector('[data-testid="register-mode-paid"]').checked).toBe(true);
+    await act(async () => root.render(<RegisterModal open={false} onClose={jest.fn()} />));
+    await act(async () => root.render(<RegisterModal open onClose={jest.fn()} />));
+    expect(host.querySelector('[data-testid="register-mode-trial"]').checked).toBe(true);
   } finally {
     await act(async () => root.unmount());
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
@@ -86,7 +89,7 @@ test('preserves the registration language choice', async () => {
       language.value = 'en';
       language.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(host.textContent).toContain('Step 1 of 6');
+    expect(host.textContent).toContain('Step 1 of 4');
     expect(host.textContent).toContain('What is your company called?');
     expect(localStorage.getItem('register_lang')).toBe('en');
   } finally {
@@ -113,10 +116,10 @@ test('desktop navigation preserves entered details and closes without registerin
     });
     await act(async () => host.querySelector('[data-testid="register-desktop-lang-toggle"]').click());
     await act(async () => host.querySelector('[data-testid="register-lang-en"]').click());
-    expect(host.querySelector('[data-testid="register-desktop-step-label"]').textContent).toBe('Step 1 of 6');
+    expect(host.querySelector('[data-testid="register-desktop-step-label"]').textContent).toBe('Step 1 of 4');
     expect(localStorage.getItem('register_lang')).toBe('en');
     await act(async () => host.querySelector('[data-testid="register-next"]').click());
-    expect(host.querySelector('[data-testid="register-desktop-step-label"]').textContent).toBe('Step 2 of 6');
+    expect(host.querySelector('[data-testid="register-desktop-step-label"]').textContent).toBe('Step 2 of 4');
     await act(async () => host.querySelector('[data-testid="register-desktop-back"]').click());
     expect(host.querySelector('[data-testid="register-company"]').value).toBe('Testbedrijf');
     await act(async () => host.querySelector('[data-testid="register-next"]').click());
@@ -170,6 +173,7 @@ test('continues from the registration form to payment in the same flow', async (
   const next = async () => act(async () => host.querySelector('[data-testid="register-next"]').click());
   try {
     await act(async () => root.render(<RegisterModal open initialPlan="starter" onClose={jest.fn()} />));
+    await act(async () => host.querySelector('[data-testid="register-mode-paid"]').click());
     const flow = host.querySelector('[data-testid="registration-flow"]');
     expect(flow.textContent).toContain('Stap 1 van 6');
     const mobilePhases = flow.querySelector('[aria-label="Registratiefasen"]');
@@ -222,7 +226,7 @@ test('starts a 14-day trial without opening the payment flow', async () => {
   };
   const next = async () => act(async () => host.querySelector('[data-testid="register-next"]').click());
   try {
-    await act(async () => root.render(<RegisterModal open initialPlan="starter" initialMode="trial" onClose={jest.fn()} />));
+    await act(async () => root.render(<RegisterModal open initialPlan="starter" onClose={jest.fn()} />));
     expect(host.querySelector('[data-testid="register-mode-trial"]').checked).toBe(true);
     expect(host.textContent).toContain('Stap 1 van 4');
     expect(host.querySelector('[data-testid="registration-payment-brand"]').textContent).toContain('Gratis proberen');
