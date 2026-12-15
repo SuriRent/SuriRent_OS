@@ -138,7 +138,10 @@ services:
         fi
 
   mongo-replica-init:
-    image: mongo:7.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: mongo-replica-init
     restart: "no"
     depends_on:
       database:
@@ -146,8 +149,6 @@ services:
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}
-    volumes:
-      - ./docker/mongo-init-replica-set.js:/scripts/init-replica-set.js:ro
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
