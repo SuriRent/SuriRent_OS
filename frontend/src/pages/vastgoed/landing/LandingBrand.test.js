@@ -39,8 +39,8 @@ test('trial CTA opens registration regardless of WhatsApp availability and repla
     ));
     const button = host.querySelector('[data-testid="hero-trial-start"]');
     expect(button.textContent).toBe('Probeer 14 dagen gratis');
-    expect(host.querySelector('[data-testid="hero-title"]').textContent).toContain('Software voorverhuurdersen beheerders.');
-    expect(host.textContent).toContain('SuriRent is software en biedt zelf geen woningen of percelen te huur of te koop aan.');
+    expect(host.querySelector('[data-testid="hero-title"]').textContent).toContain('Slimme software vooruw verhuurbeheer.');
+    expect(host.textContent).not.toContain('SuriRent is software en biedt zelf geen woningen of percelen te huur of te koop aan.');
     expect(host.querySelector('[data-testid="hero-cta-action"]').textContent).toContain('softwaredemo');
     expect(host.textContent).toContain('zonder betaling vooraf');
     expect(host.textContent).not.toContain('Wij maken het account voor u aan');

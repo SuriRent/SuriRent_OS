@@ -282,15 +282,12 @@ export function LandingHero({ onDemo, onRegister, apk, apkLoading, apkError, exe
           <EditableText path="v3.hero.eyebrow" fallback="Voor verhuurders en vastgoedbeheerders" as="p"
             className="inline-block px-3.5 py-1.5 rounded-md bg-[#FCE9DC] text-[12px] font-black tracking-[0.14em] uppercase text-[#E65300]" />
           <h1 className="mt-5 font-black tracking-[-0.035em] leading-[1.02] text-[clamp(2.5rem,4.6vw,4.1rem)] xl:text-[clamp(2.5rem,4.8vw,4.3rem)] 2xl:text-[clamp(2.5rem,4.9vw,4.4rem)]" style={{ color: NAVY }} data-testid="hero-title">
-            <EditableText path="v3.hero.title_line1" fallback="Software voor" as="span" />
-            <br /><EditableText path="v3.hero.title_highlight" fallback="verhuurders" as="span" className="text-[#FF5C00]" />
-            <br /><EditableText path="v3.hero.title_line3" fallback="en beheerders." as="span" />
+            <EditableText path="marketing.home_hero.title" fallback="Slimme software voor" as="span" />
+            <br /><EditableText path="marketing.home_hero.title_accent" fallback="uw verhuurbeheer." as="span" className="text-[#FF5C00]" />
           </h1>
           <EditableText path="v3.hero.subtitle" multiline as="p"
             fallback="Beheer zelf uw huurwoningen, huurders, contracten en betalingen op één plek."
             className="mt-6 xl:mt-5 2xl:mt-6 text-lg lg:text-[19px] xl:text-[19px] 2xl:text-[20px] font-semibold text-slate-500 max-w-[480px] xl:max-w-[540px] leading-snug" />
-          <EditableText path="marketing.positioning.notice" fallback="SuriRent is software en biedt zelf geen woningen of percelen te huur of te koop aan." as="p"
-            label="Startpagina · Wat SuriRent aanbiedt" className="mt-3 max-w-[540px] text-sm leading-relaxed text-slate-600" />
           <div className="mt-7 xl:mt-6 2xl:mt-7 flex flex-col sm:flex-row sm:flex-wrap gap-4">
             <button onClick={onDemo} data-testid="hero-cta-action"
               className="inline-flex items-center justify-center gap-3 h-[56px] xl:h-[54px] 2xl:h-[58px] px-10 xl:px-10 2xl:px-12 whitespace-nowrap rounded-xl bg-[#FF5C00] hover:bg-[#E65300] text-white text-[17px] xl:text-[16px] 2xl:text-[18px] font-black shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition-colors">
