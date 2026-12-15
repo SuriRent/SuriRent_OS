@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect } from 'react';
 import { ArrowLeft, Check, X } from 'lucide-react';
 import { CheckoutBrandHeader } from './CheckoutBrandHeader';
 import { RegistrationLanguageSwitch, RegistrationSidePanel } from './DesktopRegisterWizard';
+import { publicMarketingUrl } from '../lib/env';
 import './RegistrationShell.css';
 
 export const EmbeddedRegistrationCheckout = createContext(null);
@@ -88,7 +89,7 @@ export default function RegistrationShell({ phase, step, onBack, onClose, backLa
         </section>
         <footer className={`shrink-0 flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-600 sm:px-2 ${fillHeight ? 'mt-3 flex' : 'mt-4 hidden sm:flex lg:mt-1'}`} data-testid="registration-footer">
           <span>© {new Date().getFullYear()} SuriRent. Alle rechten voorbehouden.</span>
-          <span>Vragen? Neem <a className="font-semibold text-[#D94B00]" href="/contact">contact met ons op</a>.</span>
+          <span>Vragen? Neem <a className="font-semibold text-[#D94B00]" href={`${publicMarketingUrl()}/contact`}>contact met ons op</a>.</span>
         </footer>
       </div>
     </main>
