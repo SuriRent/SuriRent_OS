@@ -94,6 +94,10 @@ class Cursor:
         self.rows = self.rows[:count]
         return self
 
+    def skip(self, count):
+        self.rows = self.rows[count:]
+        return self
+
     async def to_list(self, length):
         return self.rows[:length]
 
@@ -225,6 +229,189 @@ def test_sms_is_explicit_scoped_and_only_token_hash_is_stored(store):
     assert args[0] == "company-a" and args[2] == "+5978123456"
     assert f"https://app.example.test/huur/{TOKEN}" in args[3]
     checkout.mope._create_request.assert_not_awaited()
+
+
+def test_admin_lists_only_own_active_checkouts_without_secrets(store):
+    asyncio.run(send())
+    asyncio.run(start())
+    store.rent_checkouts.rows.append({
+        **store.rent_checkouts.rows[0], "id": "other", "company_id": "company-b",
+    })
+    response = Response()
+    result = asyncio.run(checkout.admin_active_checkouts(response, user=USER))
+    assert len(result["items"]) == 1
+    assert result["items"][0]["tenant_name"] == "Private tenant"
+    assert result["items"][0]["invoices"] == [{"invoice_number": "F2026-001"}]
+    assert "token_hash" not in str(result) and "payment" not in result["items"][0]
+    assert response.headers["cache-control"] == "no-store"
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(checkout.admin_active_checkouts(Response(), user={"company_id": "company-a", "role": "kiosk"}))
+    assert error.value.status_code == 403
+
+
+def test_admin_checkout_listing_has_accessible_next_page(store):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    store.rent_checkouts.rows.extend({**link, "id": f"extra-{i:02}"} for i in range(50))
+    first = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
+    second = asyncio.run(checkout.admin_active_checkouts(Response(), offset=50, user=USER))
+    assert len(first["items"]) == 50 and first["has_more"]
+    assert len(second["items"]) == 1 and not second["has_more"]
+    assert len({row["id"] for row in first["items"] + second["items"]}) == 51
+
+
+def test_admin_cancels_stripe_only_after_provider_confirms(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    link["method"] = "creditcard"
+    store.kiosk_stripe_payments.rows.append({
+        "payment_intent_id": "provider-a", "company_id": "company-a", "tenant_id": "tenant-a", "mode": "test",
+    })
+    monkeypatch.setattr(checkout.cards, "_cfg_doc", AsyncMock(return_value={
+        "stripe_config": {"test": {"secret_key": "test-key"}},
+    }))
+    cancel = Mock()
+    monkeypatch.setattr(checkout.stripe.PaymentIntent, "cancel", cancel)
+    checkout._provider_tx.side_effect = [
+        {"status": "pending", "amount": 100, "currency": "SRD"},
+        {"status": "cancelled", "amount": 100, "currency": "SRD"},
+    ]
+    result = asyncio.run(checkout.admin_cancel_checkout(link["id"], {**USER, "id": "admin-a"}))
+    assert result["status"] == "failed"
+    assert "rent_checkout_reservation" not in store.invoices.rows[0]
+    assert link["cancel_requested_by"] == "admin-a"
+    cancel.assert_called_once_with("provider-a", api_key="test-key")
+
+
+def test_admin_cancel_keeps_reservation_when_provider_has_not_confirmed(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    link["method"] = "ideal"
+    store.kiosk_stripe_payments.rows.append({
+        "payment_intent_id": "provider-a", "company_id": "company-a", "tenant_id": "tenant-a", "mode": "test",
+    })
+    monkeypatch.setattr(checkout.cards, "_cfg_doc", AsyncMock(return_value={
+        "stripe_config": {"test": {"secret_key": "test-key"}},
+    }))
+    monkeypatch.setattr(checkout.stripe.PaymentIntent, "cancel", Mock())
+    checkout._provider_tx.return_value = {"status": "pending", "amount": 100, "currency": "SRD"}
+    result = asyncio.run(checkout.admin_cancel_checkout(link["id"], USER))
+    assert result["status"] == "pending"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
+
+
+def test_admin_cancel_rejects_mismatch_and_unsupported_or_other_company(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.admin_cancel_checkout(link["id"], USER))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(checkout.admin_refresh_checkout(link["id"], {"company_id": "company-b", "role": "admin"}))
+    assert error.value.status_code == 404
+    link["method"] = "creditcard"
+    cancel = Mock()
+    monkeypatch.setattr(checkout.stripe.PaymentIntent, "cancel", cancel)
+    checkout._provider_tx.return_value = {"status": "pending", "amount": 99, "currency": "SRD"}
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.admin_cancel_checkout(link["id"], USER))
+    cancel.assert_not_called()
+    assert link["status"] == "review"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
+
+
+def test_admin_refresh_checks_provider_even_if_recently_polled(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    link["last_checked"] = 1000.0
+    monkeypatch.setattr(checkout.time, "time", lambda: 1000.0)
+    checkout._provider_tx.return_value["status"] = "cancelled"
+    result = asyncio.run(checkout.admin_refresh_checkout(link["id"], USER))
+    assert result["status"] == "failed"
+    assert "rent_checkout_reservation" not in store.invoices.rows[0]
+
+
+def test_admin_cancel_timeout_and_inflight_processing_keep_reservation(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    link["method"] = "creditcard"
+    store.kiosk_stripe_payments.rows.append({
+        "payment_intent_id": "provider-a", "company_id": "company-a", "tenant_id": "tenant-a", "mode": "test",
+    })
+    monkeypatch.setattr(checkout.cards, "_cfg_doc", AsyncMock(return_value={
+        "stripe_config": {"test": {"secret_key": "test-key"}},
+    }))
+    monkeypatch.setattr(checkout.stripe.PaymentIntent, "cancel", Mock(side_effect=checkout.stripe.error.APIConnectionError("timeout")))
+    checkout._provider_tx.return_value = {"status": "pending", "amount": 100, "currency": "SRD"}
+    with pytest.raises(HTTPException, match="niet bevestigd"):
+        asyncio.run(checkout.admin_cancel_checkout(link["id"], USER))
+    assert link["status"] == "pending"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
+    link["status"] = "processing"
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.admin_cancel_checkout(link["id"], USER))
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
+
+
+def test_admin_cancel_does_not_cancel_an_already_paid_provider_payment(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    link["method"] = "creditcard"
+    store.kiosk_stripe_payments.rows.append({
+        "payment_intent_id": "provider-a", "company_id": "company-a", "tenant_id": "tenant-a", "consumed": False,
+    })
+    cancel = Mock()
+    monkeypatch.setattr(checkout.stripe.PaymentIntent, "cancel", cancel)
+    checkout._provider_tx.return_value = {"status": "paid", "amount": 100, "currency": "SRD"}
+    result = asyncio.run(checkout.admin_cancel_checkout(link["id"], USER))
+    assert result["status"] == "paid"
+    cancel.assert_not_called()
+    _deps.book_rent_checkout.assert_awaited_once()
+
+
+def test_admin_cancel_serializes_with_background_sync(store, monkeypatch):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    link["method"] = "creditcard"
+    store.kiosk_stripe_payments.rows.append({
+        "payment_intent_id": "provider-a", "company_id": "company-a", "tenant_id": "tenant-a", "mode": "test",
+    })
+    monkeypatch.setattr(checkout.cards, "_cfg_doc", AsyncMock(return_value={
+        "stripe_config": {"test": {"secret_key": "test-key"}},
+    }))
+    monkeypatch.setattr(checkout.stripe.PaymentIntent, "cancel", Mock())
+
+    async def scenario():
+        entered, proceed = asyncio.Event(), asyncio.Event()
+        calls = 0
+
+        async def provider(_link):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                entered.set()
+                await proceed.wait()
+                return {"status": "pending", "amount": 100, "currency": "SRD"}
+            return {"status": "cancelled", "amount": 100, "currency": "SRD"}
+
+        checkout._provider_tx.side_effect = provider
+        cancelling = asyncio.create_task(checkout.admin_cancel_checkout(link["id"], USER))
+        await entered.wait()
+        assert link["status"] == "processing"
+        assert (await checkout._sync(copy.deepcopy(link)))["status"] == "processing"
+        assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
+        proceed.set()
+        assert (await cancelling)["status"] == "failed"
+        assert "rent_checkout_reservation" not in store.invoices.rows[0]
+
+    asyncio.run(scenario())
 
 
 def test_automatic_invoice_sms_combines_open_balances_and_refreshes_checkout(store):
@@ -1219,7 +1406,7 @@ def test_sms_payment_confirmation_clears_archived_debt_and_invoice_with_one_veri
     _deps.book_rent_checkout.assert_not_awaited()
 
 
-@pytest.mark.parametrize("status", ["cancelled", "expired", "failed"])
+@pytest.mark.parametrize("status", ["cancelled", "failed"])
 def test_failed_debt_provider_payment_releases_balance_without_booking(debt_store, status):
     send_debt()
     asyncio.run(start())
@@ -1228,6 +1415,16 @@ def test_failed_debt_provider_payment_releases_balance_without_booking(debt_stor
     assert "debt_checkout_reservation" not in debt_store.tenants.rows[0]
     assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 100
     _deps.book_debt_checkout.assert_not_awaited()
+
+
+def test_mope_local_expiry_requires_review_and_keeps_reservation(store):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    checkout._provider_tx.return_value["status"] = "expired"
+    assert asyncio.run(checkout.admin_refresh_checkout(link["id"], USER))["status"] == "review"
+    assert link["review_reason"] == "mope_expiry_unconfirmed"
+    assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
 
 
 def test_uncertain_debt_booking_keeps_reservation_for_review_without_second_charge(debt_store):

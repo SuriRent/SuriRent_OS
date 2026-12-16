@@ -584,6 +584,16 @@ betaalbewijs. Bij onzekere creatie of verwerking blokkeert de checkout nieuwe
 betalingen en vraagt zij om controle door de verhuurder; betaal dan niet opnieuw.
 Test- en livemodus volgen de bestaande bedrijfsinstellingen.
 
+Onder **Betalingen > Online huurbetalingen bekijken** ziet de beheerder lopende
+betaalverzoeken en eventuele aandachtspunten. Stripe-verzoeken kunnen daar worden
+geannuleerd; andere providers vereisen controle of annulering bij de provider zelf.
+Gebruik **Status controleren** om de providerstatus opnieuw op te vragen. Alleen
+na een bevestigde mislukking of annulering wordt de reservering vrijgegeven voor
+een contante betaling. Bij een onzekere status of een verwerking die controle
+vereist blijft de reservering staan; neem dan geen tweede betaling aan.
+Een door SuriRent afgeleid verlopen Mopé-verzoek geldt niet als bevestigde
+annulering: dit blijft voor controle gereserveerd.
+
 Na een volledig geboekte betaling ontvangen kiosk, beheer en huurdersportaal
 direct een live-ververssignaal via de bestaande bedrijfskanalen. Mislukte
 live-updates worden opnieuw geprobeerd zonder de betaling opnieuw te boeken.
