@@ -330,11 +330,12 @@ async def confirm_duplicate_refund(
     return {"ok": True}
 
 
-def _admin_checkout(link: dict, tenant: dict) -> dict:
+def _admin_checkout(link: dict, tenant: dict, uni5pay_order_no=None) -> dict:
     return {
         "id": link["id"], "tenant_name": tenant.get("name") or "Onbekende huurder",
         "kind": link.get("kind") or "huur", "status": link["status"],
         "method": link.get("method"), "provider_reference": link.get("provider_id"),
+        "uni5pay_order_no": uni5pay_order_no,
         "amount_cents": link.get("amount_cents"), "currency": link.get("currency"),
         "attempted_at": link.get("attempted_at"),
         "invoices": [{"invoice_number": row.get("invoice_number")}
@@ -358,7 +359,19 @@ async def admin_active_checkouts(response: Response, offset: int = 0, user: dict
         {"company_id": cid, "id": {"$in": tenant_ids}}, {"_id": 0, "id": 1, "name": 1},
     ).to_list(None)
     by_id = {tenant["id"]: tenant for tenant in tenants}
-    return {"items": [_admin_checkout(row, by_id.get(row["tenant_id"], {})) for row in rows[:50]],
+    uni5pay_ids = list({row["provider_id"] for row in rows[:50]
+                        if row.get("method") == "uni5pay_link" and row.get("provider_id")})
+    orders = {}
+    if uni5pay_ids:
+        transactions = await _deps.db.kiosk_uni5pay_payments.find(
+            {"company_id": cid, "id": {"$in": uni5pay_ids}},
+            {"_id": 0, "id": 1, "tenant_id": 1, "ext_order_no": 1},
+        ).to_list(None)
+        orders = {(tx["id"], tx.get("tenant_id")): tx.get("ext_order_no") for tx in transactions}
+    return {"items": [_admin_checkout(
+                row, by_id.get(row["tenant_id"], {}),
+                orders.get((row.get("provider_id"), row["tenant_id"])) if row.get("method") == "uni5pay_link" else None,
+            ) for row in rows[:50]],
             "has_more": len(rows) > 50}
 
 
