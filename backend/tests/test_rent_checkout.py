@@ -456,6 +456,27 @@ def test_admin_lists_only_own_active_checkouts_without_secrets(store):
     assert error.value.status_code == 403
 
 
+def test_admin_lists_uni5pay_order_number_only_for_matching_company_and_tenant(store):
+    asyncio.run(send())
+    asyncio.run(start())
+    link = store.rent_checkouts.rows[0]
+    link["method"] = "uni5pay_link"
+    store.kiosk_uni5pay_payments = Collection([
+        {"id": "provider-a", "company_id": "company-b", "tenant_id": "tenant-a", "ext_order_no": "other-company"},
+        {"id": "provider-a", "company_id": "company-a", "tenant_id": "other-tenant", "ext_order_no": "other-tenant"},
+    ])
+    result = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
+    assert result["items"][0]["uni5pay_order_no"] is None
+
+    store.kiosk_uni5pay_payments.rows.append({
+        "id": "provider-a", "company_id": "company-a", "tenant_id": "tenant-a",
+        "ext_order_no": "order-123", "payment_link": "secret-link",
+    })
+    result = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
+    assert result["items"][0]["uni5pay_order_no"] == "order-123"
+    assert "secret-link" not in str(result)
+
+
 def test_admin_checkout_listing_has_accessible_next_page(store):
     asyncio.run(send())
     asyncio.run(start())

@@ -59,7 +59,13 @@ export default function OnlineRentPayments() {
           <p>{methods[item.method] || item.method || 'Provider onbekend'} · {statuses[item.status] || item.status}</p>
           <p>{item.kind === 'termijnen' ? 'Betalingsregeling' : item.kind === 'restschuld' ? 'Restschuld' : 'Huurfactuur'}
             {item.attempted_at && ` · Gestart ${new Date(item.attempted_at).toLocaleString('nl-NL')}`}</p>
-          {item.provider_reference && <p className="break-all">Providerreferentie: {item.provider_reference}</p>}
+          {item.provider_reference && <p className="break-all">{item.method === 'uni5pay_link' ? 'SuriRent-referentie' : 'Providerreferentie'}: {item.provider_reference}</p>}
+          {item.method === 'uni5pay_link' && <p className="break-all">
+            {item.uni5pay_order_no
+              ? `Uni5Pay-ordernummer bij aanmaken (extOrderNo): ${item.uni5pay_order_no}`
+              : 'Uni5Pay-ordernummer (extOrderNo) niet ontvangen. Vraag Uni5Pay om het juiste nummer.'}
+          </p>}
+          {item.method === 'uni5pay_link' && item.uni5pay_order_no && <p>Controleer het nummer bij Uni5Pay: een betaallink kan meerdere ordernummers hebben.</p>}
           {item.invoices?.length > 0 && <p>Facturen: {item.invoices.map((row) => row.invoice_number).filter(Boolean).join(', ') || 'onbekend'}</p>}
           {item.status === 'review' && <p className="text-amber-800">Controleer de betaling en neem contact op met ondersteuning. Geef de reservering niet zelf vrij.</p>}
           {item.status === 'pending' && !item.can_cancel && <p className="text-amber-800">Annuleren is hier niet beschikbaar. Controleer bij de provider; de reservering blijft staan tot een definitieve status is bevestigd.</p>}
