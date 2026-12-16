@@ -30,6 +30,7 @@ scope = None
 require_role = None       # server.require_role factory (role_or_roles -> Depends)
 saas_email = None          # async (to_email, subject, body_html) -> bool
 send_platform_sms = None
+notify_superadmin_sms = None
 iso = None                 # datetime → ISO-string helper
 now_utc = None             # aware datetime.now(timezone.utc) helper
 new_id = None              # nieuwe UUID string

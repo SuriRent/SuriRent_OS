@@ -51,3 +51,18 @@ test('echt account met bestaande PIN wordt niet opnieuw om setup gevraagd', asyn
   expect(onNeedPin).not.toHaveBeenCalled();
   expect(navigate).toHaveBeenCalledWith('/kiosk', { replace: true });
 });
+
+test.each([true, false])('factuurlink opent betaalpagina na verplichte PIN-setup indien nodig (%s)', async (hasPin) => {
+  api.get.mockResolvedValue({ data: { has_pin: hasPin } });
+  const navigate = jest.fn();
+  const onNeedPin = jest.fn();
+  await afterPasswordLogin({ role: 'admin' }, {
+    navigate, onNeedPin, paymentPath: '/saas/registration-payment/invoice-123',
+  });
+  if (!hasPin) {
+    expect(navigate).not.toHaveBeenCalled();
+    await onNeedPin.mock.calls[0][0]();
+  }
+  expect(navigate).toHaveBeenCalledWith('/saas/registration-payment/invoice-123', { replace: true });
+  expect(api.post).not.toHaveBeenCalled();
+});

@@ -164,7 +164,7 @@ async def check_trial_warnings() -> list[dict]:
             f"SuriRent portaal onder <em>Mijn Abonnement</em>.</p>"
             f"<p>Met vriendelijke groet,<br/>Het SuriRent team</p>"
         )
-        ok = await saas_email(to_email=owner_email, subject=subject, body_html=body_html)
+        ok = await saas_email(to_email=owner_email, subject=subject, body_html=body_html, customer=True)
         await db.sent_trial_warnings.insert_one({
             "_key": marker_key,
             "company_id": c["id"],

@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Clock3, ExternalLink, Loader2, QrCode, RefreshCw, Wallet } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
+import { invoiceCheckoutApi } from '../lib/invoice-checkout';
 import { useAuth } from '../lib/auth';
 import Uni5PayQrCard from '../components/Uni5PayQrCard';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
@@ -17,7 +18,7 @@ function Shell({ children, onBack, step, wide = false, linkPayment }) {
   );
 }
 
-export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, registration = false, showHostedQr = false, registrationLinkLayout = false, registrationInvoice } = {}) {
+export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, registration = false, showHostedQr = false, registrationLinkLayout = false, registrationInvoice, guestToken } = {}) {
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
@@ -64,7 +65,9 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
     if (!transactionId) return null;
     setChecking(true);
     try {
-      const { data } = await api.get(`/saas-uni5pay/payment-status/${transactionId}`);
+      const guest = guestToken && invoiceCheckoutApi(invoiceId, guestToken);
+      const { data } = guest ? await api.get(guest.status('uni5pay', transactionId), guest.options)
+        : await api.get(`/saas-uni5pay/payment-status/${transactionId}`);
       if (registration && !(data.invoice_ids || []).includes(invoiceId)) {
         setErr('Deze betaling hoort niet bij deze factuur. Neem contact op met support.');
         return 'error';
@@ -87,7 +90,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       setErr(e?.response?.data?.detail || 'De betaalstatus kon niet worden gecontroleerd.');
       return 'error';
     } finally { setChecking(false); }
-  }, [transactionId, onFailure, registration, invoiceId]);
+  }, [transactionId, onFailure, registration, invoiceId, guestToken]);
 
   useEffect(() => { qrRetryCount.current = 0; }, [transactionId]);
 
@@ -100,7 +103,9 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       if (!active) return;
       qrRetryCount.current += 1;
       try {
-        const { data } = await api.post(`/saas-uni5pay/payment-qr/${encodeURIComponent(transactionId)}`);
+        const guest = guestToken && invoiceCheckoutApi(invoiceId, guestToken);
+        const { data } = guest ? await api.post(guest.qr(transactionId), undefined, guest.options)
+          : await api.post(`/saas-uni5pay/payment-qr/${encodeURIComponent(transactionId)}`);
         if (!data?.qr_image) throw new Error('Uni5Pay gaf geen geldige QR-code terug.');
         if (!active) return;
         setPayment((current) => ({ ...current, ...data, qr_error: null }));
@@ -115,7 +120,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
     if (qrRetryCount.current < 2) timer = setTimeout(retry, 3000);
     else setRetryingQr(false);
     return () => { active = false; clearTimeout(timer); };
-  }, [registration, showHostedQr, transactionId, payment?.qr_image, status]);
+  }, [registration, showHostedQr, transactionId, payment?.qr_image, status, invoiceId, guestToken]);
 
   useEffect(() => {
     if (transactionId) {
@@ -148,7 +153,9 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
         if (invoiceId === 'alle') body.all_open = true;
         else if (invoiceId === 'selectie' && ids.length) body.invoice_ids = ids;
         else if (invoiceId && invoiceId !== 'open') body.invoice_id = invoiceId;
-        const { data } = await api.post('/saas-uni5pay/create-payment', body);
+        const guest = guestToken && invoiceCheckoutApi(invoiceId, guestToken).payment('uni5pay', 'link', Boolean(body.display_qr));
+        const { data } = guest ? await api.post(guest.url, guest.body, guest.options)
+          : await api.post('/saas-uni5pay/create-payment', body);
         if (!active) return;
         setPayment(data);
         if (body.method === 'link') {
@@ -173,7 +180,7 @@ export default function SaaSUni5PayCheckout({ invoiceId: suppliedInvoiceId, meth
       }
     })();
     return () => { active = false; };
-  }, [checkStatus, invoiceId, params, transactionId, suppliedMethod, registration, showHostedQr, back, navigate, embeddedCheckout?.returnPath]);
+  }, [checkStatus, invoiceId, params, transactionId, suppliedMethod, registration, showHostedQr, back, navigate, embeddedCheckout?.returnPath, guestToken]);
 
   if (err) {
     return (

@@ -9,6 +9,7 @@ import { api, formatError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { publicMarketingUrl } from '../lib/env';
 import { REGISTRATION_PAYMENT_OPTIONS, billingInvoiceBalance, registrationPaymentEnabled } from '../lib/registration-payment';
+import { invoiceCheckoutApi } from '../lib/invoice-checkout';
 import { kioskCheckoutPaymentPath, kioskCheckoutReturnPath, kioskCheckoutSavedPath } from '../lib/kiosk-subscription-checkout';
 import Modal from '../components/Modal';
 import CardBrands from '../components/CardBrands';
@@ -267,10 +268,11 @@ function RegistrationAccountNotice({ customer }) {
   );
 }
 
-export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, onBack, embedded = false, onReset }) {
+export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, onBack, embedded = false, onReset, guestToken }) {
   const { user } = useAuth();
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
+  const guestApi = useMemo(() => guestToken ? invoiceCheckoutApi(invoiceId, guestToken) : null, [invoiceId, guestToken]);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const returningProvider = params.get('provider');
@@ -297,13 +299,18 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
   }, [embedded, parentCheckout]);
   const doneCheckout = useCallback(() => {
     if (embedded) onBack();
+    else if (guestToken) {
+      setInvoice((current) => current && { ...current, status: 'paid', balance_due: 0 });
+      setCheckout(null);
+      navigate(`/saas/factuur-betalen/${encodeURIComponent(invoiceId)}`, { replace: true });
+    }
     else navigate(kioskBackPath || '/admin/mijn_abonnement');
-  }, [embedded, kioskBackPath, navigate, onBack]);
+  }, [embedded, guestToken, invoiceId, kioskBackPath, navigate, onBack]);
   const embeddedCheckout = useMemo(() => ({
-    onPaid: markPaid, onDone: doneCheckout, doneLabel: embedded || kioskBackPath ? 'Terug naar kiosk' : undefined,
+    onPaid: markPaid, onDone: doneCheckout, doneLabel: guestToken ? 'Terug naar factuur' : embedded || kioskBackPath ? 'Terug naar kiosk' : undefined,
     footerHost: embedded ? parentCheckout?.footerHost : null,
     returnPath: kioskPaymentPath,
-  }), [doneCheckout, embedded, kioskBackPath, kioskPaymentPath, markPaid, parentCheckout?.footerHost]);
+  }), [doneCheckout, embedded, guestToken, kioskBackPath, kioskPaymentPath, markPaid, parentCheckout?.footerHost]);
   const [checkout, setCheckout] = useState(() => {
     if (returningProvider === 'stripe' && (params.get('pi') || params.get('payment_intent'))) {
       return { provider: 'stripe', method: returningMethod === 'ideal' ? 'ideal' : 'card' };
@@ -324,8 +331,8 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
       onReset?.();
       return;
     }
-    navigate(retryPath, { replace: true });
-  }, [embedded, navigate, onReset, retryPath]);
+    navigate(guestToken ? `/saas/factuur-betalen/${encodeURIComponent(invoiceId)}?retry=1` : retryPath, { replace: true });
+  }, [embedded, guestToken, invoiceId, navigate, onReset, retryPath]);
   const backToMethods = useCallback(() => {
     if (paid) {
       doneCheckout();
@@ -336,8 +343,8 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
       onReset?.();
       return;
     }
-    if (returningProvider) navigate(`/saas/registration-payment/${encodeURIComponent(invoiceId)}`, { replace: true });
-  }, [doneCheckout, embedded, invoiceId, navigate, onReset, paid, returningProvider]);
+    if (returningProvider) navigate(`/saas/${guestToken ? 'factuur-betalen' : 'registration-payment'}/${encodeURIComponent(invoiceId)}`, { replace: true });
+  }, [doneCheckout, embedded, guestToken, invoiceId, navigate, onReset, paid, returningProvider]);
 
   useEffect(() => {
     const scrollContainer = embedded
@@ -353,8 +360,8 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
       api.get('/saas-uni5pay/public-config'),
       api.get('/saas-mope/public-config'),
       api.get('/billing/bank-details'),
-      api.get('/billing/me'),
-      api.get('/billing/me/invoices'),
+      guestApi ? Promise.resolve({ data: {} }) : api.get('/billing/me'),
+      guestApi ? api.get(guestApi.root, guestApi.options).then(({ data }) => ({ data: [data.invoice] })) : api.get('/billing/me/invoices'),
     ]).then(([stripe, uni5pay, mope, bank, me, invoices]) => {
       if (!active) return;
       const currentBilling = me.data || {};
@@ -364,7 +371,9 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
         setError('De factuur kon niet worden gevonden. Neem contact op met support.');
         return;
       }
-      setConfig({ stripe: stripe.data, uni5pay: uni5pay.data, mope: mope.data, bank: bank.data });
+      setConfig({ stripe: stripe.data, uni5pay: uni5pay.data, mope: mope.data,
+        bank: guestApi && (currentInvoice.currency || 'SRD').toUpperCase() !== 'SRD'
+          ? { ...bank.data, enabled: false } : bank.data });
       setBilling(currentBilling);
       setInvoice(currentInvoice);
     }).catch((err) => {
@@ -373,7 +382,7 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [invoiceId]);
+  }, [invoiceId, guestApi]);
 
   const availableOptions = useMemo(() => {
     if (!config) return [];
@@ -401,8 +410,13 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     }
   }, [availableOptions, selected]);
 
+  const invoiceClosed = invoice && (
+    ['paid', 'superseded', 'cancelled', 'void', 'merged', 'archived'].includes(invoice.status)
+    || !Number.isFinite(billingInvoiceBalance(invoice))
+    || billingInvoiceBalance(invoice) <= 0
+  );
   const startPayment = () => {
-    if (checkout || paid) return;
+    if (checkout || paid || invoiceClosed) return;
     const option = availableOptions.find((item) => `${item.provider}-${item.method}` === selected);
     if (option) { setFailed(false); setCheckout(option); }
   };
@@ -419,7 +433,10 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
     <div data-testid="registration-payment-actions"
       className={embedded ? 'px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]' : 'mt-3 border-t border-slate-200 pt-3 sm:mt-5 sm:border-slate-100 sm:pt-4 lg:mt-3 lg:pt-3 2xl:[@media(min-height:1080px)]:mt-5 2xl:[@media(min-height:1080px)]:pt-4'}>
       {embedded && terms}
-      <button type="button" onClick={startPayment} disabled={!selected || !!checkout || paid}
+      {invoiceClosed && <p role="status" className="mb-3 text-center text-sm text-slate-600">
+        Deze factuur staat niet meer open. Bekijk uw actuele facturen in Mijn Abonnement.
+      </p>}
+      <button type="button" onClick={startPayment} disabled={!selected || !!checkout || paid || !!invoiceClosed}
         data-testid="registration-payment-submit"
         className="flex h-12 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF6A00] to-[#FF4E00] text-base font-black text-white shadow-[0_12px_24px_-10px_rgba(255,92,0,0.8)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 lg:h-12 2xl:[@media(min-height:1080px)]:h-14">
         {selectedOption && <span className="flex max-w-[90px] shrink-0 items-center justify-center rounded-md bg-white px-1.5 py-1" aria-hidden="true"><PaymentBrand option={selectedOption} compact /></span>}
@@ -431,9 +448,9 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
 
   let checkoutContent = null;
   if (checkout) {
-    const props = { invoiceId, onBack: backToMethods, onFailure: handleFailure, registration: true };
+    const props = { invoiceId, onBack: backToMethods, onFailure: handleFailure, registration: true, guestToken };
     if (checkout.provider === 'stripe') {
-      const returnUrl = `/saas/registration-payment/${encodeURIComponent(invoiceId)}?provider=stripe&method=${encodeURIComponent(checkout.method)}`;
+      const returnUrl = `/saas/${guestToken ? 'factuur-betalen' : 'registration-payment'}/${encodeURIComponent(invoiceId)}?provider=stripe&method=${encodeURIComponent(checkout.method)}`;
       checkoutContent = <SaaSStripeCheckout {...props} method={checkout.method} returnUrl={returnUrl}
         registrationPaymentLayout={!embedded} />;
     } else if (checkout.provider === 'uni5pay') {
@@ -442,10 +459,15 @@ export default function SaaSRegistrationPayment({ invoiceId: suppliedInvoiceId, 
         registrationLinkLayout={!embedded && checkout.method === 'link'}
         registrationInvoice={invoice ? { ...invoice, amount } : undefined} />;
     } else if (checkout.provider === 'mope') {
-      checkoutContent = <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} autoStart
+      checkoutContent = <SaaSMopeCheckout invoiceId={invoiceId} onBack={backToMethods} onFailure={handleFailure} autoStart guestToken={guestToken}
         registrationLinkLayout={!embedded} registrationInvoice={invoice ? { ...invoice, amount } : undefined} />;
     } else {
-      checkoutContent = <SaaSBankCheckout {...props} registrationPaymentLayout={!embedded} />;
+      checkoutContent = guestToken ? <div className="p-6 text-slate-900">
+        <h2 className="text-xl font-bold">Bankoverschrijving</h2>
+        <p className="mt-3">Maak {money(amount, currency)} over naar {config.bank.account_name}, {config.bank.bank_name}, rekening {config.bank.account_number}.</p>
+        <p className="mt-2">Vermeld factuur {invoice.invoice_number || invoice.id} als omschrijving.</p>
+        <p className="mt-2">De betaling wordt na controle verwerkt. Neem contact op met {config.bank.support_email} voor uw betaalbewijs.</p>
+      </div> : <SaaSBankCheckout {...props} registrationPaymentLayout={!embedded} />;
     }
   }
 
