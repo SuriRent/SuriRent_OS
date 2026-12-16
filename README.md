@@ -594,6 +594,9 @@ de kiosk, ziet de beheerder lopende
 betaalverzoeken en eventuele aandachtspunten. Stripe-verzoeken kunnen daar worden
 geannuleerd; andere providers vereisen controle of annulering bij de provider zelf.
 Gebruik **Status controleren** om de providerstatus opnieuw op te vragen.
+Bij Uni5Pay toont dit overzicht het bij aanmaken ontvangen `extOrderNo`, indien
+beschikbaar, apart van de interne SuriRent-referentie. Een betaallink kan meerdere
+ordernummers hebben: controleer het juiste nummer en de annulering bij Uni5Pay.
 Bij een lopend online verzoek voor gewone huurfacturen kan na een expliciete
 waarschuwing toch contant worden geregistreerd. De online betaling blijft
 gecontroleerd worden; voor Stripe probeert het systeem het verzoek te annuleren.

@@ -65,3 +65,31 @@ test('does not offer cancellation for unsupported providers or uncertain checkou
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
+
+test('shows the Uni5Pay order number when available and distinguishes the internal reference', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [
+    { ...stripe, id: 'with-order', method: 'uni5pay_link', provider_reference: 'internal-id',
+      uni5pay_order_no: 'order-123', can_cancel: false },
+    { ...stripe, id: 'without-order', method: 'uni5pay_link', uni5pay_order_no: null, can_cancel: false },
+  ] } });
+  const element = document.createElement('div');
+  document.body.appendChild(element);
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<OnlineRentPayments />));
+    await act(async () => element.querySelector('button').click());
+    const withOrder = element.querySelector('[data-testid="online-payment-with-order"]');
+    const withoutOrder = element.querySelector('[data-testid="online-payment-without-order"]');
+    expect(withOrder.textContent).toContain('SuriRent-referentie: internal-id');
+    expect(withOrder.textContent).toContain('extOrderNo): order-123');
+    expect(withOrder.textContent).toContain('kan meerdere ordernummers hebben');
+    expect(withoutOrder.textContent).toContain('extOrderNo) niet ontvangen');
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+    get.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
