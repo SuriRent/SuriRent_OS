@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { FxRow, FxEmpty, TenantPhoto } from '../../../components/KioskFx';
 import { hostConfirm } from '../../../components/EmbedConfirm';
+import { newCashRequestId, postPaymentWithOnlineWarning } from '../../../lib/cash-payment';
 import { useDeepLink } from '../../../lib/deep-link';
 import { closeApprovalNotification } from '../../../lib/approval-notify-sync';
 import {
@@ -8,6 +9,7 @@ import {
   ChevronDown, CalendarDays, Banknote, CheckCircle2, Clock,
   TrendingUp, Receipt, Wallet, Home as HomeIcon, Trash2, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../../lib/api';
+import { useAuth } from '../../../lib/auth';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { useAdminEvents } from '../../../lib/admin-events';
 import { usePagedList, LoadMoreSentinel, useDebounced } from '../../../lib/use-paged-list';
@@ -785,6 +787,7 @@ function DetailRow({ label, value }) {
 // Payment creation modal
 // =====================================================================
 function PaymentForm({ tenants, onCancel, onSaved, initialInvoice = null, popup = false }) {
+  const cashRequestId = useRef(null);
   const [data, setData] = useState(() => {
     const base = {
       tenant_id: '', amount: 0, currency: 'SRD', method: 'contant', category: 'huur',
@@ -830,7 +833,11 @@ function PaymentForm({ tenants, onCancel, onSaved, initialInvoice = null, popup 
         period_year: (data.category === 'huur' || data.category === 'vooruitbetaling')
           ? parseInt(data.period_year) : null,
       };
-      const { data: r } = await api.post('/payments', payload);
+      if (payload.method === 'contant') {
+        if (!cashRequestId.current) cashRequestId.current = newCashRequestId();
+        payload.cash_request_id = cashRequestId.current;
+      }
+      const { data: r } = await postPaymentWithOnlineWarning('/payments', payload);
       onSaved(r);
     } catch (e) { setError(formatError(e)); }
     finally { setLoading(false); }
@@ -996,7 +1003,26 @@ function MonthStepper({ year, month, onPrev, onNext, isCurrent, count, sum, curr
 // =====================================================================
 // Main page
 // =====================================================================
-function PaymentReviewNotice({ data, error, tenants }) {
+function PaymentReviewNotice({ data, error, tenants, canManageOnline, onRefresh }) {
+  const [confirming, setConfirming] = useState(null);
+  const [actionError, setActionError] = useState('');
+  const confirmRefund = async (item) => {
+    if (!await hostConfirm(
+      `Bevestig alleen als ${fmtMoney(item.duplicate_receipt_amount, item.currency)} al handmatig is terugbetaald. SuriRent voert geen terugbetaling uit. Doorgaan?`,
+    )) return;
+    setConfirming(item.id);
+    setActionError('');
+    try {
+      await api.post(`/payments/${encodeURIComponent(item.id)}/confirm-duplicate-refund`, {
+        amount: item.duplicate_receipt_amount, currency: item.currency,
+      });
+      await onRefresh();
+    } catch (e) {
+      setActionError(formatError(e));
+    } finally {
+      setConfirming(null);
+    }
+  };
   const items = Array.isArray(data?.items) ? data.items : [];
   if (!error && items.length === 0 && !data?.truncated) return null;
   if (error) return (
@@ -1015,6 +1041,7 @@ function PaymentReviewNotice({ data, error, tenants }) {
         {items.length}{data.truncated ? '+' : ''} aandachtspunt{items.length === 1 && !data.truncated ? '' : 'en'} bij betalingen
       </p>
       <p className="mt-1">Controleer de betaling bij de provider en in de administratie. Betaal niet opnieuw en neem zo nodig contact op met ondersteuning.</p>
+      {actionError && <p role="alert" className="mt-2 font-bold text-red-700">{actionError}</p>}
       <details className="mt-2">
         <summary className="cursor-pointer font-bold">Bekijk aandachtspunten</summary>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
@@ -1027,10 +1054,18 @@ function PaymentReviewNotice({ data, error, tenants }) {
             const tenant = tenants.find((row) => row.id === item.tenant_id);
             return <li key={`${item.kind}-${item.id}`} className="break-words">
               <span className="font-bold">{tenant?.name || 'Huurder onbekend'} · {item.reference}</span> — {item.reason}
+              {Number.isFinite(item.duplicate_receipt_amount) && item.currency && <span className="block">
+                Mogelijk terug te betalen: {fmtMoney(item.duplicate_receipt_amount, item.currency)}
+              </span>}
               {item.provider_reference && <span className="block">
                 Provider: {METHOD_LABELS[item.method] || item.method || 'Onbekend'} · {item.provider_reference}
                 {Number.isFinite(item.amount_cents) && item.currency ? ` · ${fmtMoney(item.amount_cents / 100, item.currency)}` : ''}
               </span>}
+              {canManageOnline && Number.isFinite(item.duplicate_receipt_amount) && item.duplicate_receipt_amount > 0 && item.currency &&
+                <button type="button" disabled={!!confirming} onClick={() => confirmRefund(item)}
+                  className="mt-1 rounded-lg bg-amber-100 px-3 py-2 font-bold disabled:opacity-50">
+                  Handmatige terugbetaling bevestigen
+                </button>}
             </li>;
           })}
         </ul>
@@ -1040,6 +1075,8 @@ function PaymentReviewNotice({ data, error, tenants }) {
 }
 
 export default function Payments({ embedded = false, kioskLayout = false, onBack, onDetailNavigationChange }) {
+  const { user } = useAuth();
+  const canManageOnline = ['admin', 'owner', 'superadmin'].includes(user?.role) && !user?.staff;
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   useEffect(() => {
     const updateViewport = () => setDesktopViewport(window.innerWidth >= 768);
@@ -1282,8 +1319,9 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
 
   return (
     <div data-testid="payments-page" className={kioskLayout ? 'h-full w-full' : embedded ? 'space-y-4' : ''}>
-      {!kioskLayout && <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants} />}
-      {!kioskLayout && !embedded && <OnlineRentPayments key={localStorage.getItem('active_company_id') || ''} />}
+      {!kioskLayout && <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants}
+        canManageOnline={canManageOnline} onRefresh={refetchReview} />}
+      {!kioskLayout && canManageOnline && <OnlineRentPayments key={localStorage.getItem('active_company_id') || ''} />}
       {kioskLayout ? (
         <div className="h-full w-full bg-[#FF5C00] flex flex-col pt-[max(var(--kiosk-sat),12px)] md:pt-0"
           style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }} data-testid="kiosk-payments-panel">
@@ -1300,7 +1338,9 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
             </div>
           </div>
 
-          <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants} />
+          {canManageOnline && <OnlineRentPayments key={localStorage.getItem('active_company_id') || ''} />}
+          <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants}
+            canManageOnline={canManageOnline} onRefresh={refetchReview} />
           <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3 overflow-hidden">
             <section className="kiosk-admin-summary bg-white rounded-2xl md:flex-[2] md:order-2 flex flex-col p-2.5 sm:p-6 shrink-0 md:shrink md:overflow-y-auto"
               data-testid="payments-summary">

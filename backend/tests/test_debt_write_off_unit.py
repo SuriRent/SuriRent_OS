@@ -1,6 +1,7 @@
 import ast
 import asyncio
 import copy
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, Optional
@@ -10,6 +11,8 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
+
+import payment_audit
 
 
 @pytest.fixture
@@ -107,14 +110,19 @@ def store():
     ]
     for node in nodes:
         node.decorator_list = []
+    @asynccontextmanager
+    async def cash_debt_checkout_claim(*args):
+        yield None
+
     namespace = {
         "__name__": __name__, "db": db, "Depends": Depends, "get_current_user": current_user,
         "get_kiosk_session": lambda: {"company_id": "company-1"}, "HTTPException": HTTPException, "BaseModel": BaseModel,
-        "Field": Field, "Literal": Literal, "Optional": Optional,
+        "Field": Field, "Literal": Literal, "Optional": Optional, "payment_audit": payment_audit,
         "new_id": Mock(return_value="write-off-1"), "now_utc": lambda: "2026-12-04T17:00:00Z",
         "iso": lambda value: value, "_next_receipt_number": AsyncMock(),
         "_company_stripe_routes": SimpleNamespace(consume_kiosk_stripe_payment=AsyncMock()),
         "_company_mope_routes": SimpleNamespace(consume_mope_payment=AsyncMock()),
+        "_rent_checkout_routes": SimpleNamespace(cash_debt_checkout_claim=cash_debt_checkout_claim),
         "_company_uni5pay_routes": SimpleNamespace(
             PAYMENT_METHODS=("uni5pay_qr", "uni5pay_link"), consume_uni5pay_payment=AsyncMock(),
         ),

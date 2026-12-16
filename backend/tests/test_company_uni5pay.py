@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from routes import _deps
 
@@ -19,6 +19,7 @@ _deps.get_kiosk_session = lambda: None
 _deps.get_tenant_session = lambda: None
 
 from routes import company_uni5pay as payments
+from routes import rent_checkout
 from models import PaymentIn
 from settings_service import merge_section, reveal_section
 
@@ -435,11 +436,12 @@ def test_booking_routes_require_server_confirmation_before_creating_a_receipt(st
         "id": "plan-1", "company_id": "company-a", "tenant_id": "company-a-tenant", "currency": "SRD",
     }))
     namespace = {
-        "BaseModel": BaseModel, "Optional": Optional, "Literal": Literal, "PaymentIn": PaymentIn,
+        "BaseModel": BaseModel, "Field": Field, "Optional": Optional, "Literal": Literal, "PaymentIn": PaymentIn,
         "PaymentOut": dict, "Depends": lambda value: None, "Query": lambda *args, **kwargs: None,
         "get_current_user": lambda: None, "get_kiosk_session": lambda: None, "get_tenant_session": lambda: None,
         "HTTPException": HTTPException, "company_id_of": _deps.company_id_of, "db": store.db,
         "_company_uni5pay_routes": payments, "_online_installment_amount": AsyncMock(return_value=10),
+        "_rent_checkout_routes": rent_checkout,
         "_create_payment_doc": ledger, "_plan_core": {
             "pay_installment_for": ledger, "claim_payment": AsyncMock(return_value="claim-1"),
             "mark_external_payment": AsyncMock(), "abort_payment": AsyncMock(),

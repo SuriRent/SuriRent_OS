@@ -187,7 +187,7 @@ Beheerders, boekhouders en kioskmedewerkers kunnen daar ook **Afboeken als oninb
 
 **Restschuld innen** gebruikt dezelfde betaalmethodeconfiguratie en online betaalvensters als gewone kioskbetalingen: contant en bankoverschrijving zijn standaard; Stripe, Mopé en Uni5Pay+ verschijnen alleen wanneer ingeschakeld en toegestaan voor het bedrijf. Uni5Pay+ is alleen beschikbaar voor SRD. Een losse optie Pinnen wordt niet meer aangeboden. Online betalingen worden pas na providerverificatie geboekt, gekoppeld aan huurder, bedrag, valuta en betaalreferentie. Bij een mislukte boeking kan dezelfde bevestigde betaling opnieuw worden verwerkt zonder een nieuwe betaling te starten. Een ontbrekende nieuwe backend (`GET /api/kiosk/debt-payment-options`) blokkeert het starten van online restschuldbetalingen, zodat de frontend nooit eerst geld laat betalen dat een oude backend niet kan verwerken.
 
-Met **SMS-betaallink** in **Restschuld innen** kan een beheerder of boekhouder na bevestiging een persoonlijke betaallink sturen naar het opgeslagen telefoonnummer. Hiervoor zijn bedrijfs-SMS en een online betaalmethode nodig. Verzenden registreert geen betaling; de link blijft zeven dagen geldig en gebruikt alleen de ingestelde online providers. De link hoort bij dit specifieke vertrek en wordt onbruikbaar na heractivering, verwijderen of een ander vertrek. Betaalde of afgeboekte restschuld kan niet nogmaals via de link worden betaald. Zodra een link een online betaling start, blokkeert een reservering gelijktijdige linkbetalingen, handmatige inning, afboeking, heractivering en verwijderen. Een onzekere betaalstatus blijft ter controle geblokkeerd; betaal niet opnieuw. Bij onzekere SMS-verzending moet eerst de SMS-geschiedenis worden gecontroleerd. De backendroute `POST /api/tenants/{tenant_id}/debt-checkout/sms` en de bijbehorende checkoutverwerking moeten zijn uitgerold.
+Met **SMS-betaallink** in **Restschuld innen** kan een beheerder of boekhouder na bevestiging een persoonlijke betaallink sturen naar het opgeslagen telefoonnummer. Hiervoor zijn bedrijfs-SMS en een online betaalmethode nodig. Verzenden registreert geen betaling; de link blijft zeven dagen geldig en gebruikt alleen de ingestelde online providers. De link hoort bij dit specifieke vertrek en wordt onbruikbaar na heractivering, verwijderen of een ander vertrek. Betaalde of afgeboekte restschuld kan niet nogmaals via de link worden betaald. Zodra een link een online betaling start, blokkeert een reservering gelijktijdige linkbetalingen, andere betaalmethoden, afboeking, heractivering en verwijderen. Contant innen kan na een expliciete waarschuwing; een latere online ontvangst wordt voor controle en handmatige terugbetaling gemarkeerd. Bij Stripe wordt annulering geprobeerd. Een onzekere betaalstatus blijft ter controle geblokkeerd; betaal niet opnieuw. Bij onzekere SMS-verzending moet eerst de SMS-geschiedenis worden gecontroleerd. De backendroute `POST /api/tenants/{tenant_id}/debt-checkout/sms` en de bijbehorende checkoutverwerking moeten zijn uitgerold.
 
 Elke nieuwe demo en demo-reset bevat dezelfde twee restschulden: **Roy van der Berg, HUIS 2C: SRD 1.000** (SRD 3.000 huurachterstand + SRD 4.000 schade - SRD 6.000 borg) en **Dennis Linger, HUIS 3A: SRD 9.000** (SRD 15.000 huurachterstand - SRD 6.000 borg). Hun woningen zijn vrij, contracten beëindigd en facturen gearchiveerd; borgverrekening is geen kasuitgave. Roys oude betalingsregeling is via de borgverrekening afgerond. Demo-betaallinks worden bij een reset verwijderd; er worden geen SMS-berichten verstuurd tijdens het seeden.
 
@@ -578,19 +578,33 @@ De SaaS-betaalaccounts van de superadmin worden niet gebruikt.
 Alleen een server-side bevestigde providerbetaling wordt op de geselecteerde
 huurfacturen geboekt. De achtergrondcontrole loopt ook door nadat de browser is
 gesloten. Dubbele aanvragen hervatten dezelfde betaling; overlappende links kunnen
-niet tegelijk dezelfde facturen betalen. Een intussen elders voldaan bedrag blijft
-huurderskrediet. Na verwerking toont de checkout het bonnummer en een afdrukbaar
-betaalbewijs. Bij onzekere creatie of verwerking blokkeert de checkout nieuwe
+niet tegelijk dezelfde facturen betalen. Een online ontvangen bedrag boven het
+resterende saldo wordt niet als huurderskrediet geboekt, maar als mogelijke dubbele
+ontvangst onder betalingsaandachtspunten getoond voor controle en handmatige
+terugbetaling. Pas nadat de beheerder die terugbetaling zelf bij de provider heeft
+uitgevoerd, kan deze onder betalingsaandachtspunten als handmatig terugbetaald
+worden bevestigd; SuriRent voert daarbij geen terugbetaling uit. Na verwerking
+toont de checkout het bonnummer en een afdrukbaar betaalbewijs. Bij onzekere
+creatie of verwerking blokkeert de checkout nieuwe
 betalingen en vraagt zij om controle door de verhuurder; betaal dan niet opnieuw.
 Test- en livemodus volgen de bestaande bedrijfsinstellingen.
 
-Onder **Betalingen > Online huurbetalingen bekijken** ziet de beheerder lopende
+Onder **Betalingen > Online huurbetalingen bekijken**, ook in het beheermenu van
+de kiosk, ziet de beheerder lopende
 betaalverzoeken en eventuele aandachtspunten. Stripe-verzoeken kunnen daar worden
 geannuleerd; andere providers vereisen controle of annulering bij de provider zelf.
-Gebruik **Status controleren** om de providerstatus opnieuw op te vragen. Alleen
-na een bevestigde mislukking of annulering wordt de reservering vrijgegeven voor
-een contante betaling. Bij een onzekere status of een verwerking die controle
-vereist blijft de reservering staan; neem dan geen tweede betaling aan.
+Gebruik **Status controleren** om de providerstatus opnieuw op te vragen.
+Bij een lopend online verzoek voor gewone huurfacturen kan na een expliciete
+waarschuwing toch contant worden geregistreerd. De online betaling blijft
+gecontroleerd worden; voor Stripe probeert het systeem het verzoek te annuleren.
+Een niet-bevestigde annulering betekent dat de huurder alsnog online kan betalen.
+Bij een onzekere status of verwerking die controle vereist blijft de reservering
+geblokkeerd; neem dan geen tweede betaling aan. Dit geldt ook voor termijnen van
+een betalingsregeling met gekoppelde facturen. Bij een latere online ontvangst
+wordt eerst het resterende saldo van die facturen betaald en alleen een overschot
+voor controle en handmatige terugbetaling gemarkeerd. Termijnen zonder gekoppelde
+facturen blijven bij een lopende online betaling geblokkeerd. Ook oudere reeds
+gestarte termijnverzoeken zonder de benodigde factuurkoppeling blijven geblokkeerd.
 Een door SuriRent afgeleid verlopen Mopé-verzoek geldt niet als bevestigde
 annulering: dit blijft voor controle gereserveerd.
 

@@ -218,6 +218,213 @@ async def start(method="mope"):
     return await checkout.start_payment(TOKEN, checkout.StartIn(method=method), Response())
 
 
+def test_cash_checkout_warning_and_claim_serialize_online_booking(store):
+    async def scenario():
+        await send()
+        await start()
+        link = copy.deepcopy(store.rent_checkouts.rows[0])
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a"], cash_request_id="cash-request-0001")
+        with pytest.raises(HTTPException) as warning:
+            async with checkout.cash_payment_claims(body, "company-a"):
+                pytest.fail("Confirmation must precede booking")
+        assert warning.value.detail["code"] == "online_payment_risk"
+        assert store.rent_checkouts.rows[0]["status"] == "pending"
+
+        body.acknowledge_online_payment_risk = True
+        async with checkout.cash_payment_claims(body, "company-a") as reservations:
+            assert reservations == {"invoice-a": link["attempt_id"]}
+            assert store.rent_checkouts.rows[0]["status"] == "cash_processing"
+            assert (await checkout._sync(link, force=True))["status"] == "cash_processing"
+            _deps.book_rent_checkout.assert_not_awaited()
+        assert store.rent_checkouts.rows[0]["status"] == "pending"
+        assert store.invoices.rows[0]["rent_checkout_reservation"] == link["attempt_id"]
+    asyncio.run(scenario())
+
+
+def test_cash_checkout_multiple_invoices_and_booking_failure_need_review(store):
+    async def scenario():
+        await send()
+        await start()
+        link = store.rent_checkouts.rows[0]
+        store.invoices.rows.append({
+            "id": "invoice-b", "company_id": "company-a", "tenant_id": "tenant-a",
+            "status": "open", "rent_checkout_reservation": link["attempt_id"],
+        })
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a", "invoice-b"], acknowledge_online_payment_risk=True,
+                         cash_request_id="cash-request-0001")
+        with pytest.raises(RuntimeError):
+            async with checkout.cash_payment_claims(body, "company-a") as reservations:
+                assert reservations == {"invoice-a": link["attempt_id"], "invoice-b": link["attempt_id"]}
+                raise RuntimeError("booking failed")
+        assert store.rent_checkouts.rows[0]["status"] == "review"
+        assert store.rent_checkouts.rows[0]["review_reason"] == "cash_payment_unconfirmed"
+        assert all(row.get("rent_checkout_reservation") == link["attempt_id"] for row in store.invoices.rows)
+    asyncio.run(scenario())
+
+
+def test_cash_checkout_releases_earlier_claim_when_another_is_processing(store):
+    async def scenario():
+        await send()
+        await start()
+        first = store.rent_checkouts.rows[0]
+        store.invoices.rows.append({
+            "id": "invoice-b", "company_id": "company-a", "tenant_id": "tenant-a",
+            "status": "open", "rent_checkout_reservation": "attempt-b",
+        })
+        store.rent_checkouts.rows.append({
+            "id": "checkout-b", "company_id": "company-a", "tenant_id": "tenant-a",
+            "status": "processing", "attempt_id": "attempt-b",
+        })
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a", "invoice-b"], acknowledge_online_payment_risk=True,
+                         cash_request_id="cash-request-0001")
+        with pytest.raises(HTTPException, match="proces|verwerkt|controle"):
+            async with checkout.cash_payment_claims(body, "company-a"):
+                pytest.fail("Conflicting online processing must block cash")
+        assert first["status"] == "pending"
+        assert store.rent_checkouts.rows[1]["status"] == "processing"
+    asyncio.run(scenario())
+
+
+def test_cash_checkout_does_not_override_installment_reservation(store):
+    async def scenario():
+        await send()
+        await start()
+        store.rent_checkouts.rows[0]["kind"] = "termijnen"
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a"], cash_request_id="cash-request-0001")
+        with pytest.raises(HTTPException, match="blijft contant geblokkeerd"):
+            async with checkout.cash_payment_claims(body, "company-a"):
+                pytest.fail("Installment checkouts must remain blocked")
+        assert store.rent_checkouts.rows[0]["status"] == "pending"
+    asyncio.run(scenario())
+
+
+def test_cash_claim_beats_inflight_provider_check(store, monkeypatch):
+    async def scenario():
+        await send()
+        await start()
+        link = copy.deepcopy(store.rent_checkouts.rows[0])
+        started, release = asyncio.Event(), asyncio.Event()
+        async def provider(_link):
+            started.set()
+            await release.wait()
+            return {"status": "paid", "amount_cents": 10000, "currency": "SRD"}
+        monkeypatch.setattr(checkout, "_provider_tx", provider)
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a"], acknowledge_online_payment_risk=True,
+                         cash_request_id="cash-request-0001")
+        sync = asyncio.create_task(checkout._sync(link, force=True))
+        await started.wait()
+        async with checkout.cash_payment_claims(body, "company-a"):
+            release.set()
+            assert (await sync)["status"] == "cash_processing"
+            _deps.book_rent_checkout.assert_not_awaited()
+        assert store.rent_checkouts.rows[0]["status"] == "pending"
+    asyncio.run(scenario())
+
+
+def test_cash_checkout_attempts_stripe_cancellation_with_active_company(store, monkeypatch):
+    async def scenario():
+        await send()
+        await start()
+        store.rent_checkouts.rows[0]["method"] = "creditcard"
+        cancel = AsyncMock()
+        monkeypatch.setattr(checkout, "admin_cancel_checkout", cancel)
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a"], acknowledge_online_payment_risk=True,
+                         cash_request_id="cash-request-0001")
+        async with checkout.cash_payment_claims(body, "company-a", "employee-a"):
+            store.payments.rows.append({
+                "id": "cash-payment", "company_id": "company-a", "cash_request_id": body.cash_request_id,
+                "tenant_id": "tenant-a", "status": "approved",
+                "allocations": [{"invoice_id": "invoice-a", "amount": 40}],
+            })
+        await asyncio.sleep(0)
+        cancel.assert_awaited_once()
+        args = cancel.await_args.args
+        assert args[0] == store.rent_checkouts.rows[0]["id"]
+        assert args[1]["active_company_id"] == "company-a"
+        assert args[1]["id"] == "employee-a"
+    asyncio.run(scenario())
+
+
+def test_cash_checkout_does_not_cancel_unrelated_stripe_checkout(store, monkeypatch):
+    async def scenario():
+        await send()
+        await start()
+        store.rent_checkouts.rows[0]["method"] = "creditcard"
+        cancel = AsyncMock()
+        monkeypatch.setattr(checkout, "admin_cancel_checkout", cancel)
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         acknowledge_online_payment_risk=True, cash_request_id="cash-request-0001")
+        async with checkout.cash_payment_claims(body, "company-a"):
+            store.payments.rows.append({
+                "id": "cash-payment", "company_id": "company-a", "cash_request_id": body.cash_request_id,
+                "allocations": [{"invoice_id": "other-invoice", "amount": 40}],
+            })
+        await asyncio.sleep(0)
+        cancel.assert_not_awaited()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("with_reservation", [False, True])
+def test_duplicate_cash_request_is_blocked_even_after_checkout_closes(store, with_reservation):
+    async def scenario():
+        if with_reservation:
+            await send()
+            await start()
+        store.payments.rows.append({
+            "id": "existing-payment", "company_id": "company-a", "cash_request_id": "cash-request-0001",
+        })
+        body = PaymentIn(tenant_id="tenant-a", amount=40, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a"], acknowledge_online_payment_risk=True,
+                         cash_request_id="cash-request-0001")
+        with pytest.raises(HTTPException, match="al geregistreerd"):
+            async with checkout.cash_payment_claims(body, "company-a"):
+                pytest.fail("A previously recorded cash request must not be booked again")
+        if with_reservation:
+            assert store.rent_checkouts.rows[0]["status"] == "pending"
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cash_amount,expected_online_allocation", [(40, 60), (100, 0)])
+def test_cash_then_paid_online_books_only_remainder_for_review(store, monkeypatch, cash_amount, expected_online_allocation):
+    async def scenario():
+        ids = iter(["cash-payment", "online-payment"])
+        context = {
+            "Optional": Optional, "List": List, "PaymentIn": PaymentIn, "db": store,
+            "HTTPException": HTTPException, "payment_audit": payment_audit, "asyncio": asyncio,
+            "_next_receipt_number": AsyncMock(return_value="B001"), "new_id": lambda: next(ids),
+            "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+            "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+            "_sync_plan_installments_with_invoice": AsyncMock(),
+        }
+        for name in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
+                     "_create_payment_doc", "_book_rent_checkout"):
+            server_function(name, context)
+        monkeypatch.setattr(_deps, "book_rent_checkout", context["_book_rent_checkout"])
+        await send()
+        await start()
+        body = PaymentIn(tenant_id="tenant-a", amount=cash_amount, method="contant", currency="SRD",
+                         invoice_ids=["invoice-a"], acknowledge_online_payment_risk=True,
+                         cash_request_id="cash-request-0001")
+        async with checkout.cash_payment_claims(body, "company-a") as reservations:
+            await context["_create_payment_doc"](body, company_id="company-a", cash_reservations=reservations)
+        checkout._provider_tx.return_value = {"status": "paid", "amount_cents": 10000, "currency": "SRD"}
+        result = await checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0]), force=True)
+        assert result["status"] == "paid"
+        online = next(payment for payment in store.payments.rows if payment["id"] == "online-payment")
+        assert sum(item["amount"] for item in online.get("allocations", [])) == expected_online_allocation
+        assert online["duplicate_receipt_amount"] == cash_amount
+        assert online["duplicate_receipt_state"] == "review"
+        assert not online.get("credit_remaining")
+        assert store.invoices.rows[0]["paid_amount"] == 100
+    asyncio.run(scenario())
+
+
 def test_sms_is_explicit_scoped_and_only_token_hash_is_stored(store):
     result = asyncio.run(send())
     link = store.rent_checkouts.rows[0]
@@ -1375,7 +1582,8 @@ def test_multiple_debt_links_reserve_one_balance_and_only_book_once(debt_store, 
 
 def test_sms_payment_confirmation_clears_archived_debt_and_invoice_with_one_verified_payment(debt_store, monkeypatch):
     namespace = {
-        "__name__": __name__, "db": debt_store, "BaseModel": BaseModel, "Literal": Literal, "Optional": Optional,
+        "__name__": __name__, "db": debt_store, "BaseModel": BaseModel, "Field": checkout.Field,
+        "Literal": Literal, "Optional": Optional,
         "HTTPException": HTTPException, "new_id": lambda: "payment-debt",
         "now_utc": checkout._now, "iso": lambda value: value.isoformat(),
         "_next_receipt_number": AsyncMock(return_value="B002"),
@@ -1404,6 +1612,145 @@ def test_sms_payment_confirmation_clears_archived_debt_and_invoice_with_one_veri
     assert len(debt_store.payments.rows) == 1
     checkout.mope.consume_mope_payment.assert_awaited_once()
     _deps.book_rent_checkout.assert_not_awaited()
+
+
+def test_cash_debt_then_late_online_receipt_is_flagged_for_manual_refund(debt_store, monkeypatch):
+    async def scenario():
+        ids = iter(["cash-debt", "online-debt"])
+        receipts = iter(["B001", "B002"])
+        namespace = {
+            "__name__": __name__, "db": debt_store, "BaseModel": BaseModel, "Field": checkout.Field,
+            "Literal": Literal, "Optional": Optional, "HTTPException": HTTPException,
+            "new_id": lambda: next(ids), "now_utc": checkout._now, "iso": lambda value: value.isoformat(),
+            "_next_receipt_number": AsyncMock(side_effect=lambda: next(receipts)),
+            "_company_mope_routes": checkout.mope, "_company_uni5pay_routes": checkout.uni5pay,
+            "_company_stripe_routes": checkout.cards,
+        }
+        for name in ("SettleDebtIn", "_consume_archived_debt_payment", "_settle_archived_debt", "_book_debt_checkout"):
+            server_function(name, namespace)
+        monkeypatch.setattr(_deps, "book_debt_checkout", namespace["_book_debt_checkout"])
+        await checkout.send_debt_checkout("tenant-a", USER)
+        await start()
+        body = namespace["SettleDebtIn"](
+            method="contant", cash_request_id="cash-debt-request-0001", expected_amount=100,
+        )
+        with pytest.raises(HTTPException) as warning:
+            async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a"):
+                pytest.fail("Cash requires explicit confirmation")
+        assert warning.value.detail["code"] == "online_payment_risk"
+        assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 100
+        body.acknowledge_online_payment_risk = True
+        async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a") as link:
+            result = await namespace["_settle_archived_debt"](
+                "tenant-a", body, "company-a", cash_checkout=link,
+            )
+        assert result["payment_id"] == "cash-debt"
+        assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 0
+        assert debt_store.tenants.rows[0]["debt_checkout_reservation"] == link["id"]
+        assert "rent_checkout_id" not in debt_store.payments.rows[0]
+        checkout._provider_tx.return_value["status"] = "paid"
+        result = await checkout._sync(copy.deepcopy(debt_store.rent_checkouts.rows[0]), force=True)
+        assert result["status"] == "paid"
+        cash, online = debt_store.payments.rows
+        assert cash["amount"] == 100 and online["amount"] == 100
+        assert online["duplicate_receipt_state"] == "review"
+        assert online["duplicate_receipt_amount"] == 100
+        assert not online.get("credit_remaining")
+        assert debt_store.invoices.rows[0]["paid_amount"] == 100
+        assert debt_store.tenants.rows[0]["outstanding_after_move_out"] == 0
+        assert "debt_checkout_reservation" not in debt_store.tenants.rows[0]
+        await checkout.confirm_duplicate_refund(
+            online["id"], checkout.ConfirmDuplicateRefundIn(amount=100, currency="SRD"), USER,
+        )
+        assert online["duplicate_receipt_state"] == "refund_reported"
+    asyncio.run(scenario())
+
+
+def test_cash_debt_requires_current_amount_and_keeps_bank_blocked(debt_store):
+    async def scenario():
+        await checkout.send_debt_checkout("tenant-a", USER)
+        await start()
+        body = SimpleNamespace(method="contant", cash_request_id="cash-debt-request-0001",
+                               expected_amount=99, acknowledge_online_payment_risk=True)
+        with pytest.raises(HTTPException, match="gewijzigd"):
+            async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a"):
+                pytest.fail("Changed amount must not be booked")
+        assert debt_store.rent_checkouts.rows[0]["status"] == "pending"
+        body.method = "bank"
+        async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a") as link:
+            assert link is None
+        assert debt_store.tenants.rows[0]["debt_checkout_reservation"] == "checkout-0"
+    asyncio.run(scenario())
+
+
+def test_cash_debt_claim_blocks_inflight_online_booking(debt_store, monkeypatch):
+    async def scenario():
+        await checkout.send_debt_checkout("tenant-a", USER)
+        await start()
+        link = copy.deepcopy(debt_store.rent_checkouts.rows[0])
+        started, release = asyncio.Event(), asyncio.Event()
+        async def provider(_link):
+            started.set()
+            await release.wait()
+            return {"status": "paid", "amount_cents": 10000, "currency": "SRD"}
+        monkeypatch.setattr(checkout, "_provider_tx", provider)
+        body = SimpleNamespace(method="contant", cash_request_id="cash-debt-request-0001",
+                               expected_amount=100, acknowledge_online_payment_risk=True)
+        online = asyncio.create_task(checkout._sync(link, force=True))
+        await started.wait()
+        async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a"):
+            release.set()
+            assert (await online)["status"] == "cash_processing"
+            _deps.book_debt_checkout.assert_not_awaited()
+        assert debt_store.rent_checkouts.rows[0]["status"] == "pending"
+    asyncio.run(scenario())
+
+
+def test_cash_debt_exception_requires_review_and_keeps_reservation(debt_store):
+    async def scenario():
+        await checkout.send_debt_checkout("tenant-a", USER)
+        await start()
+        body = SimpleNamespace(method="contant", cash_request_id="cash-debt-request-0001",
+                               expected_amount=100, acknowledge_online_payment_risk=True)
+        with pytest.raises(RuntimeError):
+            async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a"):
+                raise RuntimeError("cash booking interrupted")
+        assert debt_store.rent_checkouts.rows[0]["status"] == "review"
+        assert debt_store.tenants.rows[0]["debt_checkout_reservation"] == "checkout-0"
+    asyncio.run(scenario())
+
+
+def test_cash_debt_attempts_stripe_cancellation_after_recording(debt_store, monkeypatch):
+    async def scenario():
+        await checkout.send_debt_checkout("tenant-a", USER)
+        await start()
+        debt_store.rent_checkouts.rows[0]["method"] = "creditcard"
+        cancel = AsyncMock()
+        monkeypatch.setattr(checkout, "admin_cancel_checkout", cancel)
+        body = SimpleNamespace(method="contant", cash_request_id="cash-debt-request-0001",
+                               expected_amount=100, acknowledge_online_payment_risk=True)
+        async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a"):
+            debt_store.payments.rows.append({
+                "id": "cash-debt", "company_id": "company-a", "tenant_id": "tenant-a",
+                "cash_request_id": body.cash_request_id, "kind": "restschuld", "status": "approved",
+            })
+        await asyncio.sleep(0)
+        cancel.assert_awaited_once()
+        assert cancel.await_args.args[1]["active_company_id"] == "company-a"
+    asyncio.run(scenario())
+
+
+def test_cash_debt_retries_are_blocked_after_online_checkout_closes(debt_store):
+    debt_store.payments.rows.append({
+        "id": "cash-debt", "company_id": "company-a", "cash_request_id": "cash-debt-request-0001",
+    })
+    body = SimpleNamespace(method="contant", cash_request_id="cash-debt-request-0001",
+                           expected_amount=100, acknowledge_online_payment_risk=True)
+    async def scenario():
+        with pytest.raises(HTTPException, match="al geregistreerd"):
+            async with checkout.cash_debt_checkout_claim(body, "tenant-a", "company-a"):
+                pytest.fail("The same cash request must not be booked again")
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("status", ["cancelled", "failed"])
@@ -1580,8 +1927,8 @@ def test_overlong_reminder_text_fails_before_sending_or_storing_checkout(store):
     assert store.rent_checkouts.rows == []
 
 
-@pytest.mark.parametrize("remaining,allocated,credit", [(100, 100, 0), (20, 20, 80), (0, 0, 100)])
-def test_booking_preserves_selection_and_overpayment_credit(store, remaining, allocated, credit):
+@pytest.mark.parametrize("remaining,allocated,duplicate", [(100, 100, 0), (20, 20, 80), (0, 0, 100)])
+def test_booking_preserves_selection_and_flags_duplicate_receipt(store, remaining, allocated, duplicate):
     asyncio.run(send())
     store.invoices.rows[0]["paid_amount"] = 100 - remaining
     link = {**store.rent_checkouts.rows[0], "method": "mope", "provider_id": "provider-a"}
@@ -1589,10 +1936,9 @@ def test_booking_preserves_selection_and_overpayment_credit(store, remaining, al
         assert body.invoice_ids == ["invoice-a"] and body.amount == 100
         assert body.mope_payment_request_id == "provider-a"
         assert kwargs["company_id"] == "company-a"
-        if remaining == 0:
-            assert kwargs["bank_statement_metadata"]["credit_remaining"] == 100
+        assert kwargs["bank_statement_metadata"]["rent_checkout_overpayment_review"] is True
         payment = {"id": "payment-a", "receipt_number": "B001", "company_id": "company-a",
-                   "allocations": [{"amount": allocated}], "credit_remaining": credit}
+                   "allocations": [{"amount": allocated}], "duplicate_receipt_amount": duplicate}
         await store.payments.insert_one(payment)
         return payment
     book = server_function("_book_rent_checkout", {
@@ -1600,6 +1946,29 @@ def test_booking_preserves_selection_and_overpayment_credit(store, remaining, al
         "_create_payment_doc": create,
     })
     assert asyncio.run(book(link))["receipt_number"] == "B001"
+
+
+@pytest.mark.parametrize("allocated,duplicate", [(100, 0), (80, 20), (0, 100)])
+def test_checkout_overpayment_is_reviewed_without_credit(store, allocated, duplicate):
+    async def allocate(_ids, _amount, *, payment_id, **_kwargs):
+        if allocated:
+            await store.payments.update_one({"id": payment_id}, {"$push": {"allocations": {"amount": allocated}}})
+        return allocated
+
+    create = server_function("_create_payment_doc", {
+        "Optional": Optional, "PaymentIn": PaymentIn, "db": store, "HTTPException": HTTPException,
+        "_next_receipt_number": AsyncMock(return_value="B001"), "new_id": lambda: "payment-a",
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now, "asyncio": asyncio,
+        "_allocate_payment_to_invoices": allocate,
+        "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+    })
+    asyncio.run(create(PaymentIn(tenant_id="tenant-a", amount=100, currency="SRD",
+                                method="mope", invoice_ids=["invoice-a"]), company_id="company-a",
+                       bank_statement_metadata={"rent_checkout_overpayment_review": True}))
+    payment = store.payments.rows[0]
+    assert payment.get("credit_remaining", 0) == 0
+    assert payment.get("duplicate_receipt_amount", 0) == duplicate
+    assert payment.get("duplicate_receipt_state") == ("review" if duplicate else None)
 
 
 def test_booking_does_not_report_success_for_silently_failed_allocations(store):
@@ -1968,6 +2337,10 @@ def test_review_overview_is_company_scoped_and_excludes_normal_pending_checkout(
     store.payments.rows.extend([
         {"id": "payment-review", "company_id": "company-a", "tenant_id": "tenant-a",
          "status": "allocation_review", "receipt_number": "B123"},
+        {"id": "payment-duplicate", "company_id": "company-a", "tenant_id": "tenant-a",
+         "status": "approved", "receipt_number": "B124", "duplicate_receipt_state": "review",
+         "duplicate_receipt_amount": 20, "currency": "SRD", "method": "ideal",
+         "stripe_payment_intent_id": "pi-duplicate"},
         {"id": "other-payment", "company_id": "company-b", "status": "allocation_review"},
     ])
     store.invoices.rows[0].update(
@@ -2012,12 +2385,42 @@ def test_review_overview_is_company_scoped_and_excludes_normal_pending_checkout(
     response = Response()
     result = asyncio.run(overview(response, USER))
     assert {row["id"] for row in result["items"]} == {
-        "checkout-review", "payment-review", "invoice-a", "plan-review",
+        "checkout-review", "payment-review", "payment-duplicate", "invoice-a", "plan-review",
         "interrupted-invoice", "interrupted-plan", "checkout-interrupted", "checkout-creating", "legacy-lock",
     }
     assert "secret" not in str(result) and "other-" not in str(result)
+    duplicate = next(row for row in result["items"] if row["id"] == "payment-duplicate")
+    assert duplicate["duplicate_receipt_amount"] == 20
+    assert duplicate["provider_reference"] == "pi-duplicate"
+    assert "handmatig terug" in duplicate["reason"]
     assert response.headers["Cache-Control"] == "no-store"
     assert result["truncated"] is False
+
+
+def test_manual_duplicate_refund_confirmation_is_scoped_audited_and_atomic(store):
+    store.payments.rows.append({
+        "id": "duplicate-a", "company_id": "company-a", "status": "approved",
+        "duplicate_receipt_state": "review", "duplicate_receipt_amount": 20, "currency": "SRD",
+    })
+    body = checkout.ConfirmDuplicateRefundIn(amount=20, currency="SRD")
+    for user in ({"company_id": "company-a", "role": "admin", "staff": True},
+                 {"company_id": "company-a", "role": "boekhouder"},
+                 {"company_id": "company-b", "role": "admin"}):
+        with pytest.raises(HTTPException):
+            asyncio.run(checkout.confirm_duplicate_refund("duplicate-a", body, user))
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.confirm_duplicate_refund(
+            "duplicate-a", checkout.ConfirmDuplicateRefundIn(amount=19, currency="SRD"), USER,
+        ))
+    assert store.payments.rows[0]["duplicate_receipt_state"] == "review"
+    assert asyncio.run(checkout.confirm_duplicate_refund("duplicate-a", body, {**USER, "id": "admin-a"})) == {"ok": True}
+    payment = store.payments.rows[0]
+    assert payment["duplicate_receipt_state"] == "refund_reported"
+    assert payment["duplicate_refund_reported_by"] == "admin-a"
+    assert payment["payment_audit"][-1]["action"] == "duplicate_refund_reported"
+    assert payment["payment_audit"][-1]["details"]["amount"] == 20
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.confirm_duplicate_refund("duplicate-a", body, USER))
 
 
 def test_invoice_correction_validation_error_releases_reservations(store):
@@ -2971,6 +3374,223 @@ def test_installment_checkout_uni5pay_books_only_after_confirmation(installment_
     checkout.uni5pay.consume_uni5pay_payment.assert_awaited_once()
 
 
+@pytest.mark.parametrize("invoice_total,cash_amount,expected_duplicate", [
+    (30, 30, 30), (50, 30, 10), (100, 30, 0), (50, 15, 0),
+])
+def test_installment_cash_then_online_allocates_balance_and_flags_excess(
+    installment_store, monkeypatch, invoice_total, cash_amount, expected_duplicate,
+):
+    store = installment_store
+    store.invoices.rows[0]["amount"] = invoice_total
+    store.payment_plans.rows[0]["total_amount"] = invoice_total
+    if invoice_total == 30:
+        store.payment_plan_installments.rows.pop()
+    else:
+        store.payment_plan_installments.rows[1]["amount"] = invoice_total - 30
+    asyncio.run(send_installments(store))
+    asyncio.run(start())
+    context = {
+        "db": store, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
+        "Optional": Optional, "List": List, "asyncio": asyncio,
+        "_next_receipt_number": AsyncMock(return_value="B002"), "new_id": lambda: "online-payment",
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+    }
+    for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
+                     "_create_payment_doc", "_book_rent_checkout"):
+        server_function(function, context)
+    monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(side_effect=context["_book_rent_checkout"]))
+    body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=True)
+
+    async def scenario():
+        plan = copy.deepcopy(store.payment_plans.rows[0])
+        async with checkout.cash_installment_checkout_claim(body, plan) as link:
+            await _deps.plan_payment_core["pay_checkout_cash"](plan, 1, link["id"], body.cash_request_id, amount=cash_amount)
+        assert store.payment_plans.rows[0]["payment_claim_id"] == link["id"]
+        with pytest.raises(HTTPException):
+            await checkout.cash_installment_checkout_risk(body, copy.deepcopy(store.payment_plans.rows[0]))
+        checkout._provider_tx.return_value.update(status="paid", amount_cents=3000)
+        return await checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0]), force=True)
+
+    result = asyncio.run(scenario())
+    assert result["status"] == "paid"
+    assert store.invoices.rows[0]["paid_amount"] == min(invoice_total, cash_amount + 30)
+    assert len(store.payments.rows) == 2
+    online = store.payments.rows[1]
+    assert online.get("duplicate_receipt_amount", 0) == expected_duplicate
+    assert online.get("duplicate_receipt_state") == ("review" if expected_duplicate else None)
+    assert not online.get("credit_remaining")
+    assert "payment_claim_id" not in store.payment_plans.rows[0]
+
+
+def test_installment_cash_requires_confirmation_and_preserves_claim_on_failure(installment_store, monkeypatch):
+    store = installment_store
+    asyncio.run(send_installments(store))
+    asyncio.run(start())
+    body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=False)
+
+    async def scenario():
+        plan = copy.deepcopy(store.payment_plans.rows[0])
+        with pytest.raises(HTTPException) as warning:
+            await checkout.cash_installment_checkout_risk(body, plan)
+        assert warning.value.detail["code"] == "online_payment_risk"
+        assert not store.payments.rows
+        body.acknowledge_online_payment_risk = True
+        store.payments.insert_one = AsyncMock(side_effect=RuntimeError("write failed"))
+        with pytest.raises(RuntimeError):
+            async with checkout.cash_installment_checkout_claim(body, plan) as link:
+                await _deps.plan_payment_core["pay_checkout_cash"](plan, 1, link["id"], body.cash_request_id, amount=30)
+
+    asyncio.run(scenario())
+    assert store.rent_checkouts.rows[0]["status"] == "review"
+    assert store.payment_plans.rows[0]["payment_claim_id"] == "checkout-0"
+    assert store.payment_plans.rows[0]["payment_claim_state"] == "review"
+
+
+@pytest.mark.parametrize("amount", [0.001, 31, float("nan")])
+def test_installment_cash_rejects_invalid_or_stale_amount(installment_store, amount):
+    store = installment_store
+    asyncio.run(send_installments(store))
+    asyncio.run(start())
+    plan = copy.deepcopy(store.payment_plans.rows[0])
+    with pytest.raises(HTTPException):
+        asyncio.run(_deps.plan_payment_core["pay_checkout_cash"](plan, 1, "checkout-0", "cash-request-0001", amount=amount))
+    assert not store.payments.rows
+
+
+def test_installment_cash_blocks_missing_invoice_or_claim(installment_store):
+    store = installment_store
+    asyncio.run(send_installments(store))
+    asyncio.run(start())
+    body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=True)
+    plan = copy.deepcopy(store.payment_plans.rows[0])
+    store.invoices.rows[0].pop("rent_checkout_reservation")
+    with pytest.raises(HTTPException):
+        asyncio.run(checkout.cash_installment_checkout_risk(body, plan))
+    assert not store.payments.rows
+
+
+def test_installment_cash_blocks_old_checkout_without_plan_invoice_snapshot(installment_store):
+    store = installment_store
+    asyncio.run(send_installments(store))
+    asyncio.run(start())
+    store.rent_checkouts.rows[0].pop("installment_plan_invoice_snapshot")
+    body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=True)
+    with pytest.raises(HTTPException, match="oudere online termijnverzoek"):
+        asyncio.run(checkout.cash_installment_checkout_risk(body, copy.deepcopy(store.payment_plans.rows[0])))
+    assert not store.payments.rows
+
+
+def test_installment_cash_attempts_stripe_cancellation(installment_store, monkeypatch):
+    store = installment_store
+
+    async def scenario():
+        await send_installments(store)
+        await start()
+        store.rent_checkouts.rows[0]["method"] = "creditcard"
+        cancel = AsyncMock()
+        monkeypatch.setattr(checkout, "admin_cancel_checkout", cancel)
+        plan = copy.deepcopy(store.payment_plans.rows[0])
+        body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=True)
+        async with checkout.cash_installment_checkout_claim(body, plan, "employee-a") as link:
+            await _deps.plan_payment_core["pay_checkout_cash"](plan, 1, link["id"], body.cash_request_id, amount=30)
+        await asyncio.sleep(0)
+        cancel.assert_awaited_once()
+        assert cancel.await_args.args[1]["active_company_id"] == "company-a"
+
+    asyncio.run(scenario())
+
+
+def test_installment_cash_blocks_checkout_without_linked_invoices(installment_store):
+    store = installment_store
+    store.payment_plans.rows[0]["invoice_ids"] = []
+    asyncio.run(send_installments(store))
+    asyncio.run(start())
+    body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=True)
+    with pytest.raises(HTTPException, match="geen gekoppelde facturen"):
+        asyncio.run(checkout.cash_installment_checkout_risk(body, copy.deepcopy(store.payment_plans.rows[0])))
+    assert not store.payments.rows
+
+
+def test_installment_online_status_started_before_cash_uses_updated_checkout(installment_store):
+    store = installment_store
+    asyncio.run(send_installments(store))
+    asyncio.run(start())
+    old_link = copy.deepcopy(store.rent_checkouts.rows[0])
+    body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=True)
+
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def provider(_link):
+            entered.set()
+            await release.wait()
+            return {"status": "paid", "amount_cents": 3000, "currency": "SRD"}
+
+        checkout._provider_tx.side_effect = provider
+        online = asyncio.create_task(checkout._sync(old_link, force=True))
+        await entered.wait()
+        plan = copy.deepcopy(store.payment_plans.rows[0])
+        async with checkout.cash_installment_checkout_claim(body, plan) as link:
+            await _deps.plan_payment_core["pay_checkout_cash"](plan, 1, link["id"], body.cash_request_id, amount=30)
+        release.set()
+        return await online
+
+    result = asyncio.run(scenario())
+    assert result["status"] == "paid"
+    booked_link = _deps.book_rent_checkout.await_args.args[0]
+    assert booked_link["cash_modified"] is True
+    assert booked_link["invoice_ids"] == ["invoice-a"]
+    assert len(store.payments.rows) == 1
+
+
+def test_installment_cash_online_allocation_across_multiple_plans(installment_store, monkeypatch):
+    from routes.installment_checkout import send_automatic_installment_checkout
+
+    store = installment_store
+    store.invoices.rows[0]["amount"] = 30
+    store.invoices.rows.append({**store.invoices.rows[0], "id": "invoice-b", "amount": 20})
+    store.payment_plans.rows[0]["total_amount"] = 30
+    store.payment_plans.rows.append({**store.payment_plans.rows[0], "id": "plan-b", "invoice_ids": ["invoice-b"], "total_amount": 20})
+    store.payment_plan_installments.rows.pop()
+    store.payment_plan_installments.rows.append({
+        "id": "overdue-b", "plan_id": "plan-b", "sequence": 1, "amount": 20,
+        "status": "pending", "due_date": "2000-02-01",
+    })
+    asyncio.run(send_automatic_installment_checkout(
+        store.tenants.rows[0], "company-a", "SRD", ["overdue", "overdue-b"], {},
+    ))
+    asyncio.run(start())
+    context = {
+        "db": store, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
+        "Optional": Optional, "List": List, "asyncio": asyncio,
+        "_next_receipt_number": AsyncMock(return_value="B002"), "new_id": lambda: "online-payment",
+        "iso": lambda date: date.isoformat(), "now_utc": checkout._now,
+        "_notify_tenant_payment": AsyncMock(), "_reconcile_power_after_payment": AsyncMock(),
+        "_sync_plan_installments_with_invoice": AsyncMock(),
+    }
+    for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
+                     "_create_payment_doc", "_book_rent_checkout"):
+        server_function(function, context)
+    monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(side_effect=context["_book_rent_checkout"]))
+    body = SimpleNamespace(method="contant", cash_request_id="cash-request-0001", acknowledge_online_payment_risk=True)
+
+    async def scenario():
+        plan = copy.deepcopy(store.payment_plans.rows[0])
+        async with checkout.cash_installment_checkout_claim(body, plan) as link:
+            await _deps.plan_payment_core["pay_checkout_cash"](plan, 1, link["id"], body.cash_request_id, amount=30)
+        checkout._provider_tx.return_value.update(status="paid", amount_cents=5000)
+        return await checkout._sync(copy.deepcopy(store.rent_checkouts.rows[0]), force=True)
+
+    result = asyncio.run(scenario())
+    assert result["status"] == "paid"
+    assert [invoice["paid_amount"] for invoice in store.invoices.rows] == [30, 20]
+    assert store.payments.rows[1]["duplicate_receipt_amount"] == 30
+    assert {row["invoice_id"] for row in store.payments.rows[1]["allocations"]} == {"invoice-b"}
+    assert all("payment_claim_id" not in plan for plan in store.payment_plans.rows)
+
+
 def test_installment_checkout_rejects_overlapping_plan_invoices(installment_store):
     store = installment_store
     store.payment_plans.rows.append({
@@ -3014,11 +3634,11 @@ def test_verified_checkout_allocates_fee_on_invoice_previously_marked_paid(store
     assert not store.payments.rows[0].get("credit_remaining")
 
 
-@pytest.mark.parametrize("paid_amounts,expected_credit,fee", [
+@pytest.mark.parametrize("paid_amounts,expected_duplicate,fee", [
     ((0, 0), 0, 0), ((20, 40), 60, 0), ((40, 60), 100, 0), ((10, 0), 10, 20),
 ])
 def test_verified_checkout_uses_real_invoice_allocation_and_preserves_every_cent(
-    store, monkeypatch, paid_amounts, expected_credit, fee,
+    store, monkeypatch, paid_amounts, expected_duplicate, fee,
 ):
     first = store.invoices.rows[0]
     first.update({"amount": 40, "amount_due": 40 + fee, "period_month": 11})
@@ -3059,8 +3679,10 @@ def test_verified_checkout_uses_real_invoice_allocation_and_preserves_every_cent
     assert result["status"] == "paid"
     payment = store.payments.rows[0]
     allocations = payment.get("allocations", [])
-    assert sum(item["amount"] for item in allocations) + payment.get("credit_remaining", 0) == 100 + fee
-    assert payment.get("credit_remaining", 0) == expected_credit
+    assert sum(item["amount"] for item in allocations) + payment.get("duplicate_receipt_amount", 0) == 100 + fee
+    assert payment.get("duplicate_receipt_amount", 0) == expected_duplicate
+    assert payment.get("credit_remaining", 0) == 0
+    assert payment.get("duplicate_receipt_state") == ("review" if expected_duplicate else None)
     assert {item["invoice_id"] for item in allocations} <= {"invoice-a", "invoice-b"}
     assert store.invoices.rows[2]["paid_amount"] == 0
     assert all(row["status"] == "paid" for row in store.invoices.rows[:2])
