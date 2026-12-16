@@ -19,6 +19,7 @@ import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
 import NumPad from '../../../components/NumPad';
 import { playApproveConfirm, playErrorBuzz, playSwoosh } from '../../../lib/tap-sounds';
 import KioskPaymentsDesktop from '../../../components/KioskPaymentsDesktop';
+import OnlineRentPayments from './OnlineRentPayments';
 
 // =====================================================================
 // Helpers
@@ -1282,6 +1283,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
   return (
     <div data-testid="payments-page" className={kioskLayout ? 'h-full w-full' : embedded ? 'space-y-4' : ''}>
       {!kioskLayout && <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants} />}
+      {!kioskLayout && !embedded && <OnlineRentPayments key={localStorage.getItem('active_company_id') || ''} />}
       {kioskLayout ? (
         <div className="h-full w-full bg-[#FF5C00] flex flex-col pt-[max(var(--kiosk-sat),12px)] md:pt-0"
           style={{ paddingLeft: '1.5vw', paddingRight: '1.5vw' }} data-testid="kiosk-payments-panel">

@@ -38,6 +38,114 @@ class StartIn(BaseModel):
     invoice_ids: list[str] | None = Field(default=None, min_length=1, max_length=60)
 
 
+def _checkout_admin(user: dict) -> str:
+    cid = _deps.company_id_of(user)
+    if not cid or user.get("staff") or user.get("role") not in {"admin", "owner", "superadmin"}:
+        raise HTTPException(403, "Alleen de beheerder kan online betalingen beheren.")
+    return cid
+
+
+def _admin_checkout(link: dict, tenant: dict) -> dict:
+    return {
+        "id": link["id"], "tenant_name": tenant.get("name") or "Onbekende huurder",
+        "kind": link.get("kind") or "huur", "status": link["status"],
+        "method": link.get("method"), "provider_reference": link.get("provider_id"),
+        "amount_cents": link.get("amount_cents"), "currency": link.get("currency"),
+        "attempted_at": link.get("attempted_at"),
+        "invoices": [{"invoice_number": row.get("invoice_number")}
+                     for row in link.get("invoice_snapshot") or []],
+        "can_cancel": link["status"] == "pending" and link.get("method") in {"creditcard", "ideal"},
+    }
+
+
+@router.get("/rent-checkouts/active")
+async def admin_active_checkouts(response: Response, offset: int = 0, user: dict = Depends(_deps.get_current_user)):
+    cid = _checkout_admin(user)
+    if offset < 0:
+        raise HTTPException(400, "Ongeldige pagina.")
+    _private(response)
+    rows = await _deps.db.rent_checkouts.find(
+        {"company_id": cid, "status": {"$in": ["pending", "creating", "processing", "review"]}},
+        {"_id": 0},
+    ).sort([("attempted_at", -1), ("id", 1)]).skip(offset).limit(51).to_list(51)
+    tenant_ids = list({row["tenant_id"] for row in rows[:50]})
+    tenants = await _deps.db.tenants.find(
+        {"company_id": cid, "id": {"$in": tenant_ids}}, {"_id": 0, "id": 1, "name": 1},
+    ).to_list(None)
+    by_id = {tenant["id"]: tenant for tenant in tenants}
+    return {"items": [_admin_checkout(row, by_id.get(row["tenant_id"], {})) for row in rows[:50]],
+            "has_more": len(rows) > 50}
+
+
+@router.post("/rent-checkouts/{checkout_id}/refresh")
+async def admin_refresh_checkout(checkout_id: str, user: dict = Depends(_deps.get_current_user)):
+    cid = _checkout_admin(user)
+    link = await _deps.db.rent_checkouts.find_one({"id": checkout_id, "company_id": cid}, {"_id": 0})
+    if not link:
+        raise HTTPException(404, "Online betaling niet gevonden.")
+    if link["status"] != "pending":
+        raise HTTPException(409, "Deze betaling kan niet automatisch worden gecontroleerd. Neem contact op met ondersteuning.")
+    result = await _sync(link, force=True)
+    return {"status": result["status"]}
+
+
+@router.post("/rent-checkouts/{checkout_id}/cancel")
+async def admin_cancel_checkout(checkout_id: str, user: dict = Depends(_deps.get_current_user)):
+    cid = _checkout_admin(user)
+    link = await _deps.db.rent_checkouts.find_one({"id": checkout_id, "company_id": cid}, {"_id": 0})
+    if not link:
+        raise HTTPException(404, "Online betaling niet gevonden.")
+    if link["status"] != "pending" or link.get("method") not in {"creditcard", "ideal"}:
+        raise HTTPException(409, "Deze betaling kan hier niet worden geannuleerd. Controleer de status bij de provider.")
+    claimed = await _deps.db.rent_checkouts.update_one(
+        {"id": checkout_id, "company_id": cid, "status": "pending", "attempt_id": link.get("attempt_id")},
+        {"$set": {"status": "processing", "attempted_at": _now(),
+                  "cancel_requested_at": _now(), "cancel_requested_by": user.get("id") or user.get("sub")}},
+    )
+    if not claimed.modified_count:
+        raise HTTPException(409, "De betaling wordt al verwerkt. Controleer de status voordat u opnieuw betaalt.")
+    error = None
+    try:
+        tx = await _provider_tx(link)
+        try:
+            matches_amount = mope._amount_to_cents(tx["amount"]) == link["amount_cents"]
+        except (KeyError, TypeError, ValueError, HTTPException):
+            matches_amount = False
+        if not matches_amount or tx.get("currency") != link["currency"]:
+            raise _ProviderMismatch(502, "De betaalgegevens komen niet overeen; controle is nodig.")
+        if tx.get("status") == "pending":
+            stripe_tx = await _deps.db.kiosk_stripe_payments.find_one(
+                {"payment_intent_id": link["provider_id"], "company_id": cid, "tenant_id": link["tenant_id"]},
+                {"_id": 0},
+            )
+            if not stripe_tx:
+                raise HTTPException(502, "De Stripe-betaling is niet gevonden.")
+            company = await cards._cfg_doc(cid)
+            key = ((company.get("stripe_config") or {}).get(stripe_tx["mode"]) or {}).get("secret_key")
+            if not key:
+                raise HTTPException(502, "De Stripe-sleutel voor deze betaling ontbreekt.")
+            await asyncio.to_thread(stripe.PaymentIntent.cancel, link["provider_id"], api_key=key)
+    except stripe.error.StripeError as exc:
+        log.warning("Stripe-annulering niet bevestigd voor checkout %s", checkout_id, exc_info=True)
+        error = HTTPException(502, "Annulering is niet bevestigd. Controleer de status voordat u opnieuw betaalt.")
+    except Exception as exc:
+        error = exc
+    restored = await _deps.db.rent_checkouts.update_one(
+        {"id": checkout_id, "company_id": cid, "status": "processing", "attempt_id": link.get("attempt_id")},
+        {"$set": {"status": "pending", "attempted_at": link.get("attempted_at") or _now()},
+         "$unset": {"last_checked": ""}},
+    )
+    if not restored.modified_count:
+        raise HTTPException(502, "De betaalstatus vereist controle. Betaal niet opnieuw.")
+    if error:
+        if isinstance(error, _ProviderMismatch):
+            await _mark_provider_mismatch(link)
+        raise error
+    current = await _deps.db.rent_checkouts.find_one({"id": checkout_id, "company_id": cid}, {"_id": 0})
+    result = await _sync(current)
+    return {"status": result["status"]}
+
+
 def _now():
     return datetime.now(timezone.utc)
 
@@ -386,15 +494,16 @@ async def _mark_provider_mismatch(link: dict):
     log.error("Betaalgegevens komen niet overeen; controle vereist: checkout %s", link["id"])
 
 
-async def _sync(link: dict):
+async def _sync(link: dict, *, force: bool = False):
     if link["status"] not in {"pending", "paid"} or (link["status"] == "paid" and link.get("live_update_sent")):
         return link
-    claim = await _deps.db.rent_checkouts.update_one(
-        {"id": link["id"], "status": link["status"], "attempt_id": link.get("attempt_id"), "$or": [
+    check_query = {"id": link["id"], "status": link["status"], "attempt_id": link.get("attempt_id")}
+    if not force:
+        check_query["$or"] = [
             {"last_checked": {"$exists": False}}, {"last_checked": {"$lte": time.time() - 4}},
-        ]}, {"$set": {"last_checked": time.time()}},
-    )
-    if not claim.modified_count:
+        ]
+    claim = await _deps.db.rent_checkouts.update_one(check_query, {"$set": {"last_checked": time.time()}})
+    if not claim.matched_count:
         return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
     if link["status"] == "paid":
         await _publish_paid(link)
@@ -415,6 +524,12 @@ async def _sync(link: dict):
     if actual != expected or tx.get("currency") != link["currency"] or not tx.get("status"):
         await _mark_provider_mismatch(link)
         raise HTTPException(502, "De betaling komt niet overeen met deze huur-checkout. Betaal niet opnieuw en neem contact op met uw verhuurder.")
+    if link["method"] == "mope" and tx["status"] == "expired":
+        await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "status": "pending", "attempt_id": link.get("attempt_id")},
+            {"$set": {"status": "review", "review_reason": "mope_expiry_unconfirmed"}},
+        )
+        return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
     if tx["status"] in {"cancelled", "canceled", "expired", "failed"}:
         claim = await _deps.db.rent_checkouts.update_one(
             {"id": link["id"], "status": "pending", "attempt_id": link.get("attempt_id")},
@@ -424,10 +539,12 @@ async def _sync(link: dict):
             return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
         try:
             await _release_invoices(link)
-            await _deps.db.rent_checkouts.update_one(
+            saved = await _deps.db.rent_checkouts.update_one(
                 {"id": link["id"], "status": "processing", "attempt_id": link.get("attempt_id")},
                 {"$set": {"status": "failed"}},
             )
+            if not saved.matched_count:
+                raise HTTPException(409, "De checkoutstatus is tijdens het vrijgeven gewijzigd; controleer de betaling.")
         except Exception:
             await _deps.db.rent_checkouts.update_one(
                 {"id": link["id"], "status": "processing", "attempt_id": link.get("attempt_id")},
