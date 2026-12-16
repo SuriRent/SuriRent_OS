@@ -10,6 +10,7 @@ import { loadStripe } from '@stripe/stripe-js';
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { Loader2, CheckCircle, AlertCircle, Lock, CreditCard, Landmark, ChevronRight } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
+import { invoiceCheckoutApi } from '../lib/invoice-checkout';
 import { useAuth } from '../lib/auth';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
@@ -24,10 +25,12 @@ const getStripe = (pk) => {
 const METHOD_LABEL = { card: 'Creditcard', ideal: 'iDEAL' };
 const euro = (cents) => (cents / 100).toLocaleString('nl-NL', { style: 'currency', currency: 'EUR' });
 
-async function pollPaid(intentId, tries = 20, expectedInvoiceId) {
+async function pollPaid(intentId, tries = 20, expectedInvoiceId, guestToken) {
   for (let i = 0; i < tries; i++) {
     try {
-      const { data } = await api.get(`/saas-stripe/intent-status/${intentId}`);
+      const guest = guestToken && invoiceCheckoutApi(expectedInvoiceId, guestToken);
+      const { data } = guest ? await api.get(guest.status('stripe', intentId), guest.options)
+        : await api.get(`/saas-stripe/intent-status/${intentId}`);
       if (expectedInvoiceId && !(data.invoice_ids || [data.invoice_id]).includes(expectedInvoiceId)) return 'mismatch';
       if (data.status === 'paid') return 'paid';
       if (data.status === 'failed' || data.status === 'canceled') return data.status;
@@ -37,7 +40,7 @@ async function pollPaid(intentId, tries = 20, expectedInvoiceId) {
   return 'timeout';
 }
 
-function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId, registrationPaymentLayout = false }) {
+function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId, guestToken, registrationPaymentLayout = false }) {
   const formId = useId();
   const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
   const stripe = useStripe();
@@ -72,7 +75,7 @@ function CheckoutForm({ intent, onDone, onFailure, returnUrl, expectedInvoiceId,
       setPaying(false);
       return;
     }
-    const res = await pollPaid(intent.payment_intent_id, 20, expectedInvoiceId);
+    const res = await pollPaid(intent.payment_intent_id, 20, expectedInvoiceId, guestToken);
     if (res === 'paid') { onDone(); return; }
     if (res !== 'timeout' && res !== 'mismatch' && onFailure) { onFailure('Betaling is niet gelukt — probeer het opnieuw.'); return; }
     setErr(res === 'timeout'
@@ -142,7 +145,7 @@ function Shell({ children, onBack, step, wide = false }) {
   );
 }
 
-export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, returnUrl, registration = false, registrationPaymentLayout = false } = {}) {
+export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, method: suppliedMethod, onBack, onFailure, returnUrl, registration = false, registrationPaymentLayout = false, guestToken } = {}) {
   const { invoiceId: routeInvoiceId } = useParams();
   const invoiceId = suppliedInvoiceId || routeInvoiceId;
   const [params] = useSearchParams();
@@ -176,7 +179,7 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
     if (returnedPi) {
       // Terug van iDEAL/3DS-redirect: status controleren i.p.v. nieuwe betaling
       (async () => {
-        const res = await pollPaid(returnedPi, 15, registration ? invoiceId : undefined);
+        const res = await pollPaid(returnedPi, 15, registration ? invoiceId : undefined, guestToken);
         setChecking(false);
         if (res === 'paid') setDone(true);
         else if (res !== 'timeout' && res !== 'mismatch' && onFailure) onFailure('De betaling is geannuleerd of mislukt. U kunt het opnieuw proberen.');
@@ -194,13 +197,15 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
         if (invoiceId === 'alle') body.all_open = true;
         else if (invoiceId === 'selectie' && ids.length) body.invoice_ids = ids;
         else if (invoiceId && invoiceId !== 'open') body.invoice_id = invoiceId;
-        const { data } = await api.post('/saas-stripe/create-intent', body);
+        const guest = guestToken && invoiceCheckoutApi(invoiceId, guestToken).payment('stripe', method);
+        const { data } = guest ? await api.post(guest.url, guest.body, guest.options)
+          : await api.post('/saas-stripe/create-intent', body);
         setIntent(data);
       } catch (e) {
         setErr(e?.response?.data?.detail || 'Kon betaling niet starten.');
       }
     })();
-  }, [invoiceId, method, returnedPi]);
+  }, [invoiceId, method, returnedPi, guestToken]);
 
   if (done) {
     return (
@@ -266,7 +271,7 @@ export default function SaaSStripeCheckout({ invoiceId: suppliedInvoiceId, metho
     },
   }}>
     <CheckoutForm intent={intent} onDone={() => setDone(true)} onFailure={onFailure} returnUrl={returnUrl}
-      expectedInvoiceId={registration ? invoiceId : undefined} registrationPaymentLayout={styledCheckout} />
+      expectedInvoiceId={registration ? invoiceId : undefined} guestToken={guestToken} registrationPaymentLayout={styledCheckout} />
   </Elements>;
   if (styledCheckout) {
     return (

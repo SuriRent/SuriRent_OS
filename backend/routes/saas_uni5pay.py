@@ -146,7 +146,8 @@ def _safe_return_path(value: Optional[str]) -> str:
         return "/admin/mijn_abonnement"
     parsed = urlsplit(value)
     registration_path = re.fullmatch(r"/saas/registration-payment/[A-Za-z0-9_-]+", parsed.path)
-    if registration_path and not (parsed.scheme or parsed.netloc or parsed.query or parsed.fragment):
+    invoice_checkout_path = re.fullmatch(r"/saas/factuur-betalen/[A-Za-z0-9_-]+", parsed.path)
+    if (registration_path or invoice_checkout_path) and not (parsed.scheme or parsed.netloc or parsed.query or parsed.fragment):
         return parsed.path
     kiosk_path = re.fullmatch(r"/(?:(?:c/)?[A-Za-z0-9_-]+/)?kiosk/?", parsed.path)
     kiosk_invoice = parse_qs(parsed.query).get("subscription_checkout", [])
@@ -180,7 +181,7 @@ def _callback_urls(transaction_id: str, return_to: Optional[str]) -> tuple[str, 
             f"{app_origin}{failure_path}",
             f"{backend_origin}/api/saas-uni5pay/notify",
         )
-    if return_path.startswith("/saas/registration-payment/"):
+    if return_path.startswith(("/saas/registration-payment/", "/saas/factuur-betalen/")):
         success_params = urlencode({"provider": "uni5pay", "transaction_id": transaction_id, "provider_return": "success"})
         failure_params = urlencode({"provider": "uni5pay", "transaction_id": transaction_id, "provider_return": "failure"})
         return (
@@ -417,6 +418,10 @@ async def _create_invoice_payment(body: Uni5PayCreateIn, user: dict, invoices: l
         expected = f"/saas/registration-payment/{invoices[0]['id']}" if len(invoices) == 1 else ""
         if return_to != expected:
             raise HTTPException(400, "De registratie-factuur komt niet overeen met de betaling.")
+    if return_to and return_to.startswith("/saas/factuur-betalen/"):
+        expected = f"/saas/factuur-betalen/{invoices[0]['id']}" if len(invoices) == 1 else ""
+        if return_to != expected:
+            raise HTTPException(400, "De factuur komt niet overeen met de betaling.")
     if return_to and parse_qs(urlsplit(return_to).query).get("subscription_checkout"):
         kiosk_invoice = parse_qs(urlsplit(return_to).query)["subscription_checkout"]
         if (_safe_return_path(return_to) != return_to or len(invoices) != 1

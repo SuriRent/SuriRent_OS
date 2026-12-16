@@ -2,11 +2,12 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
+import { invoiceCheckoutApi } from '../lib/invoice-checkout';
 import { downloadRegistrationCredentialsPdf, getPendingRegistrationInvoiceId } from '../lib/registrationCredentialsPdf';
 import RegistrationShell, { EmbeddedRegistrationCheckout } from '../components/RegistrationShell';
 import RegistrationPaymentLayout from '../components/RegistrationPaymentLayout';
 
-export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoStart = false, registrationLinkLayout = false, registrationInvoice }) {
+export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoStart = false, registrationLinkLayout = false, registrationInvoice, guestToken }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const embeddedCheckout = useContext(EmbeddedRegistrationCheckout);
@@ -22,7 +23,9 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
   const checkStatus = useCallback(async () => {
     setBusy(true);
     try {
-      const { data } = await api.get(`/saas-mope/payment-status/${encodeURIComponent(transactionId)}`);
+      const guest = guestToken && invoiceCheckoutApi(invoiceId, guestToken);
+      const { data } = guest ? await api.get(guest.status('mope', transactionId), guest.options)
+        : await api.get(`/saas-mope/payment-status/${encodeURIComponent(transactionId)}`);
       if (!(data.invoice_ids || []).includes(invoiceId)) {
         setError('Deze betaling hoort niet bij deze factuur. Neem contact op met support.');
         return 'error';
@@ -35,7 +38,7 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
       setError(formatError(e, 'De Mopé-betaalstatus kon niet worden gecontroleerd.'));
       return 'error';
     } finally { setBusy(false); }
-  }, [invoiceId, onFailure, transactionId]);
+  }, [invoiceId, onFailure, transactionId, guestToken]);
 
   useEffect(() => {
     if (!transactionId) return undefined;
@@ -63,13 +66,15 @@ export default function SaaSMopeCheckout({ invoiceId, onBack, onFailure, autoSta
   const start = useCallback(async () => {
     setBusy(true); setError('');
     try {
-      const { data } = await api.post('/saas-mope/create-payment', { invoice_id: invoiceId });
+      const guest = guestToken && invoiceCheckoutApi(invoiceId, guestToken).payment('mope', 'link');
+      const { data } = guest ? await api.post(guest.url, guest.body, guest.options)
+        : await api.post('/saas-mope/create-payment', { invoice_id: invoiceId });
       window.location.assign(data.payment_url);
     } catch (e) {
       setError(formatError(e, 'De Mopé-betaling kon niet worden gestart.'));
       setBusy(false);
     }
-  }, [invoiceId]);
+  }, [invoiceId, guestToken]);
 
   useEffect(() => {
     if (!autoStart || transactionId || started.current) return;

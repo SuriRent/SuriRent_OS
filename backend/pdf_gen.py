@@ -21,7 +21,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
-    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image,
+    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image, Flowable,
 )
 
 # =====================================================================
@@ -2100,27 +2100,49 @@ def invoice_pdf(invoice: dict, tenant: dict, apartment: dict, payments: list) ->
 
 # ============== SaaS subscription invoice PDF ==============
 def saas_invoice_pdf(invoice: dict, company: dict, saas_provider: dict | None = None) -> bytes:
-    """PDF factuur van de SaaS-eigenaar (SuriRent) naar een klant-bedrijf.
-    Gebruikt zelfde brand-stijl als andere PDFs. Optioneel `saas_provider`
-    dict {name, address, ...} voor de header; anders defaults.
-    """
-    s = _styles()
+    """PDF factuur van SuriRent naar een klant-bedrijf."""
     el = []
     accent = _accent_color(invoice)
-    # Force brand-header met SaaS eigenaar (default SuriRent) als afzender.
+    navy = colors.HexColor("#15243B")
+    muted = colors.HexColor("#64748B")
+    border = colors.HexColor("#E2E8F0")
+    soft = colors.HexColor("#F8FAFC")
+    body = ParagraphStyle("SaasInvoiceBody", fontName="Helvetica", fontSize=9, leading=13, textColor=navy)
+    small = ParagraphStyle("SaasInvoiceSmall", parent=body, fontSize=8, leading=11, textColor=muted)
+    section = ParagraphStyle("SaasInvoiceSection", parent=body, fontName="Helvetica-Bold", fontSize=12, leading=16, spaceAfter=7)
+    amount_style = ParagraphStyle("SaasInvoiceAmount", parent=body, alignment=2, fontName="Helvetica-Bold")
+
+    def paragraph(value, style=body):
+        return Paragraph(html.escape(str(value if value is not None else "")), style)
+
+    def card(rows, widths):
+        table = Table(rows, colWidths=widths, repeatRows=0)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), soft),
+            ("BOX", (0, 0), (-1, -1), 0.6, border),
+            ("LINEBELOW", (0, 0), (-1, -2), 0.4, border),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        return table
+
     header_doc = {
         "company_name": (saas_provider or {}).get("name", "SuriRent N.V."),
         "company_address": (saas_provider or {}).get("address", "Paramaribo, Suriname"),
         "company_email": (saas_provider or {}).get("email", ""),
         "company_phone": (saas_provider or {}).get("phone", ""),
     }
-    _brand_header(el, header_doc)
-
     inv_nr = invoice.get("id", "")[:8].upper()
     invoice_number = invoice.get("invoice_number") or f"INV-{inv_nr}"
-    _brand_title(el, "SaaS Factuur", invoice_number)
-
     cur = invoice.get("currency", "SRD")
+    total = float(invoice.get("amount", 0) or 0)
+    paid_amount = float(invoice.get("paid_amount") or 0)
+    balance_due = float(invoice.get("balance_due", max(total - paid_amount, 0)))
+    partially_paid = paid_amount > 0 and balance_due > 0
+    settled = not partially_paid and (invoice.get("status") == "paid" or balance_due <= 0)
     plan_label = str(invoice.get("plan", "")).capitalize() or "Abonnement"
     kind_label = (
         "Historische verzamelfactuur" if invoice.get("master_invoice")
@@ -2128,28 +2150,84 @@ def saas_invoice_pdf(invoice: dict, company: dict, saas_provider: dict | None = 
         else "Pakketwijziging" if invoice.get("kind") == "plan_change" else "Abonnement"
     )
 
-    _two_col_block(el, [
-        ("Factuurdatum", _fmt_date_nl(invoice.get("created_at"))),
-        ("Klant", company.get("name", "")),
-        ("Klant slug", f"/{company.get('slug', '')}"),
-        ("Plan", plan_label),
-    ], gap_after=10, accent=accent)
-
     period_start = _fmt_date_nl(invoice.get("period_start"))
     period_end = _fmt_date_nl(invoice.get("period_end"))
-    _two_col_block(el, [
-        ("Periode", f"{period_start} → {period_end}"),
-        ("Vervaldatum", _fmt_date_nl(invoice.get("due_date") or invoice.get("period_end"))),
-        ("Type", kind_label),
-        ("Termijn", (
-            f"{invoice.get('installment_seq')}/{invoice.get('installment_total')}"
-            if invoice.get("kind") == "installment" else "—"
-        )),
-    ], gap_after=14, accent=accent)
+    class InvoiceHeader(Flowable):
+        def __init__(self):
+            super().__init__()
+            self.width, self.height = 160 * mm, 37 * mm
 
-    # Specificatie
-    el.append(Paragraph("SPECIFICATIE", s["SectionHead"]))
-    el.append(Spacer(1, 4))
+        def draw(self):
+            canvas = self.canv
+            canvas.setFillColor(accent)
+            canvas.setFont("Helvetica-Bold", 26)
+            canvas.drawString(0, 24 * mm, "FACTUUR")
+            canvas.setFillColor(muted)
+            canvas.setFont("Helvetica", 9)
+            canvas.drawString(0, 18 * mm, "Abonnement & verhuurbeheer")
+            canvas.setFillColor(accent)
+            wave = canvas.beginPath()
+            wave.moveTo(94 * mm, self.height)
+            wave.curveTo(90 * mm, 28 * mm, 99 * mm, 10 * mm, 116 * mm, 7 * mm)
+            wave.curveTo(136 * mm, 3 * mm, 146 * mm, 19 * mm, self.width, 12 * mm)
+            wave.lineTo(self.width, self.height)
+            wave.close()
+            canvas.drawPath(wave, fill=1, stroke=0)
+            canvas.setFillColor(navy)
+            wave = canvas.beginPath()
+            wave.moveTo(99 * mm, self.height)
+            wave.curveTo(104 * mm, 31 * mm, 102 * mm, 10 * mm, 117 * mm, 9 * mm)
+            wave.curveTo(133 * mm, 7 * mm, 142 * mm, 20 * mm, self.width, 13 * mm)
+            wave.lineTo(self.width, self.height)
+            wave.close()
+            canvas.drawPath(wave, fill=1, stroke=0)
+            canvas.setFillColor(colors.white)
+            canvas.setFont("Helvetica-Bold", 16)
+            canvas.drawCentredString(132 * mm, 24 * mm, "SuriRent")
+            canvas.setFont("Helvetica", 7)
+            canvas.drawCentredString(132 * mm, 20 * mm, "VERHUUR OVERZICHTELIJK GEREGELD")
+
+    el.append(InvoiceHeader())
+    el.append(Spacer(1, 10))
+    key_style = ParagraphStyle("SaasInvoiceKey", parent=small, fontName="Helvetica-Bold", textColor=accent)
+    customer_name = ParagraphStyle("SaasInvoiceCustomer", parent=body, fontName="Helvetica-Bold", fontSize=14, leading=19)
+    details_table = Table([[
+        [paragraph("FACTUUR VOOR", key_style), Spacer(1, 5),
+         paragraph(company.get("name", ""), customer_name),
+         paragraph(f"/{company.get('slug', '')}", small)],
+        [paragraph("FACTUURGEGEVENS", key_style), Spacer(1, 5),
+         paragraph(f"Factuurnummer: {invoice_number}", body),
+         paragraph(f"Factuurdatum: {_fmt_date_nl(invoice.get('created_at'))}", body),
+         paragraph(f"Vervaldatum: {_fmt_date_nl(invoice.get('due_date') or invoice.get('period_end'))}", body),
+         paragraph(f"Status: {'VOLDAAN' if settled else 'OPENSTAAND'}", body),
+         paragraph(f"Type: {kind_label}", body),
+         paragraph(f"Termijn: {invoice.get('installment_seq')}/{invoice.get('installment_total')}"
+                   if invoice.get("kind") == "installment" else "Termijn: —", body)],
+    ]], colWidths=[80 * mm, 80 * mm])
+    details_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    el.append(details_table)
+    el.append(Spacer(1, 18))
+    el.append(paragraph("Uw abonnement", section))
+    el.append(paragraph(f"Pakket: {plan_label}   |   Periode: {period_start} – {period_end}", small))
+    el.append(Spacer(1, 10))
+    table_header = Table([[
+        paragraph("OMSCHRIJVING", ParagraphStyle("SaasInvoiceTableHeading", parent=small, fontName="Helvetica-Bold", textColor=colors.white)),
+        paragraph("BEDRAG", ParagraphStyle("SaasInvoiceTableHeadingAmount", parent=small, fontName="Helvetica-Bold", textColor=colors.white, alignment=2)),
+    ]], colWidths=[110 * mm, 50 * mm])
+    table_header.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), navy),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    el.append(table_header)
     desc = f"{kind_label} · {plan_label} · {period_start} – {period_end}"
     charges = invoice.get("charge_history") or []
     spec_data = []
@@ -2158,57 +2236,76 @@ def saas_invoice_pdf(invoice: dict, company: dict, saas_provider: dict | None = 
         charge_end = _fmt_date_nl(charge.get("period_end"))
         charge_desc = f"{str(charge.get('kind') or 'Abonnement').replace('_', ' ').capitalize()} · {charge_start} – {charge_end}"
         spec_data.append([
-            Paragraph(charge_desc, s["Body"]),
-            Paragraph(_fmt_money(charge.get("amount", 0), cur), s["AmountValue"]),
+            paragraph(charge_desc),
+            paragraph(_fmt_money(charge.get("amount", 0), cur), amount_style),
         ])
     if not spec_data:
         spec_data.append([
-            Paragraph(desc, s["Body"]),
-            Paragraph(_fmt_money(invoice.get("amount", 0), cur), s["AmountValue"]),
+            paragraph(desc),
+            paragraph(_fmt_money(invoice.get("amount", 0), cur), amount_style),
         ])
-    t = Table(spec_data, colWidths=[120 * mm, 50 * mm])
-    t.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ("LINEBELOW", (0, 0), (-1, -1), 0.4, _hairline_color(accent)),
-    ]))
-    el.append(t)
+    el.append(card(spec_data, [110 * mm, 50 * mm]))
     el.append(Spacer(1, 14))
 
-    total = float(invoice.get("amount", 0) or 0)
-    _amount_block(el, "Totaal", total, cur, accent=accent)
-    el.append(Spacer(1, 4))
-    paid_amount = float(invoice.get("paid_amount") or 0)
-    balance_due = float(invoice.get("balance_due", max(total - paid_amount, 0)))
-    if paid_amount > 0 and balance_due > 0:
-        _status_row(el, "Reeds betaald", _fmt_money(paid_amount, cur), is_paid=True, accent=accent)
-        _status_row(el, "Nog te betalen", _fmt_money(balance_due, cur), is_paid=False, accent=accent)
-    elif invoice.get("status") == "paid" or balance_due <= 0:
-        _status_row(el, "Status", "VOLDAAN", is_paid=True, accent=accent)
-        if invoice.get("paid_at"):
-            el.append(Spacer(1, 4))
-            el.append(Paragraph(
-                f"Ontvangen op {_fmt_date_nl(invoice.get('paid_at'))}.",
-                s["Small"]
-            ))
+    totals = [("Totaal", _fmt_money(total, cur))]
+    if partially_paid:
+        totals.extend([("Reeds betaald", _fmt_money(paid_amount, cur)), ("Nog te betalen", _fmt_money(balance_due, cur))])
+    elif settled:
+        totals.append(("Status", "VOLDAAN"))
     else:
-        _status_row(el, "Nog te betalen", _fmt_money(balance_due, cur), is_paid=False, accent=accent)
-
-    el.append(Spacer(1, 16))
-    el.append(Paragraph(
+        totals.append(("Nog te betalen", _fmt_money(balance_due, cur)))
+    total_rows = [[paragraph(label, small), paragraph(value, amount_style)] for label, value in totals]
+    totals_table = Table(total_rows, colWidths=[58 * mm, 46 * mm], hAlign="RIGHT")
+    totals_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+        ("LINEABOVE", (0, -1), (-1, -1), 1.2, accent),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#FFF4EC")),
+    ]))
+    el.append(totals_table)
+    if invoice.get("paid_at") and settled:
+        el.append(Spacer(1, 4))
+        el.append(paragraph(f"Ontvangen op {_fmt_date_nl(invoice.get('paid_at'))}.", small))
+    el.append(Spacer(1, 14))
+    el.append(paragraph(
         f"Gelieve dit bedrag uiterlijk op {_fmt_date_nl(invoice.get('due_date')) or 'de vermelde betaaldeadline'} te voldoen via bankoverschrijving of "
         "Uni5Pay. Vermeld de factuurreferentie bij uw betaling.",
-        s["Small"]
+        small,
     ))
-
+    closed_statuses = {"paid", "superseded", "cancelled", "void", "merged", "archived"}
+    invoice_id = str(invoice.get("id") or "")
+    if invoice_id and invoice.get("status") not in closed_statuses and balance_due > 0:
+        from saas_invoice_access import invoice_payment_url
+        payment_url = invoice_payment_url(invoice_id, invoice.get("company_id") or company.get("id") or "")
+        link_style = ParagraphStyle("SaasInvoicePayLink", parent=body, fontName="Helvetica-Bold",
+                                    textColor=colors.white, alignment=1, fontSize=10, leading=14)
+        button = Table([[paragraph("Betaal uw factuur", link_style)]],
+                       colWidths=[55 * mm], hAlign="LEFT")
+        button.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), accent),
+            ("HREF", (0, 0), (-1, -1), payment_url),
+            ("TOPPADDING", (0, 0), (-1, -1), 10),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+        ]))
+        el.append(Spacer(1, 12))
+        el.append(button)
+        el.append(Spacer(1, 5))
+        el.append(paragraph("Betaal zonder inloggen. Deze persoonlijke betaallink is 180 dagen geldig.", small))
+    el.append(Spacer(1, 8))
+    contact = [header_doc["company_name"], header_doc["company_address"]]
+    if header_doc["company_phone"]:
+        contact.append(f"Tel: {header_doc['company_phone']} | WhatsApp: {header_doc['company_phone']}")
+    if header_doc["company_email"]:
+        contact.append(header_doc["company_email"])
+    el.append(paragraph(" · ".join(str(part) for part in contact if part), small))
     _verification_footer(
         el, invoice_number, header_doc["company_name"], header_doc["company_address"],
         total, cur, company.get("id", ""),
     )
-    return _build(el)
+    return _build(el, with_bg=False)
 
 
 # ============== Deposit refund PDF ==============
@@ -2323,140 +2420,172 @@ def _make_qr_png(url: str, size_px: int = 360) -> bytes:
     return buf.getvalue()
 
 
-def onboarding_pdf(*, company_name: str, contact_name: str, email: str,
+def onboarding_pdf(*, company_name: str, contact_name: str, email: str, password: str,
                    plan_name: str, plan_price_text: str,
-                   login_url: str, subdomain_url: str | None,
+                   login_url: str, app_url: str, company_slug: str,
+                   allow_marketing_site: bool, subdomain_url: str | None,
                    kiosk_pin: str | None,
                    primary_hex: str = "#FF5C00", trial: bool = True) -> bytes:
-    """Premium onboarding PDF — login info + QR code + iOS/Android install steps.
-    Sent as attachment to the welcome email."""
-    from reportlab.platypus import Image as RLImage
-    s = _styles()
+    """Create the welcome email's onboarding PDF."""
     accent = colors.HexColor(primary_hex) if primary_hex.startswith("#") else ORANGE
+    navy = colors.HexColor("#15243B")
+    muted = colors.HexColor("#64748B")
+    border = colors.HexColor("#E2E8F0")
+    soft = colors.HexColor("#F8FAFC")
+    body = ParagraphStyle("WelcomeBody", fontName="Helvetica", fontSize=9, leading=13, textColor=navy)
+    small = ParagraphStyle("WelcomeSmall", parent=body, fontSize=8, leading=11, textColor=muted)
+    label = ParagraphStyle("WelcomeLabel", parent=small, fontName="Helvetica-Bold", fontSize=8)
+    section = ParagraphStyle("WelcomeSection", parent=body, fontName="Helvetica-Bold", fontSize=12, leading=16, spaceAfter=7)
+    link_style = ParagraphStyle("WelcomeLink", parent=body, fontSize=9, leading=13, textColor=accent, wordWrap="CJK")
     elements = []
 
-    # Title
-    elements.append(Paragraph(
-        f'<font color="{accent.hexval()}">Welkom bij SuriRent!</font>', s["H1Orange"]
-    ))
-    elements.append(Paragraph(
-        f"Uw eigen Vastgoed-omgeving voor <b>{company_name}</b> is klaar.",
-        s["Sub"],
-    ))
-    elements.append(Spacer(1, 8))
+    def paragraph(value, style=body):
+        return Paragraph(html.escape(str(value or "")), style)
 
-    # Two-column layout: QR (left) + Login info (right)
-    qr_png = _make_qr_png(login_url, size_px=360)
-    qr_img = RLImage(io.BytesIO(qr_png), width=55 * mm, height=55 * mm)
-
-    info_rows = [
-        ["Bedrijf", company_name],
-        ["Contactpersoon", contact_name],
-        ["E-mailadres", email],
-        ["Wachtwoord", "(zoals opgegeven bij registratie)"],
-    ]
-    if kiosk_pin:
-        info_rows.append(["Kiosk PIN", kiosk_pin])
-    info_rows.append(["Pakket", plan_name])
-    info_rows.append(["Prijs", plan_price_text])
-    if trial:
-        info_rows.append(["Proefperiode", "14 dagen gratis"])
-
-    info_table = Table(info_rows, colWidths=[35 * mm, 75 * mm])
-    info_table.setStyle(TableStyle([
-        ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ("TEXTCOLOR", (0, 0), (0, -1), MUTED),
-        ("TEXTCOLOR", (1, 0), (1, -1), DARK),
-        ("FONTNAME", (1, 0), (1, -1), "Helvetica-Bold"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("LINEBELOW", (0, 0), (-1, -2), 0.4, LIGHT),
-    ]))
-
-    qr_caption = Paragraph(
-        '<para align="center"><font size="8" color="#6b7280">Scan om direct in te loggen</font></para>',
-        s["Body"],
-    )
-    qr_block = Table([[qr_img], [qr_caption]], colWidths=[60 * mm])
-    qr_block.setStyle(TableStyle([
-        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("BOX", (0, 0), (-1, -1), 0.5, LIGHT),
-        ("BACKGROUND", (0, 0), (-1, -1), colors.white),
-        ("TOPPADDING", (0, 0), (-1, -1), 10),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
-    ]))
-
-    top = Table([[qr_block, info_table]], colWidths=[65 * mm, 115 * mm])
-    top.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
-    elements.append(top)
-
-    elements.append(Spacer(1, 14))
-    elements.append(Paragraph("UW LOGIN LINK", s["SectionHead"]))
-    elements.append(Paragraph(
-        f'<font color="{accent.hexval()}"><b><link href="{login_url}">{login_url}</link></b></font>',
-        ParagraphStyle("Link", parent=s["Body"], fontSize=10, leading=13, wordWrap="CJK"),
-    ))
-    if subdomain_url:
-        # Legacy parameter — subdomein-feature is verwijderd. Genegeerd.
-        pass
-
-    elements.append(Spacer(1, 14))
-
-    # Install instructions: two columns (iOS / Android)
-    elements.append(Paragraph("INSTALLEER ALS APP OP UW TELEFOON", s["SectionHead"]))
-    elements.append(Paragraph(
-        "Voor een ware app-ervaring (eigen icoon, fullscreen) installeer SuriRent als PWA:",
-        s["Body"],
-    ))
-    elements.append(Spacer(1, 6))
-
-    ios_steps = [
-        ["1.", "Open de link op uw iPhone of iPad <b>via Safari</b>"],
-        ["2.", "Tik op het <b>Delen</b>-icoon (vierkant met pijl omhoog)"],
-        ["3.", "Scroll en kies <b>'Zet op beginscherm'</b>"],
-        ["4.", "Bevestig met <b>Voeg toe</b> — klaar!"],
-    ]
-    android_steps = [
-        ["1.", "Open de link in <b>Chrome</b> of <b>Edge</b>"],
-        ["2.", "Tik op de prompt <b>'Installeren'</b> onderaan"],
-        ["3.", "Of via het menu: <b>'App installeren'</b>"],
-        ["4.", "SuriRent verschijnt op uw startscherm — klaar!"],
-    ]
-
-    def _steps_table(title: str, rows):
-        body = [[Paragraph(f'<b><font color="{accent.hexval()}">{title}</font></b>', s["Body"])]]
-        body += [[Paragraph(f'<b>{n}</b> {t}', s["Body"])] for n, t in rows]
-        tbl = Table(body, colWidths=[85 * mm])
-        tbl.setStyle(TableStyle([
-            ("FONTSIZE", (0, 0), (-1, -1), 9),
-            ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
-            ("BOX", (0, 0), (-1, -1), 0.4, LIGHT),
-            ("INNERGRID", (0, 0), (-1, -1), 0.3, LIGHT),
-            ("TOPPADDING", (0, 0), (-1, -1), 6),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    def card(table):
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), soft),
+            ("BOX", (0, 0), (-1, -1), 0.6, border),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("LEFTPADDING", (0, 0), (-1, -1), 10),
             ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
         ]))
-        return tbl
+        return table
 
-    install_row = Table([[
-        _steps_table("iOS — iPhone / iPad", ios_steps),
-        _steps_table("Android — Chrome / Edge", android_steps),
-    ]], colWidths=[90 * mm, 90 * mm])
-    install_row.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
-    elements.append(install_row)
-
-    elements.append(Spacer(1, 14))
-    elements.append(Paragraph("HULP NODIG?", s["SectionHead"]))
     elements.append(Paragraph(
-        "Heeft u vragen of loopt u ergens vast? Beantwoord de welkomst-mail "
-        "of stuur een bericht via WhatsApp. Wij helpen graag persoonlijk.",
-        s["Body"],
+        f'<b>Suri<font color="{accent.hexval()}">Rent</font></b>',
+        ParagraphStyle("WelcomeBrand", parent=body, fontSize=19, leading=24),
     ))
+    elements.append(Spacer(1, 10))
+    elements.append(Paragraph("UW ACCOUNT STAAT KLAAR", ParagraphStyle(
+        "WelcomeEyebrow", parent=label, textColor=accent, spaceAfter=5,
+    )))
+    elements.append(Paragraph("Welkom bij SuriRent!", ParagraphStyle(
+        "WelcomeTitle", parent=body, fontName="Helvetica-Bold", fontSize=25, leading=30, spaceAfter=6,
+    )))
+    elements.append(Paragraph(
+        f'Uw omgeving voor <b>{html.escape(company_name)}</b> is aangemaakt. '
+        "Bewaar dit welkomstpakket voor uw administratie.",
+        ParagraphStyle("WelcomeIntro", parent=body, textColor=muted, leading=14),
+    ))
+    elements.append(Spacer(1, 18))
+    elements.append(Paragraph("Uw account en pakket", section))
+    info_rows = [
+        ("Bedrijf", company_name), ("Contactpersoon", contact_name),
+        ("E-mailadres", email), ("Wachtwoord", password),
+        ("Pakket", plan_name), ("Prijs", plan_price_text),
+    ]
+    if kiosk_pin:
+        info_rows.append(("Kiosk PIN", kiosk_pin))
+    if trial:
+        info_rows.append(("Proefperiode", "14 dagen gratis"))
+    info = Table([[paragraph(k, small), paragraph(v)] for k, v in info_rows],
+                 colWidths=[41 * mm, 119 * mm])
+    card(info)
+    info.setStyle(TableStyle([
+        ("LINEBELOW", (0, 0), (-1, -2), 0.4, border),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(info)
+    elements.append(Spacer(1, 14))
 
-    return _build(elements)
+    qr_img = Image(io.BytesIO(_make_qr_png(login_url, size_px=360)), width=35 * mm, height=35 * mm)
+    safe_url = html.escape(login_url, quote=True)
+    login_copy = [
+        Paragraph("Open uw omgeving", section),
+        paragraph("Scan de QR-code of open de onderstaande link op uw computer of telefoon.", small),
+        Spacer(1, 8),
+        Paragraph(f'<link href="{safe_url}">{safe_url}</link>', link_style),
+    ]
+    login_card = Table([[login_copy, qr_img]], colWidths=[115 * mm, 45 * mm])
+    card(login_card)
+    login_card.setStyle(TableStyle([("ALIGN", (1, 0), (1, 0), "CENTER")]))
+    elements.append(login_card)
+    elements.append(Spacer(1, 14))
+    elements.append(Paragraph(
+        "Uw proefperiode van 14 dagen is gestart. U kiest zelf of u daarna doorgaat."
+        if trial else "Voltooi de eerste betaling om uw abonnement en beheerfuncties te activeren.",
+        ParagraphStyle("WelcomeActivation", parent=small, textColor=navy),
+    ))
+    elements.append(Spacer(1, 8))
+    elements.append(paragraph(
+        "Bewaar dit document veilig: het bevat uw wachtwoord.",
+        small,
+    ))
+    elements.append(PageBreak())
+
+    elements.append(Paragraph(
+        f'<b>Suri<font color="{accent.hexval()}">Rent</font></b>',
+        ParagraphStyle("WelcomeLinksBrand", parent=body, fontSize=19, leading=24),
+    ))
+    elements.append(Spacer(1, 12))
+    elements.append(Paragraph("Uw bedrijfslinks", ParagraphStyle(
+        "WelcomeLinksTitle", parent=body, fontName="Helvetica-Bold",
+        fontSize=22, leading=27, spaceAfter=6,
+    )))
+    elements.append(paragraph("Open de juiste omgeving via de links hieronder.", small))
+    elements.append(Spacer(1, 10))
+    company_base = f"{app_url.rstrip('/')}/{company_slug}"
+    company_links = [
+        ("Beheeromgeving", f"{company_base}/admin"),
+        ("Beheerderskiosk", f"{company_base}/kiosk"),
+        ("Huurderskiosk / huurportaal", f"{company_base}/kiosk/huurder"),
+        ("Klantenscherm", f"{company_base}/kiosk/klant"),
+    ]
+    if allow_marketing_site:
+        company_links.append(("Publieke bedrijfspagina", f"{app_url.rstrip('/')}/site/{company_slug}"))
+    link_rows = []
+    for link_label, url in company_links:
+        safe_link = html.escape(url, quote=True)
+        link_rows.append([paragraph(link_label, small),
+                          Paragraph(f'<link href="{safe_link}">{safe_link}</link>', link_style)])
+    company_table = Table(link_rows, colWidths=[60 * mm, 100 * mm])
+    card(company_table)
+    company_table.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -2), 0.4, border)]))
+    elements.append(company_table)
+    elements.append(Spacer(1, 7))
+    elements.append(paragraph(
+        "Klantenscherm: maak eerst een koppeling via Snel toevoegen > Klantenscherm op de kassa.",
+        small,
+    ))
+    elements.append(Spacer(1, 16))
+
+    elements.append(Paragraph("Download SuriRent Beheer", section))
+    windows_url = html.escape(f"{app_url.rstrip('/')}/api/public/exe/download", quote=True)
+    android_url = html.escape(f"{app_url.rstrip('/')}/api/public/apk/download", quote=True)
+    downloads = Table([[
+        [Paragraph("Windows (.exe)", section),
+         Paragraph(f'<link href="{windows_url}">Download voor Windows</link>', link_style)],
+        [Paragraph("Android (.apk)", section),
+         Paragraph(f'<link href="{android_url}">Download voor Android</link>', link_style)],
+    ]], colWidths=[80 * mm, 80 * mm])
+    card(downloads)
+    downloads.setStyle(TableStyle([("LINEBEFORE", (1, 0), (1, 0), 0.6, border)]))
+    elements.append(downloads)
+    elements.append(Spacer(1, 14))
+    elements.append(Paragraph("Installeren op iPhone / iPad", section))
+    elements.append(Paragraph(
+        "1. Open uw omgeving in Safari op uw iPhone of iPad.<br/>"
+        "2. Tik op het Delen-icoon.<br/>"
+        "3. Kies 'Zet op beginscherm'.<br/>"
+        "4. Tik op 'Voeg toe'.",
+        small,
+    ))
+    elements.append(Spacer(1, 14))
+    elements.append(Paragraph("Handleiding voor uw app", section))
+    elements.append(Paragraph(
+        '<link href="https://surirent.sr/handleiding">https://surirent.sr/handleiding</link>',
+        link_style,
+    ))
+    elements.append(Spacer(1, 10))
+    elements.append(paragraph(
+        "Hulp nodig? Beantwoord de welkomstmail of stuur ons een bericht via WhatsApp.",
+        small,
+    ))
+    return _build(elements, with_bg=False)
 
 
 

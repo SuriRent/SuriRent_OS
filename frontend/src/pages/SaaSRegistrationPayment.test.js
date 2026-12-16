@@ -16,7 +16,7 @@ jest.mock('../lib/api', () => ({
 }));
 jest.mock('../lib/auth', () => ({ useAuth: () => ({ user: { name: 'Jan Klant', email: 'klant@example.test' } }) }));
 jest.mock('./SaaSStripeCheckout', () => (props) => (
-  <div data-testid="inline-stripe">
+  <div data-testid="inline-stripe" data-guest-token={props.guestToken}>
     {props.method}
     <button onClick={props.onBack}>Andere betaalmethode</button>
     <button onClick={props.onFailure}>Betaling mislukt</button>
@@ -65,6 +65,59 @@ beforeEach(() => {
     };
     return Promise.resolve(responses[path]);
   });
+});
+
+test('guest checkout loads only its invoice and disables payment when already paid', async () => {
+  const normalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path, options) => {
+    if (path === '/public/saas-invoice-checkout/invoice-123') {
+      expect(options.headers['X-Invoice-Token']).toBe('guest-token');
+      return Promise.resolve({ data: { invoice: {
+        id: 'invoice-123', amount: 100, paid_amount: 40, status: 'paid', currency: 'SRD',
+      } } });
+    }
+    return normalGet(path, options);
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment guestToken="guest-token" />));
+    expect(api.get.mock.calls.some(([path]) => path === '/billing/me' || path === '/billing/me/invoices')).toBe(false);
+    expect(host.querySelector('[data-testid="registration-payment-submit"]').disabled).toBe(true);
+    expect(host.textContent).toContain('Deze factuur staat niet meer open');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('guest checkout forwards its capability to the chosen provider', async () => {
+  const normalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path, options) => path === '/public/saas-invoice-checkout/invoice-123'
+    ? Promise.resolve({ data: { invoice: {
+      id: 'invoice-123', amount: 100, paid_amount: 40, status: 'open', currency: 'SRD',
+    } } })
+    : normalGet(path, options));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SaaSRegistrationPayment guestToken="guest-token" />));
+    expect(host.querySelector('[data-testid="registration-payment-submit"]').textContent).toContain('60,00');
+    await act(async () => host.querySelector('[data-testid="registration-payment-stripe-card"]').click());
+    await act(async () => host.querySelector('[data-testid="registration-payment-submit"]').click());
+    expect(document.body.querySelector('[data-testid="inline-stripe"]').getAttribute('data-guest-token')).toBe('guest-token');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
 });
 
 test('shows the subscription, payment progression, and available methods', async () => {

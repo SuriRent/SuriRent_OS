@@ -196,6 +196,8 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
     from routes import saas_stripe
     from models import RegisterIn
 
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.surirent.sr")
+
     @asynccontextmanager
     async def invoice_operation(invoices):
         yield
@@ -232,10 +234,22 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
         )
         result = await server.register(body, None, None)
 
+        email.assert_awaited_once()
+        welcome = email.await_args.kwargs
+        assert 'href="https://app.surirent.sr/api/public/exe/download"' in welcome["body_html"]
+        assert 'href="https://app.surirent.sr/api/public/apk/download"' in welcome["body_html"]
+        assert "https://app.surirent.sr/login?c=testbedrijf" in welcome["body_html"]
+        assert "cid:loginqr" in welcome["body_html"]
+        assert "https://app.surirent.sr/api/public/exe/download" in welcome["body_text"]
+        assert any(item[2] == "application/pdf" for item in welcome["attachments"])
+        assert any("cid=loginqr" in item[2] for item in welcome["attachments"])
         company = db.companies.documents[0]
         assert company["telefoon"] == company["billing_sms_phone"] == "+597 880 1001"
         assert company["address"] == "Teststraat 1"
         assert pdf.call_args.kwargs["trial"] is (mode == "trial")
+        assert pdf.call_args.kwargs["password"] == body.password
+        assert pdf.call_args.kwargs["company_slug"] == "testbedrijf"
+        assert pdf.call_args.kwargs["app_url"] == "https://app.surirent.sr"
         if mode == "trial":
             assert result["company"]["billing_status"] == "trial"
             assert company["trial_requires_consent"] is True
@@ -245,6 +259,7 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
             payment.assert_not_awaited()
             create_invoice.assert_not_awaited()
             assert "zonder uw bevestiging volgt geen abonnementsfactuur" in email.await_args.kwargs["body_html"]
+            assert "Voltooi de eerste betaling" not in welcome["body_html"]
             assert "proefperiode" in server._send_platform_sms.await_args.args[3]
         else:
             assert result["company"]["billing_status"] == "pending_payment"
@@ -252,6 +267,7 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
             payment.assert_awaited_once()
             create_invoice.assert_awaited_once()
             assert "Voltooi de eerste betaling" in email.await_args.kwargs["body_html"]
+            assert "Uw proefperiode van 14 dagen is gestart" not in welcome["body_html"]
             assert "eerste betaling" in server._send_platform_sms.await_args.args[3]
         with pytest.raises(HTTPException) as error:
             await server.register(body, None, None)
@@ -268,6 +284,25 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
             assert db.companies.documents[0]["id"] != old_company_id
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("has_qr,has_pdf", [(True, True), (False, False)])
+def test_registration_welcome_email_handles_optional_attachments(has_qr, has_pdf):
+    from email_service import registration_welcome_email
+
+    html, text = registration_welcome_email(
+        company_name="Test, <bedrijf>", email="test@example.com",
+        plan_name="Starter", plan_price="SRD 5.000 / maand",
+        app_url="https://example.com/", login_url="https://example.com/login?c=demo&next=home",
+        activation_text="Uw proefperiode is gestart.", has_qr=has_qr, has_pdf=has_pdf,
+    )
+    assert "Test, &lt;bedrijf&gt;" in html
+    assert "Test, <bedrijf>" in text
+    assert "https://example.com/login?c=demo&amp;next=home" in html
+    assert "SRD 5.000 / maand" in html
+    assert ("cid:loginqr" in html) is has_qr
+    assert ("vindt u in de bijlage" in html) is has_pdf
+    assert ("vindt u in de bijlage" in text) is has_pdf
 
 
 def test_deleted_google_user_session_is_identified_without_overriding_valid_sessions(monkeypatch):
@@ -466,15 +501,31 @@ def test_trial_reminder_is_only_marked_sent_after_smtp_accepts_it(monkeypatch):
         await server._send_trial_reminders()
         assert db.companies.documents[0]["reminders_sent"] == ["3d"]
         assert len(sent) == 1
-        assert "Zonder uw bevestiging wordt geen abonnement gefactureerd." in sent[0].get_body(preferencelist=("html",)).get_content()
+        html = sent[0].get_body(preferencelist=("html",)).get_content()
+        assert "Zonder uw bevestiging wordt geen abonnement gefactureerd." in html
+        assert "SURIRENT &middot; UW ACCOUNT" in html
         await server._send_trial_reminders()
         assert len(sent) == 1
 
     asyncio.run(scenario())
 
 
-def test_invoice_reminder_retries_failed_email_and_uses_outstanding_balance():
+def test_invoice_reminder_retries_failed_email_and_uses_outstanding_balance(monkeypatch):
+    from html.parser import HTMLParser
     from routes import _deps, superadmin
+    from saas_invoice_access import decode_invoice_token
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-reminder-test-only")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test")
+
+    class LinkParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.links = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                self.links.append(dict(attrs).get("href"))
 
     async def scenario():
         db = _Database()
@@ -498,8 +549,97 @@ def test_invoice_reminder_retries_failed_email_and_uses_outstanding_balance():
         assert send_sms.await_count == 2
         assert "SRD 60.00" in send_sms.await_args.args[3]
         assert "SRD 60.00" in send.await_args.kwargs["body_html"]
+        html = send.await_args.kwargs["body_html"]
+        assert "Betaal uw factuur" in html
+        parser = LinkParser()
+        parser.feed(html)
+        assert len(parser.links) == 1
+        prefix, token = parser.links[0].split("#", 1)
+        assert prefix == "https://app.example.test/saas/factuur-betalen/invoice-a"
+        claims = decode_invoice_token(token)
+        assert claims["invoice_id"] == "invoice-a"
+        assert claims["company_id"] == "company-a"
+        assert send.await_args.kwargs["customer"] is True
+        assert send.await_args.kwargs["attachments"][0][2] == "application/pdf"
         assert len(db.sent_invoice_reminders.documents) == 1
         assert db.sent_invoice_reminders.documents[0]["sent_ok"] is True
+
+    asyncio.run(scenario())
+
+
+def test_invoice_reminder_does_not_send_without_a_valid_payment_link(monkeypatch, caplog):
+    from routes import _deps, superadmin
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-reminder-test-only")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test@evil.example")
+
+    async def scenario():
+        db = _Database()
+        db.subscription_invoices.documents.append({
+            "id": "invoice-a", "company_id": "company-a", "status": "open",
+            "amount": 100, "due_date": "2026-12-01",
+        })
+        db.companies.documents.append({"id": "company-a", "owner_email": "owner@example.test"})
+        send = AsyncMock(return_value=True)
+        with patch.multiple(
+            _deps, create=True, db=db, saas_email=send, send_platform_sms=None,
+            now_utc=lambda: datetime(2026, 12, 12, tzinfo=timezone.utc),
+            iso=lambda value: value.isoformat(),
+        ):
+            await superadmin.check_invoice_reminders()
+        send.assert_not_awaited()
+        assert not db.sent_invoice_reminders.documents
+        assert "Betaallink voor factuur invoice-a kon niet worden aangemaakt" in caplog.text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("invoice_fields", "custom", "has_button"), [
+    ({"status": "open", "amount": 100, "paid_amount": 40}, False, True),
+    ({"status": "overdue", "amount": 100}, True, True),
+    ({"status": "paid", "amount": 100, "paid_amount": 100}, False, False),
+    ({"status": "cancelled", "amount": 100}, False, False),
+    ({"status": "open", "amount": 100, "balance_due": 0}, False, False),
+    ({"status": "open", "amount": 100, "merged_into_invoice_id": "other"}, False, False),
+])
+def test_invoice_email_payment_button(monkeypatch, invoice_fields, custom, has_button):
+    import pdf_gen
+    from routes import _deps, superadmin
+    from saas_invoice_access import decode_invoice_token
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-email-test-only")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test")
+
+    async def scenario():
+        db = _Database()
+        db.subscription_invoices.documents.append({
+            "id": "invoice-a", "company_id": "company-a", **invoice_fields,
+        })
+        db.companies.documents.append({"id": "company-a", "owner_email": "owner@example.test"})
+        send = AsyncMock(return_value=True)
+        with patch.multiple(
+            _deps, db=db, saas_email=send, now_utc=lambda: datetime(2026, 12, 12, tzinfo=timezone.utc),
+            iso=lambda value: value.isoformat(),
+        ), patch.object(pdf_gen, "saas_invoice_pdf", return_value=b"pdf"):
+            await superadmin.email_invoice(
+                "invoice-a", superadmin.EmailInvoiceIn(body_html="<p>Eigen tekst</p>" if custom else None),
+                {"email": "operator@example.test"},
+            )
+        message = send.await_args.kwargs
+        html = message["body_html"]
+        assert ("Betaal uw factuur" in html) is has_button
+        assert message["attachments"][0][1] == b"pdf"
+        assert message["customer"] is True
+        if custom:
+            assert "<p>Eigen tekst</p>" in html
+        if has_button:
+            link = html.split('href="', 1)[1].split('"', 1)[0]
+            prefix, token = link.split("#", 1)
+            assert prefix == "https://app.example.test/saas/factuur-betalen/invoice-a"
+            claims = decode_invoice_token(token)
+            assert (claims["invoice_id"], claims["company_id"]) == ("invoice-a", "company-a")
+        else:
+            assert "Gelieve dit bedrag" not in html
 
     asyncio.run(scenario())
 
@@ -765,6 +905,28 @@ def test_password_reset_uses_saas_mail_and_missing_smtp_fails(monkeypatch):
         await server._send_password_reset_email("owner@example.test", "Beheerder", "123456")
         assert "123456" in send.await_args.kwargs["body_text"]
         assert send.await_args.kwargs["to"] == "owner@example.test"
+        assert "SURIRENT &middot; UW ACCOUNT" in send.await_args.kwargs["body_html"]
+
+    asyncio.run(scenario())
+
+
+def test_saas_payment_email_uses_customer_style(monkeypatch):
+    import email_service
+    import server
+
+    async def scenario():
+        monkeypatch.setattr(server, "_send_platform_sms", AsyncMock())
+        monkeypatch.setattr(server, "_saas_settings_doc", AsyncMock(return_value={}))
+        monkeypatch.setattr(server, "_fetch_plan_by_id", AsyncMock(return_value={"name": "Starter"}))
+        send = AsyncMock()
+        monkeypatch.setattr(email_service, "send_platform_email", send)
+        await server._send_saas_payment_email(
+            {"owner_email": "owner@example.test", "plan": "starter"}, 100, "SRD", "online", "invoice123",
+        )
+        html = send.await_args.kwargs["body_html"]
+        assert "SURIRENT &middot; UW ACCOUNT" in html
+        assert "SRD 100.00" in html
+        assert "INVOICE1" in html
 
     asyncio.run(scenario())
 
@@ -1009,6 +1171,104 @@ def _initialize_saas_payment_routes():
         get_kiosk_session=AsyncMock(return_value=None), get_tenant_session=AsyncMock(return_value=None),
     ):
         from routes import saas_mope, saas_stripe, saas_uni5pay
+
+
+def test_invoice_checkout_scopes_token_and_checks_current_balance(monkeypatch):
+    import jwt
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from saas_invoice_access import _key, make_invoice_token
+
+    _initialize_saas_payment_routes()
+    from routes import _deps, saas_invoice_checkout, saas_stripe
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-checkout-test-only")
+    db = _Database()
+    db.subscription_invoices.documents.extend([
+        {"id": "invoice-a", "company_id": "company-a", "amount": 100, "paid_amount": 40, "status": "open"},
+        {"id": "invoice-b", "company_id": "company-b", "amount": 100, "status": "open"},
+    ])
+    db.saas_stripe_transactions.documents.append({
+        "payment_intent_id": "pi-other", "company_id": "company-a", "invoice_ids": ["another-invoice"],
+    })
+    monkeypatch.setattr(_deps, "db", db)
+    creator = AsyncMock(return_value={"can_save_card": True})
+    monkeypatch.setattr(saas_stripe, "_create_invoice_intent", creator)
+    app = FastAPI()
+    app.include_router(saas_invoice_checkout.router)
+    client = TestClient(app)
+    token = make_invoice_token("invoice-a", "company-a")
+    headers = {"X-Invoice-Token": token}
+    path = "/public/saas-invoice-checkout/invoice-a"
+
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["invoice"]["paid_amount"] == 40
+    assert client.get(path).status_code == 404
+    assert client.get(path, headers={"X-Invoice-Token": token + "x"}).status_code == 404
+    assert client.get("/public/saas-invoice-checkout/invoice-b", headers=headers).status_code == 404
+    wrong_company = make_invoice_token("invoice-a", "company-b")
+    assert client.get(path, headers={"X-Invoice-Token": wrong_company}).status_code == 404
+    expired = jwt.encode({"type": "saas_invoice_checkout", "invoice_id": "invoice-a",
+                          "company_id": "company-a", "iat": 1, "exp": 2}, _key(), algorithm="HS256")
+    assert client.get(path, headers={"X-Invoice-Token": expired}).status_code == 404
+    assert client.get(f"{path}/stripe/status/pi-other", headers=headers).status_code == 404
+
+    response = client.post(f"{path}/payment", headers=headers, json={"provider": "stripe", "method": "card"})
+    assert response.status_code == 200
+    assert response.json()["can_save_card"] is False
+    assert creator.await_args.args[2][0]["paid_amount"] == 40
+    db.subscription_invoices.documents[0]["status"] = "paid"
+    response = client.post(f"{path}/payment", headers=headers, json={"provider": "stripe", "method": "card"})
+    assert response.status_code == 409
+    assert creator.await_count == 1
+
+
+def test_invoice_checkout_provider_returns_to_public_page(monkeypatch):
+    _initialize_saas_payment_routes()
+    from routes import saas_uni5pay
+
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example.test")
+    monkeypatch.setenv("REACT_APP_BACKEND_URL", "https://app.example.test")
+    success, failure, _ = saas_uni5pay._callback_urls("transaction", "/saas/factuur-betalen/invoice-a")
+    assert success.startswith("https://app.example.test/saas/factuur-betalen/invoice-a?")
+    assert failure.startswith("https://app.example.test/saas/factuur-betalen/invoice-a?")
+    assert "token" not in success
+
+
+@pytest.mark.parametrize("provider", ["uni5pay", "mope"])
+def test_invoice_checkout_starts_scoped_hosted_payment(monkeypatch, provider):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from saas_invoice_access import make_invoice_token
+
+    _initialize_saas_payment_routes()
+    from routes import _deps, saas_invoice_checkout, saas_mope, saas_uni5pay
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-checkout-test-only")
+    db = _Database()
+    db.subscription_invoices.documents.append({
+        "id": "invoice-a", "company_id": "company-a", "amount": 100, "paid_amount": 40, "status": "open",
+    })
+    monkeypatch.setattr(_deps, "db", db)
+    creator = AsyncMock(return_value={"transaction_id": "tx"})
+    target = saas_uni5pay if provider == "uni5pay" else saas_mope
+    monkeypatch.setattr(target, "_create_invoice_payment", creator)
+    app = FastAPI()
+    app.include_router(saas_invoice_checkout.router)
+    response = TestClient(app).post(
+        "/public/saas-invoice-checkout/invoice-a/payment",
+        headers={"X-Invoice-Token": make_invoice_token("invoice-a", "company-a")},
+        json={"provider": provider, "method": "link"},
+    )
+    assert response.status_code == 200
+    if provider == "uni5pay":
+        assert creator.await_args.args[0].return_to == "/saas/factuur-betalen/invoice-a"
+        assert creator.await_args.args[2][0]["company_id"] == "company-a"
+    else:
+        assert creator.await_args.kwargs["guest_checkout"] is True
+        assert creator.await_args.args[2]["company_id"] == "company-a"
 
 
 def test_billing_returns_registration_customer_only_for_pending_registration():
@@ -1379,7 +1639,7 @@ class SaaSManualInvoiceTests(unittest.TestCase):
 
         invoice = {"id": "demo", "company_id": "company-a", "plan": "professional", "amount": 150,
                    "currency": "SRD", "due_date": "2026-12-10", "status": "open"}
-        with patch.multiple(pdf_gen, _build=lambda elements: elements,
+        with patch.multiple(pdf_gen, _build=lambda elements, **kwargs: elements,
                             _brand_header=lambda *args: None, _verification_footer=lambda *args: None):
             elements = pdf_gen.saas_invoice_pdf(invoice, {"name": "Testbedrijf"})
         text = " ".join(element.getPlainText() for element in elements if hasattr(element, "getPlainText"))
@@ -1397,6 +1657,8 @@ class SaaSManualInvoiceTests(unittest.TestCase):
                 await superadmin.email_invoice("demo", superadmin.EmailInvoiceIn(), {"email": "operator@example.test"})
             self.assertIn("uiterlijk op 2026-12-10", email.await_args.kwargs["body_html"])
             self.assertNotIn("binnen 14 dagen", email.await_args.kwargs["body_html"])
+            self.assertTrue(email.await_args.kwargs["customer"])
+            self.assertEqual(email.await_args.kwargs["attachments"][0][1], b"pdf")
         asyncio.run(scenario())
 
     def test_only_superadmin_can_correct_subscription_invoices(self):

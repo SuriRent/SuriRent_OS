@@ -527,7 +527,22 @@ test('an explicit zero balance does not fall back to the original invoice or pla
   const { host, cleanup } = await setup();
   try {
     expect(host.querySelector('[data-testid="registration-payment-submit"]').textContent).toContain('Betaal SRD 0,00');
+    expect(host.querySelector('[data-testid="registration-payment-submit"]').disabled).toBe(true);
     expect(host.querySelector('[data-testid="registration-payment-summary"]').textContent).toContain('SRD 0,00');
+    expect(api.post).not.toHaveBeenCalled();
+  } finally { await cleanup(); }
+});
+
+test('a previously paid invoice cannot start a second payment', async () => {
+  const originalGet = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => path === '/billing/me/invoices'
+    ? Promise.resolve({ data: [{ ...invoice, status: 'paid' }] }) : originalGet(path));
+  const { host, cleanup } = await setup();
+  try {
+    const button = host.querySelector('[data-testid="registration-payment-submit"]');
+    expect(button.disabled).toBe(true);
+    expect(host.textContent).toContain('Deze factuur staat niet meer open.');
+    await act(async () => button.click());
     expect(api.post).not.toHaveBeenCalled();
   } finally { await cleanup(); }
 });

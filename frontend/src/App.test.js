@@ -141,6 +141,28 @@ test('a removed unpaid registration redirects to a new registration', async () =
   }
 });
 
+test('a logged-out invoice payment link preserves the invoice for login', async () => {
+  const previousUser = mockUser;
+  const previousLocation = { ...mockLocation };
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockUser = null;
+  Object.assign(mockLocation, { pathname: '/saas/registration-payment/invoice-123', search: '', hash: '' });
+  try {
+    await act(async () => root.render(<Protected><span>Betaling</span></Protected>));
+    expect(host.querySelector('[data-testid="redirect"]').textContent).toBe('/login?view=login&invoice=invoice-123');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    mockUser = previousUser;
+    Object.assign(mockLocation, previousLocation);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test.each([
   ['/c/bedrijf/admin/mijn_abonnement', '?filter=open', '#old', '/bedrijf/kiosk?filter=open&subscription=1'],
   ['/c/bedrijf/admin/instellingen', '?filter=open', '#abonnement', '/bedrijf/kiosk?filter=open&subscription=1'],

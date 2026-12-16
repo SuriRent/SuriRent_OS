@@ -16,6 +16,7 @@ import PasswordView from './auth/EmailLogin';
 import RegisterModal from '../../components/RegisterModal';
 import PwaOnboarding, { PWA_ONBOARDING_KEY } from '../../components/PwaOnboarding';
 import { useHidePwaSplash } from '../../lib/use-hide-pwa-splash';
+import { invoicePaymentPath } from '../../lib/registration-payment';
 
 function getPwaResumeRole(searchParams) {
   if (!isStandalonePWA() || searchParams.get('pick') === '1'
@@ -43,9 +44,16 @@ function getPwaResumeRole(searchParams) {
 export default function LoginPage() {
   const navigate = useBrandedNavigate();
   const [searchParams] = useSearchParams();
+  const paymentPath = invoicePaymentPath(searchParams.get('invoice'));
   const { user, loading, refresh } = useAuth();
   const pwaResumeRole = getPwaResumeRole(searchParams);
   const [skipRedirect, setSkipRedirect] = useState(false);
+  useEffect(() => {
+    try {
+      if (paymentPath) sessionStorage.setItem('pending_invoice_payment_path', paymentPath);
+      else sessionStorage.removeItem('pending_invoice_payment_path');
+    } catch { /* the normal login flow remains available without browser storage */ }
+  }, [paymentPath]);
   const hasPendingQr = (() => {
     try { return !!sessionStorage.getItem('pending_qr_token'); } catch { return false; }
   })();
@@ -300,9 +308,13 @@ export default function LoginPage() {
       let hasPendingQr = false;
       try { hasPendingQr = !!sessionStorage.getItem('pending_qr_token'); } catch { /* ignore */ }
       if (hasPendingQr) return;
-      enterKioskAfterLogin(user, { fallback: () => navigate('/admin', { replace: true }), navigate });
+      if (paymentPath) {
+        try { sessionStorage.removeItem('pending_invoice_payment_path'); } catch { /* navigation still works */ }
+        navigate(paymentPath, { replace: true });
+      }
+      else enterKioskAfterLogin(user, { fallback: () => navigate('/admin', { replace: true }), navigate });
     }
-  }, [user, loading, navigate, skipRedirect, searchParams, view]);
+  }, [user, loading, navigate, skipRedirect, searchParams, view, paymentPath]);
 
   if (pwaResuming) {
     return <div className="min-h-screen" style={{ background: 'transparent' }} />;
@@ -334,7 +346,7 @@ export default function LoginPage() {
     return (
       <PasswordView initialMode={view} onBack={() => setView('pin')}
         onRegistered={() => setSkipRedirect(true)} onLoginStart={() => setSkipRedirect(true)}
-        branding={branding} showSuperadminLink={!isKioskLogin} />
+        branding={branding} paymentPath={paymentPath} showSuperadminLink={!isKioskLogin} />
     );
   }
 
@@ -346,7 +358,7 @@ export default function LoginPage() {
     return (
       <PasswordView initialMode="login" onBack={() => {}}
         onRegistered={() => setSkipRedirect(true)} onLoginStart={() => setSkipRedirect(true)}
-        branding={null} showSuperadminLink={!isKioskLogin} />
+        branding={null} paymentPath={paymentPath} showSuperadminLink={!isKioskLogin} />
     );
   }
 
@@ -370,7 +382,8 @@ export default function LoginPage() {
       // Na het verversen opent de beheerder dezelfde kioskbeheeromgeving.
       let me = null;
       try { me = await refresh(); } catch { /* niet-fataal */ }
-      await enterKioskAfterLogin(me, { fallback: () => navigate('/admin', { replace: true }), navigate });
+      if (paymentPath) navigate(paymentPath, { replace: true });
+      else await enterKioskAfterLogin(me, { fallback: () => navigate('/admin', { replace: true }), navigate });
     } else {
       navigate('/kiosk', { replace: true });
     }

@@ -68,6 +68,7 @@ const SaaSStripeCheckout = lazyWithRetry(() => import('./pages/SaaSStripeCheckou
 const SaaSUni5PayCheckout = lazyWithRetry(() => import('./pages/SaaSUni5PayCheckout'));
 const SaaSBankCheckout = lazyWithRetry(() => import('./pages/SaaSBankCheckout'));
 const SaaSRegistrationPayment = lazyWithRetry(() => import('./pages/SaaSRegistrationPayment'));
+const SaaSInvoiceCheckout = lazyWithRetry(() => import('./pages/SaaSInvoiceCheckout'));
 const KioskStripePay = lazyWithRetry(() => import('./pages/KioskStripePay'));
 const RentCheckout = lazyWithRetry(() => import('./pages/RentCheckout'));
 const Uni5PayReturn = lazyWithRetry(() => import('./pages/Uni5PayReturn'));
@@ -178,6 +179,10 @@ export function Protected({ children }) {
   if (!user) {
     if (registrationReset) {
       return <Navigate to={isMarketingHost() ? '/?register=1' : '/login?view=register'} replace />;
+    }
+    const invoiceMatch = location.pathname.match(/^\/saas\/registration-payment\/([a-zA-Z0-9_-]+)\/?$/);
+    if (invoiceMatch) {
+      return <Navigate to={`/login?view=login&invoice=${encodeURIComponent(invoiceMatch[1])}`} replace />;
     }
     // Preserve branded slug context. Wanneer de admin afmeldt vanaf
     // `/<slug>/admin/...` sturen we hem naar `/<slug>/login` ipv de
@@ -342,6 +347,7 @@ function MarketingRoutes() {
       <Route path="/algemene-voorwaarden" element={<MarketingLanding />} />
       <Route path="/privacy" element={<MarketingLanding />} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+      <Route path="/saas/factuur-betalen/:invoiceId" element={<SaaSInvoiceCheckout />} />
       <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
       <Route path="/over-surirent" element={<OverSuriRent />} />
       <Route path="/superadmin" element={<Navigate to="/superadmin/login" replace />} />
@@ -440,6 +446,7 @@ function AppRoutes() {
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+      <Route path="/saas/factuur-betalen/:invoiceId" element={<SaaSInvoiceCheckout />} />
       <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
       <Route path="/saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
       <Route path="/saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />
@@ -502,6 +509,7 @@ function HybridRoutes() {
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
+      <Route path="/saas/factuur-betalen/:invoiceId" element={<SaaSInvoiceCheckout />} />
       <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
       <Route path="/saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
       <Route path="/saas/bank-checkout/:invoiceId" element={<Protected><SaaSBankCheckout /></Protected>} />

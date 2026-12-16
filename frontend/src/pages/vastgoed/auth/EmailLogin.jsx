@@ -18,7 +18,7 @@ import Header from './LoginHeader';
 import RegisterModal from '../../../components/RegisterModal';
 import { clearPendingGoogleRegistration } from '../../../lib/registration-payment';
 
-function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStart, branding, showSuperadminLink = true }) {
+function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStart, branding, paymentPath, showSuperadminLink = true }) {
   const navigate = useBrandedNavigate();
   const { login, register } = useAuth();
   const isMobile = useIsMobile();
@@ -161,7 +161,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
           };
           // Beheerder/boekhouder → kiosk-beheer; superadmin → beheeromgeving.
           // Eerste login op dit apparaat: verplicht een persoonlijke PIN kiezen.
-          await afterPasswordLogin(loginResult?.user, { fallback: goAdmin, onNeedPin: (next) => setPinSetupNext(() => next), navigate });
+          await afterPasswordLogin(loginResult?.user, { fallback: goAdmin, onNeedPin: (next) => setPinSetupNext(() => next), navigate, paymentPath });
         }
       } else {
         const result = await register({
@@ -220,6 +220,7 @@ function PasswordView({ initialMode = 'login', onBack, onRegistered, onLoginStar
       <>
         <MobileEmailLogin
           onLoginStart={onLoginStart}
+          paymentPath={paymentPath}
           onBack={() => { try { onBack?.(); } catch { /* ignore */ } }}
           onForgot={() => setShowForgot(true)}
           branding={branding}
