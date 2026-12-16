@@ -11,6 +11,7 @@ import { useKioskPaymentMethods } from '../lib/kiosk-payment-methods';
 import KioskUni5PayPanel from './KioskUni5PayPanel';
 import { KioskMopePanel, KioskStripePanel } from './KioskOnlinePaymentPanels';
 import { DamageRows, SumRow } from '../pages/vastgoed/admin/Deposits';
+import { newCashRequestId, postPaymentWithOnlineWarning } from '../lib/cash-payment';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 const fmtDate = (s) => (s ? new Date(s).toLocaleDateString('nl-NL') : '—');
@@ -227,6 +228,7 @@ function SettleDebtModal({ tenant, onClose, onDone, portalToBody = false }) {
   const [smsSent, setSmsSent] = useState('');
   const [smsUnconfirmed, setSmsUnconfirmed] = useState(false);
   const smsSending = useRef(false);
+  const cashRequestId = useRef(null);
   const canSendSms = !!tenant.phone && methods.some((item) => item.stripe || item.uni5pay || item.v === 'mope');
   const payload = { tenant_id: tenant.id, amount: due, currency: cur };
   const sendSms = async () => {
@@ -247,7 +249,13 @@ function SettleDebtModal({ tenant, onClose, onDone, portalToBody = false }) {
   const pay = async (proof) => {
     setBusy(true); setErr('');
     try {
-      const { data } = await api.post(`/kiosk/tenants/${tenant.id}/settle-debt`, { ...proof, operator_name: getKioskEmployee()?.name || null });
+      const request = { ...proof, operator_name: getKioskEmployee()?.name || null };
+      if (proof.method === 'contant') {
+        if (!cashRequestId.current) cashRequestId.current = newCashRequestId();
+        request.cash_request_id = cashRequestId.current;
+        request.expected_amount = due;
+      }
+      const { data } = await postPaymentWithOnlineWarning(`/kiosk/tenants/${tenant.id}/settle-debt`, request);
       setPaid(data);
     } catch (e) {
       setErr(`${proof.stripe_payment_intent_id || proof.mope_payment_request_id || proof.uni5pay_transaction_id ? 'Online betaald, maar nog niet verwerkt. Probeer opnieuw: ' : ''}${formatError(e)}`);

@@ -4,7 +4,7 @@ import { hostConfirm } from '../../../components/EmbedConfirm';
 
 const methods = { creditcard: 'Stripe creditcard', ideal: 'Stripe iDEAL', mope: 'Mopé', uni5pay_link: 'Uni5Pay+' };
 const statuses = { pending: 'Wacht op provider', creating: 'Betaalverzoek wordt aangemaakt',
-  processing: 'Betaling wordt verwerkt', review: 'Controle nodig' };
+  processing: 'Betaling wordt verwerkt', cash_processing: 'Contante betaling wordt verwerkt', review: 'Controle nodig' };
 
 export default function OnlineRentPayments() {
   const [open, setOpen] = useState(false);

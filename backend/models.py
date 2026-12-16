@@ -136,6 +136,8 @@ class PaymentIn(BaseModel):
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
     uni5pay_transaction_id: Optional[str] = None
+    acknowledge_online_payment_risk: bool = False
+    cash_request_id: Optional[str] = Field(default=None, min_length=16, max_length=128)
     category: Literal["huur", "servicekosten", "borg", "boete", "internet", "overig", "vooruitbetaling"] = "huur"
     period_month: Optional[int] = None
     period_year: Optional[int] = None

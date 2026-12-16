@@ -5,6 +5,9 @@ import { ArchivedTenants, OutstandingDebtsModal, TenantMoveOutModal } from './Te
 import { DepositReceiptScreen } from './KasgeldReceipt';
 import { useApiSWR } from '../lib/swr';
 import { useAuth } from '../lib/auth';
+import * as embedConfirm from './EmbedConfirm';
+
+Object.defineProperty(globalThis, 'crypto', { value: require('crypto').webcrypto, configurable: true });
 
 jest.mock('../lib/api', () => ({
   api: { get: jest.fn(), post: jest.fn() },
@@ -52,7 +55,7 @@ const disabledPaymentConfigs = {
 const enabledPaymentConfigs = {
   '/kiosk/stripe/config': { enabled: true, methods: ['card', 'ideal'] },
   '/kiosk/mope/config': { enabled: true },
-  '/kiosk/uni5pay/config': { enabled: true, methods: ['qr', 'link'] },
+  '/kiosk/uni5pay/config': { enabled: true, methods: ['qr', 'link'], hosted_qr_supported: true },
 };
 
 beforeEach(() => {
@@ -328,7 +331,9 @@ test('collects an old debt from the shortcut and refreshes the list after comple
     expect(api.post).not.toHaveBeenCalled();
     await click(find('settle-debt-confirm'));
     expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith('/kiosk/tenants/old-debt/settle-debt', { method: 'contant', operator_name: null });
+    expect(api.post).toHaveBeenCalledWith('/kiosk/tenants/old-debt/settle-debt', {
+      method: 'contant', operator_name: null, cash_request_id: expect.any(String), expected_amount: 9000,
+    });
     expect(mutate).not.toHaveBeenCalled();
     await click(find('settle-debt-done'));
     expect(mutate).toHaveBeenCalledTimes(1);
@@ -338,6 +343,39 @@ test('collects an old debt from the shortcut and refreshes the list after comple
     expect(find('archived-tenant-old-debt')).toBeNull();
     expect(find('archived-empty').textContent).toBe('Geen openstaande restschulden.');
   } finally { await cleanup(); }
+});
+
+test('asks before collecting cash while an online debt payment is pending', async () => {
+  const { cleanup } = await setupOutstanding();
+  const confirm = jest.spyOn(embedConfirm, 'hostConfirm').mockResolvedValue(true);
+  api.post.mockRejectedValueOnce({ response: { status: 409, data: { detail: {
+    code: 'online_payment_risk', message: 'Online betaling loopt nog.',
+  } } } }).mockResolvedValueOnce({ data: { payment_id: 'paid-old-debt', amount: 9000, currency: 'SRD' } });
+  try {
+    await click(find('archived-settle-old-debt'));
+    await click(find('settle-debt-confirm'));
+    expect(confirm).toHaveBeenCalledWith('Online betaling loopt nog.');
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.post.mock.calls[1][1]).toEqual({
+      ...api.post.mock.calls[0][1], acknowledge_online_payment_risk: true,
+    });
+    expect(find('settle-debt-receipt')).not.toBeNull();
+  } finally { confirm.mockRestore(); await cleanup(); }
+});
+
+test('does not collect cash when the online payment warning is declined', async () => {
+  const { cleanup } = await setupOutstanding();
+  const confirm = jest.spyOn(embedConfirm, 'hostConfirm').mockResolvedValue(false);
+  api.post.mockRejectedValueOnce({ response: { status: 409, data: { detail: {
+    code: 'online_payment_risk', message: 'Online betaling loopt nog.',
+  } } } });
+  try {
+    await click(find('archived-settle-old-debt'));
+    await click(find('settle-debt-confirm'));
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(find('settle-debt-error').textContent).toContain('niet geregistreerd');
+    expect(find('settle-debt-receipt')).toBeNull();
+  } finally { confirm.mockRestore(); await cleanup(); }
 });
 
 test('cancelling old-debt collection keeps the outstanding tenant in the list without a payment', async () => {

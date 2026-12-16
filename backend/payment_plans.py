@@ -19,11 +19,13 @@ Termijn-betaling registreert een normale Payment doc met category=
 """
 import asyncio
 import logging
+import math
 import payment_audit
 from typing import List, Optional, Literal
 from datetime import datetime, date as date_t, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 log = logging.getLogger(__name__)
 
@@ -106,6 +108,8 @@ def make_router(db, helpers):
         note: Optional[str] = ""
         # Bedrag is optioneel — als leeg gebruiken we het installment-bedrag.
         amount: Optional[float] = None
+        acknowledge_online_payment_risk: bool = False
+        cash_request_id: Optional[str] = Field(default=None, min_length=16, max_length=128)
 
     # ---------- Helpers ----------
     def _add_months(d: date_t, months: int) -> date_t:
@@ -387,13 +391,21 @@ def make_router(db, helpers):
         plan = await db.payment_plans.find_one({"id": plan_id, **scope(user)}, {"_id": 0})
         if not plan:
             raise HTTPException(status_code=404, detail="Regeling niet gevonden")
-        return await core["pay_installment_for"](
-            plan, seq,
-            method=body.method, amount=body.amount, note=body.note or "",
-            received_by=user.get("name") or "",
-            approved_by_label=user.get("name") or "",
-            status="approved",
-        )
+        from routes.rent_checkout import cash_installment_checkout_claim
+        async with cash_installment_checkout_claim(body, plan, user.get("id") or user.get("sub")) as link:
+            if link:
+                return await core["pay_checkout_cash"](
+                    plan, seq, link["id"], body.cash_request_id, amount=body.amount, note=body.note or "",
+                    received_by=user.get("name") or "", approved_by_label=user.get("name") or "",
+                )
+            return await core["pay_installment_for"](
+                plan, seq,
+                method=body.method, amount=body.amount, note=body.note or "",
+                received_by=user.get("name") or "",
+                approved_by_label=user.get("name") or "",
+                status="approved",
+                cash_request_id=body.cash_request_id if body.method == "contant" else None,
+            )
 
     return router
 
@@ -519,7 +531,7 @@ def _build_pay_core(db, helpers):
         stripe_payment_intent_id: Optional[str] = None,
         received_by: str = "", approved_by_label: str = "",
         status: str = "approved", kiosk_employee_id=None, kiosk_employee_name=None,
-        claim_id: str, expected_amount: Optional[float] = None,
+        claim_id: str, expected_amount: Optional[float] = None, cash_request_id: Optional[str] = None,
     ) -> dict:
         if plan.get("status") != "active":
             from fastapi import HTTPException
@@ -593,6 +605,8 @@ def _build_pay_core(db, helpers):
             "payment_claim_id": claim_id,
             "plan_items": [{"plan_id": plan["id"], "sequence": seq}],
         }
+        if cash_request_id:
+            payment_doc["cash_request_id"] = cash_request_id
         claim = await db.payment_plans.find_one_and_update(
             {"id": plan["id"], "payment_claim_id": claim_id, "status": "active"},
             {"$set": {"payment_claim_state": "writing_payment"}},
@@ -604,7 +618,14 @@ def _build_pay_core(db, helpers):
             payment_doc, kiosk_employee_id,
             approved_by_label or kiosk_employee_name or "Kiosk",
         )
-        await db.payments.insert_one({**payment_doc})
+        try:
+            await db.payments.insert_one({**payment_doc})
+        except DuplicateKeyError as exc:
+            if cash_request_id and await db.payments.find_one({
+                "company_id": cid, "cash_request_id": cash_request_id,
+            }, {"_id": 0, "id": 1}):
+                raise HTTPException(409, "Deze contante betaling is al geregistreerd of vereist controle. Registreer niet opnieuw.") from exc
+            raise
 
         # Keep the installment pending until the payment is fully allocated.
         inst_update = {
@@ -782,6 +803,47 @@ def _build_pay_core(db, helpers):
             receipts.append(payment)
         return receipts
 
+    async def pay_checkout_cash(plan: dict, seq: int, claim_id: str, cash_request_id: str, **kwargs) -> dict:
+        claimed = await db.payment_plans.find_one({
+            "id": plan["id"], "company_id": plan["company_id"], "tenant_id": plan["tenant_id"],
+            "payment_claim_id": claim_id, "status": "active",
+        }, {"_id": 0})
+        inst = await db.payment_plan_installments.find_one(
+            {"plan_id": plan["id"], "sequence": seq, "status": "pending"}, {"_id": 0},
+        )
+        if not claimed or not inst or claimed.get("payment_claim_state") == "review":
+            raise HTTPException(409, "Deze termijn is gewijzigd of vereist controle.")
+        amount = kwargs.get("amount")
+        if amount is None:
+            amount = inst.get("amount")
+        if (not isinstance(amount, (int, float)) or not math.isfinite(amount) or _round2(amount) <= 0
+                or _round2(amount) > _round2(inst.get("amount") or 0)
+                or _round2(amount) > _round2(await _linked_invoice_open_sum(claimed.get("invoice_ids") or []))):
+            raise HTTPException(409, "Het termijnbedrag is gewijzigd; controleer de contante betaling.")
+        try:
+            await _pay_installment_claimed(
+                claimed, seq, claim_id=claim_id, cash_request_id=cash_request_id,
+                method="contant", **kwargs,
+            )
+            if sync_invoice:
+                for invoice_id in claimed.get("invoice_ids") or []:
+                    await sync_invoice(invoice_id, payment_claim_id=claim_id)
+            reset = await db.payment_plans.update_one(
+                {"id": plan["id"], "company_id": plan["company_id"], "payment_claim_id": claim_id,
+                 "payment_claim_state": "writing_payment"},
+                {"$set": {"payment_claim_state": "preparing"}},
+            )
+            if not reset.matched_count:
+                raise HTTPException(409, "De regeling vereist controle voordat opnieuw wordt betaald.")
+            current = await db.payment_plans.find_one({"id": plan["id"]}, {"_id": 0})
+            return await enrich_plan(current)
+        except Exception:
+            await db.payment_plans.update_one(
+                {"id": plan["id"], "company_id": plan["company_id"], "payment_claim_id": claim_id},
+                {"$set": {"payment_claim_state": "review"}},
+            )
+            raise
+
     async def release_checkout_claim(plan: dict, claim_id: str) -> None:
         from fastapi import HTTPException
         current = await db.payment_plans.find_one(
@@ -817,4 +879,5 @@ def _build_pay_core(db, helpers):
         "abort_payment": abort_payment,
         "pay_claimed_installments": pay_claimed_installments,
         "release_checkout_claim": release_checkout_claim,
+        "pay_checkout_cash": pay_checkout_cash,
     }

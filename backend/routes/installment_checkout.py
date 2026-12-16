@@ -107,6 +107,47 @@ async def invoice_balances(link: dict, plans: list[dict]):
     )
 
 
+async def cash_adjusted_invoice_ids(link: dict):
+    plan_ids = {row["plan_id"] for row in link.get("installment_snapshot") or []}
+    snapshots = link.get("installment_invoice_snapshot") or []
+    invoice_ids = {row["id"] for row in snapshots}
+    if not plan_ids or not invoice_ids:
+        raise HTTPException(409, "Deze regeling heeft geen gekoppelde facturen en vereist controle voordat contant wordt geïnd.")
+    plans = await _deps.db.payment_plans.find({
+        "id": {"$in": list(plan_ids)}, "company_id": link["company_id"], "tenant_id": link["tenant_id"],
+        "payment_claim_id": link["id"],
+    }, {"_id": 0}).to_list(None)
+    original_plan_invoices = link.get("installment_plan_invoice_snapshot")
+    if original_plan_invoices is None:
+        raise HTTPException(
+            409,
+            "Dit oudere online termijnverzoek kan niet veilig met contant worden gecombineerd. "
+            "Controleer eerst de online betaalstatus of annuleer het verzoek bij de provider.",
+        )
+    if len(plans) != len(plan_ids) or any(
+        plan.get("payment_claim_state") == "review" or not plan.get("invoice_ids") for plan in plans
+    ) or {invoice for plan in plans for invoice in plan["invoice_ids"]} != invoice_ids or (
+        original_plan_invoices != [
+            {"plan_id": plan["id"], "invoice_ids": sorted(plan["invoice_ids"])}
+            for plan in sorted(plans, key=lambda row: row["id"])
+        ]
+    ):
+        raise HTTPException(409, "De regeling is gewijzigd; de betaling vereist controle.")
+    invoices = await _deps.db.invoices.find({
+        "id": {"$in": list(invoice_ids)}, "company_id": link["company_id"], "tenant_id": link["tenant_id"],
+        "rent_checkout_reservation": link["id"],
+    }, {"_id": 0}).to_list(None)
+    by_id = {row["id"]: row for row in invoices}
+    if len(by_id) != len(invoice_ids) or any(
+        any(by_id[row["id"]].get(key) != row.get(key) for key in ("amount", "amount_due", "currency", "archived"))
+        or by_id[row["id"]].get("status") in {"archived", "cancelled", "void"}
+        or by_id[row["id"]].get("paid_amount") is None
+        for row in snapshots
+    ):
+        raise HTTPException(409, "De gekoppelde facturen zijn gewijzigd; de betaling vereist controle.")
+    return sorted(invoice_ids)
+
+
 async def reserve(link: dict, plans: list[dict]):
     core = _deps.plan_payment_core
     reserved_plans = []

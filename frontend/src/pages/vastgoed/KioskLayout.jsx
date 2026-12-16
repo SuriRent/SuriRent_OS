@@ -85,6 +85,7 @@ import ImpersonationBanner from '../../components/ImpersonationBanner';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
 import { buildNfcPayment } from '../../lib/kiosk-nfc-payment';
 import { buildConfirmPayment, canChangeConfirmAmount, parseConfirmAmount } from '../../lib/kiosk-confirm-payment';
+import { newCashRequestId, postPaymentWithOnlineWarning } from '../../lib/cash-payment';
 import { readKioskSelectCache, fetchKioskSelect, clearKioskSelectCache, prefetchKioskSelect, invalidateKioskSelect } from '../../lib/kiosk-cache';
 import { useAuth } from '../../lib/auth';
 import { getKioskApartmentPage, getKioskSwipePage } from './kiosk-apartment-pagination';
@@ -3627,10 +3628,13 @@ async function sendApkPrint(data, paymentId) {
   try { bridge(JSON.stringify(msg)); } catch (e) { console.warn('[APK PRINT_RECEIPT] mislukt', e); }
 }
 
-function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = false }) {
+export function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = false }) {
   const { tenant, apartment: apt } = overview;
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
+  const completedPlans = useRef(new Map());
+  const cashRequestId = useRef(null);
+  const planCashRequestIds = useRef(new Map());
   const [err, setErr] = useState('');
   const [amount, setAmount] = useState(Number(payload.amount || 0));
   const [showAmountEditor, setShowAmountEditor] = useState(false);
@@ -3646,25 +3650,53 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
     setLoading(true); setErr('');
     try {
       const planItems = confirmPayload.plan_items || [];
-      let planReceipt = '';
-      let planPayment = null;
+      const plainAmount = confirmPayload.plain_amount != null ? confirmPayload.plain_amount : confirmPayload.amount;
+      const plainPayload = { ...confirmPayload, amount: plainAmount };
+      delete plainPayload.plan_items; delete plainPayload.plain_amount; delete plainPayload.stripe_paid;
+      if (plainPayload.method === 'contant') {
+        if (!cashRequestId.current) cashRequestId.current = newCashRequestId();
+        plainPayload.cash_request_id = cashRequestId.current;
+      }
+      if (planItems.length && plainAmount > 0 && plainPayload.method === 'contant') {
+        const preflight = await postPaymentWithOnlineWarning('/kiosk/payments/cash-risk', plainPayload);
+        if (preflight.data.acknowledged) plainPayload.acknowledge_online_payment_risk = true;
+      }
+      const planRequests = new Map();
       for (const pi of planItems) {
-        const pr = await api.post(withKioskEmployee(`/kiosk/payment-plans/${pi.plan_id}/installments/${pi.seq}/pay`), {
+        const key = `${pi.plan_id}:${pi.seq}:${pi.amount}`;
+        const request = {
           method: confirmPayload.method,
           amount: pi.amount,
           mope_payment_request_id: confirmPayload.mope_payment_request_id,
           uni5pay_transaction_id: confirmPayload.uni5pay_transaction_id,
           note: `Operator Kiosk — termijn ${pi.seq}`,
-        });
+        };
+        if (request.method === 'contant' && !completedPlans.current.has(key)) {
+          if (!planCashRequestIds.current.has(key)) planCashRequestIds.current.set(key, newCashRequestId());
+          request.cash_request_id = planCashRequestIds.current.get(key);
+          const risk = await postPaymentWithOnlineWarning(`/kiosk/payment-plans/${pi.plan_id}/installments/${pi.seq}/cash-risk`, request);
+          if (risk.data.acknowledged) request.acknowledge_online_payment_risk = true;
+        }
+        planRequests.set(key, request);
+      }
+      let planReceipt = '';
+      let planPayment = null;
+      for (const pi of planItems) {
+        const key = `${pi.plan_id}:${pi.seq}:${pi.amount}`;
+        let pr = completedPlans.current.get(key);
+        if (!pr) {
+          pr = await postPaymentWithOnlineWarning(
+            withKioskEmployee(`/kiosk/payment-plans/${pi.plan_id}/installments/${pi.seq}/pay`),
+            planRequests.get(key),
+          );
+          completedPlans.current.set(key, pr);
+        }
         planReceipt = planReceipt || pr?.data?.receipt_number || pr?.data?.payment?.receipt_number || '';
         planPayment = planPayment || pr?.data?.payment || null;
       }
       let data;
-      const plainAmount = confirmPayload.plain_amount != null ? confirmPayload.plain_amount : confirmPayload.amount;
       if (plainAmount && plainAmount > 0) {
-        const plainPayload = { ...confirmPayload, amount: plainAmount };
-        delete plainPayload.plan_items; delete plainPayload.plain_amount; delete plainPayload.stripe_paid;
-        const res = await api.post(withKioskEmployee('/kiosk/payments'), plainPayload);
+        const res = await postPaymentWithOnlineWarning(withKioskEmployee('/kiosk/payments'), plainPayload);
         data = res.data;
       } else {
         // Alleen termijnen: gebruik de termijnbetaling als kwitantie (anders payment.id = undefined).
@@ -3682,7 +3714,10 @@ function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout = fals
       }, data?.id || data?.payment?.id);
       // Overige toestellen: KT-V520 via WebSocket + Bluetooth print de succespagina automatisch.
       onSuccess(data);
-    } catch (e) { setErr(formatError(e)); playErrorBuzz(); }
+    } catch (e) {
+      const partial = completedPlans.current.size ? ' Een termijn is al geregistreerd; controleer de betaling voordat u teruggaat.' : '';
+      setErr(`${formatError(e)}${partial}`); playErrorBuzz();
+    }
     finally { submitting.current = false; setLoading(false); }
   };
   const confirmPeriod = confirmPayload.period_month && confirmPayload.period_year
