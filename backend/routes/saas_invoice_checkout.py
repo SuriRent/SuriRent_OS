@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from typing import Literal
 
 from . import _deps, saas_mope, saas_stripe, saas_uni5pay
-from saas_invoice_access import decode_invoice_token
+from saas_invoice_access import decode_invoice_token, verify_invoice_sms_token
 
 router = APIRouter()
 
@@ -19,6 +19,15 @@ def _private(response: Response):
 
 
 async def _invoice(invoice_id: str, token: str):
+    if token.startswith("s1."):
+        invoice = await _deps.db.subscription_invoices.find_one({"id": invoice_id}, {"_id": 0})
+        if not invoice:
+            raise HTTPException(404, "Deze betaallink is ongeldig of verlopen.")
+        try:
+            verify_invoice_sms_token(token, invoice_id, invoice["company_id"])
+        except jwt.InvalidTokenError:
+            raise HTTPException(404, "Deze betaallink is ongeldig of verlopen.")
+        return invoice
     try:
         payload = decode_invoice_token(token)
     except jwt.InvalidTokenError:

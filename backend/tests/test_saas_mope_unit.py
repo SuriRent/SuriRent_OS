@@ -263,14 +263,15 @@ def test_webhook_verifies_provider_instead_of_trusting_payload(monkeypatch):
     assert len(verified) == 1
 
 
-@pytest.mark.parametrize("provider,transaction_field,reference_field,original_amount,message_amount", [
-    ("mope", "payment_request_id", "mope_payment_request_id", 10.0, "10.00"),
-    ("uni5pay", "mcht_order_no", "uni5pay_order_no", "5000.00", "5,000.00"),
+@pytest.mark.parametrize("provider,transaction_field,reference_field,original_amount,message_amount,method", [
+    ("mope", "payment_request_id", "mope_payment_request_id", 10.0, "10.00", "mope"),
+    ("uni5pay", "mcht_order_no", "uni5pay_order_no", "5000.00", "5,000.00", "uni5pay"),
+    ("stripe", "payment_intent_id", "stripe_payment_intent_id", 10.0, "10.00", "creditcard"),
 ])
 def test_verified_payment_is_recorded_notified_and_activates_once(
-    monkeypatch, provider, transaction_field, reference_field, original_amount, message_amount,
+    monkeypatch, provider, transaction_field, reference_field, original_amount, message_amount, method,
 ):
-    records, activated, notifications, emails = [], [], [], []
+    records, activated, notifications, emails, sms = [], [], [], [], []
     transaction_id = PAYMENT_ID if provider == "mope" else "1234567890123456789"
     tx = {**TX, transaction_field: transaction_id, "status": "pending",
           "original_amount": original_amount, "invoice_amounts": {"inv-1": original_amount}}
@@ -327,6 +328,9 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
     async def email(*args):
         emails.append(args)
 
+    async def sms_notification(*args):
+        sms.append(args)
+
     db = SimpleNamespace(subscription_invoices=Invoices(), companies=Companies(), subscription_payments=Payments())
     setattr(db, f"saas_{provider}_transactions", Transactions())
     monkeypatch.setattr(_deps, "db", db, raising=False)
@@ -334,6 +338,7 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
     monkeypatch.setattr(_deps, "iso", lambda value: value.isoformat(), raising=False)
     monkeypatch.setattr(_deps, "new_id", lambda: "payment-1", raising=False)
     monkeypatch.setattr(_deps, "notify_superadmins", notify, raising=False)
+    monkeypatch.setattr(_deps, "notify_superadmin_sms", sms_notification, raising=False)
     monkeypatch.setattr(_deps, "activate_company_after_payment", activate, raising=False)
     monkeypatch.setattr(_deps, "send_saas_payment_email", email, raising=False)
     monkeypatch.setattr(saas_stripe, "update_invoice_paid_amount", paid)
@@ -341,7 +346,7 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
     asyncio.run(saas_stripe._mark_paid(transaction_id, provider=provider))
     asyncio.run(saas_stripe._mark_paid(transaction_id, provider=provider))
     assert len(records) == 1
-    assert records[0]["method"] == provider
+    assert records[0]["method"] == method
     assert records[0]["amount"] == float(original_amount)
     assert records[0][reference_field] == transaction_id
     assert notifications == [(
@@ -349,5 +354,9 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
         {"kind": "saas_payment", "url": "/admin/saas_payments"},
     )]
     assert activated == ["company-1"]
+    assert sms == [(
+        f"subscription-payment:{provider}:{transaction_id}", "Abonnementsbetaling ontvangen",
+        f"SuriRent: betaling SRD {float(original_amount):.2f} ontvangen van Example.",
+    )]
     assert len(emails) == 1
     assert db.subscription_invoices.operation_id is None

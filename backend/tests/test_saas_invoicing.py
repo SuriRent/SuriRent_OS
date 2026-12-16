@@ -219,6 +219,8 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
         monkeypatch.setattr(saas_stripe, "_invoice_operation", invoice_operation)
         monkeypatch.setattr(server, "_resolve_company_limits", AsyncMock(return_value={}))
         monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
+        superadmin_sms = AsyncMock()
+        monkeypatch.setattr(server, "_notify_superadmin_sms", superadmin_sms)
         monkeypatch.setattr(server, "_invalidate_prior_sessions", AsyncMock())
         monkeypatch.setattr(server, "_set_access_cookie", lambda *args: None)
         monkeypatch.setattr(server, "_send_platform_sms", AsyncMock())
@@ -234,6 +236,9 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
         )
         result = await server.register(body, None, None)
 
+        assert superadmin_sms.await_count == 1
+        assert superadmin_sms.await_args.args[0] == f"customer-registration:{result['company']['id']}"
+        assert "Testbedrijf" in superadmin_sms.await_args.args[2]
         email.assert_awaited_once()
         welcome = email.await_args.kwargs
         assert 'href="https://app.surirent.sr/api/public/exe/download"' in welcome["body_html"]
@@ -269,6 +274,7 @@ def test_self_service_registration_trial_or_paid(monkeypatch, mode):
             assert "Voltooi de eerste betaling" in email.await_args.kwargs["body_html"]
             assert "Uw proefperiode van 14 dagen is gestart" not in welcome["body_html"]
             assert "eerste betaling" in server._send_platform_sms.await_args.args[3]
+            assert server._send_platform_sms.await_args.kwargs["invoice"]["id"] == "invoice-a"
         with pytest.raises(HTTPException) as error:
             await server.register(body, None, None)
         assert error.value.status_code == 400
@@ -399,6 +405,8 @@ def test_google_trial_callback_preserves_existing_accounts(monkeypatch, existing
         payment = AsyncMock()
         monkeypatch.setattr(server, "_require_registration_payment_method", payment)
         monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
+        superadmin_sms = AsyncMock()
+        monkeypatch.setattr(server, "_notify_superadmin_sms", superadmin_sms)
         monkeypatch.setattr(server, "_invalidate_prior_sessions", AsyncMock())
         contact = {} if existing in ("existing", "orphan", "missing_contact") else {
             "telefoon": " +597 880 1001 ", "address": " Teststraat 1 ", "company_name": "Testbedrijf",
@@ -435,6 +443,7 @@ def test_google_trial_callback_preserves_existing_accounts(monkeypatch, existing
                 assert db.companies.documents[0]["address"] == "Teststraat 1"
         assert db.subscription_invoices.documents == []
         payment.assert_not_awaited()
+        assert superadmin_sms.await_count == (1 if existing == "new" else 0)
 
     asyncio.run(scenario())
 
@@ -548,6 +557,7 @@ def test_invoice_reminder_retries_failed_email_and_uses_outstanding_balance(monk
         assert send.await_count == 2
         assert send_sms.await_count == 2
         assert "SRD 60.00" in send_sms.await_args.args[3]
+        assert send_sms.await_args.kwargs["invoice"]["id"] == "invoice-a"
         assert "SRD 60.00" in send.await_args.kwargs["body_html"]
         html = send.await_args.kwargs["body_html"]
         assert "Betaal uw factuur" in html
@@ -726,6 +736,56 @@ def test_platform_sms_does_not_use_other_company_owner_number(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_superadmin_sms_reaches_each_admin_once_per_event(monkeypatch):
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.users.documents.extend([
+            {"role": "superadmin", "email": "one@example.test", "phone": "+5971234567"},
+            {"role": "superadmin", "email": "two@example.test", "phone": "+5977654321"},
+            {"role": "admin", "email": "other@example.test", "phone": "+5977654322"},
+        ])
+        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
+        send = AsyncMock()
+        monkeypatch.setattr(server, "_send_company_sms", send)
+        for event in ("customer-registration:one", "customer-registration:one", "customer-registration:two"):
+            await server._notify_superadmin_sms(event, "Nieuwe klant", "SuriRent: een nieuwe klant is geregistreerd.")
+        assert send.await_count == 4
+        assert {call.args[2] for call in send.await_args_list} == {"+5971234567", "+5977654321"}
+        assert len(db.platform_sms_events.documents) == 4
+
+    asyncio.run(scenario())
+
+
+def test_superadmin_sms_only_after_confirmed_manual_payment(monkeypatch):
+    import server
+
+    async def scenario():
+        db = _Database()
+        invoice = {"id": "invoice-a", "company_id": "company-a", "amount": 100, "status": "open"}
+        company = {"id": "company-a", "name": "Bedrijf"}
+        db.subscription_invoices.documents.append(copy.deepcopy(invoice))
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
+        monkeypatch.setattr(server, "_activate_company_after_saas_payment", AsyncMock())
+        monkeypatch.setattr(server, "_send_saas_payment_email", AsyncMock())
+        sms = AsyncMock()
+        monkeypatch.setattr(server, "_notify_superadmin_sms", sms)
+        args = dict(invoice=invoice, company=company, amount=40, currency="SRD", method="bank",
+                    reference="", statement_id=None, ocr_meta={}, approved_by="admin")
+        await server._create_saas_payment_records(**args, auto_approved=False)
+        sms.assert_not_awaited()
+        await server._create_saas_payment_records(**args, auto_approved=True)
+        assert sms.await_count == 1
+        assert sms.await_args.args[0].startswith("subscription-payment:manual:")
+        assert "SRD 40.00 ontvangen van Bedrijf" in sms.await_args.args[2]
+
+    asyncio.run(scenario())
+
+
 def test_platform_sms_prefers_explicit_owner_number_over_account_number(monkeypatch):
     monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
     monkeypatch.setenv("DB_NAME", "test_no_connection")
@@ -778,6 +838,100 @@ def test_platform_sms_through_messente_records_provider_and_history_status(monke
         assert history[0]["email"] == "owner@example.test"
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", ["open", "paid"])
+def test_platform_invoice_sms_uses_short_capability_and_skips_paid(monkeypatch, status):
+    from messente_service import validate_sms_body
+    import server
+    from saas_invoice_access import verify_invoice_sms_token
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-sms-test-only")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.surirent.sr")
+
+    async def scenario():
+        db = _Database()
+        company = {"id": "company-a", "owner_email": "owner@example.test", "billing_sms_phone": "+5971234567"}
+        invoice = {
+            "id": "550e8400-e29b-41d4-a716-446655440000", "company_id": "company-a",
+            "status": status, "amount": 100, "balance_due": 100,
+        }
+        db.subscription_invoices.documents.append(invoice)
+        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
+        send = AsyncMock()
+        monkeypatch.setattr(server, "_send_company_sms", send)
+        await server._send_platform_sms(
+            "invoice:test", company["owner_email"], "Factuurherinnering",
+            "SuriRent: uw abonnementsfactuur is vervallen. Openstaand: SRD 100.00.",
+            company=company, invoice=invoice,
+        )
+        if status == "paid":
+            send.assert_not_awaited()
+            assert db.platform_sms_events.documents[0]["status"] == "not_payable"
+            return
+        message = send.await_args.args[3]
+        validate_sms_body(message, max_segments=2)
+        token = message.split("#", 1)[1]
+        verify_invoice_sms_token(token, invoice["id"], company["id"])
+        assert db.platform_sms_events.documents[0]["status"] == "accepted"
+        assert token not in str(db.platform_sms_events.documents)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("message", [
+    "SuriRent: uw omgeving is aangemaakt. Voltooi de eerste betaling om uw abonnement te activeren.",
+    "SuriRent: uw proefperiode eindigt op 31-12-2026. Voltooi de eerste betaling om uw abonnement te activeren.",
+    "SuriRent: uw proefperiode is verlopen. Voltooi de betaling om uw abonnement te activeren.",
+    "SuriRent: uw nieuwe abonnementsfactuur is beschikbaar. Bedrag: SRD 1234567.89.",
+    "SuriRent: uw abonnementsfactuur is vervallen. Openstaand: SRD 1234567.89.",
+])
+def test_invoice_payment_sms_fits_two_segments(monkeypatch, message):
+    from messente_service import validate_sms_body
+    from saas_invoice_access import invoice_sms_payment_url
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-sms-test-only")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.surirent.sr")
+    url = invoice_sms_payment_url("550e8400-e29b-41d4-a716-446655440000", "company-a")
+    validate_sms_body(f"{message} Betaal: {url}", max_segments=2)
+
+
+def test_short_invoice_sms_token_is_scoped_and_expires(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from saas_invoice_access import _sms_signature, invoice_sms_payment_url
+
+    _initialize_saas_payment_routes()
+    from routes import _deps, saas_invoice_checkout, saas_stripe
+
+    monkeypatch.setenv("JWT_SECRET", "invoice-sms-test-only")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.surirent.sr")
+    db = _Database()
+    db.subscription_invoices.documents.extend([
+        {"id": "invoice-a", "company_id": "company-a", "amount": 100, "status": "open"},
+        {"id": "invoice-b", "company_id": "company-b", "amount": 100, "status": "open"},
+    ])
+    monkeypatch.setattr(_deps, "db", db)
+    creator = AsyncMock(return_value={})
+    monkeypatch.setattr(saas_stripe, "_create_invoice_intent", creator)
+    app = FastAPI()
+    app.include_router(saas_invoice_checkout.router)
+    client = TestClient(app)
+    token = invoice_sms_payment_url("invoice-a", "company-a").split("#", 1)[1]
+    headers = {"X-Invoice-Token": token}
+    path = "/public/saas-invoice-checkout/invoice-a"
+    assert client.get(path, headers=headers).status_code == 200
+    assert client.post(f"{path}/payment", headers=headers, json={"provider": "stripe", "method": "card"}).status_code == 200
+    assert client.get("/public/saas-invoice-checkout/invoice-b", headers=headers).status_code == 404
+    wrong_company = invoice_sms_payment_url("invoice-a", "company-b").split("#", 1)[1]
+    assert client.get(path, headers={"X-Invoice-Token": wrong_company}).status_code == 404
+    assert client.get(path, headers={"X-Invoice-Token": token + "x"}).status_code == 404
+    expired = f"s1.1.{_sms_signature('invoice-a', 'company-a', '1')}"
+    assert client.get(path, headers={"X-Invoice-Token": expired}).status_code == 404
+    db.subscription_invoices.documents[0]["status"] = "paid"
+    assert client.post(f"{path}/payment", headers=headers, json={"provider": "stripe", "method": "card"}).status_code == 409
 
 
 def test_superadmin_phone_can_be_saved_and_invalid_numbers_are_rejected(monkeypatch):
@@ -986,7 +1140,66 @@ def test_trial_expiry_email_reflects_customer_choice(monkeypatch, choice, expect
         await server._enforce_billing_expirations()
         assert expected in send.await_args.kwargs["body_html"]
         assert sms.await_args.args[1] == "owner@example.test"
+        assert sms.await_args.kwargs["invoice"] is None
         assert db.subscription_invoices.documents == []
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("with_invoice", [False, True])
+def test_trial_payment_reminder_only_uses_existing_invoice(monkeypatch, with_invoice):
+    import email_service
+    import server
+
+    async def scenario():
+        db = _Database()
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        db.companies.documents.append({
+            "id": "company-a", "name": "Bedrijf", "plan": "starter",
+            "billing_status": "trial", "owner_email": "owner@example.test",
+            "trial_ends_at": (now + timedelta(days=3)).isoformat(),
+        })
+        if with_invoice:
+            db.subscription_invoices.documents.append({
+                "id": "invoice-a", "company_id": "company-a", "amount": 100, "status": "open",
+            })
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "now_utc", lambda: now)
+        monkeypatch.setattr(server, "_plan_for_company", AsyncMock(return_value={
+            "name": "Starter", "amount": 100, "currency": "SRD", "interval": "month",
+        }))
+        monkeypatch.setattr(email_service, "send_platform_email", AsyncMock())
+        sms = AsyncMock()
+        monkeypatch.setattr(server, "_send_platform_sms", sms)
+        await server._send_trial_reminders()
+        selected = sms.await_args.kwargs["invoice"]
+        assert (selected["id"] if selected else None) == ("invoice-a" if with_invoice else None)
+        assert len(db.subscription_invoices.documents) == int(with_invoice)
+
+    asyncio.run(scenario())
+
+
+def test_consented_trial_expiry_sms_selects_existing_invoice(monkeypatch):
+    import server
+
+    async def scenario():
+        db = _Database()
+        db.companies.documents.append({
+            "id": "company-a", "billing_status": "trial", "trial_requires_consent": True,
+            "trial_consent": {"plan": "starter"}, "trial_ends_at": "2020-01-01T00:00:00+00:00",
+            "owner_email": "owner@example.test",
+        })
+        db.subscription_invoices.documents.append({
+            "id": "invoice-a", "company_id": "company-a", "amount": 100, "status": "open",
+        })
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_notify_superadmins", AsyncMock())
+        monkeypatch.setattr(server, "_saas_email", AsyncMock(return_value=True))
+        sms = AsyncMock()
+        monkeypatch.setattr(server, "_send_platform_sms", sms)
+        await server._enforce_billing_expirations()
+        assert sms.await_args.kwargs["invoice"]["id"] == "invoice-a"
+        assert len(db.subscription_invoices.documents) == 1
 
     asyncio.run(scenario())
 
@@ -1003,12 +1216,15 @@ def test_new_trial_requires_explicit_consent_before_prorated_invoice(monkeypatch
             "id": "company-a", "name": "Bedrijf", "plan": "starter",
             "billing_status": "expired", "trial_requires_consent": True,
             "trial_ends_at": "2026-12-14T12:00:00+00:00",
+            "owner_email": "owner@example.test",
         })
         user = {"id": "admin-a", "role": "admin", "active_company_id": "company-a"}
         now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
         monkeypatch.setattr(server, "db", db)
         monkeypatch.setattr(server, "now_utc", lambda: now)
         monkeypatch.setattr(server, "new_id", lambda: "invoice-a")
+        sms = AsyncMock()
+        monkeypatch.setattr(server, "_send_platform_sms", sms)
         monkeypatch.setattr(server, "_plan_for_company", AsyncMock(return_value={
             "name": "Starter", "amount": 310, "currency": "SRD", "interval": "month",
         }))
@@ -1045,6 +1261,8 @@ def test_new_trial_requires_explicit_consent_before_prorated_invoice(monkeypatch
         invoice = await server.billing_trial_continue(server.TrialConsentIn(offer=offer), user)
         assert invoice["amount"] == 170
         assert invoice["period_start"].startswith("2026-12-15")
+        assert sms.await_args.args[0] == "invoice-created:invoice-a"
+        assert sms.await_args.kwargs["invoice"]["id"] == "invoice-a"
         assert len(db.subscription_invoices.documents) == 1
         again = await server.billing_trial_continue(server.TrialConsentIn(offer=offer), user)
         assert again["id"] == invoice["id"]
@@ -2310,6 +2528,7 @@ class SaaSInvoicingTests(unittest.TestCase):
             db.companies.documents.append({
                 "id": "company-a", "name": "Company A", "plan": "starter",
                 "billing_status": "active", "subscription_renews_at": "2026-12-28",
+                "owner_email": "owner@example.test",
             })
             historical = {
                 "id": "historical", "company_id": "company-a", "master_invoice": True,
@@ -2320,8 +2539,10 @@ class SaaSInvoicingTests(unittest.TestCase):
             clock = [datetime(2026, 12, 28, 12, tzinfo=timezone.utc)]
             identifiers = iter(["december", "january"])
             hook = AsyncMock(return_value="disabled")
+            sms = AsyncMock()
             with patch.multiple(
                 _deps, create=True, db=db, now_utc=lambda: clock[0],
+                send_platform_sms=sms,
                 get_plan=AsyncMock(return_value={"interval": "month"}),
                 billing_summary=AsyncMock(return_value={"monthly_amount": 100, "currency": "SRD"}),
                 fixed_monthly_billing_period=fixed_monthly_billing_period,
@@ -2341,6 +2562,11 @@ class SaaSInvoicingTests(unittest.TestCase):
                 second = await superadmin.saas_auto_invoice_tick()
                 self.assertEqual([row["invoice_id"] for row in second], ["january"])
                 self.assertEqual(await superadmin.saas_auto_invoice_tick(), [])
+            self.assertEqual(sms.await_count, 2)
+            self.assertEqual(
+                [call.kwargs["invoice"]["id"] for call in sms.await_args_list],
+                ["december", "january"],
+            )
             self.assertEqual(len(db.subscription_invoices.documents), 3)
             self.assertEqual(db.subscription_invoices.documents[0], historical)
             december = await db.subscription_invoices.find_one({"id": "december"})

@@ -72,6 +72,7 @@ export function PlatformSmsHistory() {
     accepted: 'Aangenomen door Messente', status_unavailable: 'Afleverstatus niet beschikbaar',
     unconfirmed: 'Verzending niet bevestigd', missing_number: 'Geen sms-nummer',
     invalid_number: 'Ongeldig sms-nummer', disabled: 'Platform-sms uitgeschakeld',
+    not_payable: 'Factuur niet meer betaalbaar',
     failed: 'Mislukt', rejected: 'Geweigerd', ACK: 'Onderweg', ACCEPTD: 'Onderweg',
     DELIVRD: 'Afgeleverd', SEEN: 'Afgeleverd', UNDELIV: 'Niet afgeleverd',
     FAILED: 'Mislukt', REJECTD: 'Geweigerd', EXPIRED: 'Verlopen', NACK: 'Geweigerd',

@@ -880,6 +880,14 @@ async def saas_auto_invoice_tick() -> list[dict]:
             await on_new_saas_invoice(inv)
         except Exception as e:  # noqa: BLE001
             print(f"[saas-invoice] autopay/push hook faalde: {e}")
+        else:
+            if _deps.send_platform_sms and c.get("owner_email"):
+                await _deps.send_platform_sms(
+                    f"invoice-created:{inv['id']}", c["owner_email"], "Nieuwe abonnementsfactuur",
+                    f"SuriRent: uw nieuwe abonnementsfactuur is beschikbaar. "
+                    f"Bedrag: {currency} {amount:.2f}.",
+                    company=c, invoice=inv,
+                )
         created.append({
             "invoice_id": inv["id"],
             "company_id": c["id"],
@@ -1387,9 +1395,8 @@ async def check_invoice_reminders() -> list[dict]:
             await _deps.send_platform_sms(
                 f"invoice-reminder:{inv['id']}", c["owner_email"], "Factuurherinnering",
                 f"SuriRent: uw abonnementsfactuur is vervallen. "
-                f"Openstaand: {inv.get('currency', 'SRD')} {balance:.2f}. "
-                "Bekijk uw factuur in Mijn Abonnement.",
-                company=c,
+                f"Openstaand: {inv.get('currency', 'SRD')} {balance:.2f}.",
+                company=c, invoice=inv,
             )
         ok = await _deps.saas_email(
             to_email=c["owner_email"], subject=subject, body_html=body_html,
