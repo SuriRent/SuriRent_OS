@@ -27,6 +27,8 @@ const EN_TRANSLATIONS = {
   'Bekijk de softwaredemo': 'View the software demo',
   'Probeer 14 dagen gratis': 'Try it free for 14 days',
   'Voor verhuurders en vastgoedbeheerders': 'For landlords and property managers',
+  'Slimme software voor': 'Smart software for',
+  'uw verhuurbeheer.': 'your rental management.',
   'Software voor': 'Software for',
   'verhuurders': 'landlords',
   'en beheerders.': 'and property managers.',
