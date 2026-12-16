@@ -2202,7 +2202,7 @@ export default function MarketingLandingV2() {
           </>
         ) : showManualPage ? (
           <>
-            <Handleiding onDemo={onDemo} />
+            <Handleiding />
             <Footer onLogin={onLogin} />
           </>
         ) : showAboutPage ? (
