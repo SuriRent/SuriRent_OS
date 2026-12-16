@@ -10,6 +10,7 @@ import ssl
 import socket
 from email.message import EmailMessage
 from email.utils import formataddr
+from html import escape
 
 
 class EmailError(Exception):
@@ -139,6 +140,120 @@ async def send_platform_email(to: str, subject: str, body_html: str,
 
 
 # ============== Branded HTML helpers ==============
+def platform_customer_email(content_html: str, *, title: str) -> str:
+    """Wrap customer platform messages in the registration email's visual style."""
+    return f"""<!DOCTYPE html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)}</title>
+<style>
+  .content p {{ font-size:15px;line-height:1.6;color:#5a687b; }}
+  .content h1 {{ font-size:22px;line-height:1.3;color:#15243b; }}
+  .content table.kv {{ width:100%;border-collapse:collapse; }}
+  .content table.kv td {{ padding:11px 15px;border-bottom:1px solid #edf0f4;font-size:13px; }}
+  .content table.kv td:first-child {{ color:#738095; }}
+  .content table.kv td:last-child {{ color:#243650;font-weight:bold;text-align:right; }}
+</style></head>
+<body style="margin:0;padding:0;background:#f0f3f7;font-family:Arial,sans-serif;color:#15243b;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f3f7;"><tr><td align="center" style="padding:24px 12px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#fff;border:1px solid #e1e7ef;border-radius:20px;">
+    <tr><td style="padding:26px 32px;border-bottom:1px solid #eef1f5;font-size:23px;font-weight:bold;color:#142640;">Suri<span style="color:#f75d19;">Rent</span></td></tr>
+    <tr><td style="padding:32px;">
+      <span style="display:inline-block;padding:6px 11px;background:#fff0e7;border-radius:20px;color:#c34309;font-size:11px;font-weight:bold;letter-spacing:1px;">SURIRENT &middot; UW ACCOUNT</span>
+      <h1 style="margin:18px 0 16px;font-size:26px;line-height:1.2;color:#15243b;">{escape(title)}</h1>
+      <div class="content" style="font-size:15px;line-height:1.6;color:#5a687b;">{content_html}</div>
+    </td></tr>
+    <tr><td style="padding:20px 32px;background:#f8fafc;color:#8390a2;text-align:center;font-size:11px;">SuriRent &middot; Uw verhuur overzichtelijk geregeld</td></tr>
+  </table>
+</td></tr></table></body></html>"""
+
+
+def registration_welcome_email(*, company_name: str, email: str, plan_name: str,
+                               plan_price: str, app_url: str, login_url: str,
+                               activation_text: str, has_qr: bool,
+                               has_pdf: bool) -> tuple[str, str]:
+    """Render the platform registration email without changing tenant email branding."""
+    app_url = app_url.rstrip("/")
+    windows_url = f"{app_url}/api/public/exe/download"
+    android_url = f"{app_url}/api/public/apk/download"
+    company_html = escape(company_name)
+    email_html = escape(email)
+    plan_html = escape(plan_name)
+    price_html = escape(plan_price)
+    login_html = escape(login_url, quote=True)
+    activation_html = escape(activation_text)
+    windows_html = escape(windows_url, quote=True)
+    android_html = escape(android_url, quote=True)
+    qr_html = """
+      <tr><td style="padding:24px 0 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e9edf3;border-radius:12px;background:#f9fafc;">
+          <tr><td style="padding:18px;text-align:center;">
+            <strong style="font-size:16px;color:#15243b;">Ook op uw telefoon</strong>
+            <p style="font-size:13px;color:#718096;">Scan de QR-code om uw omgeving te openen.</p>
+            <img src="cid:loginqr" alt="QR-code voor uw omgeving" width="160" height="160" style="display:inline-block;background:#fff;border:1px solid #e9edf3;padding:6px;" />
+          </td></tr>
+        </table>
+      </td></tr>""" if has_qr else ""
+    pdf_html = (
+        "Uw welkomstpakket met inloggegevens en installatie-instructies vindt u in de bijlage. "
+        if has_pdf else ""
+    )
+    body_html = f"""<!DOCTYPE html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Welkom bij SuriRent</title></head>
+<body style="margin:0;padding:0;background:#f0f3f7;font-family:Arial,sans-serif;color:#15243b;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f3f7;"><tr><td align="center" style="padding:24px 12px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#fff;border:1px solid #e1e7ef;border-radius:20px;">
+    <tr><td style="padding:26px 32px;border-bottom:1px solid #eef1f5;font-size:23px;font-weight:bold;color:#142640;">Suri<span style="color:#f75d19;">Rent</span></td></tr>
+    <tr><td style="padding:32px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr><td>
+          <span style="display:inline-block;padding:6px 11px;background:#fff0e7;border-radius:20px;color:#c34309;font-size:11px;font-weight:bold;letter-spacing:1px;">UW ACCOUNT STAAT KLAAR</span>
+          <h1 style="margin:18px 0 10px;font-size:30px;line-height:1.2;color:#15243b;">Welkom bij SuriRent!</h1>
+          <p style="margin:0;font-size:15px;line-height:1.6;color:#5a687b;">Uw omgeving voor <strong>{company_html}</strong> is aangemaakt. Vanaf nu heeft u uw verhuuradministratie overzichtelijk op één plek.</p>
+          <p style="margin:24px 0 10px;"><a href="{login_html}" style="display:inline-block;background:#f75d19;color:#fff;padding:14px 23px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:bold;">Open mijn omgeving &rarr;</a></p>
+          <p style="margin:0;font-size:12px;line-height:1.5;color:#718096;word-break:break-all;">Werkt de knop niet? <a href="{login_html}" style="color:#c34309;">{login_html}</a></p>
+        </td></tr>
+        <tr><td style="padding-top:28px;">
+          <h2 style="margin:0 0 12px;font-size:16px;color:#15243b;">Uw accountgegevens</h2>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e9edf3;border-radius:12px;font-size:13px;">
+            <tr><td style="padding:11px 15px;color:#738095;width:38%;">E-mailadres</td><td style="padding:11px 15px;color:#243650;font-weight:bold;word-break:break-word;">{email_html}</td></tr>
+            <tr><td style="padding:11px 15px;border-top:1px solid #edf0f4;color:#738095;">Wachtwoord</td><td style="padding:11px 15px;border-top:1px solid #edf0f4;color:#243650;font-weight:bold;">Zoals u dit heeft ingevoerd</td></tr>
+          </table>
+        </td></tr>
+        <tr><td style="padding-top:28px;">
+          <h2 style="margin:0 0 12px;font-size:16px;color:#15243b;">Uw gekozen pakket</h2>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e9edf3;border-radius:12px;font-size:13px;">
+            <tr><td style="padding:11px 15px;color:#738095;width:38%;">Pakket</td><td style="padding:11px 15px;color:#243650;font-weight:bold;">{plan_html}</td></tr>
+            <tr><td style="padding:11px 15px;border-top:1px solid #edf0f4;color:#738095;">Prijs</td><td style="padding:11px 15px;border-top:1px solid #edf0f4;color:#243650;font-weight:bold;">{price_html}</td></tr>
+          </table>
+          <p style="margin:18px 0 0;padding:15px 17px;border-left:3px solid #f75d19;background:#fff8f3;color:#69412d;font-size:13px;line-height:1.5;">{activation_html}</p>
+        </td></tr>
+        <tr><td style="padding-top:25px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e9edf3;border-radius:12px;"><tr><td style="padding:18px;">
+            <h2 style="margin:0 0 6px;font-size:16px;color:#15243b;">Download SuriRent Beheer</h2>
+            <p style="margin:0 0 14px;font-size:12px;line-height:1.5;color:#718096;">Gebruik de beheerapp op uw computer of Android-telefoon.</p>
+            <a href="{windows_html}" style="display:inline-block;margin:0 7px 7px 0;padding:10px 14px;border:1px solid #f75d19;border-radius:8px;color:#c34309;text-decoration:none;font-size:12px;font-weight:bold;">Windows downloaden (.exe)</a>
+            <a href="{android_html}" style="display:inline-block;margin:0 0 7px;padding:10px 14px;border:1px solid #f75d19;border-radius:8px;color:#c34309;text-decoration:none;font-size:12px;font-weight:bold;">Android downloaden (.apk)</a>
+          </td></tr></table>
+        </td></tr>
+        {qr_html}
+        <tr><td style="padding-top:24px;font-size:13px;line-height:1.6;color:#5a687b;">{pdf_html}Heeft u vragen? Antwoord gerust op deze e-mail.</td></tr>
+      </table>
+    </td></tr>
+    <tr><td style="padding:20px 32px;background:#f8fafc;color:#8390a2;text-align:center;font-size:11px;">SuriRent &middot; Uw verhuur overzichtelijk geregeld</td></tr>
+  </table>
+</td></tr></table></body></html>"""
+    body_text = (
+        f"Welkom bij SuriRent!\n\nUw omgeving voor {company_name} is aangemaakt.\n"
+        f"Open uw omgeving: {login_url}\n\n"
+        f"E-mailadres: {email}\nWachtwoord: zoals u dit heeft ingevoerd\n"
+        f"Pakket: {plan_name}\nPrijs: {plan_price}\n\n{activation_text}\n\n"
+        f"Download SuriRent Beheer:\nWindows (.exe): {windows_url}\n"
+        f"Android (.apk): {android_url}\n\n"
+        f"{pdf_html}Heeft u vragen? Antwoord gerust op deze e-mail."
+    )
+    return body_html, body_text
+
+
 def _darken_hex(hex_color: str, factor: float = 0.7) -> str:
     """Return a darker variant of `hex_color` (e.g. #FF8A3D → #B36126)."""
     try:

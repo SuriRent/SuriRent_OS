@@ -107,7 +107,7 @@ async def create_payment(body: MopeCreateIn, user: dict = Depends(_deps.get_curr
         return await _create_invoice_payment(body, user, invoice)
 
 
-async def _create_invoice_payment(body: MopeCreateIn, user: dict, invoice: dict):
+async def _create_invoice_payment(body: MopeCreateIn, user: dict, invoice: dict, *, guest_checkout: bool = False):
     if invoice.get("status") in CLOSED_STATUSES:
         raise HTTPException(400, "Deze factuur is al betaald of vervallen.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", invoice["id"]):
@@ -122,7 +122,8 @@ async def _create_invoice_payment(body: MopeCreateIn, user: dict, invoice: dict)
         raise HTTPException(400, "Mopé is nog niet geactiveerd.")
     transaction_id = _deps.new_id()
     origin = _public_origin("APP_PUBLIC_URL", "PUBLIC_APP_URL", "REACT_APP_BACKEND_URL")
-    redirect_url = f"{origin}/saas/registration-payment/{quote(invoice['id'], safe='')}?{urlencode({'provider': 'mope', 'transaction_id': transaction_id})}"
+    checkout_path = "factuur-betalen" if guest_checkout else "registration-payment"
+    redirect_url = f"{origin}/saas/{checkout_path}/{quote(invoice['id'], safe='')}?{urlencode({'provider': 'mope', 'transaction_id': transaction_id})}"
     if len(redirect_url) > 255:
         raise HTTPException(500, "De terugkeer-URL voor Mopé is te lang.")
     await _protect_invoices([invoice])

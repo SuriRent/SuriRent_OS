@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 import io
 import logging
 from contextlib import AsyncExitStack
+from html import escape
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from . import _deps
@@ -34,6 +35,7 @@ from saas_invoicing import (
     invoice_financial_operation,
 )
 from saas_billing_calendar import saas_invoice_overdue_at
+from saas_invoice_access import invoice_payment_url
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -878,6 +880,14 @@ async def saas_auto_invoice_tick() -> list[dict]:
             await on_new_saas_invoice(inv)
         except Exception as e:  # noqa: BLE001
             print(f"[saas-invoice] autopay/push hook faalde: {e}")
+        else:
+            if _deps.send_platform_sms and c.get("owner_email"):
+                await _deps.send_platform_sms(
+                    f"invoice-created:{inv['id']}", c["owner_email"], "Nieuwe abonnementsfactuur",
+                    f"SuriRent: uw nieuwe abonnementsfactuur is beschikbaar. "
+                    f"Bedrag: {currency} {amount:.2f}.",
+                    company=c, invoice=inv,
+                )
         created.append({
             "invoice_id": inv["id"],
             "company_id": c["id"],
@@ -1229,6 +1239,17 @@ class EmailInvoiceIn(BaseModel):
     body_html: Optional[str] = None
 
 
+def _invoice_payment_button(invoice_id: str, company_id: str) -> str:
+    payment_url = escape(invoice_payment_url(invoice_id, company_id), quote=True)
+    return (
+        f'<p style="margin:24px 0 10px;"><a href="{payment_url}" '
+        'style="display:inline-block;background:#f75d19;color:#fff;padding:14px 23px;'
+        'border-radius:10px;text-decoration:none;font-size:14px;font-weight:bold;">'
+        "Betaal uw factuur &rarr;</a></p>"
+        "<p>U kunt veilig betalen zonder in te loggen.</p>"
+    )
+
+
 @router.post("/superadmin/subscription-invoices/{inv_id}/email")
 async def email_invoice(inv_id: str, body: EmailInvoiceIn,
                          user: dict = Depends(_superadmin)):
@@ -1246,19 +1267,29 @@ async def email_invoice(inv_id: str, body: EmailInvoiceIn,
     pdf_bytes = saas_invoice_pdf(inv, c, saas.get("company_info") if saas else None)
     filename = f"factuur-{inv['id'][:8].upper()}.pdf"
 
+    balance = inv.get("balance_due")
+    if balance is None:
+        balance = float(inv.get("amount") or 0) - float(inv.get("paid_amount") or 0)
+    payable = (inv.get("status") not in {"paid", "superseded", "cancelled", "void", "merged", "archived"}
+               and not inv.get("merged_into_invoice_id") and float(balance) > 0)
     subject = body.subject or f"SaaS Factuur {inv['id'][:8].upper()} — {c.get('name', '')}"
     body_html = body.body_html or (
         f"<p>Beste {c.get('owner_name') or 'beheerder'},</p>"
         f"<p>Bijgevoegd vindt u de factuur voor uw abonnement "
         f"<strong>{inv.get('plan', '')}</strong> ({inv.get('currency', 'SRD')} "
         f"{float(inv.get('amount') or 0):.2f}).</p>"
-        f"<p>Gelieve dit bedrag uiterlijk op {inv.get('due_date') or 'de vermelde betaaldeadline'} te voldoen.</p>"
-        f"<p>Met vriendelijke groet,<br/>Het SuriRent team</p>"
+        + (f"<p>Gelieve dit bedrag uiterlijk op {inv.get('due_date') or 'de vermelde betaaldeadline'} te voldoen.</p>"
+           if payable else "")
     )
+    if payable:
+        body_html += _invoice_payment_button(inv["id"], inv["company_id"])
+    if not body.body_html:
+        body_html += "<p>Met vriendelijke groet,<br/>Het SuriRent team</p>"
 
     ok = await _deps.saas_email(
         to_email=to, subject=subject, body_html=body_html,
         attachments=[(filename, pdf_bytes, "application/pdf")],
+        customer=True,
     )
     # Registreer in email-log op de factuur
     await db.subscription_invoices.update_one(
@@ -1332,6 +1363,11 @@ async def check_invoice_reminders() -> list[dict]:
         balance = max(0, float(balance))
         if balance <= 0.005:
             continue
+        try:
+            payment_button = _invoice_payment_button(str(inv.get("id") or ""), c["id"])
+        except (ValueError, RuntimeError):
+            logger.exception("Betaallink voor factuur %s kon niet worden aangemaakt", inv.get("id"))
+            continue
         days_overdue = max(1, int((now - pe).total_seconds() // 86400))
         subject = f"Herinnering: factuur {days_overdue} dagen vervallen"
         body_html = (
@@ -1343,6 +1379,7 @@ async def check_invoice_reminders() -> list[dict]:
             f"Vervaldatum: {(due_display or pe.date()).strftime('%d-%m-%Y')}</p>"
             f"<p>Gelieve dit bedrag zo spoedig mogelijk te voldoen om onderbreking "
             f"te voorkomen.</p>"
+            f"{payment_button}"
             f"<p>Met vriendelijke groet,<br/>Het SuriRent team</p>"
         )
         # Attach PDF factuur automatisch mee.
@@ -1358,13 +1395,12 @@ async def check_invoice_reminders() -> list[dict]:
             await _deps.send_platform_sms(
                 f"invoice-reminder:{inv['id']}", c["owner_email"], "Factuurherinnering",
                 f"SuriRent: uw abonnementsfactuur is vervallen. "
-                f"Openstaand: {inv.get('currency', 'SRD')} {balance:.2f}. "
-                "Bekijk uw factuur in Mijn Abonnement.",
-                company=c,
+                f"Openstaand: {inv.get('currency', 'SRD')} {balance:.2f}.",
+                company=c, invoice=inv,
             )
         ok = await _deps.saas_email(
             to_email=c["owner_email"], subject=subject, body_html=body_html,
-            attachments=attachments,
+            attachments=attachments, customer=True,
         )
         reminder = {
             "invoice_id": inv["id"],

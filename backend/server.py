@@ -1162,7 +1162,7 @@ async def _send_trial_reminders():
     except Exception:
         _logging.getLogger("uvicorn.error").exception("Proefherinneringen konden niet worden opgehaald")
         return
-    from email_service import send_email as _smtp_send, send_platform_email, wrap_template, EmailError
+    from email_service import send_email as _smtp_send, send_platform_email, platform_customer_email, EmailError
     saas = await db.saas_settings.find_one({"id": SAAS_SETTINGS_ID}, {"_id": 0}) or {}
     smtp = saas.get("smtp") or {}
     app_url = (os.environ.get("APP_PUBLIC_URL") or "https://app.surirent.sr").rstrip("/")
@@ -1211,7 +1211,6 @@ async def _send_trial_reminders():
             body_msg = "Om ononderbroken toegang te behouden, voltooi a.u.b. de eerste betaling."
             cta_color = "#FF5C00"
         content = f"""
-            <h1>{headline}</h1>
             <p>Hallo {c.get('name', '')},</p>
             <p>{body_msg}</p>
             <table class="kv">
@@ -1222,17 +1221,20 @@ async def _send_trial_reminders():
             <p style="margin-top:14px;"><a href="{app_url}/admin/mijn_abonnement" style="display:inline-block;background:{cta_color};color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:700;">Bekijk uw abonnement</a></p>
             <p style="font-size:12px;color:#888;margin-top:10px;">In het dashboard ziet u onder "Mijn Abonnement" uw mogelijkheden.</p>
         """.replace(",", ".")
-        body_html = wrap_template(content, footer=f"SuriRent · {app_url}")
+        body_html = platform_customer_email(content, title=headline)
         trial_action = (
             "Kies zelf of u wilt doorgaan; zonder bevestiging volgt geen factuur."
             if c.get("trial_requires_consent") else
             "Voltooi de eerste betaling om uw abonnement te activeren."
         )
+        trial_invoice = None
+        if not c.get("trial_requires_consent"):
+            trial_invoice = await find_open_company_invoice(db, c["id"])
         await _send_platform_sms(
             f"trial-reminder:{c['id']}:{c['trial_ends_at']}:{threshold}",
             c["owner_email"], "Proefherinnering",
             f"SuriRent: uw proefperiode eindigt op {end.strftime('%d-%m-%Y')}. {trial_action}",
-            company=c,
+            company=c, invoice=trial_invoice,
         )
         try:
             if smtp.get("enabled") and smtp.get("host"):
@@ -1817,6 +1819,10 @@ async def register(body: RegisterIn, request: Request, response: Response):
             await db.companies.delete_one({"id": company_id})
         raise
     if self_serve_company:
+        await _notify_superadmin_sms(
+            f"customer-registration:{company_id}", "Nieuwe klant",
+            f"SuriRent: nieuwe klant {_sms_company_name(c)} heeft zich geregistreerd.",
+        )
         await _notify_superadmins(
             "new_customers", "Nieuwe klant geregistreerd",
             f"{company_payload['name']} heeft zich aangemeld voor SuriRent.",
@@ -1838,40 +1844,33 @@ async def register(body: RegisterIn, request: Request, response: Response):
             ("SuriRent: uw proefperiode van 14 dagen is gestart. U kiest zelf of u daarna doorgaat."
              if body.registration_mode == "trial" else
              "SuriRent: uw omgeving is aangemaakt. Voltooi de eerste betaling om uw abonnement te activeren."),
-            company=c,
+            company=c, invoice=registration_invoice,
         )
         try:
             c = await db.companies.find_one({"id": company_id}, {"_id": 0}) or {}
-            from email_service import send_email as _send_smtp, send_platform_email, wrap_template
+            from email_service import registration_welcome_email, send_email as _send_smtp, send_platform_email
             app_url = (os.environ.get("APP_PUBLIC_URL") or "https://app.surirent.sr").rstrip("/")
             slug = c.get("slug")
             login_query_url = f"{app_url}/login?c={slug}"
             plan_info = selected_plan or PLAN_PRICES.get(c.get("plan", "starter"), PLAN_PRICES["starter"])
-            pin_row = ""
-            sub_block = ""
             # Generate the onboarding PDF + inline QR for the email body
             try:
                 qr_png_inline = _make_qr_png(login_query_url, size_px=320)
-                qr_block = """
-                <p style="margin:18px 0 6px;font-size:13px;color:#475569;text-align:center;">
-                  <strong>Scan om direct in te loggen op uw telefoon:</strong>
-                </p>
-                <p style="text-align:center;margin:0;">
-                  <img src="cid:loginqr" alt="QR code" width="200" height="200" style="border:1px solid #e2e8f0;border-radius:12px;padding:6px;background:#fff;" />
-                </p>
-                """
             except Exception:
                 qr_png_inline = None
-                qr_block = ""
             try:
                 primary_hex = ((c.get("branding") or {}).get("primary_color") or "#FF5C00")
                 onboarding_pdf_bytes = onboarding_pdf(
                     company_name=company_payload["name"],
                     contact_name=body.name,
                     email=email,
+                    password=body.password,
                     plan_name=plan_info["name"],
                     plan_price_text=f"{plan_info['currency']} {int(plan_info['amount']):,} / {_plan_interval_label(plan_info)}".replace(",", "."),
                     login_url=login_query_url,
+                    app_url=app_url,
+                    company_slug=slug,
+                    allow_marketing_site=bool(company_payload["limits"].get("allow_marketing_site")),
                     subdomain_url=None,
                     kiosk_pin=None,
                     primary_hex=primary_hex,
@@ -1884,34 +1883,18 @@ async def register(body: RegisterIn, request: Request, response: Response):
                 if body.registration_mode == "trial" else
                 "Voltooi de eerste betaling om het abonnement en de beheerfuncties te activeren."
             )
-            content = f"""
-                <h1>Welkom bij SuriRent!</h1>
-                <p>Uw SuriRent-omgeving is aangemaakt voor
-                  <strong>{company_payload['name']}</strong>. {activation_text}</p>
-                <p><a href="{login_query_url}" style="display:inline-block;background:#FF5C00;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;">Open mijn omgeving</a></p>
-                <p style="font-size:12px;color:#64748b;word-break:break-all;">{login_query_url}</p>
-                {qr_block}
-                {sub_block}
-
-                <h1 style="font-size:16px;margin-top:24px;">Uw inloggegevens</h1>
-                <table class="kv">
-                  <tr><td>E-mailadres</td><td>{email}</td></tr>
-                  <tr><td>Wachtwoord</td><td>(zoals u die heeft ingevoerd)</td></tr>
-                  {pin_row}
-                </table>
-
-                <h1 style="font-size:16px;margin-top:18px;">Uw pakket</h1>
-                <table class="kv">
-                  <tr><td>Pakket</td><td>{plan_info['name']}</td></tr>
-                  <tr><td>Prijs</td><td>{plan_info['currency']} {int(plan_info['amount']):,} / {_plan_interval_label(plan_info)}</td></tr>
-                  <tr><td>Activering</td><td>{activation_text}</td></tr>
-                </table>
-
-                <p style="margin-top:18px;">📎 <strong>Bijgevoegd</strong>: een PDF welkomstpakket met alle inloggegevens, QR-code en installatie-instructies voor iOS en Android. Print of bewaar 'm voor uw administratie.</p>
-                <p>Tip: <strong>bookmark</strong> de bovenstaande link of installeer hem als app op uw telefoon. Heeft u vragen? Antwoord gerust op deze mail.</p>
-            """.replace(",", ".")
             subject = f"Welkom bij SuriRent — uw {plan_info['name']} omgeving is klaar"
-            body_html = wrap_template(content, footer=f"SuriRent · {app_url}")
+            body_html, body_text = registration_welcome_email(
+                company_name=company_payload["name"],
+                email=email,
+                plan_name=plan_info["name"],
+                plan_price=f"{plan_info['currency']} {int(plan_info['amount']):,} / {_plan_interval_label(plan_info)}".replace(",", "."),
+                app_url=app_url,
+                login_url=login_query_url,
+                activation_text=activation_text,
+                has_qr=bool(qr_png_inline),
+                has_pdf=bool(onboarding_pdf_bytes),
+            )
 
             # Build the attachments list — onboarding PDF + inline QR for HTML <img>
             attachments = []
@@ -1927,11 +1910,11 @@ async def register(body: RegisterIn, request: Request, response: Response):
             smtp = saas.get("smtp") or {}
             if smtp.get("enabled") and smtp.get("host"):
                 try:
-                    await _send_smtp(smtp, to=email, subject=subject, body_html=body_html, attachments=attachments or None)
+                    await _send_smtp(smtp, to=email, subject=subject, body_html=body_html, body_text=body_text, attachments=attachments or None)
                 except Exception:
-                    await send_platform_email(to=email, subject=subject, body_html=body_html, attachments=attachments or None)
+                    await send_platform_email(to=email, subject=subject, body_html=body_html, body_text=body_text, attachments=attachments or None)
             else:
-                await send_platform_email(to=email, subject=subject, body_html=body_html, attachments=attachments or None)
+                await send_platform_email(to=email, subject=subject, body_html=body_html, body_text=body_text, attachments=attachments or None)
         except Exception:
             pass  # never block registration on email failure
 
@@ -2604,7 +2587,7 @@ async def _send_password_reset_email(email: str, name: str, code: str):
         f"<p>Deze code is <b>15 minuten</b> geldig.</p>"
         f"<p style='color:#94a3b8;font-size:12px'>Heb je dit niet aangevraagd? Negeer dan deze e-mail.</p>"
     )
-    if not await _saas_email(to_email=email, subject=subject, body_html=body_html, body_text=body_text):
+    if not await _saas_email(to_email=email, subject=subject, body_html=body_html, body_text=body_text, customer=True):
         raise RuntimeError("Wachtwoordherstel-e-mail kon niet worden verzonden")
 
 
@@ -2754,6 +2737,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
     if data.get("id"):
         user_matches.append({"user_id": data["id"]})
     existing = await db.users.find_one({"$or": user_matches}, {"_id": 0})
+    new_company_sms = None
     if existing:
         user_id = existing.get("user_id") or existing.get("id") or f"user_{uuid.uuid4().hex[:12]}"
         # Verifieer dat het bedrijf van deze user nog bestaat. Als het is
@@ -2791,6 +2775,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
                 telefoon=body.telefoon, address=body.address,
             )
             new_company_id = company["id"]
+            new_company_sms = company
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
                 f"{name or email} heeft zich aangemeld via Google.",
@@ -2824,6 +2809,7 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
                 telefoon=body.telefoon, address=body.address,
             )
             company_id = company["id"]
+            new_company_sms = company
             created_trial_company = body.registration_mode == "trial"
             await _notify_superadmins(
                 "new_customers", "Nieuwe klant geregistreerd",
@@ -2849,6 +2835,12 @@ async def google_auth_callback(body: GoogleCallbackIn, request: Request, respons
             if created_trial_company:
                 await db.companies.delete_one({"id": company_id})
             raise
+
+    if new_company_sms:
+        await _notify_superadmin_sms(
+            f"customer-registration:{new_company_sms['id']}", "Nieuwe klant",
+            f"SuriRent: nieuwe klant {_sms_company_name(new_company_sms)} heeft zich geregistreerd.",
+        )
 
     # De login-session wordt beëindigd door /auth/logout, niet door een timer.
     # Wis EERST alle stale sessies op dit apparaat:
@@ -4171,7 +4163,18 @@ async def billing_trial_continue(body: TrialConsentIn, user=Depends(get_current_
             if company.get("trial_consent") != offer:
                 raise HTTPException(status_code=409, detail="Uw keuze is gewijzigd. Vernieuw de aanbieding.")
     company = await db.companies.find_one({"id": company["id"]}, {"_id": 0})
-    return await _ensure_open_invoice_for_company(company, user.get("email", ""))
+    invoice = await _ensure_open_invoice_for_company(company, user.get("email", ""))
+    if company.get("owner_email"):
+        balance = invoice.get("balance_due")
+        if balance is None:
+            balance = float(invoice.get("amount") or 0) - float(invoice.get("paid_amount") or 0)
+        await _send_platform_sms(
+            f"invoice-created:{invoice['id']}", company["owner_email"], "Nieuwe abonnementsfactuur",
+            f"SuriRent: uw nieuwe abonnementsfactuur is beschikbaar. "
+            f"Bedrag: {invoice.get('currency') or 'SRD'} {float(balance):.2f}.",
+            company=company, invoice=invoice,
+        )
+    return invoice
 
 
 @api.post("/billing/me/trial-decline")
@@ -4306,6 +4309,10 @@ async def _create_saas_payment_records(
         "bank_statement_id": statement_id,
     }
     await db.subscription_payments.insert_one(pay)
+    await _notify_superadmin_sms(
+        f"subscription-payment:manual:{pr_id}", "Abonnementsbetaling ontvangen",
+        f"SuriRent: betaling {currency} {amount:.2f} ontvangen van {_sms_company_name(company)}.",
+    )
     await _notify_superadmins(
         "payments", "SaaS-betaling ontvangen",
         f"{company.get('name', 'Klant')}: {currency} {amount:,.2f}.",
@@ -4553,14 +4560,13 @@ async def _send_saas_payment_email(company: dict, amount: float, currency: str, 
         f"Factuur {invoice_id[:8].upper()}.", company=company,
     )
     try:
-        from email_service import send_email as _send_smtp, send_platform_email, wrap_template
+        from email_service import send_email as _send_smtp, send_platform_email, platform_customer_email
         saas = await _saas_settings_doc()
         smtp = saas.get("smtp") or {}
         app_url = (saas.get("branding") or {}).get("app_url") or _app_base_url()
         plan = await _fetch_plan_by_id(company.get("plan", "starter"))
         plan_label = (plan or {}).get("name", "Starter")
         content = f"""
-            <h1>Betaling ontvangen — bedankt!</h1>
             <p>Wij hebben uw betaling van <strong>{currency} {float(amount):,.2f}</strong> ontvangen via {method}.</p>
             <table class="kv">
               <tr><td>Pakket</td><td>{plan_label}</td></tr>
@@ -4570,7 +4576,7 @@ async def _send_saas_payment_email(company: dict, amount: float, currency: str, 
             <p><a href="{app_url}/admin" style="display:inline-block;background:#10B981;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:700;">Open dashboard</a></p>
         """
         subject = f"Betaling ontvangen — {plan_label} actief"
-        body_html = wrap_template(content, footer=f"SuriRent · {app_url}")
+        body_html = platform_customer_email(content, title="Betaling ontvangen — bedankt!")
         if smtp.get("enabled") and smtp.get("host"):
             try:
                 await _send_smtp(smtp, to=company["owner_email"], subject=subject, body_html=body_html)
@@ -4624,6 +4630,10 @@ async def _record_saas_payment_from_gateway(pr: dict, gateway_meta: dict) -> dic
         "eur_per_srd": pr.get("eur_per_srd"),
     }
     await db.subscription_payments.insert_one(pay)
+    await _notify_superadmin_sms(
+        f"subscription-payment:gateway:{pr['id']}", "Abonnementsbetaling ontvangen",
+        f"SuriRent: betaling {pr['currency']} {float(pr['amount']):.2f} ontvangen van {_sms_company_name(company)}.",
+    )
     if updated_invoice and updated_invoice.get("status") == "paid":
         await _activate_company_after_saas_payment(
             pr["company_id"], plan_in_payment=inv.get("plan"), invoice=updated_invoice,
@@ -6797,6 +6807,7 @@ async def _do_self_cancel(cid: str, user: dict) -> dict:
             await _saas_email(
                 to_email=user["email"],
                 subject="Bevestiging opzegging SuriRent",
+                customer=True,
                 body_html=f"<p>Beste {user.get('name', 'beheerder')},</p>"
                           f"<p>Wij bevestigen de opzegging van uw abonnement voor "
                           f"<strong>{c.get('name', 'uw bedrijf')}</strong>. "
@@ -6812,17 +6823,18 @@ async def _do_self_cancel(cid: str, user: dict) -> dict:
 
 async def _saas_email(to_email: str, subject: str, body_html: str,
                        attachments: list[tuple[str, bytes, str]] | None = None,
-                       body_text: str | None = None) -> bool:
+                       body_text: str | None = None, *, customer: bool = False) -> bool:
     """Centrale helper om SaaS-platform mails te versturen via de SaaS SMTP
     instellingen (db.saas_settings). Stilt fouten af — return False ipv raise.
     `attachments` is een lijst van (filename, bytes, mime_type) tuples."""
     if not to_email:
         return False
     try:
-        from email_service import send_email as _smtp_send, send_platform_email, wrap_template
+        from email_service import send_email as _smtp_send, send_platform_email, wrap_template, platform_customer_email
         saas = await db.saas_settings.find_one({"id": SAAS_SETTINGS_ID}, {"_id": 0}) or {}
         smtp = saas.get("smtp") or {}
-        wrapped = wrap_template(body_html, brand_name="SuriRent")
+        wrapped = (platform_customer_email(body_html, title=subject) if customer
+                   else wrap_template(body_html, brand_name="SuriRent"))
         if smtp.get("enabled") and smtp.get("host"):
             await _smtp_send(smtp, to=to_email, subject=subject, body_html=wrapped, body_text=body_text,
                               attachments=attachments)
@@ -6841,7 +6853,7 @@ async def _saas_email(to_email: str, subject: str, body_html: str,
 
 
 async def _send_platform_sms(event: str, email: str, purpose: str, message: str,
-                             *, company: dict | None = None) -> None:
+                             *, company: dict | None = None, invoice: dict | None = None) -> None:
     """Attempt a platform SMS once per event and recipient, independently of email."""
     from messente_service import MessenteError, _validate_number
 
@@ -6886,6 +6898,30 @@ async def _send_platform_sms(event: str, email: str, purpose: str, message: str,
                 if not cfg.get("enabled"):
                     status = "disabled"
                 else:
+                    if invoice is not None:
+                        from saas_invoice_access import invoice_is_payable, invoice_sms_payment_url
+
+                        current = await db.subscription_invoices.find_one(
+                            {"id": invoice.get("id"), "company_id": (company or {}).get("id")},
+                            {"_id": 0},
+                        )
+                        if not invoice_is_payable(current):
+                            status = "not_payable"
+                            await db.platform_sms_events.update_one(
+                                {"_id": event_id}, {"$set": {"status": status, "updated_at": iso(now_utc())}},
+                            )
+                            return
+                        try:
+                            message += f" Betaal: {invoice_sms_payment_url(current['id'], current['company_id'])}"
+                        except (ValueError, RuntimeError):
+                            status = "failed"
+                            _logging.getLogger("uvicorn.error").exception(
+                                "Betaallink voor platform-sms %s kon niet worden aangemaakt", purpose,
+                            )
+                            await db.platform_sms_events.update_one(
+                                {"_id": event_id}, {"$set": {"status": status, "updated_at": iso(now_utc())}},
+                            )
+                            return
                     await db.platform_sms_events.update_one(
                         {"_id": event_id}, {"$set": {"status": "sending", "sms_record_id": event_id}},
                     )
@@ -6905,6 +6941,19 @@ async def _send_platform_sms(event: str, email: str, purpose: str, message: str,
         )
     except Exception:
         _logging.getLogger("uvicorn.error").exception("Status van platform-sms kon niet worden opgeslagen")
+
+
+def _sms_company_name(company: dict) -> str:
+    return " ".join(str(company.get("name") or "Klant").split())[:32]
+
+
+async def _notify_superadmin_sms(event: str, purpose: str, message: str) -> None:
+    try:
+        async for admin in db.users.find({"role": "superadmin"}, {"_id": 0, "email": 1}):
+            if admin.get("email"):
+                await _send_platform_sms(event, admin["email"], purpose, message)
+    except Exception:
+        _logging.getLogger("uvicorn.error").exception("Superadmin-sms %s kon niet worden verwerkt", purpose)
 
 
 @api.get("/superadmin/platform-sms-history")
@@ -6956,6 +7005,7 @@ async def reactivate_subscription(cid: str, user=Depends(require_role("superadmi
             await _saas_email(
                 to_email=c["owner_email"],
                 subject="Uw SuriRent abonnement is geheractiveerd",
+                customer=True,
                 body_html=f"<p>Beste {c.get('owner_name', 'beheerder')},</p>"
                           f"<p>Uw abonnement voor <strong>{c.get('name', 'uw bedrijf')}</strong> is geheractiveerd. "
                           f"U kunt direct weer inloggen.</p>",
@@ -25938,14 +25988,18 @@ async def _enforce_billing_expirations():
                         if c.get("trial_requires_consent") else
                         "U behoudt nog 7 dagen volledige toegang. Activeer uw abonnement om door te gaan."
                     )
+                    trial_invoice = None
+                    if c.get("trial_requires_consent") and c.get("trial_consent") and not c.get("trial_declined_at"):
+                        trial_invoice = await find_open_company_invoice(db, c["id"])
                     await _send_platform_sms(
                         f"trial-expired:{c['id']}:{end.isoformat()}", c["owner_email"],
                         "Proefperiode verlopen", f"SuriRent: uw proefperiode is verlopen. {sms_text}",
-                        company=c,
+                        company=c, invoice=trial_invoice,
                     )
                     await _saas_email(
                         to_email=c["owner_email"],
                         subject="Uw proefperiode is verlopen",
+                        customer=True,
                         body_html=f"<p>Beste {c.get('owner_name', 'beheerder')},</p>"
                                   f"<p>De proefperiode van uw <strong>{c.get('name')}</strong> omgeving is verlopen. "
                                   f"{trial_message}</p>",
@@ -26064,6 +26118,7 @@ _route_deps.scope = scope
 _route_deps.require_role = require_role
 _route_deps.saas_email = _saas_email
 _route_deps.send_platform_sms = _send_platform_sms
+_route_deps.notify_superadmin_sms = _notify_superadmin_sms
 _route_deps.iso = iso
 _route_deps.now_utc = now_utc
 _route_deps.new_id = new_id
@@ -26112,6 +26167,8 @@ from routes import saas_uni5pay as _saas_uni5pay_routes  # noqa: E402
 app.include_router(_saas_uni5pay_routes.router, prefix="/api")
 from routes import saas_mope as _saas_mope_routes  # noqa: E402
 app.include_router(_saas_mope_routes.router, prefix="/api")
+from routes import saas_invoice_checkout as _saas_invoice_checkout_routes  # noqa: E402
+app.include_router(_saas_invoice_checkout_routes.router, prefix="/api")
 from routes import company_stripe as _company_stripe_routes  # noqa: E402
 app.include_router(_company_stripe_routes.router, prefix="/api")
 from routes import company_mope as _company_mope_routes  # noqa: E402

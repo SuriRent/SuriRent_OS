@@ -9,6 +9,7 @@ import { api } from '../../lib/api';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { saveRegistrationCredentials } from '../../lib/registrationCredentialsPdf';
+import { invoicePaymentPath } from '../../lib/registration-payment';
 
 export default function AuthCallback() {
   const nav = useNavigate();
@@ -81,6 +82,17 @@ export default function AuthCallback() {
           if (em) { localStorage.setItem('device_user_email', em); localStorage.setItem('device_user_name', u?.name || em.split('@')[0]); }
         } catch { /* ignore */ }
         const proceed = () => {
+          let paymentPath = null;
+          try {
+            const saved = sessionStorage.getItem('pending_invoice_payment_path') || '';
+            const match = saved.match(/^\/saas\/registration-payment\/([a-zA-Z0-9_-]+)$/);
+            paymentPath = match ? invoicePaymentPath(match[1]) : null;
+            sessionStorage.removeItem('pending_invoice_payment_path');
+          } catch { /* a normal login remains possible if session storage is unavailable */ }
+          if (paymentPath && !registrationPlan) {
+            window.location.assign(paymentPath);
+            return;
+          }
           const invoiceId = user?.company?.billing_status === 'pending_payment'
             ? user.company.pending_invoice_id
             : null;

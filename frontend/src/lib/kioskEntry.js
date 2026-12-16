@@ -24,8 +24,12 @@ export async function enterKioskAfterLogin(user, { slug = '', fallback, navigate
 }
 
 // Na e-mail+wachtwoord: eerst een persoonlijke PIN, behalve voor demo en superadmin.
-export async function afterPasswordLogin(user, { fallback, onNeedPin, navigate }) {
-  const proceed = () => enterKioskAfterLogin(user, { fallback, navigate });
+export async function afterPasswordLogin(user, { fallback, onNeedPin, navigate, paymentPath }) {
+  const proceed = () => {
+    if (!paymentPath) return enterKioskAfterLogin(user, { fallback, navigate });
+    try { sessionStorage.removeItem('pending_invoice_payment_path'); } catch { /* login still succeeds */ }
+    return navigate(paymentPath, { replace: true });
+  };
   if (user?.role !== 'superadmin') {
     let needsPin = false;
     try { needsPin = personalPinSetupRequired((await api.get('/auth/personal-pin/status')).data); } catch { /* ignore */ }

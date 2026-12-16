@@ -77,7 +77,7 @@ function OrangeShell({ children, primary = '#FF5C00' }) {
 // Wordt getoond op mobiel (sm:hidden) in plaats van het witte
 // card-design dat op desktop wordt gebruikt.
 // =====================================================================
-export function MobileEmailLogin({ onBack, onForgot, branding, onLoginStart, showSuperadminLink = true }) {
+export function MobileEmailLogin({ onBack, onForgot, branding, onLoginStart, paymentPath, showSuperadminLink = true }) {
   const { login } = useAuth();
   const [pinNext, setPinNext] = useState(null);
   const navigate = useBrandedNavigate();
@@ -126,7 +126,7 @@ export function MobileEmailLogin({ onBack, onForgot, branding, onLoginStart, sho
         else navigate('/admin', { replace: true });
       };
       if (pendingQr) navigate(`/qr-link?token=${encodeURIComponent(pendingQr)}`);
-      else await afterPasswordLogin(res?.user, { fallback: goAdmin, onNeedPin: (next) => setPinNext(() => next), navigate });
+      else await afterPasswordLogin(res?.user, { fallback: goAdmin, onNeedPin: (next) => setPinNext(() => next), navigate, paymentPath });
     } catch (err) {
       setError(formatError(err, 'Inloggen mislukt'));
     } finally { setLoading(false); }

@@ -12,6 +12,11 @@ export function billingInvoiceBalance(invoice) {
   return Number(invoice.amount) - Number(invoice.paid_amount ?? 0);
 }
 
+export function invoicePaymentPath(invoiceId) {
+  return typeof invoiceId === 'string' && /^[a-zA-Z0-9_-]+$/.test(invoiceId)
+    ? `/saas/registration-payment/${invoiceId}` : null;
+}
+
 export function registrationPaymentEnabled(config, provider, method) {
   if (provider === 'bank') return Boolean(config?.bank?.enabled);
   const providerConfig = config?.[provider];
