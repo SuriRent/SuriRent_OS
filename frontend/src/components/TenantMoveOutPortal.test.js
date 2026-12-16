@@ -4,6 +4,8 @@ import { api } from '../lib/api';
 import { ModalHostContext } from './KeyboardSafeModal';
 import { TenantMoveOutModal } from './TenantMoveOut';
 
+Object.defineProperty(globalThis, 'crypto', { value: require('crypto').webcrypto, configurable: true });
+
 jest.mock('../lib/api', () => ({
   api: { get: jest.fn(), post: jest.fn() },
   formatError: (error) => error.message,

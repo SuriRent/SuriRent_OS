@@ -1,10 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { X, Check, Loader2, Image as ImageIcon, MessageCircle } from 'lucide-react';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../../../lib/api';
 import { openWhatsApp } from '../../../../lib/external-link';
 import KeyboardSafeModal from '../../../../components/KeyboardSafeModal';
 import NumPad from '../../../../components/NumPad';
 import { KioskReceiptImageButton } from '../../../../components/KioskReceiptImageButton';
+import { newCashRequestId, postPaymentWithOnlineWarning } from '../../../../lib/cash-payment';
 
 // =====================================================================
 // QuickPayModal — één-klik betaling registreren vanuit de Facturen-detail
@@ -18,6 +19,7 @@ import { KioskReceiptImageButton } from '../../../../components/KioskReceiptImag
 // =====================================================================
 
 export default function QuickPayModal({ invoice, tenantName, tenantPhone = '', otherOpenInvoices = [], showAllOpen = false, onClose, onSuccess }) {
+  const cashRequestId = useRef(null);
   const remaining = useMemo(() => {
     const paid = Number(invoice.paid_amount || 0);
     const total = Number(invoice.amount || 0);
@@ -130,17 +132,19 @@ export default function QuickPayModal({ invoice, tenantName, tenantPhone = '', o
     if (!isValid) return;
     setLoading(true); setError('');
     try {
+      if (!cashRequestId.current) cashRequestId.current = newCashRequestId();
       // We geven bewust GEEN `invoice_ids` mee. De backend matcht op
       // period_month/period_year → primaire factuur, en spreidt eventuele
       // overflow FIFO over álle andere openstaande facturen van deze huurder.
       // Restant daarna wordt bewaard als krediet (credit_remaining) en
       // automatisch verrekend bij de volgende maand-generatie.
-      const { data } = await api.post('/payments', {
+      const { data } = await postPaymentWithOnlineWarning('/payments', {
         tenant_id: invoice.tenant_id,
         apartment_id: invoice.apartment_id || null,
         amount: parsedAmount,
         currency: invoice.currency || 'SRD',
         method,
+        cash_request_id: cashRequestId.current,
         category: 'huur',
         period_month: invoice.period_month,
         period_year: invoice.period_year,

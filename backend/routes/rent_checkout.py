@@ -8,6 +8,7 @@ import re
 import secrets
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
@@ -16,6 +17,7 @@ import stripe
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+import payment_audit
 from . import _deps, company_mope as mope, company_stripe as cards, company_uni5pay as uni5pay
 
 router = APIRouter()
@@ -25,6 +27,249 @@ METHODS = Literal["creditcard", "ideal", "mope", "uni5pay_link"]
 
 class _ProviderMismatch(HTTPException):
     pass
+
+
+async def cash_payment_reservations(body, company_id: str):
+    if body.method != "contant" or body.category not in {"huur", "vooruitbetaling"}:
+        return []
+    query = {
+        "company_id": company_id, "tenant_id": body.tenant_id,
+        "rent_checkout_reservation": {"$exists": True, "$nin": [None, ""]},
+        "archived": {"$ne": True}, "status": {"$nin": ["cancelled", "archived", "void"]},
+    }
+    if body.invoice_ids:
+        query["id"] = {"$in": body.invoice_ids}
+    return await _deps.db.invoices.find(query, {"_id": 0, "id": 1, "rent_checkout_reservation": 1}).to_list(None)
+
+
+def require_cash_risk_acknowledgement(body, invoices):
+    if invoices and not body.acknowledge_online_payment_risk:
+        raise HTTPException(409, {
+            "code": "online_payment_risk",
+            "message": "Er loopt een online betaling. Deze kan alsnog binnenkomen. "
+                       "Controleer en betaal een eventuele dubbele ontvangst handmatig terug. "
+                       "Wilt u de contante betaling toch registreren?",
+        })
+
+
+async def validate_cash_payment_reservations(body, company_id: str, invoices):
+    for reservation in {invoice["rent_checkout_reservation"] for invoice in invoices}:
+        link = await _deps.db.rent_checkouts.find_one({
+            "company_id": company_id, "tenant_id": body.tenant_id, "attempt_id": reservation,
+        }, {"_id": 0, "kind": 1, "status": 1})
+        if link and link.get("kind") in {"termijnen", "restschuld"}:
+            raise HTTPException(409, "Voor deze online betaling van termijnen of restschuld blijft contant geblokkeerd. Controleer eerst de online betaling.")
+        if not link or link.get("status") != "pending":
+            raise HTTPException(409, "Deze online betaling wordt verwerkt of vereist controle. Registreer niet opnieuw.")
+
+
+@asynccontextmanager
+async def cash_payment_claims(body, company_id: str, actor_id: str | None = None):
+    if body.method == "contant" and body.cash_request_id:
+        existing = await _deps.db.payments.find_one({
+            "company_id": company_id, "cash_request_id": body.cash_request_id,
+        }, {"_id": 0, "id": 1})
+        if existing:
+            raise HTTPException(409, "Deze contante betaling is al geregistreerd of vereist controle. Registreer niet opnieuw.")
+    invoices = await cash_payment_reservations(body, company_id)
+    if not invoices:
+        yield {}
+        return
+    await validate_cash_payment_reservations(body, company_id, invoices)
+    require_cash_risk_acknowledgement(body, invoices)
+    if not body.cash_request_id:
+        raise HTTPException(400, "De contante betaling mist een uniek verzoeknummer. Vernieuw de pagina en controleer de betaling.")
+    claims = []
+    reservations = {}
+    try:
+        for invoice in invoices:
+            reservation = invoice["rent_checkout_reservation"]
+            if reservation in reservations.values():
+                reservations[invoice["id"]] = reservation
+                continue
+            link = await _deps.db.rent_checkouts.find_one({
+                "company_id": company_id, "tenant_id": body.tenant_id,
+                "attempt_id": reservation, "status": "pending",
+            }, {"_id": 0})
+            if not link or link.get("kind") in {"termijnen", "restschuld"}:
+                raise HTTPException(409, "Deze betaling wordt verwerkt of vereist controle. Registreer niet opnieuw.")
+            acquired = await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "company_id": company_id, "status": "pending", "attempt_id": reservation},
+                {"$set": {"status": "cash_processing", "attempted_at": _now()}},
+            )
+            if not acquired.modified_count:
+                raise HTTPException(409, "De online betaling wordt verwerkt. Controleer de status en probeer opnieuw.")
+            claims.append(link)
+            reservations[invoice["id"]] = reservation
+    except Exception:
+        for link in claims:
+            await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "company_id": company_id, "status": "cash_processing",
+                 "attempt_id": link.get("attempt_id")},
+                {"$set": {"status": "pending", "attempted_at": link.get("attempted_at") or _now()}},
+            )
+        raise
+    try:
+        yield reservations
+    except Exception:
+        for link in claims:
+            await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "company_id": company_id, "status": "cash_processing",
+                 "attempt_id": link.get("attempt_id")},
+                {"$set": {"status": "review", "review_reason": "cash_payment_unconfirmed"}},
+            )
+        raise
+    else:
+        for link in claims:
+            restored = await _deps.db.rent_checkouts.update_one(
+                {"id": link["id"], "company_id": company_id, "status": "cash_processing",
+                 "attempt_id": link.get("attempt_id")},
+                {"$set": {"status": "pending", "attempted_at": link.get("attempted_at") or _now()},
+                 "$unset": {"last_checked": ""}},
+            )
+            if not restored.matched_count:
+                raise HTTPException(502, "De contante betaling is geregistreerd, maar de online status vereist controle. Registreer niet opnieuw.")
+            if link.get("method") in {"creditcard", "ideal"}:
+                invoice_ids = [invoice_id for invoice_id, reservation in reservations.items()
+                               if reservation == link.get("attempt_id")]
+                asyncio.create_task(_cancel_after_cash(link, actor_id, body.cash_request_id, invoice_ids))
+
+
+@asynccontextmanager
+async def cash_debt_checkout_claim(body, tenant_id: str, company_id: str):
+    if body.method != "contant":
+        yield None
+        return
+    if body.cash_request_id and await _deps.db.payments.find_one({
+        "company_id": company_id, "cash_request_id": body.cash_request_id,
+    }, {"_id": 0, "id": 1}):
+        raise HTTPException(409, "Deze contante betaling is al geregistreerd of vereist controle. Registreer niet opnieuw.")
+    tenant = await _deps.db.tenants.find_one({
+        "id": tenant_id, "company_id": company_id, "status": "archived",
+    }, {"_id": 0})
+    reservation = (tenant or {}).get("debt_checkout_reservation")
+    if not reservation:
+        yield None
+        return
+    link = await _deps.db.rent_checkouts.find_one({
+        "id": reservation, "company_id": company_id, "tenant_id": tenant_id,
+        "kind": "restschuld", "status": "pending",
+    }, {"_id": 0})
+    if not link:
+        raise HTTPException(409, "Deze online betaling wordt verwerkt of vereist controle. Registreer niet opnieuw.")
+    require_cash_risk_acknowledgement(body, [link])
+    if not body.cash_request_id or body.expected_amount is None:
+        raise HTTPException(400, "De contante betaling mist een uniek verzoeknummer of verwacht bedrag. Vernieuw het overzicht.")
+    if (tenant.get("move_out_deposit_id") != link.get("move_out_deposit_id")
+            or (tenant.get("currency_at_move_out") or "SRD") != link.get("currency")
+            or mope._amount_to_cents(body.expected_amount) != link.get("amount_cents")
+            or mope._amount_to_cents(tenant.get("outstanding_after_move_out") or 0) != link.get("amount_cents")):
+        raise HTTPException(409, "De restschuld is gewijzigd. Vernieuw het overzicht voordat u betaalt.")
+    claim = await _deps.db.rent_checkouts.update_one(
+        {"id": link["id"], "company_id": company_id, "status": "pending", "attempt_id": link.get("attempt_id")},
+        {"$set": {"status": "cash_processing", "attempted_at": _now()}},
+    )
+    if not claim.modified_count:
+        raise HTTPException(409, "De online betaling wordt verwerkt. Controleer de status voordat u opnieuw betaalt.")
+    try:
+        yield link
+    except Exception:
+        await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "company_id": company_id, "status": "cash_processing", "attempt_id": link.get("attempt_id")},
+            {"$set": {"status": "review", "review_reason": "cash_payment_unconfirmed"}},
+        )
+        raise
+    else:
+        restored = await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "company_id": company_id, "status": "cash_processing", "attempt_id": link.get("attempt_id")},
+            {"$set": {"status": "pending", "attempted_at": link.get("attempted_at") or _now()},
+             "$unset": {"last_checked": ""}},
+        )
+        if not restored.matched_count:
+            raise HTTPException(502, "De contante betaling is geregistreerd, maar de online status vereist controle. Registreer niet opnieuw.")
+        if link.get("method") in {"creditcard", "ideal"}:
+            asyncio.create_task(_cancel_after_cash(link, None, body.cash_request_id, []))
+
+
+async def cash_installment_checkout_risk(body, plan: dict):
+    if body.method != "contant":
+        return None
+    if body.cash_request_id and await _deps.db.payments.find_one({
+        "company_id": plan["company_id"], "cash_request_id": body.cash_request_id,
+    }, {"_id": 0, "id": 1}):
+        raise HTTPException(409, "Deze contante betaling is al geregistreerd of vereist controle. Registreer niet opnieuw.")
+    claim_id = plan.get("payment_claim_id")
+    if not claim_id:
+        return None
+    link = await _deps.db.rent_checkouts.find_one({
+        "id": claim_id, "company_id": plan["company_id"], "tenant_id": plan["tenant_id"],
+        "kind": "termijnen", "status": "pending",
+    }, {"_id": 0})
+    if not link:
+        raise HTTPException(409, "Deze regeling wordt verwerkt of vereist controle. Registreer niet opnieuw.")
+    from .installment_checkout import cash_adjusted_invoice_ids
+    await cash_adjusted_invoice_ids(link)
+    require_cash_risk_acknowledgement(body, [link])
+    if not body.cash_request_id:
+        raise HTTPException(400, "De contante betaling mist een uniek verzoeknummer. Vernieuw het overzicht.")
+    return link
+
+
+@asynccontextmanager
+async def cash_installment_checkout_claim(body, plan: dict, actor_id: str | None = None):
+    link = await cash_installment_checkout_risk(body, plan)
+    if not link:
+        yield None
+        return
+    claim = await _deps.db.rent_checkouts.update_one(
+        {"id": link["id"], "company_id": link["company_id"], "status": "pending",
+         "attempt_id": link.get("attempt_id")},
+        {"$set": {"status": "cash_processing", "attempted_at": _now(), "cash_modified": True}},
+    )
+    if not claim.modified_count:
+        raise HTTPException(409, "De online betaling wordt verwerkt. Controleer de status voordat u opnieuw betaalt.")
+    try:
+        yield link
+    except Exception:
+        await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "company_id": link["company_id"], "status": "cash_processing",
+             "attempt_id": link.get("attempt_id")},
+            {"$set": {"status": "review", "review_reason": "cash_payment_unconfirmed"}},
+        )
+        raise
+    else:
+        restored = await _deps.db.rent_checkouts.update_one(
+            {"id": link["id"], "company_id": link["company_id"], "status": "cash_processing",
+             "attempt_id": link.get("attempt_id")},
+            {"$set": {"status": "pending", "attempted_at": link.get("attempted_at") or _now()},
+             "$unset": {"last_checked": ""}},
+        )
+        if not restored.matched_count:
+            raise HTTPException(502, "De contante betaling is geregistreerd, maar de online status vereist controle. Registreer niet opnieuw.")
+        if link.get("method") in {"creditcard", "ideal"}:
+            asyncio.create_task(_cancel_after_cash(
+                link, actor_id, body.cash_request_id,
+                [row["id"] for row in link.get("installment_invoice_snapshot") or []],
+            ))
+
+
+async def _cancel_after_cash(link: dict, actor_id: str | None, cash_request_id: str, invoice_ids: list[str]):
+    try:
+        payment = await _deps.db.payments.find_one({
+            "company_id": link["company_id"], "tenant_id": link["tenant_id"], "cash_request_id": cash_request_id,
+        }, {"_id": 0, "allocations": 1, "kind": 1, "status": 1})
+        applicable = (payment and payment.get("status") == "approved" and (
+            (link.get("kind") == "restschuld" and payment.get("kind") == "restschuld")
+            or any(item.get("invoice_id") in invoice_ids for item in payment.get("allocations", []))
+        ))
+        if not applicable:
+            return
+        await admin_cancel_checkout(link["id"], {
+            "company_id": link["company_id"], "active_company_id": link["company_id"],
+            "role": "admin", "id": actor_id,
+        })
+    except Exception:
+        log.warning("Automatische annulering na contante betaling niet bevestigd: checkout %s", link["id"], exc_info=True)
 
 
 class CheckoutIn(BaseModel):
@@ -38,11 +283,51 @@ class StartIn(BaseModel):
     invoice_ids: list[str] | None = Field(default=None, min_length=1, max_length=60)
 
 
+class ConfirmDuplicateRefundIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    currency: Literal["SRD", "USD", "EUR"]
+
+
 def _checkout_admin(user: dict) -> str:
     cid = _deps.company_id_of(user)
     if not cid or user.get("staff") or user.get("role") not in {"admin", "owner", "superadmin"}:
         raise HTTPException(403, "Alleen de beheerder kan online betalingen beheren.")
     return cid
+
+
+@router.post("/payments/{payment_id}/confirm-duplicate-refund")
+async def confirm_duplicate_refund(
+    payment_id: str, body: ConfirmDuplicateRefundIn, user: dict = Depends(_deps.get_current_user),
+):
+    cid = _checkout_admin(user)
+    payment = await _deps.db.payments.find_one({"id": payment_id, "company_id": cid}, {"_id": 0})
+    if not payment:
+        raise HTTPException(404, "Betaling niet gevonden.")
+    amount = payment.get("duplicate_receipt_amount")
+    if (payment.get("duplicate_receipt_state") != "review" or amount is None
+            or mope._amount_to_cents(amount) != mope._amount_to_cents(body.amount)
+            or payment.get("currency") != body.currency):
+        raise HTTPException(409, "Het aandachtspunt is gewijzigd. Controleer het bedrag opnieuw.")
+    changes = {
+        "duplicate_receipt_state": "refund_reported",
+        "duplicate_refund_reported_at": _now().isoformat(),
+        "duplicate_refund_reported_by": user.get("id") or user.get("sub"),
+    }
+    event = payment_audit.status_event(
+        payment, "duplicate_refund_reported", user.get("id") or user.get("sub"),
+        user.get("name") or user.get("email"), payment.get("status"),
+        details={"amount": amount, "currency": body.currency, "source": "manual_confirmation"},
+        changes=changes,
+    )
+    updated = await _deps.db.payments.update_one(
+        {"id": payment_id, "company_id": cid, "duplicate_receipt_state": "review",
+         "duplicate_receipt_amount": amount, "currency": body.currency, "status": payment.get("status")},
+        {"$set": changes, "$push": {"payment_audit": event}},
+    )
+    if not updated.matched_count:
+        raise HTTPException(409, "Het aandachtspunt is gewijzigd. Controleer het bedrag opnieuw.")
+    return {"ok": True}
 
 
 def _admin_checkout(link: dict, tenant: dict) -> dict:
@@ -65,7 +350,7 @@ async def admin_active_checkouts(response: Response, offset: int = 0, user: dict
         raise HTTPException(400, "Ongeldige pagina.")
     _private(response)
     rows = await _deps.db.rent_checkouts.find(
-        {"company_id": cid, "status": {"$in": ["pending", "creating", "processing", "review"]}},
+        {"company_id": cid, "status": {"$in": ["pending", "creating", "processing", "cash_processing", "review"]}},
         {"_id": 0},
     ).sort([("attempted_at", -1), ("id", 1)]).skip(offset).limit(51).to_list(51)
     tenant_ids = list({row["tenant_id"] for row in rows[:50]})
@@ -561,15 +846,26 @@ async def _sync(link: dict, *, force: bool = False):
     if not claim.modified_count:
         return await _deps.db.rent_checkouts.find_one({"id": link["id"]}, {"_id": 0})
     try:
+        if link.get("kind") == "termijnen":
+            current = await _deps.db.rent_checkouts.find_one({
+                "id": link["id"], "status": "processing", "attempt_id": link.get("attempt_id"),
+            }, {"_id": 0})
+            if not current:
+                raise HTTPException(409, "De online betaling is gewijzigd en vereist controle.")
+            link = current
         amount = float(Decimal(expected) / 100)
         installment_rows, installment_plans = [], []
+        adjusted_invoice_ids = None
         if link.get("kind") == "termijnen":
-            from .installment_checkout import current_installments, invoice_balances
-            installment_rows, installment_plans = await current_installments(link)
-            balances = await invoice_balances(link, installment_plans)
-            if (installment_rows != link.get("installment_snapshot")
-                    or balances != link.get("installment_invoice_snapshot")):
-                raise HTTPException(409, "De achterstallige termijnen zijn gewijzigd; de betaling vereist controle.")
+            from .installment_checkout import cash_adjusted_invoice_ids, current_installments, invoice_balances
+            if link.get("cash_modified"):
+                adjusted_invoice_ids = await cash_adjusted_invoice_ids(link)
+            else:
+                installment_rows, installment_plans = await current_installments(link)
+                balances = await invoice_balances(link, installment_plans)
+                if (installment_rows != link.get("installment_snapshot")
+                        or balances != link.get("installment_invoice_snapshot")):
+                    raise HTTPException(409, "De achterstallige termijnen zijn gewijzigd; de betaling vereist controle.")
         if link.get("kind") == "restschuld":
             payment = await _deps.book_debt_checkout(link)
         elif link["method"] == "mope":
@@ -590,7 +886,10 @@ async def _sync(link: dict, *, force: bool = False):
             )
             if not consumed:
                 raise HTTPException(409, "Deze betaling is al verwerkt.")
-        if link.get("kind") == "termijnen":
+        if link.get("kind") == "termijnen" and adjusted_invoice_ids is not None:
+            payment = await _deps.book_rent_checkout({**link, "invoice_ids": adjusted_invoice_ids})
+            payment["receipt_numbers"] = [payment["receipt_number"]]
+        elif link.get("kind") == "termijnen":
             from .installment_checkout import book
             payment = await book(link, installment_rows, installment_plans)
         elif link.get("kind") != "restschuld":
@@ -853,6 +1152,10 @@ async def start_payment(token: str, body: StartIn, response: Response):
         if installments:
             updates["installment_snapshot"] = installment_rows
             updates["installment_invoice_snapshot"] = installment_balances
+            updates["installment_plan_invoice_snapshot"] = [
+                {"plan_id": plan["id"], "invoice_ids": sorted(plan.get("invoice_ids") or [])}
+                for plan in sorted(installment_plans, key=lambda row: row["id"])
+            ]
         saved = await _deps.db.rent_checkouts.update_one(
             {"id": link["id"], "status": "creating", "attempt_id": attempt_id}, {"$set": updates},
         )
@@ -913,7 +1216,7 @@ async def poll_pending():
     while True:
         try:
             stale = await _deps.db.rent_checkouts.update_many(
-                {"status": {"$in": ["creating", "processing"]},
+                {"status": {"$in": ["creating", "processing", "cash_processing"]},
                  "attempted_at": {"$lt": _now() - timedelta(minutes=10)}},
                 {"$set": {"status": "review"}},
             )

@@ -583,7 +583,7 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
     checkouts = await db.rent_checkouts.find(
         {"company_id": cid, "$or": [
             {"status": "review"},
-            {"status": {"$in": ["creating", "processing"]}, "attempted_at": {"$lt": cutoff_at}},
+            {"status": {"$in": ["creating", "processing", "cash_processing"]}, "attempted_at": {"$lt": cutoff_at}},
         ]},
         {"_id": 0, "id": 1, "tenant_id": 1, "kind": 1, "status": 1, "attempted_at": 1,
          "provider_id": 1, "method": 1, "amount_cents": 1, "currency": 1},
@@ -591,11 +591,15 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
     payments = await db.payments.find(
         {"company_id": cid, "$or": [
             {"status": "allocation_review"},
+            {"duplicate_receipt_state": "review"},
             {"credit_application_state": "review"},
             {"credit_application_state": "processing", "credit_application_started_at": {"$lt": cutoff}},
         ]},
         {"_id": 0, "id": 1, "tenant_id": 1, "receipt_number": 1, "paid_at": 1,
-         "status": 1, "credit_application_state": 1, "credit_application_operation": 1},
+         "status": 1, "credit_application_state": 1, "credit_application_operation": 1,
+         "duplicate_receipt_state": 1, "duplicate_receipt_amount": 1, "currency": 1,
+         "method": 1, "stripe_payment_intent_id": 1, "mope_payment_request_id": 1,
+         "uni5pay_transaction_id": 1},
     ).limit(101).to_list(101)
     invoices = await db.invoices.find(
         {"company_id": cid, "$or": [
@@ -632,12 +636,22 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
                       "amount_cents": row.get("amount_cents"), "currency": row.get("currency"),
                       "at": row.get("attempted_at")})
     for row in payments[:100]:
-        reason = ("Betalingscorrectie vereist controle." if row.get("credit_application_operation")
+        reason = ("Mogelijke dubbele online ontvangst. Controleer en betaal zo nodig handmatig terug."
+                  if row.get("duplicate_receipt_state") == "review"
+                  else "Betalingscorrectie vereist controle." if row.get("credit_application_operation")
                   else "Verrekening van tegoed vereist controle." if row.get("credit_application_state")
                   else "Toewijzing aan facturen vereist controle.")
-        items.append({"kind": "betaling", "id": row["id"], "tenant_id": row.get("tenant_id"),
-                      "reference": row.get("receipt_number") or row["id"],
-                      "reason": reason, "at": row.get("paid_at")})
+        item = {"kind": "betaling", "id": row["id"], "tenant_id": row.get("tenant_id"),
+                "reference": row.get("receipt_number") or row["id"],
+                "reason": reason, "at": row.get("paid_at")}
+        if row.get("duplicate_receipt_state") == "review":
+            item.update({
+                "provider_reference": row.get("stripe_payment_intent_id") or row.get("mope_payment_request_id")
+                                      or row.get("uni5pay_transaction_id"),
+                "method": row.get("method"), "duplicate_receipt_amount": row.get("duplicate_receipt_amount"),
+                "currency": row.get("currency"),
+            })
+        items.append(item)
     for row in invoices[:100]:
         reason = "Factuurcorrectie vereist controle." if row.get("rent_invoice_change_state") == "review" else "Factuurcorrectie duurt langer dan verwacht."
         items.append({"kind": "factuurcorrectie", "id": row["id"], "tenant_id": row.get("tenant_id"),
@@ -690,6 +704,10 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index("invoice_id")
     await db.payments.create_index("id")
     await db.payments.create_index("rent_checkout_id", unique=True, sparse=True)
+    await db.payments.create_index(
+        [("company_id", 1), ("cash_request_id", 1)], unique=True,
+        partialFilterExpression={"cash_request_id": {"$type": "string"}},
+    )
     await db.rent_checkouts.create_index("id", unique=True)
     await db.rent_checkouts.create_index("token_hash", unique=True)
     await db.rent_checkouts.create_index([("status", 1), ("last_checked", 1)])
@@ -11897,6 +11915,7 @@ async def _allocate_payment_to_invoices(
     invoice_ids: List[str], amount: float, payment_id: Optional[str],
     paid_at: Optional[str] = None, method: Optional[str] = None,
     receipt_number: Optional[str] = None, reservation_id: Optional[str] = None,
+    reservation_ids: Optional[dict] = None,
 ) -> float:
     """FIFO-allocatie: verdeel `amount` over de opgegeven facturen
     (oudst eerst, oude facturen krijgen voorrang). Stopt zodra het bedrag
@@ -11927,7 +11946,8 @@ async def _allocate_payment_to_invoices(
         chunk = round(min(remaining, open_amt), 2)
         await _apply_payment_to_invoice(
             inv["id"], chunk, payment_id=payment_id, paid_at=paid_at,
-            method=method, receipt_number=receipt_number, reservation_id=reservation_id,
+            method=method, receipt_number=receipt_number,
+            reservation_id=(reservation_ids or {}).get(inv["id"], reservation_id),
         )
         remaining = round(remaining - chunk, 2)
         allocated = round(allocated + chunk, 2)
@@ -11943,7 +11963,8 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                               approved_at: Optional[str] = None,
                               approved_by_user_id: Optional[str] = None,
                               paid_at_override: Optional[str] = None,
-                              bank_statement_metadata: Optional[dict] = None) -> dict:
+                              bank_statement_metadata: Optional[dict] = None,
+                              cash_reservations: Optional[dict] = None) -> dict:
     q = {"id": body.tenant_id}
     if company_id:
         q["company_id"] = company_id
@@ -12057,12 +12078,14 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         selected = await db.invoices.find({
             "id": {"$in": explicit_invoice_ids}, "company_id": company_id or tenant.get("company_id"),
             "tenant_id": body.tenant_id,
-        }, {"_id": 0, "rent_checkout_reservation": 1}).to_list(None)
-        if any(row.get("rent_checkout_reservation") and row["rent_checkout_reservation"] != reservation_id
+        }, {"_id": 0, "id": 1, "rent_checkout_reservation": 1}).to_list(None)
+        if any(row.get("rent_checkout_reservation") and row["rent_checkout_reservation"] !=
+               (cash_reservations or {}).get(row["id"], reservation_id)
                for row in selected):
             raise HTTPException(status_code=409, detail="Voor deze facturen loopt al een online betaling. Betaal niet opnieuw.")
     elif (matched_invoice and matched_invoice.get("rent_checkout_reservation")
-          and matched_invoice["rent_checkout_reservation"] != reservation_id):
+          and matched_invoice["rent_checkout_reservation"] !=
+          (cash_reservations or {}).get(matched_invoice["id"], reservation_id)):
         raise HTTPException(status_code=409, detail="Voor deze factuur loopt al een online betaling. Betaal niet opnieuw.")
     doc = {
         "id": new_id(),
@@ -12095,6 +12118,8 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         doc["invoice_ids"] = explicit_invoice_ids
         if status == "approved" and body.category in ("huur", "vooruitbetaling"):
             doc["status"] = "allocation_review"
+    if body.method == "contant" and body.cash_request_id:
+        doc["cash_request_id"] = body.cash_request_id
     # Vooruitbetaling zonder gekoppelde factuur: bewaar het bedrag als
     # beschikbaar krediet zodat de volgende factuur-generatie het automatisch
     # kan verrekenen (FIFO oudst eerst). MET gekoppelde factuur (frontend geeft
@@ -12111,7 +12136,14 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     doc["created_at"] = iso(now_utc())
     payment_audit.record_creation(doc, approved_by_user_id or kiosk_employee_id,
                                   approved_by or kiosk_employee_name or "Systeem")
-    await db.payments.insert_one(doc)
+    try:
+        await db.payments.insert_one(doc)
+    except DuplicateKeyError as exc:
+        if body.method == "contant" and body.cash_request_id and await db.payments.find_one({
+            "company_id": doc["company_id"], "cash_request_id": body.cash_request_id,
+        }, {"_id": 0, "id": 1}):
+            raise HTTPException(409, "Deze contante betaling is al geregistreerd of vereist controle. Registreer niet opnieuw.") from exc
+        raise
     doc.pop("_id", None)
     # Factuur sluiten — alleen voor approved payments. Pending betalingen krijgen
     # bij goedkeuring alsnog de invoice-koppeling via /payments/{id}/approve.
@@ -12126,6 +12158,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
             [inv["id"] for inv in eligible], float(body.amount or 0), payment_id=doc["id"],
             paid_at=paid_at, method=body.method, receipt_number=receipt_no,
             reservation_id=reservation_id,
+            **({"reservation_ids": cash_reservations} if cash_reservations else {}),
         )
         stored = await db.payments.find_one({"id": doc["id"]}, {"_id": 0, "allocations": 1}) or {}
         tracked = sum(float(a.get("amount") or 0) for a in stored.get("allocations") or [])
@@ -12134,7 +12167,10 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         credit = round(float(body.amount or 0) - allocated, 2)
         allocation_update = {"status": "approved"}
         if credit > 0:
-            allocation_update.update({"credit_remaining": credit, "credit_origin": "overflow"})
+            if (bank_statement_metadata or {}).get("rent_checkout_overpayment_review"):
+                allocation_update.update({"duplicate_receipt_state": "review", "duplicate_receipt_amount": credit})
+            else:
+                allocation_update.update({"credit_remaining": credit, "credit_origin": "overflow"})
         current_payment = await db.payments.find_one({"id": doc["id"]}, {"_id": 0}) or doc
         approval_event = payment_audit.status_event(
             current_payment, "payment_approved", approved_by_user_id or kiosk_employee_id,
@@ -12171,6 +12207,8 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                     matched_invoice["id"], primary_chunk,
                     payment_id=doc["id"], paid_at=paid_at,
                     method=body.method, receipt_number=receipt_no,
+                    **({"reservation_id": cash_reservations[matched_invoice["id"]]}
+                       if cash_reservations and matched_invoice["id"] in cash_reservations else {}),
                 )
             # Overflow FIFO-alloceren over andere openstaande facturen
             # (zelfde tenant + currency, niet de matched factuur). Wanneer
@@ -12203,6 +12241,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                         other_inv_ids, overflow,
                         payment_id=doc["id"], paid_at=paid_at,
                         method=body.method, receipt_number=receipt_no,
+                        **({"reservation_ids": cash_reservations} if cash_reservations else {}),
                     )
                     leftover = round(overflow - applied_overflow, 2)
                 else:
@@ -12272,11 +12311,11 @@ async def _book_rent_checkout(checkout: dict) -> dict:
     invoices = await _invoices(checkout["invoice_ids"], checkout["company_id"], checkout["tenant_id"])
     _check_currency(invoices, checkout["currency"])
     amount = checkout["amount_cents"] / 100
-    metadata = {"rent_checkout_id": attempt_id}
+    metadata = {"rent_checkout_id": attempt_id, "rent_checkout_overpayment_review": True}
+    if checkout.get("kind") == "termijnen":
+        metadata["payment_claim_id"] = checkout["id"]
     if checkout.get("attempt_id"):
         metadata["rent_checkout_link_id"] = checkout["id"]
-    if not any(row["remaining_amount"] > 0 for row in invoices):
-        metadata.update({"credit_remaining": amount, "credit_origin": "overflow"})
     method = checkout["method"]
     body = PaymentIn(
         tenant_id=checkout["tenant_id"], amount=amount, currency=checkout["currency"],
@@ -12294,8 +12333,8 @@ async def _book_rent_checkout(checkout: dict) -> dict:
         {"id": payment["id"], "company_id": checkout["company_id"]}, {"_id": 0},
     )
     allocated = sum(float(item["amount"]) for item in (stored or {}).get("allocations", []))
-    credit = float((stored or {}).get("credit_remaining") or 0)
-    if abs(allocated + credit - amount) >= 0.005:
+    duplicate = float((stored or {}).get("duplicate_receipt_amount") or 0)
+    if abs(allocated + duplicate - amount) >= 0.005:
         raise HTTPException(502, "De ontvangen betaling is nog niet volledig aan de huurfacturen toegewezen.")
     return payment
 
@@ -12993,10 +13032,12 @@ async def create_payment(body: PaymentIn, user=Depends(get_current_user)):
         body.uni5pay_transaction_id, method=body.method, company_id=cid,
         tenant_id=body.tenant_id, amount=body.amount, currency=body.currency,
     )
-    doc = await _create_payment_doc(
-        body, cid, approved_by=user.get("name") or user.get("email"),
-        approved_by_user_id=user.get("id") or user.get("sub"),
-    )
+    async with _rent_checkout_routes.cash_payment_claims(body, cid, user.get("id") or user.get("sub")) as reservations:
+        doc = await _create_payment_doc(
+            body, cid, approved_by=user.get("name") or user.get("email"),
+            approved_by_user_id=user.get("id") or user.get("sub"),
+            cash_reservations=reservations,
+        )
     enriched = await _enrich_payment(doc)
     await _kiosk_overview_invalidate(cid, doc.get("tenant_id"))
     # Push-notificatie naar andere admins van deze company. FIRE-AND-FORGET:
@@ -14889,6 +14930,14 @@ async def kiosk_print_log_mark(log_id: str, _session=Depends(get_kiosk_session))
     return {"ok": True}
 
 
+@api.post("/kiosk/payments/cash-risk")
+async def kiosk_cash_payment_risk(body: PaymentIn, _session=Depends(get_kiosk_session)):
+    invoices = await _rent_checkout_routes.cash_payment_reservations(body, _session.get("company_id"))
+    await _rent_checkout_routes.validate_cash_payment_reservations(body, _session.get("company_id"), invoices)
+    _rent_checkout_routes.require_cash_risk_acknowledgement(body, invoices)
+    return {"acknowledged": bool(invoices and body.acknowledge_online_payment_risk)}
+
+
 @api.post("/kiosk/payments", response_model=PaymentOut)
 async def kiosk_create_payment(
     body: PaymentIn,
@@ -14937,13 +14986,15 @@ async def kiosk_create_payment(
         # Geen goedkeuringsstap meer: betaling van een medewerker telt direct mee.
         kiosk_emp_id, kiosk_emp_name = emp["id"], emp.get("name", "")
 
-    doc = await _create_payment_doc(
-        body, cid,
-        status=status,
-        kiosk_employee_id=kiosk_emp_id,
-        kiosk_employee_name=kiosk_emp_name,
-        **({"approved_by": kiosk_emp_name} if kiosk_emp_name else {}),
-    )
+    async with _rent_checkout_routes.cash_payment_claims(body, cid, kiosk_emp_id) as reservations:
+        doc = await _create_payment_doc(
+            body, cid,
+            status=status,
+            kiosk_employee_id=kiosk_emp_id,
+            kiosk_employee_name=kiosk_emp_name,
+            cash_reservations=reservations,
+            **({"approved_by": kiosk_emp_name} if kiosk_emp_name else {}),
+        )
     enriched = await _enrich_payment(doc)
 
     # Push notify alle admins van deze company (fire-and-forget — niet
@@ -21359,6 +21410,9 @@ class SettleDebtIn(BaseModel):
     stripe_payment_intent_id: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
     uni5pay_transaction_id: Optional[str] = None
+    acknowledge_online_payment_risk: bool = False
+    cash_request_id: Optional[str] = Field(default=None, min_length=16, max_length=128)
+    expected_amount: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class WriteOffDebtIn(BaseModel):
@@ -21446,7 +21500,9 @@ async def _consume_archived_debt_payment(body: SettleDebtIn, tenant: dict, amoun
 
 @api.post("/kiosk/tenants/{tenant_id}/settle-debt")
 async def kiosk_settle_archived_debt(tenant_id: str, body: SettleDebtIn, _session=Depends(get_kiosk_session)):
-    return await _settle_archived_debt(tenant_id, body, _session["company_id"])
+    cid = _session["company_id"]
+    async with _rent_checkout_routes.cash_debt_checkout_claim(body, tenant_id, cid) as cash_checkout:
+        return await _settle_archived_debt(tenant_id, body, cid, cash_checkout=cash_checkout)
 
 
 async def _book_debt_checkout(checkout: dict) -> dict:
@@ -21462,7 +21518,8 @@ async def _book_debt_checkout(checkout: dict) -> dict:
     return {"id": result["payment_id"], "receipt_number": result["receipt_number"]}
 
 
-async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *, checkout: Optional[dict] = None):
+async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *,
+                                checkout: Optional[dict] = None, cash_checkout: Optional[dict] = None):
     proof_field = {
         "creditcard": "stripe_payment_intent_id", "ideal": "stripe_payment_intent_id",
         "mope": "mope_payment_request_id", "uni5pay_qr": "uni5pay_transaction_id", "uni5pay_link": "uni5pay_transaction_id",
@@ -21479,14 +21536,58 @@ async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *,
     if not t:
         raise HTTPException(status_code=404, detail="Gearchiveerde huurder niet gevonden")
     due = round(float(t.get("outstanding_after_move_out") or 0), 2)
+    cur = t.get("currency_at_move_out") or "SRD"
+    if checkout and due <= 0:
+        cash_payment = await db.payments.find_one({
+            "id": t.get("debt_collection_id"), "company_id": cid, "tenant_id": tenant_id,
+            "kind": "restschuld", "method": "contant", "status": "approved",
+        }, {"_id": 0})
+        if (not cash_payment or not cash_payment.get("cash_request_id")
+                or t.get("debt_checkout_reservation") != checkout["id"]
+                or t.get("move_out_deposit_id") != checkout.get("move_out_deposit_id")
+                or cur != checkout["currency"] or cash_payment.get("currency") != cur
+                or round(float(cash_payment.get("amount") or 0) * 100) != checkout["amount_cents"]):
+            raise HTTPException(status_code=409, detail="De ontvangen restschuldbetaling vereist controle.")
+        pid, paid_at = new_id(), iso(now_utc())
+        amount = checkout["amount_cents"] / 100
+        receipt = await _next_receipt_number()
+        duplicate = payment_audit.record_creation({
+            "id": pid, "company_id": cid, "tenant_id": tenant_id,
+            "apartment_id": t.get("archived_apartment_id"), "amount": amount,
+            "currency": cur, "method": body.method, "category": "huur", "kind": "restschuld",
+            "note": "Mogelijke dubbele online ontvangst restschuld na contante betaling",
+            "receipt_number": receipt, "paid_at": paid_at, "created_at": paid_at,
+            "status": "allocation_review", "rent_checkout_id": checkout["id"],
+            "stripe_payment_intent_id": body.stripe_payment_intent_id,
+            "mope_payment_request_id": body.mope_payment_request_id,
+            "uni5pay_transaction_id": body.uni5pay_transaction_id,
+            "approved_by": "Online betaallink",
+        }, actor_name="Online betaallink")
+        await db.payments.insert_one(duplicate)
+        await _consume_archived_debt_payment(body, t, amount, cur)
+        changes = {"status": "approved", "duplicate_receipt_state": "review", "duplicate_receipt_amount": amount}
+        approved = await db.payments.update_one(
+            {"id": pid, "company_id": cid, "status": "allocation_review"},
+            {"$set": changes, "$push": {"payment_audit": payment_audit.status_event(
+                duplicate, "payment_approved", None, "Online betaallink", "approved", changes=changes,
+            )}},
+        )
+        if not approved.modified_count:
+            raise HTTPException(502, "De online ontvangst vereist controle. Betaal niet opnieuw.")
+        return {"ok": True, "payment_id": pid, "receipt_number": receipt, "amount": amount, "currency": cur}
     if due <= 0:
         raise HTTPException(status_code=400, detail="Geen restschuld openstaand")
-    cur = t.get("currency_at_move_out") or "SRD"
-    reservation = checkout["id"] if checkout else {"$exists": False}
+    reservation = (checkout or cash_checkout)["id"] if (checkout or cash_checkout) else {"$exists": False}
     if checkout:
         if (t.get("move_out_deposit_id") != checkout.get("move_out_deposit_id")
                 or cur != checkout["currency"] or round(due * 100) != checkout["amount_cents"]):
             raise HTTPException(status_code=409, detail="Deze betaling hoort niet bij de huidige restschuld.")
+    elif cash_checkout:
+        if (t.get("debt_checkout_reservation") != cash_checkout["id"]
+                or t.get("move_out_deposit_id") != cash_checkout.get("move_out_deposit_id")
+                or cur != cash_checkout["currency"] or round(due * 100) != cash_checkout["amount_cents"]
+                or body.expected_amount is None or round(body.expected_amount, 2) != due):
+            raise HTTPException(status_code=409, detail="De restschuld is gewijzigd. Vernieuw het overzicht.")
     elif t.get("debt_checkout_reservation"):
         raise HTTPException(status_code=409, detail="Voor deze restschuld loopt een online betaling. Wacht op de betaalstatus.")
     pid, paid_at = new_id(), iso(now_utc())
@@ -21507,18 +21608,24 @@ async def _settle_archived_debt(tenant_id: str, body: SettleDebtIn, cid: str, *,
         }, {"$set": {"outstanding_after_move_out": due}, "$unset": {"debt_settled_at": "", "debt_collection_id": ""}})
         raise
     rno = await _next_receipt_number()
-    await db.payments.insert_one(payment_audit.record_creation({
+    payment_doc = {
         "id": pid, "company_id": cid, "tenant_id": tenant_id, "apartment_id": t.get("archived_apartment_id"),
         "amount": due, "currency": cur, "method": body.method, "category": "huur",
         "note": "Restschuld na vertrek", "receipt_number": rno, "paid_at": paid_at, "created_at": paid_at,
         "status": "approved", "kind": "restschuld",
-        "rent_checkout_id": checkout["id"] if checkout else None,
         "stripe_payment_intent_id": body.stripe_payment_intent_id,
         "mope_payment_request_id": body.mope_payment_request_id,
         "uni5pay_transaction_id": body.uni5pay_transaction_id,
         "kiosk_employee_name": (body.operator_name or "").strip()[:80] or None,
         "approved_by": "Online betaallink" if checkout else "Kiosk",
-    }, actor_name="Online betaallink" if checkout else (body.operator_name or "Kiosk")))
+    }
+    if checkout:
+        payment_doc["rent_checkout_id"] = checkout["id"]
+    if body.method == "contant" and body.cash_request_id:
+        payment_doc["cash_request_id"] = body.cash_request_id
+    await db.payments.insert_one(payment_audit.record_creation(
+        payment_doc, actor_name="Online betaallink" if checkout else (body.operator_name or "Kiosk"),
+    ))
     # Restanten van gearchiveerde facturen afboeken (oudste eerst).
     left = due
     async for inv in db.invoices.find({"company_id": cid, "tenant_id": tenant_id, "archived": True, "status": "archived"},
@@ -26750,6 +26857,18 @@ class _KioskPayInstallmentIn(BaseModel):
     employee_pin: Optional[str] = None
     mope_payment_request_id: Optional[str] = None
     uni5pay_transaction_id: Optional[str] = None
+    acknowledge_online_payment_risk: bool = False
+    cash_request_id: Optional[str] = Field(default=None, min_length=16, max_length=128)
+
+
+@app.post("/api/kiosk/payment-plans/{plan_id}/installments/{seq}/cash-risk")
+async def kiosk_installment_cash_risk(plan_id: str, seq: int, body: _KioskPayInstallmentIn,
+                                      _session=Depends(get_kiosk_session)):
+    plan = await db.payment_plans.find_one({"id": plan_id, "company_id": _session.get("company_id")}, {"_id": 0})
+    if not plan:
+        raise HTTPException(404, "Regeling niet gevonden")
+    link = await _rent_checkout_routes.cash_installment_checkout_risk(body, plan)
+    return {"acknowledged": bool(link and body.acknowledge_online_payment_risk)}
 
 
 @app.post("/api/kiosk/payment-plans/{plan_id}/installments/{seq}/pay")
@@ -26778,6 +26897,22 @@ async def kiosk_pay_installment(
         ):
             raise HTTPException(status_code=401, detail="Ongeldige PIN")
         kiosk_emp_id, kiosk_emp_name = emp["id"], emp.get("name", "")
+
+    async with _rent_checkout_routes.cash_installment_checkout_claim(body, plan, kiosk_emp_id) as link:
+        if link:
+            if body.mope_payment_request_id or body.uni5pay_transaction_id:
+                raise HTTPException(400, "Een contante betaling mag geen online betaalbewijs bevatten.")
+            out = await _plan_core["pay_checkout_cash"](
+                plan, seq, link["id"], body.cash_request_id,
+                amount=body.amount, note=body.note or "",
+                received_by=kiosk_emp_name or "Operator Kiosk",
+                approved_by_label=kiosk_emp_name or "Operator Kiosk",
+                kiosk_employee_id=kiosk_emp_id, kiosk_employee_name=kiosk_emp_name,
+            )
+        else:
+            out = None
+    if out is not None:
+        return await _kiosk_installment_response(plan, seq, cid, out, kiosk_emp_name)
 
     claim_id = await _plan_core["claim_payment"](plan)
     try:
@@ -26813,10 +26948,16 @@ async def kiosk_pay_installment(
             status=status,
             kiosk_employee_id=kiosk_emp_id,
             kiosk_employee_name=kiosk_emp_name,
+            cash_request_id=body.cash_request_id if body.method == "contant" else None,
         )
     except Exception:
         await _plan_core["abort_payment"](plan, claim_id)
         raise
+    return await _kiosk_installment_response(plan, seq, cid, out, kiosk_emp_name)
+
+
+async def _kiosk_installment_response(plan, seq, cid, out, kiosk_emp_name):
+    plan_id = plan["id"]
     # Betaling meegeven zodat de kiosk direct de kwitantie kan tonen/printen.
     inst = await db.payment_plan_installments.find_one({"plan_id": plan_id, "sequence": seq}, {"_id": 0, "payment_id": 1})
     if inst and inst.get("payment_id"):

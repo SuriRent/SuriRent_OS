@@ -6,6 +6,8 @@ import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
 import { api, fmtMoney } from '../../../lib/api';
 import { useApiSWR } from '../../../lib/swr';
 
+Object.defineProperty(globalThis, 'crypto', { value: require('crypto').webcrypto, configurable: true });
+
 jest.mock('../../../lib/swr', () => ({ useApiSWR: jest.fn() }));
 jest.mock('../../../lib/deep-link', () => ({ useDeepLink: jest.fn() }));
 jest.mock('../../../lib/tap-sounds', () => ({
@@ -145,7 +147,9 @@ describe('betalingsregelingen in de desktopkiosk', () => {
     expect(api.post).not.toHaveBeenCalled();
     await act(async () => host.querySelector('[data-testid="plan-pay-1"]').click());
     await act(async () => host.querySelector('[data-testid="embed-confirm-ok"]').click());
-    expect(api.post).toHaveBeenCalledWith('/payment-plans/plan-1/installments/1/pay', { method: 'contant' });
+    expect(api.post).toHaveBeenCalledWith('/payment-plans/plan-1/installments/1/pay', {
+      method: 'contant', amount: 100, cash_request_id: expect.any(String),
+    });
     await act(async () => host.querySelector('[data-testid="plan-cancel-btn"]').click());
     await act(async () => host.querySelector('[data-testid="embed-confirm-ok"]').click());
     expect(api.post).toHaveBeenCalledWith('/payment-plans/plan-1/cancel');

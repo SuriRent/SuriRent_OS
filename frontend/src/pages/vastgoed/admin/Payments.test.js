@@ -2,12 +2,14 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../../../lib/api';
 import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
+import * as embedConfirm from '../../../components/EmbedConfirm';
 import Payments from './Payments';
 
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 let mockPagedItems = [];
 let mockReviewData = { items: [] };
 let mockReviewError = null;
+let mockUser = { role: 'admin' };
 const mockPending = [{ id: 'pending', tenant_id: 'p', tenant_name: 'Bo', receipt_number: 'KW-P', amount: 25, currency: 'SRD' }];
 jest.mock('../../../lib/use-paged-list', () => ({
   usePagedList: () => ({ items: mockPagedItems, summary: {}, loading: false, refetch: mockRefetch, hasMore: false, loadMore: jest.fn() }),
@@ -22,6 +24,7 @@ jest.mock('../../../lib/swr', () => ({
   }),
 }));
 jest.mock('../../../lib/admin-events', () => ({ useAdminEvents: () => {} }));
+jest.mock('../../../lib/auth', () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock('../../../lib/deep-link', () => ({ useDeepLink: () => {} }));
 jest.mock('../../../lib/tap-sounds', () => ({ playSwoosh: jest.fn(), playApproveConfirm: jest.fn(), playErrorBuzz: jest.fn() }));
 jest.mock('../../../components/SignaturePad', () => () => null);
@@ -112,6 +115,7 @@ test('desktop toont iedere betaling en opent direct de mobiele details met actie
   try {
     await act(async () => { root.render(<KioskAdminPopup id="betalingen" Shell={Shell} onClose={onClose} />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(host.querySelector('[data-testid="online-rent-payments"]').textContent).toContain('Online huurbetalingen bekijken');
     expect(get).toHaveBeenCalledWith('/payments/paged', expect.objectContaining({ params: expect.objectContaining({ offset: 1, limit: 100, q: '' }) }));
     expect(host.querySelectorAll('[data-testid^="payment-row-"]')).toHaveLength(3);
     expect(host.querySelector('[data-testid="payment-row-a"] [data-testid="tenant-photo"]').dataset.tenantId).toBe('ada');
@@ -211,6 +215,9 @@ test('shows financial review items and reports an unavailable review overview', 
   mockReviewData = { items: [{
     id: 'review', kind: 'betaallink', reference: 'checkout-1', reason: 'Controle nodig.',
     provider_reference: 'provider-1', method: 'mope', amount_cents: 10000, currency: 'SRD',
+  }, {
+    id: 'duplicate', kind: 'betaling', reference: 'B124', reason: 'Mogelijke dubbele online ontvangst.',
+    duplicate_receipt_amount: 20, currency: 'SRD',
   }] };
   const get = jest.spyOn(api, 'get').mockResolvedValue({ data: [] });
   const host = document.createElement('div');
@@ -222,6 +229,8 @@ test('shows financial review items and reports an unavailable review overview', 
     expect(notice.textContent).toContain('checkout-1');
     expect(notice.textContent).toContain('Betaal niet opnieuw');
     expect(notice.textContent).toContain('provider-1');
+    expect(notice.textContent).toContain('Mogelijk terug te betalen');
+    expect(notice.textContent).toContain('20');
     expect(notice.textContent).toContain('betalingshistorie');
     expect(notice.textContent).toContain('Geef geen reservering vrij');
     mockReviewError = new Error('offline');
@@ -235,6 +244,41 @@ test('shows financial review items and reports an unavailable review overview', 
     mockReviewError = null;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test('administrator confirms a manually completed duplicate refund', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockReviewData = { items: [{
+    id: 'duplicate', kind: 'betaling', reference: 'B124', reason: 'Controle nodig.',
+    duplicate_receipt_amount: 20, currency: 'SRD',
+  }] };
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [], has_more: false } });
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { ok: true } });
+  const confirm = jest.spyOn(embedConfirm, 'hostConfirm').mockResolvedValue(true);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Payments embedded />));
+    const button = [...host.querySelectorAll('button')].find((item) => item.textContent.includes('Handmatige terugbetaling bevestigen'));
+    await act(async () => button.click());
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('SuriRent voert geen terugbetaling uit'));
+    expect(post).toHaveBeenCalledWith('/payments/duplicate/confirm-duplicate-refund', { amount: 20, currency: 'SRD' });
+    expect(mockRefetch).toHaveBeenCalled();
+    mockUser = { role: 'admin', staff: true };
+    await act(async () => root.render(<Payments embedded />));
+    expect(host.textContent).not.toContain('Handmatige terugbetaling bevestigen');
+  } finally {
+    mockUser = { role: 'admin' };
+    mockReviewData = { items: [] };
+    await act(async () => root.unmount());
+    host.remove();
+    confirm.mockRestore();
+    get.mockRestore();
+    post.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
 
@@ -261,6 +305,39 @@ test.each([
     mockReviewData = { items: [] };
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
     globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
+});
+
+test.each([
+  ['desktop kiosk', 1280, { embedded: true }],
+  ['mobile kiosk', 400, { embedded: true }],
+  ['kiosk layout', 400, { kioskLayout: true }],
+])('shows online payments to an administrator in %s', async (_label, width, props) => {
+  const previousWidth = window.innerWidth;
+  const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [], has_more: false } });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Payments {...props} />));
+    const panel = host.querySelector('[data-testid="online-rent-payments"]');
+    expect(panel.textContent).toContain('Online huurbetalingen bekijken');
+    await act(async () => panel.querySelector('button').click());
+    expect(get).toHaveBeenCalledWith('/rent-checkouts/active', { params: { offset: 0 } });
+    expect(panel.textContent).toContain('Geen lopende online betalingen');
+    mockUser = { role: 'admin', staff: true };
+    await act(async () => root.render(<Payments {...props} />));
+    expect(host.querySelector('[data-testid="online-rent-payments"]')).toBeNull();
+  } finally {
+    mockUser = { role: 'admin' };
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
   }
 });
 

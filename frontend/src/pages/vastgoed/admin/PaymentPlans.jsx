@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { FxRow, FxEmpty } from '../../../components/KioskFx';
 import { ModalHostContext } from '../../../components/KeyboardSafeModal';
@@ -10,6 +10,7 @@ import { api, formatError, fmtMoney, MONTHS_NL } from '../../../lib/api';
 import { playApproveConfirm, playSwoosh, playErrorBuzz } from '../../../lib/tap-sounds';
 import { useSWRConfig } from 'swr';
 import { useApiSWR } from '../../../lib/swr';
+import { newCashRequestId, postPaymentWithOnlineWarning } from '../../../lib/cash-payment';
 
 // =====================================================================
 // Top-level — list of payment plans + "Nieuwe regeling" knop
@@ -752,6 +753,7 @@ function CreatePlanSheet({ onClose, onCreated, popup = false }) {
 // =====================================================================
 function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = false, desktopPopup = false, showBackButton = true }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
+  const cashRequestIds = useRef(new Map());
   const [plan, setPlan] = useState(initial || null);
   const [detailTab, setDetailTab] = useState('overzicht');
   const [err, setErr] = useState('');
@@ -807,11 +809,14 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
     return () => window.removeEventListener('surirent:live-change', handler);
   }, [load, planId]);
 
-  const payTermijn = async (seq) => {
+  const payTermijn = async (seq, amount) => {
     if (!(await askConfirm(`Markeer termijn ${seq} als betaald (contant)?`))) return;
     setBusy(true); setErr('');
     try {
-      const { data } = await api.post(`/payment-plans/${planId}/installments/${seq}/pay`, { method: 'contant' });
+      if (!cashRequestIds.current.has(seq)) cashRequestIds.current.set(seq, newCashRequestId());
+      const { data } = await postPaymentWithOnlineWarning(`/payment-plans/${planId}/installments/${seq}/pay`, {
+        method: 'contant', amount, cash_request_id: cashRequestIds.current.get(seq),
+      });
       setPlan(data);
       playApproveConfirm();
     } catch (e) { setErr(formatError(e)); playErrorBuzz(); }
@@ -1048,7 +1053,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                   <p className="text-xs text-slate-500">{installmentStatus}</p>
                 </div>
                 {i.status === 'pending' && plan.status === 'active' && (
-                  <button onClick={() => payTermijn(i.sequence)} disabled={busy}
+                  <button onClick={() => payTermijn(i.sequence, effAmount)} disabled={busy}
                     data-testid={`plan-pay-${i.sequence}`}
                     className="px-3 py-2 bg-[#FF5C00] hover:bg-[#E05200] text-white text-xs font-bold rounded-lg disabled:opacity-50">
                     Markeer betaald
