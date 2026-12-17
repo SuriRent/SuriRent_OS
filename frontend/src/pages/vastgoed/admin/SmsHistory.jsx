@@ -5,6 +5,7 @@ import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
 import SmsCredit from './SmsCredit';
+import { hostConfirm } from '../../../components/EmbedConfirm';
 
 const LABELS = {
   sending: 'Bezig met verzenden',
@@ -45,10 +46,10 @@ const statusGroup = (status) => (
 
 const smsDate = (date) => date ? new Date(date).toLocaleString('nl-NL') : '—';
 
-function SmsDesktop({ items, loading, error, load, filter, setFilter, query, setQuery, page, setPage, refreshStatus, refreshing }) {
+function SmsDesktop({ items, loading, error, load, filter, setFilter, query, setQuery, page, setPage, refreshStatus, refreshing, selected, toggle, deleteSelected, deleting }) {
   const term = query.trim().toLowerCase();
   const rows = items.filter((item) => (filter === 'all' || statusGroup(item.status) === filter)
-    && (!term || `${item.purpose || ''} ${item.to || ''} ${LABELS[item.status] || 'Status onbekend'} ${item.created_at ? smsDate(item.created_at) : ''}`.toLowerCase().includes(term)));
+    && (!term || `${item.purpose || ''} ${item.to || ''} ${item.apartment_number || ''} ${item.message || ''} ${LABELS[item.status] || 'Status onbekend'} ${item.created_at ? smsDate(item.created_at) : ''}`.toLowerCase().includes(term)));
   const currentPage = Math.min(page, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE)));
   const start = (currentPage - 1) * KIOSK_TABLE_PAGE_SIZE;
   const filters = [
@@ -79,11 +80,12 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
         {label} <span>{total}</span></button>)}
     </div>
     <p className="text-xs text-slate-500">De laatste 100 SMS-berichten van dit bedrijf. Alleen berichten vanaf de invoering van dit overzicht worden getoond.</p>
+    <DeleteSelected selected={selected} deleting={deleting} onDelete={deleteSelected} />
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
     {loading && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
     {!loading && !error && <>
       <div className="space-y-2" data-testid="kiosk-sms-table">
-        {rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((item, index) => <SmsCard key={`${item.created_at}-${start + index}`} item={item} index={start + index} refreshStatus={refreshStatus} refreshing={refreshing} />)}
+        {rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((item, index) => <SmsCard key={item.id || `${item.created_at}-${start + index}`} item={item} index={start + index} refreshStatus={refreshStatus} refreshing={refreshing} selected={selected} toggle={toggle} />)}
       </div>
       {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="sms-empty">{items.length ? 'Geen SMS-berichten gevonden.' : 'Nog geen SMS-berichten.'}</p>}
       <KioskTablePagination count={rows.length} page={currentPage} setPage={setPage} unit="SMS-berichten" label="Pagina's SMS-berichten" />
@@ -91,16 +93,26 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
   </section>;
 }
 
-function SmsCard({ item, index, refreshStatus, refreshing }) {
+function DeleteSelected({ selected, deleting, onDelete }) {
+  return selected.length > 0 && <button type="button" onClick={onDelete} disabled={deleting}
+    className="rounded-xl bg-red-50 px-4 py-2 text-sm font-bold text-red-700 disabled:opacity-50">
+    {deleting ? 'Verwijderen…' : `${selected.length} geselecteerd verwijderen`}
+  </button>;
+}
+
+function SmsCard({ item, index, refreshStatus, refreshing, selected, toggle }) {
   const group = statusGroup(item.status);
   const tone = group === 'delivered' ? 'green' : group === 'issues' ? 'red' : group === 'sending' ? 'orange' : 'slate';
   return <FxRow testId={`sms-row-${index}`} wrapText title={item.purpose || 'SMS-bericht'}
-    sub={item.to || 'Ontvanger onbekend'}
+    sub={<>{item.to || 'Ontvanger onbekend'}{item.apartment_number && <> · Appartement {item.apartment_number}</>}</>}
+    badge={<p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">{item.message || 'SMS-tekst niet beschikbaar'}</p>}
     meta={[item.created_at ? smsDate(item.created_at) : '', item.status_at ? `Status opgehaald: ${smsDate(item.status_at)}` : '',
       item.cost_eur != null ? `Kosten: € ${item.cost_eur}${item.segments ? ` · ${item.segments} sms-deel/delen` : ''}` : ''].filter(Boolean).join(' · ') || undefined}
     status={[LABELS[item.status] || 'Status onbekend', fallbackLabel(item)].filter(Boolean).join(' · ')} tone={tone}
-    actions={item.status_id && <button type="button" disabled={!!refreshing} onClick={() => refreshStatus(item.status_id)}
-      className="rounded-lg border border-orange-500 px-3 py-2 text-xs font-bold text-orange-700 disabled:opacity-50">Status ophalen</button>} />;
+    actions={<>{item.status_id && <button type="button" disabled={!!refreshing} onClick={() => refreshStatus(item.status_id)}
+      className="rounded-lg border border-orange-500 px-3 py-2 text-xs font-bold text-orange-700 disabled:opacity-50">Status ophalen</button>}
+      {item.id && <label className="flex items-center gap-1 text-xs font-bold"><input type="checkbox" checked={selected.includes(item.id)}
+        onChange={() => toggle(item.id)} aria-label={`Selecteer SMS ${item.purpose || 'bericht'} ${item.to || ''}`} /> Selecteer</label>}</>} />;
 }
 
 export default function SmsHistory({ embedded = false }) {
@@ -112,6 +124,8 @@ export default function SmsHistory({ embedded = false }) {
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   const [page, setPage] = useState(1);
   const [refreshing, setRefreshing] = useState('');
+  const [selected, setSelected] = useState([]);
+  const [deleting, setDeleting] = useState(false);
   const desktopKiosk = embedded && desktopViewport;
   useEffect(() => {
     const update = () => setDesktopViewport(window.innerWidth >= 768);
@@ -137,12 +151,33 @@ export default function SmsHistory({ embedded = false }) {
     catch (e) { setError(formatError(e)); }
     finally { setRefreshing(''); }
   };
+  const toggle = (id) => setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  const deleteSelected = async () => {
+    if (!await hostConfirm(`${selected.length} geselecteerde SMS-record(s) definitief verwijderen? De status hiervan wordt niet meer bijgehouden.`)) return;
+    setDeleting(true);
+    let failure = '';
+    const deleted = [];
+    for (const id of selected) {
+      try {
+        await api.delete(`/sms/history/${encodeURIComponent(id)}`);
+        deleted.push(id);
+      } catch (e) {
+        failure = formatError(e);
+        break;
+      }
+    }
+    setSelected((current) => current.filter((id) => !deleted.includes(id)));
+    await load();
+    if (failure) setError(failure);
+    setDeleting(false);
+  };
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(() => load(true), 15000);
   if (desktopKiosk) {
     return <SmsDesktop items={items} loading={loading} error={error} load={load}
       filter={filter} setFilter={setFilter} query={query} setQuery={setQuery}
-      page={page} setPage={setPage} refreshStatus={refreshStatus} refreshing={refreshing} />;
+      page={page} setPage={setPage} refreshStatus={refreshStatus} refreshing={refreshing}
+      selected={selected} toggle={toggle} deleteSelected={deleteSelected} deleting={deleting} />;
   }
   if (embedded) {
     const deliveredCount = items.filter((item) => statusGroup(item.status) === 'delivered').length;
@@ -152,7 +187,7 @@ export default function SmsHistory({ embedded = false }) {
       if (filter !== 'all' && statusGroup(item.status) !== filter) return false;
       if (!n) return true;
       const createdAt = item.created_at ? new Date(item.created_at).toLocaleString('nl-NL') : '';
-      return `${item.purpose || ''} ${item.to || ''} ${LABELS[item.status] || 'Status onbekend'} ${createdAt}`
+      return `${item.purpose || ''} ${item.to || ''} ${item.apartment_number || ''} ${item.message || ''} ${LABELS[item.status] || 'Status onbekend'} ${createdAt}`
         .toLowerCase().includes(n);
     });
     const filters = [
@@ -179,6 +214,7 @@ export default function SmsHistory({ embedded = false }) {
             </button>
           </div>
           <p className="text-xs text-slate-500">Alleen berichten vanaf de invoering van dit overzicht worden getoond.</p>
+          <DeleteSelected selected={selected} deleting={deleting} onDelete={deleteSelected} />
           <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar" data-testid="sms-filter-bar">
             {filters.map(({ id, label, count }) => (
               <button key={id} type="button" onClick={() => setFilter(id)} data-testid={`sms-filter-${id}`}
@@ -207,7 +243,7 @@ export default function SmsHistory({ embedded = false }) {
           )}
           {!loading && !error && rows.length > 0 && (
             <div className="space-y-2">
-              {rows.map((item, index) => <SmsCard key={`${item.created_at}-${index}`} item={item} index={index} refreshStatus={refreshStatus} refreshing={refreshing} />)}
+              {rows.map((item, index) => <SmsCard key={item.id || `${item.created_at}-${index}`} item={item} index={index} refreshStatus={refreshStatus} refreshing={refreshing} selected={selected} toggle={toggle} />)}
             </div>
           )}
         </section>
@@ -222,6 +258,7 @@ export default function SmsHistory({ embedded = false }) {
         <button type="button" onClick={() => load()} disabled={loading} className="rounded-xl bg-orange-50 px-4 py-2 font-bold text-[#FF5C00] disabled:opacity-50">Vernieuwen</button>
       </div>
       <p className="text-sm text-slate-500">De laatste 100 SMS-berichten van dit bedrijf. Alleen berichten vanaf de invoering van dit overzicht worden getoond.</p>
+      <DeleteSelected selected={selected} deleting={deleting} onDelete={deleteSelected} />
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {loading && <p className="text-sm text-slate-500">Laden…</p>}
       {!loading && !error && !items.length && <p className="text-sm text-slate-500">Nog geen SMS-berichten.</p>}
@@ -234,9 +271,13 @@ export default function SmsHistory({ embedded = false }) {
               {fallbackLabel(item) && <span className="text-xs text-slate-600">{fallbackLabel(item)}</span>}
             </div>
             <p className="mt-1 text-sm text-slate-600">{item.to} · {new Date(item.created_at).toLocaleString('nl-NL')}</p>
+            {item.apartment_number && <p className="text-sm text-slate-600">Appartement {item.apartment_number}</p>}
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">{item.message || 'SMS-tekst niet beschikbaar'}</p>
             {item.cost_eur != null && <p className="text-xs text-slate-500">Kosten: € {item.cost_eur}{item.segments ? ` · ${item.segments} sms-deel/delen` : ''}</p>}
             {item.status_id && <button type="button" disabled={!!refreshing} onClick={() => refreshStatus(item.status_id)}
               className="mt-2 text-sm font-bold text-orange-700 disabled:opacity-50">Status ophalen</button>}
+            {item.id && <label className="ml-3 text-sm font-bold"><input type="checkbox" checked={selected.includes(item.id)}
+              onChange={() => toggle(item.id)} aria-label={`Selecteer SMS ${item.purpose || 'bericht'} ${item.to || ''}`} /> Selecteer</label>}
           </div>
         ))}
       </div>

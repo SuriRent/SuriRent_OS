@@ -5,10 +5,38 @@ import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
 import SmsHistory from './SmsHistory';
 
 jest.mock('../../../lib/api', () => ({
-  api: { get: jest.fn(), post: jest.fn() },
+  api: { get: jest.fn(), post: jest.fn(), delete: jest.fn() },
   formatError: () => 'Ophalen mislukt',
 }));
 jest.mock('./SmsCredit', () => () => <div data-testid="budget-balance-placeholder" />);
+jest.mock('../../../components/EmbedConfirm', () => ({ hostConfirm: jest.fn() }));
+
+test('toont bericht en appartement en verwijdert alleen geselecteerde records na bevestiging', async () => {
+  const { hostConfirm } = require('../../../components/EmbedConfirm');
+  hostConfirm.mockResolvedValue(true);
+  api.get.mockResolvedValue({ data: [
+    { id: 'one', purpose: 'Factuur', to: '+5971111111', apartment_number: 'A1', message: 'Uw factuur is klaar.', status: 'DELIVRD' },
+    { id: 'two', purpose: 'Ander', to: '+5972222222', status: 'DELIVRD' },
+  ] });
+  api.delete.mockResolvedValue({ data: { ok: true } });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory embedded />));
+    expect(host.textContent).toContain('Appartement A1');
+    expect(host.textContent).toContain('Uw factuur is klaar.');
+    await act(async () => host.querySelector('input[type="checkbox"]').click());
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent.includes('geselecteerd verwijderen')).click());
+    expect(hostConfirm).toHaveBeenCalled();
+    expect(api.delete).toHaveBeenCalledWith('/sms/history/one');
+    expect(api.delete).not.toHaveBeenCalledWith('/sms/history/two');
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
 
 test('vernieuwt automatisch de opgeslagen afleverstatus', async () => {
   jest.useFakeTimers();
