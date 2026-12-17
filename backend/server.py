@@ -15848,7 +15848,7 @@ async def kiosk_company_overview(period: Optional[str] = None, session=Depends(g
     end = (start + timedelta(days=32)).replace(day=1)
     paid, settings, company, invoices, utility_entries = await asyncio.gather(
         _agg_by_currency(db.payments, [
-            {"$match": {**sc, "status": "approved", "paid_at": {
+            {"$match": {**sc, "status": "approved", "method": {"$ne": "borgverrekening"}, "paid_at": {
                 "$gte": iso(start.astimezone(timezone.utc)), "$lt": iso(end.astimezone(timezone.utc)),
             }}},
             {"$group": {"_id": {"$ifNull": ["$currency", "SRD"]},
@@ -15926,7 +15926,7 @@ async def kiosk_company_overview_details(period: Optional[str] = None, session=D
         return datetime(y, m + 1, 1, tzinfo=now.tzinfo)
 
     def payment_match(start, end):
-        return {**sc, "status": "approved", "paid_at": {
+        return {**sc, "status": "approved", "method": {"$ne": "borgverrekening"}, "paid_at": {
             "$gte": iso(start.astimezone(timezone.utc)), "$lt": iso(end.astimezone(timezone.utc)),
         }}
 

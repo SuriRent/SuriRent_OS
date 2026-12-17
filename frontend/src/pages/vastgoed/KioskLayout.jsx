@@ -8304,14 +8304,14 @@ export default function KioskLayout() {
             {(tenantBar ? tenantBarItems : [
               { id: 'company-overview', label: 'Overzicht', icon: LayoutGrid, testid: 'kiosk-company-overview-btn', onClick: () => openOnly('company-overview') },
               { id: 'locations', label: 'Nieuwe locatie', icon: MapPin, testid: 'kiosk-add-location-btn-desktop', onClick: () => openOnly('add-location') },
-              { id: 'apartments', label: 'Nieuw appartement', icon: isUi ? Building2 : Home, testid: 'kiosk-add-apartment-btn-desktop', onClick: () => openOnly('add-apartment') },
+              { id: 'apartments', label: 'Nieuw app.', ariaLabel: 'Nieuw appartement', icon: isUi ? Building2 : Home, testid: 'kiosk-add-apartment-btn-desktop', onClick: () => openOnly('add-apartment') },
               { id: 'tenants', label: 'Nieuwe huurder', icon: Users, testid: 'kiosk-add-tenant-btn-desktop', onClick: () => openOnly('add-tenant') },
               { id: 'invoices', label: 'Nieuwe factuur', icon: FileSignature, testid: 'kiosk-add-invoice-btn-desktop', onClick: () => openOnly('add-invoice') },
-              { id: 'maintenance', label: 'Onderhoud melden', icon: Wrench, testid: 'kiosk-add-maintenance-btn-desktop', onClick: () => openOnly('add-maintenance') },
+              { id: 'maintenance', label: 'Onderhoud', ariaLabel: 'Onderhoud melden', icon: Wrench, testid: 'kiosk-add-maintenance-btn-desktop', onClick: () => openOnly('add-maintenance') },
               { id: 'kasgeld', label: 'Kasgeld', icon: Database, testid: 'kiosk-kasgeld-btn-desktop', onClick: () => { openOnly(null); setStep('kasgeld'); } },
               ...(hasPowerAccess ? [{ id: 'stroom', label: 'Stroom', icon: Zap, testid: 'kiosk-stroom-btn-desktop', onClick: () => { openOnly(null); setStep('stroom'); } }] : []),
               { id: 'logout', label: 'Uitloggen', icon: LogOut, testid: 'kiosk-lock-btn-desktop', onClick: exit },
-            ]).map(({ id, label, icon: Icon, testid, onClick }) => {
+            ]).map(({ id, label, ariaLabel, icon: Icon, testid, onClick }) => {
               const active = (id === 'kasgeld' && step === 'kasgeld') || (id === 'stroom' && step === 'stroom')
                 || (id === 'company-overview' && showCompanyOverview)
                 || (tenantBar && ((id === 'overview' && step === 'overview' && !tenantModal) || (id === 'pay' && step !== 'overview') || (id === tenantModal)));
@@ -8319,7 +8319,7 @@ export default function KioskLayout() {
                 <Fragment key={id}>
                 {isUi && <span className="self-center h-10 w-px bg-slate-300/80 shrink-0" aria-hidden="true" />}
                 <button type="button" onClick={onClick} data-testid={testid} data-active={active ? 'true' : undefined}
-                  aria-label={id === 'plan' && step === 'pay' && planReady ? 'Regeling afspreken, facturen geselecteerd' : undefined}
+                  aria-label={id === 'plan' && step === 'pay' && planReady ? 'Regeling afspreken, facturen geselecteerd' : ariaLabel}
                   className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 px-1 transition-colors active:scale-95 ${active ? 'bg-[#FF5C00] text-white shadow-md' : 'text-slate-600 bg-slate-50 hover:bg-orange-50 hover:text-[#F26A12]'}`}>
                   <TenantBarIcon Icon={Icon} size="w-6 h-6" strokeWidth={1.8} planReady={id === 'plan' && step === 'pay' && planReady} />
                   <span className="text-[10px] lg:text-[11px] xl:text-sm font-semibold leading-tight text-center max-w-full whitespace-normal">{label}</span>

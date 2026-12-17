@@ -3,7 +3,7 @@ import { BarChart3, CircleAlert, Loader2, Wallet, CircleCheck } from 'lucide-rea
 import { api, fmtMoney, formatError } from '../lib/api';
 
 const STATS = [
-  ['paid', 'Betaald bedrag', 'Ontvangen in de gekozen maand', CircleCheck, 'bg-emerald-100 text-emerald-700'],
+  ['paid', 'Ontvangen bedrag', 'In de gekozen maand, exclusief borgverrekening', CircleCheck, 'bg-emerald-100 text-emerald-700'],
   ['outstanding', 'Openstaand bedrag', 'Huidig saldo, inclusief achterstand', Wallet, 'bg-orange-100 text-orange-700'],
   ['overdue', 'Achterstandsbedrag', 'Huidige vervallen facturen', CircleAlert, 'bg-red-100 text-red-700'],
 ];
@@ -77,8 +77,11 @@ export function KioskCompanyOverview({ Shell, onClose }) {
     const controller = new AbortController();
     setCashBalance(null);
     setCashBalanceError('');
-    api.get('/kiosk/kasgeld/balance', { signal: controller.signal }).then(({ data }) => {
-      if (!controller.signal.aborted) setCashBalance(data);
+    api.get('/kiosk/kasgeld/method-summary', { signal: controller.signal }).then(({ data }) => {
+      if (!data?.cash || typeof data.cash !== 'object' || Array.isArray(data.cash)) {
+        throw new Error(data?.cash_error || 'Het contante kassaldo is niet beschikbaar.');
+      }
+      if (!controller.signal.aborted) setCashBalance(data.cash);
     }).catch((err) => {
       if (!controller.signal.aborted) setCashBalanceError(`Kasgeldsaldo laden is niet gelukt. ${formatError(err)}`);
     });
@@ -102,8 +105,8 @@ export function KioskCompanyOverview({ Shell, onClose }) {
   const invoicePages = Math.max(1, Math.ceil((details?.invoices.items.length || 0) / 6));
   const currentInvoicePage = Math.min(invoicePage, invoicePages - 1);
   const cashBalancePanel = <section className={panelClass} data-testid="kiosk-overview-cash-balance">
-    <h4 className="font-bold text-slate-900">Kasgeldsaldo <span className="text-xs font-normal text-slate-500">· huidige stand</span></h4>
-    <p className="mt-1 text-xs text-slate-500">Het actuele saldo per valuta, ongeacht de gekozen maand.</p>
+    <h4 className="font-bold text-slate-900">Contant kassaldo <span className="text-xs font-normal text-slate-500">· huidige stand</span></h4>
+    <p className="mt-1 text-xs text-slate-500">Inclusief goedgekeurde kluistellingen, ongeacht de gekozen maand.</p>
     {cashBalanceError ? <div role="alert" className="mt-2 text-sm text-red-700">{cashBalanceError}
       <button type="button" onClick={() => setCashBalanceAttempt((value) => value + 1)}
         className="ml-3 min-h-11 rounded-xl bg-slate-100 px-3 font-bold">Saldo opnieuw ophalen</button>
@@ -169,6 +172,7 @@ export function KioskCompanyOverview({ Shell, onClose }) {
         {tab === 'payments' && <>
           <section className={panelClass} data-testid="kiosk-overview-methods">
             <h4 className="font-bold text-slate-900">Betaalmethoden · {monthLabel(summary.period)}</h4>
+            <p className="mb-2 text-xs text-slate-500">Borgverrekeningen zijn geen nieuwe ontvangsten en tellen niet mee.</p>
             {!details.methods.length && <p className="mt-3 text-sm text-slate-500">Geen betalingen in deze maand.</p>}
             {details.methods.map((method) => <div className={rowClass} key={method.method}>
               <span>{METHOD_NAMES[method.method] || method.method} <span className="text-slate-500">· {method.count} betaling(en)</span></span>
@@ -177,7 +181,7 @@ export function KioskCompanyOverview({ Shell, onClose }) {
           </section>
           <section className={panelClass} data-testid="kiosk-overview-recent">
             <h4 className="font-bold text-slate-900">Recente betalingen</h4>
-            <p className="mb-2 text-xs text-slate-500">Maximaal 10 goedgekeurde betalingen in de gekozen maand.</p>
+            <p className="mb-2 text-xs text-slate-500">Maximaal 10 goedgekeurde betalingen in de gekozen maand, exclusief borgverrekeningen.</p>
             {!details.recent_payments.length && <p className="text-sm text-slate-500">Geen betalingen in deze maand.</p>}
             {details.recent_payments.map((payment) => <div className={rowClass} key={payment.id}>
               <span><strong>{payment.tenant_name || 'Onbekende huurder'}</strong>
