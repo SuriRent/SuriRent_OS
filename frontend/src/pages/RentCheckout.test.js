@@ -208,6 +208,96 @@ test('returning to an existing link payment resumes it without creating or redir
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test('shows updated invoice balances and hides the old Uni5Pay link after a cash payment', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...pending, amount: 100, current_invoice_amount: 60,
+    current_invoices: [{ ...invoice, remaining_amount: 60 }],
+    payment_link_hidden_reason: 'lower_balance',
+    payment: { url: 'https://payment.uni5pay.sr/old' },
+  } });
+  await render();
+  expect(host.textContent).toContain('Actueel openstaand');
+  expect(host.textContent).toContain('SRD 60');
+  expect(host.textContent).toContain('Uni5Pay-link vraagt nog SRD 100');
+  expect(host.textContent).toContain('eerder geopende Uni5Pay-pagina kan nog actief zijn');
+  expect(host.querySelector('a')).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('prepares a new payment on the same checkout only after the user requests it', async () => {
+  const methods = [
+    { id: 'creditcard', label: 'Creditcard', mode: 'test' },
+    { id: 'uni5pay_link', label: 'Uni5Pay+', mode: 'test' },
+  ];
+  api.get.mockResolvedValue({ data: {
+    ...pending, amount: 100, current_invoice_amount: 60,
+    current_invoices: [{ ...invoice, remaining_amount: 60 }],
+    payment_link_hidden_reason: 'lower_balance', can_start_new_payment: true,
+    previous_uni5pay_pending: true,
+    payment: { url: 'https://payment.uni5pay.sr/old' },
+  } });
+  api.post.mockResolvedValue({ data: {
+    ...open, amount: 60, previous_uni5pay_pending: true,
+    invoices: [{ ...invoice, remaining_amount: 60 }],
+    methods, has_previous_uni5pay: true,
+  } });
+  await render();
+  await click(button('Nieuwe betaling voorbereiden'));
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/new-payment`);
+  expect(host.textContent).toContain('eerder geopende Uni5Pay-pagina');
+  expect(host.textContent).toContain('Nieuwe betaling voor het resterende bedrag');
+  await click(host.querySelector('[data-testid="rent-method-uni5pay_link"]'));
+  expect(button('Nieuwe Uni5Pay-betaallink voor restbedrag')).toBeDefined();
+  await click(button('Nieuwe Uni5Pay-betaallink voor restbedrag'));
+  expect(api.post).toHaveBeenLastCalledWith(`${tokenPath}/payment`, {
+    method: 'uni5pay_link', invoice_ids: ['invoice-a'],
+  });
+});
+
+test('cash-updated checkout immediately offers Uni5Pay for the remaining amount', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, amount: 60, has_previous_uni5pay: true, previous_uni5pay_pending: true,
+    invoices: [{ ...invoice, remaining_amount: 60 }],
+    methods: [
+      { id: 'creditcard', label: 'Creditcard', mode: 'test' },
+      { id: 'uni5pay_link', label: 'Uni5Pay+', mode: 'test' },
+    ],
+  } });
+  api.post.mockResolvedValue({ data: { ...open, status: 'pending', amount: 60 } });
+  await render();
+  expect(host.textContent).toContain('contante betaling is verwerkt');
+  expect(host.textContent).toContain('SRD 60');
+  expect(host.querySelector('[data-testid="rent-method-uni5pay_link"]').getAttribute('aria-pressed')).toBe('true');
+  const pay = button('Nieuwe Uni5Pay-betaallink voor restbedrag');
+  expect(pay).toBeDefined();
+  await click(pay);
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, {
+    method: 'uni5pay_link', invoice_ids: ['invoice-a'],
+  });
+});
+
+test('does not offer a new payment when the current balance is zero', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...pending, current_invoice_amount: 0, current_invoices: [{ ...invoice, remaining_amount: 0 }],
+    payment_link_hidden_reason: 'lower_balance', can_start_new_payment: false,
+  } });
+  await render();
+  expect(button('Nieuwe betaling voorbereiden')).toBeUndefined();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('warns and hides the old link if current invoice balances cannot be verified', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...pending, payment_link_hidden_reason: 'invoice_unavailable',
+    payment: { url: 'https://payment.uni5pay.sr/old' },
+  } });
+  await render();
+  expect(host.textContent).toContain('Bedrag oude betaallink');
+  expect(host.textContent).toContain('actuele factuurstand is niet beschikbaar');
+  expect(host.querySelector('a')).toBeNull();
+});
+
 test('verification errors stay visible and manual retry checks only the existing payment', async () => {
   api.get.mockResolvedValue({ data: pending });
   await render();

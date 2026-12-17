@@ -577,8 +577,9 @@ De SaaS-betaalaccounts van de superadmin worden niet gebruikt.
 
 Alleen een server-side bevestigde providerbetaling wordt op de geselecteerde
 huurfacturen geboekt. De achtergrondcontrole loopt ook door nadat de browser is
-gesloten. Dubbele aanvragen hervatten dezelfde betaling; overlappende links kunnen
-niet tegelijk dezelfde facturen betalen. Een online ontvangen bedrag boven het
+gesloten. Dubbele aanvragen hervatten dezelfde betaling. Eerdere Uni5Pay-verzoeken
+kunnen naast een nieuw verzoek nog worden betaald en worden afzonderlijk gevolgd.
+Een online ontvangen bedrag boven het
 resterende saldo wordt niet als huurderskrediet geboekt, maar als mogelijke dubbele
 ontvangst onder betalingsaandachtspunten getoond voor controle en handmatige
 terugbetaling. Pas nadat de beheerder die terugbetaling zelf bij de provider heeft
@@ -594,12 +595,40 @@ de kiosk, ziet de beheerder lopende
 betaalverzoeken en eventuele aandachtspunten. Stripe-verzoeken kunnen daar worden
 geannuleerd; andere providers vereisen controle of annulering bij de provider zelf.
 Gebruik **Status controleren** om de providerstatus opnieuw op te vragen.
+Het overzicht blijft zichtbaar en heeft geen knop meer om het te verbergen.
+Oude Uni5Pay-pogingen blijven zichtbaar zolang ze nog gecontroleerd worden.
+Nadat alle pogingen zijn verwerkt, verdwijnt de checkout uit deze lijst met
+actieve verzoeken; de betaalregistraties blijven in de betalingshistorie staan.
 Bij Uni5Pay toont dit overzicht het bij aanmaken ontvangen `extOrderNo`, indien
 beschikbaar, apart van de interne SuriRent-referentie. Een betaallink kan meerdere
 ordernummers hebben: controleer het juiste nummer en de annulering bij Uni5Pay.
 Bij een lopend online verzoek voor gewone huurfacturen kan na een expliciete
 waarschuwing toch contant worden geregistreerd. De online betaling blijft
 gecontroleerd worden; voor Stripe probeert het systeem het verzoek te annuleren.
+Dit geldt ook voor oudere huurverzoeken die de facturen met de checkout-ID
+hebben gereserveerd; een niet-herkende of gewijzigde reservering blijft geblokkeerd.
+Na een bevestigde contante betaling op een gewone huurfactuur sluit SuriRent het
+bijbehorende Uni5Pay-verzoek intern af. De oorspronkelijke SMS-link toont direct
+de actuele factuurstand en een nieuwe betaaloptie voor het resterende saldo.
+De huurder kiest de betaalmethode en bevestigt zelf het starten van de nieuwe
+betaling; er wordt geen extra SMS verstuurd. Bij een al gewijzigd ouder verzoek
+verschijnt eerst **Nieuwe betaling voorbereiden**. Bij een saldo van nul is er
+geen nieuwe betaling.
+Een oncontroleerbare factuurstand blokkeert een nieuwe poging.
+
+Intern afsluiten annuleert de oude Uni5Pay-pagina niet. Eerdere verzoeken blijven
+afzonderlijk zichtbaar bij online huurbetalingen en worden ook na verloop van de
+SuriRent-link gecontroleerd. De factuurreservering blijft tijdens de geldigheid van
+de SuriRent-link beschermd; na afloop kan deze worden vrijgegeven terwijl oude
+Uni5Pay-verzoeken verder worden gevolgd. Een latere ontvangst die niet veilig
+automatisch kan worden toegewezen, bijvoorbeeld door een ander actief verzoek,
+krijgt de status **Controle nodig**. De cashwaarschuwing blijft ook na afloop
+gelden zolang een eerder Uni5Pay-verzoek nog kan worden betaald. Een door Uni5Pay
+gemelde mislukking of annulering zonder bevestigde definitieve afsluiting vereist
+controle en geldt niet als bewijs dat een pagina niet meer kan worden gebruikt.
+De verificatie registreert één bevestigde ontvangst per Uni5Pay-link. Als Uni5Pay
+meerdere afzonderlijke betalingen op dezelfde link toestaat, zijn aanvullende
+transactiegegevens van de bank nodig om die afzonderlijk te herkennen.
 Een niet-bevestigde annulering betekent dat de huurder alsnog online kan betalen.
 Bij een onzekere status of verwerking die controle vereist blijft de reservering
 geblokkeerd; neem dan geen tweede betaling aan. Dit geldt ook voor termijnen van
