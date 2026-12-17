@@ -129,8 +129,6 @@ def env(monkeypatch):
         "timezone": timezone, "hmac": hmac, "hashlib": hashlib, "asyncio": asyncio, "os": os,
         "company_id_of": lambda user: "company",
     }
-    from server import _sms_history_text
-    context["_sms_history_text"] = _sms_history_text
     load_server_functions(
         "_send_company_sms", "_messente_send",
         "messente_sms_status", "_send_upcoming_invoice_reminders",

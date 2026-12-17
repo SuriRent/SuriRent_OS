@@ -105,17 +105,19 @@ Obtain the recipient's WhatsApp opt-in before enabling automatic messages.
 Save settings, enter a receiving number with country code, select SMS or
 WhatsApp and optionally a template under **Testbericht**, then test.
 Messente acceptance is not proof of delivery. The kiosk's **SMS-status** page
-shows the last 100 company SMS messages recorded after this feature is deployed.
+shows company SMS messages in pages of 100 recorded after this feature was deployed.
 When `APP_PUBLIC_URL` is a publicly reachable HTTPS origin, SMS requests include
 a delivery-report callback; reports are authenticated using Messente's HMAC
 signature and the API password used to send the message. Keep the route
 `/api/public/messente/sms-status/` reachable from Messente. If the origin is
 not configured, the overview shows that delivery status is unavailable.
-Older message bodies cannot be reconstructed. New company SMS history records
-store encrypted message text with links and recognised security codes masked;
-when a security message cannot be masked reliably, its text is hidden. Apartment numbers are
-snapshotted when the tenant is known. Administrators can select and delete
-history records; pending or unconfirmed sends cannot be deleted.
+Older message bodies cannot be reconstructed, nor can previously masked parts.
+New company SMS history records store the full message encrypted, including
+personal links, PINs and recovery codes. Company administrators and
+superadministrators can read these messages; protect access accordingly.
+Apartment numbers are snapshotted when the tenant is known. Administrators can select and delete
+history records, including pending and unconfirmed sends. Deleting a record stops
+status tracking but does not cancel the SMS; it may still be delivered.
 No automatic request retries are performed: after a network timeout, check
 Messente before resending to avoid duplicates. Switching provider does not
 remove Meta restrictions or the 24-hour window.
