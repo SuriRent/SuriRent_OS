@@ -1009,7 +1009,7 @@ export function ApartmentSelect({
     return !term || searchText.toLowerCase().includes(term);
   });
   const { items: desktopPage, pageCount: uiPageCount, currentPage: currentUiPage } = getKioskApartmentPage(
-    filtered, uiPage, 8
+    filtered, uiPage, 10
   );
   const shown = isUi && isDesk
     ? desktopPage
@@ -1212,7 +1212,7 @@ export function ApartmentSelect({
       <div className={`flex-1 min-h-0 ${
         isUi && isDesk ? 'flex flex-col overflow-hidden' : `overflow-auto pb-32 md:pb-28 ${isDesk ? '' : 'no-scrollbar'}`
       }`}>
-        <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 md:gap-4 px-1 pt-2 sm:px-2 ${isUi ? 'md:grid-cols-4' : 'lg:grid-cols-4 xl:grid-cols-5'} ${isUi && isDesk ? 'flex-1 min-h-0 grid-rows-2 touch-pan-y' : ''}`}
+        <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 md:gap-4 px-1 pt-2 sm:px-2 ${isUi ? 'md:grid-cols-5' : 'lg:grid-cols-4 xl:grid-cols-5'} ${isUi && isDesk ? 'flex-1 min-h-0 grid-rows-2 touch-pan-y' : ''}`}
           onTouchStart={handleApartmentTouchStart} onTouchEnd={handleApartmentTouchEnd}
           onTouchCancel={() => { pageTouchStart.current = null; }}
           onClickCapture={handleApartmentClickCapture}>
@@ -7844,12 +7844,6 @@ export default function KioskLayout() {
     <ImpersonationBanner />
     <div className="kiosk-fullscreen kiosk-white bg-white kiosk-ui" data-testid="kiosk-root" data-theme="ui"
       data-color-mode={colorMode} style={{ '--kiosk-orange-primary': orangePrimary }}>
-      {customerDisplay.takenOver && !displayBlocked && !step.startsWith('admin:') && (
-        <div role="status" className="fixed left-2 right-2 top-2 z-[110] rounded-xl bg-amber-50 p-3 text-center text-sm font-semibold text-amber-900 shadow-lg md:hidden">
-          Klantenscherm actief op een ander apparaat. Deze kassa stuurt geen updates.
-          <button type="button" onClick={() => setDisplayControlsOpen(true)} className="ml-2 min-h-9 rounded-lg bg-white px-3 font-bold underline">Klantenscherm beheren</button>
-        </div>
-      )}
       <KioskLiveStatus isAdmin={hasAdminAccess} onHome={step === 'select'} />
       {manualOpen && <KioskManual whiteBackground={colorMode === 'white'} onClose={() => setManualOpen(false)} />}
       {/* NFC SCAN TOAST — alleen op het apartement-picker scherm, en alleen
@@ -8292,12 +8286,6 @@ export default function KioskLayout() {
       {showDesktopBar && createPortal((
         <nav ref={barRef} className={`hidden md:block fixed bottom-0 left-0 right-0 z-[110] border-t kiosk-white-nav bg-white border-slate-200 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.15)]`}
           data-testid="kiosk-bottom-bar" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-          {customerDisplay.takenOver && !displayBlocked && !step.startsWith('admin:') && (
-            <div role="status" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-900">
-              <span>Klantenscherm actief op een ander apparaat. Deze kassa stuurt geen updates.</span>
-              <button type="button" onClick={() => setDisplayControlsOpen(true)} className="min-h-9 rounded-lg bg-white px-3 font-bold text-amber-900 underline">Klantenscherm beheren</button>
-            </div>
-          )}
           <div className={`flex items-stretch gap-1 px-2 py-1${isUi ? ' kiosk-ui-bar' : ''}`}>
             {isUi ? (
               <button type="button" onClick={() => { if (canBack) goBack(); }} data-testid="kiosk-ui-bar-back" data-active="true"

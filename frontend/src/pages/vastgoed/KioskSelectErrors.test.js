@@ -55,7 +55,7 @@ test('toont een verbindingsfout en ververst het overzicht na opnieuw proberen', 
   }
 });
 
-test('toont op desktop vier appartementen naast elkaar en maximaal twee rijen per pagina', async () => {
+test('toont op desktop vijf appartementen naast elkaar en maximaal twee rijen per pagina', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   const previousMatchMedia = window.matchMedia;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,7 +63,7 @@ test('toont op desktop vier appartementen naast elkaar en maximaal twee rijen pe
     matches: query === '(min-width: 768px)', addEventListener: jest.fn(), removeEventListener: jest.fn(),
   });
   const selection = {
-    apartments: Array.from({ length: 9 }, (_, index) => ({ id: `${index + 1}`, number: `${index + 1}` })),
+    apartments: Array.from({ length: 11 }, (_, index) => ({ id: `${index + 1}`, number: `${index + 1}` })),
     locations: [],
   };
   readKioskSelectCache.mockReturnValue(selection);
@@ -79,12 +79,12 @@ test('toont op desktop vier appartementen naast elkaar en maximaal twee rijen pe
       </KioskThemeCtx.Provider>
     ));
     const first = host.querySelector('[data-testid="apt-1-vacant"]');
-    expect(first.parentElement.className).toContain('md:grid-cols-4');
+    expect(first.parentElement.className).toContain('md:grid-cols-5');
     expect(first.parentElement.className).toContain('grid-rows-2');
-    expect(first.parentElement.querySelectorAll('[data-testid$="-vacant"]')).toHaveLength(8);
-    expect(host.querySelector('[data-testid="apt-9-vacant"]')).toBeNull();
+    expect(first.parentElement.querySelectorAll('[data-testid$="-vacant"]')).toHaveLength(10);
+    expect(host.querySelector('[data-testid="apt-11-vacant"]')).toBeNull();
     await act(async () => host.querySelector('[aria-label="Volgende pagina"]').click());
-    expect(host.querySelector('[data-testid="apt-9-vacant"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="apt-11-vacant"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="apt-1-vacant"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());

@@ -17,10 +17,10 @@ const TONES = [
 ];
 
 // =====================================================================
-// Reminder modal — WhatsApp / SMS / E-mail betalingsherinnering
+// Reminder modal — SMS / E-mail betalingsherinnering
 // =====================================================================
-export default function ReminderModal({ group, initialChannel = 'whatsapp', onClose, onSent }) {
-  const [channel, setChannel] = useState(initialChannel);
+export default function ReminderModal({ group, initialChannel = 'sms', onClose, onSent }) {
+  const [channel, setChannel] = useState(initialChannel === 'email' ? 'email' : 'sms');
   const [tone, setTone] = useState('none');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -42,7 +42,6 @@ export default function ReminderModal({ group, initialChannel = 'whatsapp', onCl
   };
 
   const channels = [
-    { v: 'whatsapp', l: 'WhatsApp', icon: MessageCircle, color: 'emerald' },
     { v: 'sms', l: 'SMS', icon: MessageCircle, color: 'slate' },
     { v: 'email', l: 'E-mail', icon: Mail, color: 'orange' },
   ];
@@ -63,7 +62,7 @@ export default function ReminderModal({ group, initialChannel = 'whatsapp', onCl
 
         <div className="space-y-3 mb-4">
           <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Kanaal</label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {channels.map((c) => {
               const sel = channel === c.v;
               return (

@@ -5,9 +5,54 @@ import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
 import SmsHistory from './SmsHistory';
 
 jest.mock('../../../lib/api', () => ({
-  api: { get: jest.fn() },
+  api: { get: jest.fn(), post: jest.fn() },
   formatError: () => 'Ophalen mislukt',
 }));
+jest.mock('./SmsCredit', () => () => <div data-testid="budget-balance-placeholder" />);
+
+test('vernieuwt automatisch de opgeslagen afleverstatus', async () => {
+  jest.useFakeTimers();
+  api.get.mockResolvedValueOnce({ data: [{ purpose: 'Test', status: 'ACK' }] })
+    .mockResolvedValueOnce({ data: [{ purpose: 'Test', status: 'DELIVRD' }] });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory />));
+    expect(host.textContent).toContain('Onderweg');
+    await act(async () => { jest.advanceTimersByTime(15000); });
+    expect(host.textContent).toContain('Afgeleverd');
+  } finally {
+    await act(async () => root.unmount());
+    jest.useRealTimers();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('haalt de status van een BudgetSMS-bericht op en toont de kosten', async () => {
+  api.get.mockResolvedValue({ data: [{
+    status_id: 'record', purpose: 'Test', to: '+5971234567', status: 'DELIVRD',
+    cost_eur: '0.055', segments: 1, created_at: '2026-01-01T10:00:00Z',
+  }] });
+  api.post.mockResolvedValue({ data: { ok: true } });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory />));
+    expect(host.querySelector('[data-testid="budget-balance-placeholder"]')).not.toBeNull();
+    expect(host.textContent).toContain('Kosten: € 0.055');
+    const button = [...host.querySelectorAll('button')].find((item) => item.textContent === 'Status ophalen');
+    await act(async () => button.click());
+    expect(api.post).toHaveBeenLastCalledWith('/sms/history/record/status');
+    expect(api.get).toHaveBeenLastCalledWith('/sms/history');
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
 
 test.each([400, 1280])('toont afzonderlijke WhatsApp-status bij mislukte SMS op %ipx', async (width) => {
   const originalWidth = window.innerWidth;
@@ -16,6 +61,7 @@ test.each([400, 1280])('toont afzonderlijke WhatsApp-status bij mislukte SMS op 
     { purpose: 'Herinnering', to: '+5971111111', status: 'UNDELIV', fallback_status: 'accepted' },
     { purpose: 'Herstelcode', to: '+5972222222', status: 'rejected', fallback_status: 'expired' },
     { purpose: 'Factuur', to: '+5973333333', status: 'DELIVRD', fallback_status: 'pending' },
+    { purpose: 'Oud bericht', to: '+5974444444', status: 'FAILED', fallback_status: 'pending' },
   ] });
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -26,6 +72,7 @@ test.each([400, 1280])('toont afzonderlijke WhatsApp-status bij mislukte SMS op 
     expect(host.textContent).toContain('Niet afgeleverd');
     expect(host.textContent).toContain('WhatsApp aangenomen door Messente');
     expect(host.textContent).toContain('WhatsApp-terugval verlopen');
+    expect(host.textContent).toContain('WhatsApp-terugval niet meer actief');
     expect(host.textContent).not.toContain('WhatsApp na mislukte SMS');
   } finally {
     await act(async () => root.unmount());
@@ -46,7 +93,7 @@ test('toont afleverstatus en ververst het SMS-overzicht', async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => root.render(<SmsHistory />));
-    expect(host.textContent).toContain('Aangenomen door Messente');
+    expect(host.textContent).toContain('Aangenomen door aanbieder');
     expect(host.textContent).toContain('+5971234567');
     await act(async () => host.querySelector('button').click());
     expect(host.textContent).toContain('Afgeleverd');

@@ -57,15 +57,15 @@ test('a plain SMS reminder can still be selected explicitly', async () => {
   });
 });
 
-test.each(['whatsapp', 'email'])('%s keeps its existing request without the SMS payment flag', async (channel) => {
-  await setup(channel);
+test('email keeps its request without the SMS payment flag', async () => {
+  await setup('email');
   expect(host.querySelector('input')).toBeNull();
   await click('reminder-send');
-  expect(api.post).toHaveBeenCalledWith('/tenants/tenant-a/reminder', { channel, message: '' });
+  expect(api.post).toHaveBeenCalledWith('/tenants/tenant-a/reminder', { channel: 'email', message: '' });
 });
 
-test('switching from WhatsApp to SMS keeps the tone but uses the short SMS text', async () => {
-  await setup('whatsapp');
+test('switching from email to SMS keeps the tone but uses the short SMS text', async () => {
+  await setup('email');
   await click('reminder-tone-friendly');
   await click('reminder-channel-sms');
   await click('reminder-send');
@@ -73,6 +73,13 @@ test('switching from WhatsApp to SMS keeps the tone but uses the short SMS text'
     channel: 'sms', include_payment_link: true,
     message: 'Vriendelijke herinnering: wilt u de openstaande huur betalen?',
   });
+});
+
+test('a legacy WhatsApp channel cannot submit an automatic WhatsApp reminder', async () => {
+  await setup('whatsapp');
+  expect(host.querySelector('[data-testid="reminder-channel-whatsapp"]')).toBeNull();
+  await click('reminder-send');
+  expect(api.post.mock.calls[0][1].channel).toBe('sms');
 });
 
 test('checkout or SMS failure is visible and never reported as sent', async () => {

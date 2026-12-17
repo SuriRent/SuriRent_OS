@@ -886,7 +886,8 @@ async def saas_auto_invoice_tick() -> list[dict]:
                     f"invoice-created:{inv['id']}", c["owner_email"], "Nieuwe abonnementsfactuur",
                     f"SuriRent: uw nieuwe abonnementsfactuur is beschikbaar. "
                     f"Bedrag: {currency} {amount:.2f}.",
-                    company=c, invoice=inv,
+                    company=c, invoice=inv, template_key="invoice_created",
+                    template_values={"bedrag": f"{currency} {amount:.2f}"},
                 )
         created.append({
             "invoice_id": inv["id"],
@@ -1396,7 +1397,8 @@ async def check_invoice_reminders() -> list[dict]:
                 f"invoice-reminder:{inv['id']}", c["owner_email"], "Factuurherinnering",
                 f"SuriRent: uw abonnementsfactuur is vervallen. "
                 f"Openstaand: {inv.get('currency', 'SRD')} {balance:.2f}.",
-                company=c, invoice=inv,
+                company=c, invoice=inv, template_key="invoice_reminder",
+                template_values={"bedrag": f"{inv.get('currency', 'SRD')} {balance:.2f}"},
             )
         ok = await _deps.saas_email(
             to_email=c["owner_email"], subject=subject, body_html=body_html,

@@ -809,12 +809,12 @@ def test_platform_sms_prefers_explicit_owner_number_over_account_number(monkeypa
     asyncio.run(scenario())
 
 
-def test_platform_sms_through_messente_records_provider_and_history_status(monkeypatch):
+def test_platform_sms_through_budgetsms_records_provider_and_history_status(monkeypatch):
     monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:27017")
     monkeypatch.setenv("DB_NAME", "test_no_connection")
     monkeypatch.setenv("JWT_SECRET", "test-only")
     monkeypatch.setenv("APP_PUBLIC_URL", "http://localhost:3000")
-    import messente_service
+    import budgetsms_service
     import server
 
     async def scenario():
@@ -822,10 +822,8 @@ def test_platform_sms_through_messente_records_provider_and_history_status(monke
         db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
         monkeypatch.setattr(server, "db", db)
         monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
-        provider = AsyncMock(return_value={
-            "omnimessage_id": "omni-1", "messages": [{"channel": "sms", "message_id": "sms-1"}],
-        })
-        monkeypatch.setattr(messente_service, "send_sms", provider)
+        provider = AsyncMock(return_value={"message_id": "123"})
+        monkeypatch.setattr(budgetsms_service, "send_sms", provider)
         await server._send_platform_sms(
             "payment:invoice-a", "owner@example.test", "Abonnementsbetaling", "Betaling ontvangen.",
             company={"id": "company-a", "owner_email": "owner@example.test", "billing_sms_phone": "+5971234567"},
@@ -833,6 +831,7 @@ def test_platform_sms_through_messente_records_provider_and_history_status(monke
         provider.assert_awaited_once()
         assert provider.await_args.args[1] == "+5971234567"
         assert db.sms_history.documents[0]["status"] == "status_unavailable"
+        assert db.sms_history.documents[0]["provider"] == "budgetsms"
         history = await server.platform_sms_history({"role": "superadmin"})
         assert history[0]["status"] == "status_unavailable"
         assert history[0]["email"] == "owner@example.test"
@@ -857,7 +856,9 @@ def test_platform_invoice_sms_uses_short_capability_and_skips_paid(monkeypatch, 
             "status": status, "amount": 100, "balance_due": 100,
         }
         db.subscription_invoices.documents.append(invoice)
-        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {"enabled": True}})
+        db.saas_settings.documents.append({"id": server.SAAS_SETTINGS_ID, "messente": {
+            "enabled": True, "sms_templates": {"invoice_reminder": "Openstaand: {bedrag}."},
+        }})
         monkeypatch.setattr(server, "db", db)
         monkeypatch.setattr(server, "_reveal_section", lambda section, config: config)
         send = AsyncMock()
@@ -865,13 +866,15 @@ def test_platform_invoice_sms_uses_short_capability_and_skips_paid(monkeypatch, 
         await server._send_platform_sms(
             "invoice:test", company["owner_email"], "Factuurherinnering",
             "SuriRent: uw abonnementsfactuur is vervallen. Openstaand: SRD 100.00.",
-            company=company, invoice=invoice,
+            company=company, invoice=invoice, template_key="invoice_reminder",
+            template_values={"bedrag": "SRD 100.00"},
         )
         if status == "paid":
             send.assert_not_awaited()
             assert db.platform_sms_events.documents[0]["status"] == "not_payable"
             return
         message = send.await_args.args[3]
+        assert message.startswith("Openstaand: SRD 100.00.")
         validate_sms_body(message, max_segments=2)
         token = message.split("#", 1)[1]
         verify_invoice_sms_token(token, invoice["id"], company["id"])

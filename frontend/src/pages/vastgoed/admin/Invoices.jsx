@@ -58,7 +58,7 @@ export default function Invoices({ kiosk = false }) {
   const [creating, setCreating] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [reminding, setReminding] = useState(null);
-  const [reminderChannel, setReminderChannel] = useState('whatsapp');
+  const [reminderChannel, setReminderChannel] = useState('sms');
   const [filterOpen, setFilterOpen] = useState(false);
   const [detail, setDetail] = useState(null);       // dedicated detail page
   const [creditSourcesFor, setCreditSourcesFor] = useState(null); // {tenant_id, tenant_name} — popover trigger
@@ -196,7 +196,7 @@ export default function Invoices({ kiosk = false }) {
             onClose={() => setReminding(null)}
             onSent={(ch) => {
               setReminding(null);
-              setToast({ type: 'ok', text: `Herinnering via ${ch === 'email' ? 'e-mail' : ch === 'whatsapp' ? 'WhatsApp' : 'SMS'} verzonden` });
+              setToast({ type: 'ok', text: `Herinnering via ${ch === 'email' ? 'e-mail' : 'SMS'} verzonden` });
             }} />
         )}
         {creditSourcesFor && (
@@ -397,7 +397,7 @@ export default function Invoices({ kiosk = false }) {
           onClose={() => setReminding(null)}
           onSent={(ch) => {
             setReminding(null);
-            setToast({ type: 'ok', text: `Herinnering via ${ch === 'email' ? 'e-mail' : ch === 'whatsapp' ? 'WhatsApp' : 'SMS'} verzonden` });
+            setToast({ type: 'ok', text: `Herinnering via ${ch === 'email' ? 'e-mail' : 'SMS'} verzonden` });
           }} />
       )}
 

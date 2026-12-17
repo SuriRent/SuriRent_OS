@@ -20,7 +20,7 @@ def test_salary_receipt_delivery_with_isolated_mongodb(monkeypatch):
 
     import event_bus
     import httpx
-    import messente_service
+    import budgetsms_service
     import server
     import uvicorn
     import websockets
@@ -33,13 +33,10 @@ def test_salary_receipt_delivery_with_isolated_mongodb(monkeypatch):
         monkeypatch.setattr(server, "db", db)
         monkeypatch.setenv("APP_PUBLIC_URL", "https://example.com")
         monkeypatch.setattr(server, "get_company_section", AsyncMock(return_value={
-            "enabled": True, "sms_from": "Test", "api_password": "test",
+            "enabled": True, "budgetsms_sender": "Test",
         }))
-        sms = AsyncMock(return_value={
-            "omnimessage_id": "test-omni",
-            "messages": [{"channel": "sms", "message_id": "test-sms"}],
-        })
-        monkeypatch.setattr(messente_service, "send_sms", sms)
+        sms = AsyncMock(return_value={"message_id": "123"})
+        monkeypatch.setattr(budgetsms_service, "send_sms", sms)
         user = {"id": "admin-1", "name": "Admin", "role": "admin", "active_company_id": "company-1"}
         printer = {"id": "printer-1", "company_id": "company-1", "name": "Testprinter",
                    "revoked": False, "kiosk_ids": ["isolated-test-printer"]}

@@ -115,7 +115,7 @@ test('desktop toont iedere betaling en opent direct de mobiele details met actie
   try {
     await act(async () => { root.render(<KioskAdminPopup id="betalingen" Shell={Shell} onClose={onClose} />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
-    expect(host.querySelector('[data-testid="online-rent-payments"]').textContent).toContain('Online huurbetalingen bekijken');
+    expect(host.querySelector('[data-testid="online-rent-payments"] details').open).toBe(false);
     expect(get).toHaveBeenCalledWith('/payments/paged', expect.objectContaining({ params: expect.objectContaining({ offset: 1, limit: 100, q: '' }) }));
     expect(host.querySelectorAll('[data-testid^="payment-row-"]')).toHaveLength(3);
     expect(host.querySelector('[data-testid="payment-row-a"] [data-testid="tenant-photo"]').dataset.tenantId).toBe('ada');
@@ -324,8 +324,9 @@ test.each([
   try {
     await act(async () => root.render(<Payments {...props} />));
     const panel = host.querySelector('[data-testid="online-rent-payments"]');
-    expect(panel.textContent).toContain('Online huurbetalingen bekijken');
-    await act(async () => panel.querySelector('button').click());
+    expect(panel.querySelector('details').open).toBe(false);
+    await act(async () => panel.querySelector('summary').click());
+    expect(panel.querySelector('details').open).toBe(true);
     expect(get).toHaveBeenCalledWith('/rent-checkouts/active', { params: { offset: 0 } });
     expect(panel.textContent).toContain('Geen lopende online betalingen');
     mockUser = { role: 'admin', staff: true };
@@ -381,6 +382,7 @@ test('desktop reports payment page failures rather than showing partial groups',
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
   const get = jest.spyOn(api, 'get').mockImplementation((url, options) => {
+    if (url === '/rent-checkouts/active') return Promise.resolve({ data: { items: [] } });
     if (url !== '/payments/paged') return Promise.resolve({ data: [] });
     return options.params.offset === 0
       ? Promise.resolve({ data: { items: [payments[0]], has_more: true } })
