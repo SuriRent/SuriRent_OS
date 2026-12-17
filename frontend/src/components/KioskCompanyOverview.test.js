@@ -18,7 +18,7 @@ test('retries the selected month after a loading error without showing old total
   api.get.mockReset();
   let octoberRequests = 0;
   api.get.mockImplementation((path, { params = {} }) => {
-    if (path === '/kiosk/kasgeld/balance') return Promise.resolve({ data: { SRD: 500, USD: 10, EUR: 0 } });
+    if (path === '/kiosk/kasgeld/method-summary') return Promise.resolve({ data: { cash: { SRD: 500, USD: 10, EUR: 0 } } });
     const period = params.period || '2026-11';
     if (path === '/kiosk/company-overview-details') return Promise.resolve({ data: detailsFor(period) });
     if (period === '2026-10' && octoberRequests++ === 0) return Promise.reject(new Error('Netwerkfout'));
@@ -55,7 +55,7 @@ test('retries the selected month after a loading error without showing old total
 test('shows only financial totals and reloads them for the selected month', async () => {
   api.get.mockReset();
   api.get.mockImplementation((path, { params = {} }) => {
-    if (path === '/kiosk/kasgeld/balance') return Promise.resolve({ data: { SRD: 500, USD: 10, EUR: 0 } });
+    if (path === '/kiosk/kasgeld/method-summary') return Promise.resolve({ data: { cash: { SRD: 500, USD: 10, EUR: 0 } } });
     const period = params.period || '2026-11';
     if (path === '/kiosk/company-overview-details') return Promise.resolve({ data: detailsFor(period) });
     if (path !== '/kiosk/company-overview') throw new Error(`Unexpected request: ${path}`);
@@ -107,7 +107,9 @@ test('shows detailed payment, location and invoice data without mixing currencie
     })) },
   };
   api.get.mockImplementation((path) => {
-    if (path === '/kiosk/kasgeld/balance') return Promise.resolve({ data: { SRD: 500, USD: 10, EUR: 0 } });
+    if (path === '/kiosk/kasgeld/method-summary') return Promise.resolve({ data: {
+      cash: { SRD: 500, USD: 10, EUR: 0 }, registered_total: { SRD: 700 },
+    } });
     if (path === '/kiosk/kasgeld') return Promise.resolve({ data: [
       { id: 'cash1', type: 'out', amount: 25, currency: 'SRD', description: 'Schoonmaak', entry_date: '2026-11-03' },
       { id: 'cash2', type: 'out', amount: 10, currency: 'USD', description: 'Borgverrekening', excluded_from_balance: true },
@@ -127,6 +129,7 @@ test('shows detailed payment, location and invoice data without mixing currencie
     await act(async () => root.render(<KioskCompanyOverview Shell={({ children }) => children} onClose={jest.fn()} />));
     expect(host.querySelector('[data-testid="kiosk-overview-occupancy"]').textContent).toContain('3 verhuurd');
     expect(host.querySelector('[data-testid="kiosk-overview-cash-balance"]').textContent).toContain('SRD 500,00');
+    expect(host.querySelector('[data-testid="kiosk-overview-cash-balance"]').textContent).not.toContain('SRD 700,00');
     expect(host.querySelector('[data-testid="kiosk-overview-cash-balance"]').textContent).toContain('USD 10,00');
     await clickTab('Betalingen');
     expect(host.querySelector('[data-testid="kiosk-overview-methods"]').textContent).toContain('Contant');
@@ -157,12 +160,13 @@ test('reports and retries an unavailable cash balance without hiding the financi
   api.get.mockReset();
   let attempts = 0;
   api.get.mockImplementation((path) => {
-    if (path === '/kiosk/kasgeld/balance') {
-      return attempts++ === 0 ? Promise.reject(new Error('Netwerkfout')) : Promise.resolve({ data: { SRD: 125 } });
+    if (path === '/kiosk/kasgeld/method-summary') {
+      return attempts++ === 0 ? Promise.reject(new Error('Netwerkfout')) : Promise.resolve({ data: { cash: { SRD: 125 } } });
     }
     if (path.endsWith('-details')) return Promise.resolve({ data: detailsFor('2026-11') });
     return Promise.resolve({ data: { period: '2026-11', current_period: '2026-11', paid: {}, outstanding: {}, overdue: {} } });
   });
+
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -180,5 +184,30 @@ test('reports and retries an unavailable cash balance without hiding the financi
     await act(async () => root.unmount());
     host.remove();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+  }
+});
+
+test('shows reconciliation errors instead of a misleading zero cash balance', async () => {
+  api.get.mockReset();
+  api.get.mockImplementation((path) => {
+    if (path === '/kiosk/kasgeld/method-summary') {
+      return Promise.resolve({ data: { cash: null, cash_error: 'Controleer de eerdere kluistelling.' } });
+    }
+    if (path.endsWith('-details')) return Promise.resolve({ data: detailsFor('2026-11') });
+    return Promise.resolve({ data: { period: '2026-11', current_period: '2026-11', paid: {}, outstanding: {}, overdue: {} } });
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<KioskCompanyOverview Shell={({ children }) => children} onClose={jest.fn()} />));
+    const balance = host.querySelector('[data-testid="kiosk-overview-cash-balance"]');
+    expect(balance.textContent).toContain('Controleer de eerdere kluistelling.');
+    expect(balance.textContent).not.toContain('SRD 0,00');
+    expect(host.querySelector('[data-testid="kiosk-overview-paid"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
