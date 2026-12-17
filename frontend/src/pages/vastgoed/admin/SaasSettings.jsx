@@ -3,9 +3,11 @@ import {
   Landmark, Mail, Globe, Check, Loader2, Save, AlertCircle, Send, RefreshCw, UserCog, CreditCard, Zap, Bell, Smartphone, QrCode,
 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
+import { useAutoRefresh } from '../../../lib/auto-refresh';
 import ApkReleases from './ApkReleases';
-import { MessenteForm } from './Settings';
+import { BudgetSmsForm } from './Settings';
 import SaasPageHeader from './SaasPageHeader';
+import SmsCredit from './SmsCredit';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -58,15 +60,24 @@ export function PlatformSmsHistory() {
   const [items, setItems] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  const [refreshing, setRefreshing] = useState('');
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError('');
     try {
       const { data } = await api.get('/superadmin/platform-sms-history');
       setItems(data);
     } catch (e) { setError(formatError(e)); }
-    finally { setLoading(false); }
+    finally { if (!silent) setLoading(false); }
   }, []);
+  const refreshStatus = async (id) => {
+    setRefreshing(id); setError('');
+    try { await api.post(`/superadmin/platform-sms-history/${encodeURIComponent(id)}/status`); await load(); }
+    catch (e) { setError(formatError(e)); }
+    finally { setRefreshing(''); }
+  };
   useEffect(() => { load(); }, [load]);
+  useAutoRefresh(() => load(true), 15000);
   const labels = {
     preparing: 'Wordt voorbereid', sending: 'Wordt verzonden',
     accepted: 'Aangenomen door aanbieder', status_unavailable: 'Afleverstatus niet beschikbaar',
@@ -79,9 +90,10 @@ export function PlatformSmsHistory() {
     UNKNOWN: 'Status onbekend',
   };
   return <div className="space-y-2 border-t border-slate-100 pt-4" data-testid="platform-sms-history">
+    <SmsCredit platform />
     <div className="flex items-center justify-between gap-2">
       <h4 className="text-sm font-bold text-slate-900">Platform-sms: laatste 100 gebeurtenissen</h4>
-      <button type="button" onClick={load} disabled={loading} className="text-xs font-bold text-orange-700">
+      <button type="button" onClick={() => load()} disabled={loading} className="text-xs font-bold text-orange-700">
         {loading ? 'Laden...' : 'Vernieuwen'}
       </button>
     </div>
@@ -95,6 +107,9 @@ export function PlatformSmsHistory() {
       {items.map((item, index) => <div key={`${item.created_at}-${item.email}-${index}`} className="rounded-xl bg-slate-50 p-3 text-xs">
         <p className="font-bold text-slate-800">{item.purpose} · {labels[item.status] || 'Status onbekend'}</p>
         <p className="break-all text-slate-500">{item.email} · {new Date(item.created_at).toLocaleString('nl-NL')}</p>
+        {item.cost_eur != null && <p className="text-slate-500">Kosten: € {item.cost_eur}{item.segments ? ` · ${item.segments} sms-deel/delen` : ''}</p>}
+        {item.status_id && <button type="button" disabled={!!refreshing} onClick={() => refreshStatus(item.status_id)}
+          className="mt-1 font-bold text-orange-700 disabled:opacity-50">Status ophalen</button>}
       </div>)}
     </div>
   </div>;
@@ -588,8 +603,8 @@ export default function SaasSettings() {
         <Uni5PaySection />
         <MopeSection />
 
-        <Section title="WhatsApp & SMS" icon={Smartphone}>
-          <MessenteForm initial={data.messente} receiptMediaUrl={data.whatsapp_receipt_media_url} platform />
+        <Section title="BudgetSMS" icon={Smartphone}>
+          <BudgetSmsForm initial={data.messente} platform />
           <PlatformSmsHistory />
         </Section>
 

@@ -172,10 +172,26 @@ body.rent-checkout-page {
   line-height: 1.15;
 }
 
-.rent-checkout-intro > p:last-child {
+.rent-checkout-landlord {
   margin: 6px 0 0;
   color: #56657a;
   font-size: 14px;
+}
+
+.rent-checkout-person {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 16px 0 0;
+}
+
+.rent-checkout-person div { min-width: 0; }
+.rent-checkout-person dt { color: #56657a; font-size: 12px; }
+.rent-checkout-person dd {
+  margin: 3px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .rent-checkout-total {
@@ -707,7 +723,7 @@ body.rent-checkout-page {
     row-gap: 22px;
   }
   .rent-checkout-intro h1 { font-size: clamp(28px, 8vw, 36px); }
-  .rent-checkout-intro > p:last-child { font-size: 16px; }
+  .rent-checkout-landlord { font-size: 16px; }
   .rent-checkout-badge { font-size: 13px; }
   .rent-checkout-total { min-height: 76px; gap: 12px; padding: 10px 16px; }
   .rent-checkout-total > div { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; }

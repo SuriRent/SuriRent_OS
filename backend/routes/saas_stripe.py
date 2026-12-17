@@ -482,6 +482,9 @@ async def _complete_invoice_payment(intent_id: str, provider: str) -> None:
         await _deps.notify_superadmin_sms(
             f"subscription-payment:{provider}:{intent_id}", "Abonnementsbetaling ontvangen",
             f"SuriRent: betaling {tx['original_currency']} {float(tx['original_amount']):.2f} ontvangen van {company_name}.",
+            template_key="payment_received_admin",
+            template_values={"bedrag": f"{tx['original_currency']} {float(tx['original_amount']):.2f}",
+                             "bedrijf": company_name},
         )
     if provider == "stripe" and tx.get("save_card") and tx.get("method") == "card":
         try:

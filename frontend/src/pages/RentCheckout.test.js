@@ -64,6 +64,22 @@ test('opening a personal checkout never starts a payment automatically', async (
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test.each(['open', 'pending', 'paid'])('shows tenant and apartment for %s checkout', async (status) => {
+  api.get.mockResolvedValue({ data: {
+    ...open, status, tenant_name: 'Test Huurder', apartment_label: 'Appartementen',
+    apartment_numbers: ['A-101', 'B-202'],
+  } });
+  await render();
+  expect(host.textContent).toContain('HuurderTest Huurder');
+  expect(host.textContent).toContain('AppartementenA-101, B-202');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('omits unavailable tenant and apartment details', async () => {
+  await render();
+  expect(host.querySelector('.rent-checkout-person')).toBeNull();
+});
+
 test('checkout uses its own browser background and restores the previous page colors', async () => {
   const htmlColor = document.documentElement.style.backgroundColor;
   const bodyColor = document.body.style.backgroundColor;

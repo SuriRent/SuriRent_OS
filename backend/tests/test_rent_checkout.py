@@ -203,7 +203,7 @@ def store(monkeypatch):
     monkeypatch.setattr(_deps, "company_id_of", lambda user: user.get("company_id"))
     monkeypatch.setattr(_deps, "new_id", lambda: f"checkout-{len(db.rent_checkouts.rows)}")
     monkeypatch.setattr(_deps, "enrich_rent_invoices", enrich)
-    monkeypatch.setattr(_deps, "get_company_section", AsyncMock(return_value={"enabled": True, "sms_from": "Rental"}))
+    monkeypatch.setattr(_deps, "get_company_section", AsyncMock(return_value={"enabled": True, "budgetsms_sender": "Rental"}))
     monkeypatch.setattr(_deps, "send_company_sms", AsyncMock())
     monkeypatch.setattr(_deps, "book_rent_checkout", AsyncMock(return_value={"id": "payment-a", "receipt_number": "B001"}))
     monkeypatch.setattr(_deps, "book_debt_checkout", AsyncMock(return_value={"id": "payment-debt", "receipt_number": "B002"}))
@@ -222,12 +222,13 @@ async def send():
     return await checkout.send_checkout(checkout.CheckoutIn(invoice_ids=["invoice-a"]), USER)
 
 
-def test_checkout_sms_accepts_gatewayapi_sender_without_messente_sender(store, monkeypatch):
+def test_checkout_sms_requires_budgetsms_sender_for_legacy_configuration(store, monkeypatch):
     monkeypatch.setattr(_deps, "get_company_section", AsyncMock(return_value={
         "enabled": True, "sms_provider": "gatewayapi", "gatewayapi_sender": "SuriRent",
     }))
-    asyncio.run(send())
-    assert _deps.send_company_sms.await_args.args[1]["sms_provider"] == "gatewayapi"
+    with pytest.raises(HTTPException, match="SMS-verzending"):
+        asyncio.run(send())
+    _deps.send_company_sms.assert_not_awaited()
 
 
 def test_checkout_sms_accepts_budgetsms_sender_without_messente_sender(store, monkeypatch):
@@ -236,6 +237,17 @@ def test_checkout_sms_accepts_budgetsms_sender_without_messente_sender(store, mo
     }))
     asyncio.run(send())
     assert _deps.send_company_sms.await_args.args[1]["sms_provider"] == "budgetsms"
+
+
+def test_checkout_sms_uses_company_template_and_keeps_payment_link(store):
+    _deps.get_company_section.return_value = {
+        "enabled": True, "budgetsms_sender": "Rental",
+        "sms_templates": {"checkout": "{extra}Te betalen {bedrag}: {link}"},
+    }
+    asyncio.run(send())
+    message = _deps.send_company_sms.await_args.args[3]
+    assert message.startswith("Te betalen SRD 100.00: https://")
+    assert "/huur/" in message
 
 
 async def start(method="mope"):
@@ -1127,11 +1139,14 @@ def test_link_still_rejects_missing_archived_or_cross_company_tenant(store, chan
     checkout.mope._create_request.assert_not_awaited()
 
 
-def test_public_summary_has_no_tenant_pii_or_completed_payment_secrets(store):
+def test_public_summary_exposes_only_requested_tenant_details_and_no_payment_secrets(store):
     asyncio.run(send())
     response = Response()
     result = asyncio.run(checkout.checkout(TOKEN, response))
-    assert "Private tenant" not in str(result) and "+5978123456" not in str(result)
+    assert result["tenant_name"] == "Private tenant"
+    assert result["apartment_numbers"] == ["A-101"]
+    assert result["apartment_label"] == "Huidig appartement"
+    assert "+5978123456" not in str(result)
     assert "tenant_id" not in result and "company_id" not in result
     assert response.headers["Cache-Control"] == "no-store"
     store.rent_checkouts.rows[0].update({"status": "paid", "receipt_number": "B001",
@@ -1139,6 +1154,38 @@ def test_public_summary_has_no_tenant_pii_or_completed_payment_secrets(store):
     store.invoices.rows.clear()
     result = asyncio.run(checkout.checkout(TOKEN, Response()))
     assert result["receipt_number"] == "B001" and "payment" not in result
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_checkout_shows_invoice_apartment_after_tenant_moves(store, pending):
+    store.invoices.rows[0]["apartment_id"] = "previous-apartment"
+    store.apartments.rows.append({"id": "previous-apartment", "company_id": "company-a", "number": "B-202"})
+    asyncio.run(send())
+    if pending:
+        asyncio.run(start())
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert result["tenant_name"] == "Private tenant"
+    assert result["apartment_numbers"] == ["B-202"]
+    assert result["apartment_label"] == "Appartement"
+
+
+def test_checkout_shows_all_invoice_apartments_without_guessing(store):
+    store.invoices.rows[0]["apartment_id"] = "apartment-a"
+    store.invoices.rows.append({**store.invoices.rows[0], "id": "invoice-b", "apartment_id": "apartment-b"})
+    store.apartments.rows.append({"id": "apartment-b", "company_id": "company-a", "number": "B-202"})
+    asyncio.run(checkout.send_checkout(checkout.CheckoutIn(invoice_ids=["invoice-a", "invoice-b"]), USER))
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert set(result["apartment_numbers"]) == {"A-101", "B-202"}
+    assert result["apartment_label"] == "Appartementen"
+
+
+def test_checkout_never_exposes_apartment_from_another_company(store):
+    store.invoices.rows[0]["apartment_id"] = "foreign-apartment"
+    store.apartments.rows.append({"id": "foreign-apartment", "company_id": "company-b", "number": "Private foreign"})
+    asyncio.run(send())
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert result["apartment_numbers"] == []
+    assert "Private foreign" not in str(result)
 
 
 @pytest.mark.parametrize("paid_amount", [0, 40, 100])
@@ -1459,7 +1506,7 @@ def test_receipt_details_are_not_returned_for_an_unconfirmed_payment(store):
     asyncio.run(send())
     result = asyncio.run(checkout.checkout(TOKEN, Response()))
     assert "receipt_details" not in result
-    assert "Private tenant" not in str(result)
+    assert result["tenant_name"] == "Private tenant"
 
 
 def test_start_uses_current_server_balance_and_resumes_one_request(store):
@@ -1966,6 +2013,19 @@ def test_debt_sms_is_bound_to_departure_and_sending_does_not_collect_or_charge(d
     summary = asyncio.run(checkout.checkout(TOKEN, Response()))
     assert summary["kind"] == "restschuld" and summary["amount"] == 100
     assert summary["invoices"] == [] and summary["methods"]
+
+
+def test_debt_checkout_uses_archived_apartment_not_current_occupant(debt_store):
+    debt_store.tenants.rows[0].update({
+        "apartment_id": None, "archived_apartment_id": "apartment-a",
+        "archived_apartment_number": "Oud A-101",
+    })
+    debt_store.apartments.rows[0].update({"number": "Gewijzigd", "tenant_id": "new-tenant"})
+    send_debt()
+    result = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert result["tenant_name"] == "Private tenant"
+    assert result["apartment_numbers"] == ["Oud A-101"]
+    assert result["apartment_label"] == "Voormalig appartement"
 
 
 @pytest.mark.parametrize("change", [

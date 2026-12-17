@@ -446,7 +446,8 @@ async def enforce_company(cid: str, overdue_fn) -> None:
                     await _deps.notify_tenant_power(
                         cid, tenant["id"],
                         f"Beste {tenant['name']}, u heeft {months} maanden of meer achterstand. "
-                        f"Betaal binnen {grace} dag(en), anders wordt de stroom van uw appartement uitgezet.")
+                        f"Betaal binnen {grace} dag(en), anders wordt de stroom van uw appartement uitgezet.",
+                        template_key="power_notice", template_values={"naam": tenant["name"], "maanden": months, "dagen": grace})
                     if grace > 0:
                         continue
                 noticed = datetime.fromisoformat(dev["notice_at"].replace("Z", "+00:00"))
@@ -462,14 +463,16 @@ async def enforce_company(cid: str, overdue_fn) -> None:
                         {"kind": "power", "url": "/admin/power"})
                     await _deps.notify_tenant_power(
                         cid, tenant["id"],
-                        "Uw stroom is uitgezet wegens achterstand. Na betaling gaat de stroom automatisch weer aan.")
+                        "Uw stroom is uitgezet wegens achterstand. Na betaling gaat de stroom automatisch weer aan.",
+                        template_key="power_off")
             else:
                 if dev.get("notice_at") and dev.get("on") is not False:
                     await _deps.db.power_devices.update_one({"id": dev["id"]}, {"$set": {"notice_at": None}})
                 if dev.get("cut_by_auto") and dev.get("on") is False:
                     await _switch(cid, dev, True, "auto", "achterstand betaald")
                     if tenant:
-                        await _deps.notify_tenant_power(cid, tenant["id"], "Bedankt voor uw betaling. Uw stroom is weer aangezet.")
+                        await _deps.notify_tenant_power(cid, tenant["id"], "Bedankt voor uw betaling. Uw stroom is weer aangezet.",
+                                                        template_key="power_on")
         except Exception as e:  # noqa: BLE001
             print(f"[power] {cid}/{dev.get('id')}: {e}")
 

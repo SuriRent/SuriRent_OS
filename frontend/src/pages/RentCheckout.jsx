@@ -228,7 +228,13 @@ export default function RentCheckout() {
               ? paid ? 'Restschuldbetaling ontvangen' : 'Uw restschuld betalen'
               : installments ? paid ? 'Termijnbetaling ontvangen' : 'Achterstallige termijnen betalen'
               : paid ? 'Huurbetaling ontvangen' : 'Uw huur betalen'}</h1>
-            <p>U betaalt aan {data.company_name}.</p>
+            <p className="rent-checkout-landlord">U betaalt aan {data.company_name}.</p>
+            {(data.tenant_name || data.apartment_numbers?.length > 0) && <dl className="rent-checkout-person">
+              {data.tenant_name && <div><dt>Huurder</dt><dd>{data.tenant_name}</dd></div>}
+              {data.apartment_numbers?.length > 0 && <div>
+                <dt>{data.apartment_label || 'Appartement'}</dt><dd>{data.apartment_numbers.join(', ')}</dd>
+              </div>}
+            </dl>}
           </header>
 
           <div className={`rent-checkout-total${formattedAmount.length > 11 ? ' rent-checkout-total-long' : ''}`}>

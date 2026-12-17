@@ -82,7 +82,7 @@ function OverSuriRentContent({ editMode }) {
     { icon: FileText, title: 'Contractbeheer', desc: 'Beheer huurcontracten met huurprijs, looptijd en betalingsafspraken.' },
     { icon: Receipt, title: 'Facturatie', desc: 'Automatische maandelijkse facturen naar huurders.' },
     { icon: BarChart3, title: 'Betalingsbeheer', desc: 'Overzicht van betaalde, openstaande en achterstallige huur.' },
-    { icon: Bell, title: 'Betalingsherinneringen', desc: 'Automatische WhatsApp- en e-mailherinneringen aan huurders.' },
+    { icon: Bell, title: 'Betalingsherinneringen', desc: 'Automatische SMS- en e-mailherinneringen aan huurders.' },
   ];
 
   const audiences = [

@@ -212,162 +212,107 @@ export function DepositForm({ initial }) {
   );
 }
 
-export function MessenteForm({ initial, receiptMediaUrl, platform = false }) {
+export function BudgetSmsForm({ initial, platform = false }) {
   const s = useSection('messente', initial || {}, undefined, undefined, platform ? '/superadmin/settings' : '/settings');
   const [testNumber, setTestNumber] = useState('');
-  const [testTemplate, setTestTemplate] = useState('');
-  const [testChannel, setTestChannel] = useState(platform ? 'sms' : 'whatsapp');
-  const [simulateBudgetSms, setSimulateBudgetSms] = useState(true);
+  const [simulate, setSimulate] = useState(true);
+  const [callbackUrl, setCallbackUrl] = useState('');
+  const [callbackError, setCallbackError] = useState('');
+  const [loadingCallback, setLoadingCallback] = useState(false);
+  const [templates, setTemplates] = useState(null);
+  const [templateError, setTemplateError] = useState('');
   const d = s.data;
+  useEffect(() => {
+    let active = true;
+    setTemplates(null); setTemplateError('');
+    api.get(`${platform ? '/superadmin' : ''}/settings/messente/templates`)
+      .then(({ data }) => { if (active) setTemplates(data); })
+      .catch((error) => { if (active) setTemplateError(formatError(error)); });
+    return () => { active = false; };
+  }, [platform]);
+  const changeTemplate = (key, value) => {
+    s.onField('sms_templates', { ...(d.sms_templates || {}), [key]: value });
+  };
+  const resetTemplate = (key) => {
+    const updated = { ...(d.sms_templates || {}) };
+    delete updated[key];
+    s.onField('sms_templates', updated);
+  };
+  const showCallback = async () => {
+    setLoadingCallback(true); setCallbackError(''); setCallbackUrl('');
+    try {
+      const { data } = await api.get(`${platform ? '/superadmin' : ''}/settings/messente/callback-url`);
+      setCallbackUrl(data.url);
+    } catch (e) { setCallbackError(formatError(e)); }
+    finally { setLoadingCallback(false); }
+  };
   return (
     <SectionShell msg={s.msg} err={s.err}>
       {platform && <p className="text-sm text-slate-600">
-        Dit platformaccount verstuurt automatische SMS-meldingen over het abonnement en
-        platformgebeurtenissen. Het wordt ook gebruikt voor SMS-wachtwoordherstel als er geen
-        eigen bedrijfsaccount actief is. Bonnen en huurdersberichten gebruiken de bedrijfsinstellingen.
-        Activeren kan kosten veroorzaken. Bewaar deze koppeling met de eigen Bewaar-knop hieronder.
+        Dit account verstuurt platformmeldingen en kan worden gebruikt voor wachtwoordherstel.
+        Huurdersberichten gebruiken de bedrijfsinstellingen.
       </p>}
-      <SwitchField label="Ingeschakeld" testid="messente-enabled"
+      <SwitchField label="SMS ingeschakeld" testid="messente-enabled"
         value={d.enabled} onChange={(v) => s.onField('enabled', v)}
-        desc="Schakel WhatsApp en SMS in. WhatsApp gebruikt Messente; kies hieronder de SMS-aanbieder." />
-      <div>
-        <FieldLabel>SMS-aanbieder</FieldLabel>
-        <select value={d.sms_provider || 'messente'} onChange={(event) => s.onField('sms_provider', event.target.value)}
-          data-testid="sms-provider" className="mt-1 h-11 w-full rounded-xl border-2 border-slate-200 bg-white px-3">
-          <option value="messente">Messente</option>
-          <option value="gatewayapi">GatewayAPI</option>
-          <option value="budgetsms">BudgetSMS</option>
-        </select>
+        desc="Verstuur SMS-berichten via BudgetSMS." />
+      <TextField label="BudgetSMS gebruikersnaam" testid="budgetsms-username" type="password" value={d.budgetsms_username ?? ''}
+        onChange={(v) => s.onField('budgetsms_username', v)} placeholder="Laat leeg om huidige te behouden"
+        helper="De gebruikersnaam wordt versleuteld opgeslagen." />
+      <TextField label="BudgetSMS gebruikers-ID" testid="budgetsms-userid" value={d.budgetsms_userid ?? ''}
+        onChange={(v) => s.onField('budgetsms_userid', v)} placeholder="Alleen cijfers" />
+      <TextField label="BudgetSMS API-handle" testid="budgetsms-handle" type="password" value={d.budgetsms_handle ?? ''}
+        onChange={(v) => s.onField('budgetsms_handle', v)} placeholder="Laat leeg om huidige te behouden"
+        helper="De API-handle wordt versleuteld opgeslagen." />
+      <TextField label="BudgetSMS afzender" testid="budgetsms-sender" value={d.budgetsms_sender ?? ''}
+        onChange={(v) => s.onField('budgetsms_sender', v)} placeholder="SuriRent"
+        helper="Maximaal 11 letters/cijfers of 16 cijfers; gebruik een toegestane afzender." />
+      <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+        <button type="button" onClick={showCallback} disabled={loadingCallback} data-testid="budgetsms-callback"
+          className="rounded-lg border border-orange-500 px-3 py-2 text-sm font-bold text-orange-700 disabled:opacity-50">
+          {loadingCallback ? 'URL ophalen...' : 'DLR-callback URL tonen'}
+        </button>
+        {callbackUrl && <input readOnly value={callbackUrl} aria-label="DLR-callback URL" onFocus={(event) => event.target.select()}
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />}
+        {callbackError && <p role="alert" className="text-sm text-red-700">{callbackError}</p>}
+        <p className="text-xs text-slate-600">Vul deze URL in bij Push DLR in uw BudgetSMS-account. Nieuwe berichten krijgen dan automatisch statusupdates. Voor oudere berichten kunt u de status handmatig ophalen.</p>
       </div>
-      {d.sms_provider === 'budgetsms' && <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-        <TextField label="BudgetSMS gebruikersnaam" testid="budgetsms-username" type="password" value={d.budgetsms_username ?? ''}
-          onChange={(v) => s.onField('budgetsms_username', v)} placeholder="Laat leeg om huidige te behouden"
-          helper="De gebruikersnaam wordt versleuteld opgeslagen." />
-        <TextField label="BudgetSMS gebruikers-ID" testid="budgetsms-userid" value={d.budgetsms_userid ?? ''}
-          onChange={(v) => s.onField('budgetsms_userid', v)} placeholder="Alleen cijfers" />
-        <TextField label="BudgetSMS API-handle" testid="budgetsms-handle" type="password" value={d.budgetsms_handle ?? ''}
-          onChange={(v) => s.onField('budgetsms_handle', v)} placeholder="Laat leeg om huidige te behouden"
-          helper="De API-handle wordt versleuteld opgeslagen." />
-        <TextField label="BudgetSMS afzender" testid="budgetsms-sender" value={d.budgetsms_sender ?? ''}
-          onChange={(v) => s.onField('budgetsms_sender', v)} placeholder="SuriRent"
-          helper="Maximaal 11 letters/cijfers of 16 cijfers; gebruik een toegestane afzender." />
-        <p className="text-xs text-slate-600">De afleverstatus is niet beschikbaar in SuriRent; controleer die in BudgetSMS. WhatsApp-reserve werkt bij directe afwijzing, niet bij latere afleverfouten.</p>
-      </div>}
-      {d.sms_provider === 'gatewayapi' && <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-        <TextField label="GatewayAPI API-token" testid="gatewayapi-token" type="password" value={d.gatewayapi_token ?? ''}
-          onChange={(v) => s.onField('gatewayapi_token', v)} placeholder="Laat leeg om huidige te behouden"
-          helper="Maak een API-token aan in GatewayAPI. Het token wordt versleuteld opgeslagen." />
-        <TextField label="GatewayAPI afzender" testid="gatewayapi-sender" value={d.gatewayapi_sender ?? ''}
-          onChange={(v) => s.onField('gatewayapi_sender', v)} placeholder="SuriRent"
-          helper="Gebruik een door GatewayAPI toegestane afzender." />
+      <div className="rounded-xl border border-slate-200 p-4 space-y-4" data-testid="sms-templates">
         <div>
-          <FieldLabel>GatewayAPI accountregio</FieldLabel>
-          <select value={d.gatewayapi_region || 'global'} onChange={(event) => s.onField('gatewayapi_region', event.target.value)}
-            data-testid="gatewayapi-region" className="mt-1 h-11 w-full rounded-xl border-2 border-slate-200 bg-white px-3">
-            <option value="global">Global (.com)</option>
-            <option value="eu">EU (.eu)</option>
-          </select>
+          <h3 className="font-bold text-slate-900">SMS-sjablonen</h3>
+          <p className="text-sm text-slate-600">Pas de teksten aan en klik op Bewaar. Invulvelden tussen accolades worden automatisch vervangen. Controleer de lengte: langere berichten kunnen meer kosten.</p>
+          {!platform && <p className="text-xs text-slate-600">Berichten met een online betaallink gebruiken het sjabloon Betaallink; de overige factuur- en herinneringssjablonen gelden wanneer geen betaallink wordt meegestuurd.</p>}
         </div>
-        <p className="text-xs text-slate-600">GatewayAPI kan berichten als RCS of SMS versturen. De afleverstatus is niet beschikbaar in SuriRent; controleer die in GatewayAPI. WhatsApp-reserve werkt bij directe afwijzing, niet bij latere afleverfouten.</p>
-      </div>}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <TextField label="Messente API-gebruikersnaam" testid="messente-username" type="password" value={d.api_username ?? ''}
-          onChange={(v) => s.onField('api_username', v)} placeholder="Laat leeg om huidige te behouden"
-          helper="API-gebruikersnaam uit Messente, niet je dashboard-login. Wordt versleuteld opgeslagen." />
-        <TextField label="Messente API-wachtwoord" testid="messente-password" type="password" value={d.api_password ?? ''}
-          onChange={(v) => s.onField('api_password', v)} placeholder="Laat leeg om huidige te behouden" />
-        <TextField label="WhatsApp afzender" testid="messente-wa-from" value={d.whatsapp_from} onChange={(v) => s.onField('whatsapp_from', v)}
-          placeholder="Afzender uit Messente" helper="Neem de geregistreerde WhatsApp-afzender exact over uit Messente, zonder whatsapp:-prefix." />
-        <TextField label="Messente SMS afzender" testid="messente-sms-from" value={d.sms_from} onChange={(v) => s.onField('sms_from', v)}
-          placeholder="SuriRent" helper="Een door Messente toegestane afzendernaam of telefoonnummer." />
-        <p className="text-sm text-muted-foreground">{platform
-          ? 'Platformmeldingen kunnen maximaal twee SMS-delen gebruiken; Messente kan per deel kosten rekenen.'
-          : 'SMS-berichten worden beperkt tot één segment: 160 GSM-tekens (sommige tekens tellen dubbel) of 70 Unicode-tekens. Bon- en factuurlinks zijn 30 dagen geldig. Bij automatisch aangemaakte huurfacturen wordt direct een SMS geprobeerd.'}</p>
-      </div>
-      <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-        <p className="text-sm font-bold text-slate-900">Goedgekeurde WhatsApp-templates</p>
-        <p className="text-xs text-slate-600">
-          Koppel je WhatsApp Business-account aan Messente en laat de templates goedkeuren door Meta.
-          Vul de templatenaam en exacte taalcode in, geen Content SID.
-          Zonder template kun je alleen binnen het 24-uursvenster antwoorden.
-          Een beperking van je Meta-account wordt niet opgeheven door deze overstap.
-        </p>
-        <TextField label="Template taalcode" testid="messente-language" value={d.template_language ?? 'nl'}
-          onChange={(v) => s.onField('template_language', v)} placeholder="nl"
-          helper="Dezelfde taal voor alle ingestelde templates, bijvoorbeeld nl of en_US." />
-        <TextField label="Betaalbewijs templatenaam" testid="messente-receipt-template" value={d.receipt_template}
-          onChange={(v) => s.onField('receipt_template', v)} placeholder="betaalbewijs"
-          helper="Teksttemplate voor betaalbewijzen en betaalde termijnen." />
-        <TextField label="Betaalbewijs als afbeelding templatenaam" testid="messente-receipt-media-template" value={d.receipt_media_template}
-          onChange={(v) => s.onField('receipt_media_template', v)} placeholder="betaalbewijs_jpg"
-          helper="Template met een afbeeldingsheader en vier tekstvariabelen. Deze heeft voorrang op de teksttemplate." />
-        <TextField label="Herinnering templatenaam" testid="messente-reminder-template" value={d.reminder_template}
-          onChange={(v) => s.onField('reminder_template', v)} placeholder="betalingsherinnering"
-          helper="Voor facturen, openstaande saldi en betalingsherinneringen." />
-        <TextField label="Herstelcode templatenaam" testid="messente-authentication-template" value={d.authentication_template}
-          onChange={(v) => s.onField('authentication_template', v)} placeholder="herstelcode"
-          helper="Authentication-template met een code in {{1}} en een code-kopieren-knop (index 0), voor WhatsApp PIN-herstel. Wachtwoordherstel gaat via SMS." />
-        <p className="text-xs text-slate-600">
-          Gebruik precies deze invulvelden: {'{{1}}'} naam huurder, {'{{2}}'} bedrijfsnaam,
-          {' {{3}}'} bedrag met valuta, {'{{4}}'} bonnummer/factuur/periode, {'{{5}}'} link.
-          Dit geldt voor teksttemplates; de vaste tekst vervangt het vrije bericht en eventuele extra tekst.
-        </p>
-        <p className="text-xs text-slate-600">
-          Voor de afbeeldingstemplate: kies een afbeeldingsheader en gebruik {'{{1}}'} t/m {'{{4}}'} in de tekst.
-          De echte bon wordt automatisch als header meegestuurd, met een link die 24 uur geldig is.
-          Gebruik deze fictieve JPG als voorbeeld voor de goedkeuring:
-        </p>
-        <p className="text-xs text-slate-600">
-          Voorbeeldtekst: Hallo {'{{1}}'}, uw betaling aan {'{{2}}'} van {'{{3}}'} is ontvangen.
-          Uw betaalbewijs met referentie {'{{4}}'} vindt u als afbeelding bij dit bericht. Bedankt.
-        </p>
-        <code data-testid="messente-receipt-media-url" className="block break-all rounded bg-slate-50 p-2 text-xs">
-          {receiptMediaUrl?.startsWith('https://') ? receiptMediaUrl : 'Configureer eerst een publieke HTTPS APP_PUBLIC_URL voor deze omgeving.'}
-        </code>
-        <p className="text-xs text-slate-600">
-          De apporigin moet publiek bereikbaar zijn via HTTPS. De afbeeldingstemplate heeft geen {'{{5}}'} in de tekst.
-        </p>
-        <p className="text-xs text-slate-600">
-          Betaalbewijs: {'Hallo {{1}}, {{2}} heeft uw betaling van {{3}} ontvangen. Referentie: {{4}}. Bekijk uw betaalbewijs: {{5}}. Bedankt.'}
-        </p>
-        <p className="text-xs text-slate-600">
-          Herinnering: {'Hallo {{1}}, een betalingsherinnering van {{2}} voor {{3}}. Referentie: {{4}}. Bekijk de gegevens: {{5}}. Neem contact op bij vragen.'}
-        </p>
-        <p className="text-xs text-slate-600">
-          Verstuur alleen naar huurders die toestemming hebben gegeven voor WhatsApp-berichten.
-        </p>
+        {templateError && <p role="alert" className="text-sm text-red-700">Sjablonen ophalen mislukt: {templateError}</p>}
+        {!templates && !templateError && <p className="text-sm text-slate-500">Sjablonen laden...</p>}
+        {templates && Object.entries(templates).map(([key, spec]) => (
+          <details key={key} className="border-t border-slate-100 pt-3 space-y-1">
+            <summary className="cursor-pointer text-sm font-bold text-slate-800">{spec.label}</summary>
+            <label htmlFor={`sms-template-${key}`} className="block text-sm font-bold text-slate-800">{spec.label}</label>
+            <textarea id={`sms-template-${key}`} data-testid={`sms-template-${key}`} rows={3}
+              value={d.sms_templates?.[key] ?? spec.default}
+              onChange={(event) => changeTemplate(key, event.target.value)}
+              className="w-full rounded-xl border-2 border-slate-200 p-3 text-sm focus:border-[#FF5C00] outline-none" />
+            {spec.fields.length > 0 && <p className="text-xs text-slate-600">
+              Invulvelden: {spec.fields.map((field) => `{${field}}`).join(', ')}
+              {spec.required.length > 0 && ` · Verplicht: ${spec.required.map((field) => `{${field}}`).join(', ')}`}
+            </p>}
+            {spec.note && <p className="text-xs text-slate-600">{spec.note}</p>}
+            {Object.prototype.hasOwnProperty.call(d.sms_templates || {}, key) && (
+              <button type="button" onClick={() => resetTemplate(key)} className="text-xs font-bold text-orange-700">
+                Standaardtekst herstellen
+              </button>
+            )}
+          </details>
+        ))}
       </div>
       <TextField label="Testnummer" testid="messente-test-number" type="tel" value={testNumber} onChange={setTestNumber}
         placeholder="+597..." helper="Vul een ontvangend nummer met landcode in. Bewaar eerst de instellingen." />
-      <div>
-        <FieldLabel>Testkanaal</FieldLabel>
-        <select value={testChannel} onChange={(event) => { setTestChannel(event.target.value); setTestTemplate(''); }}
-          data-testid="messente-test-channel" className="mt-1 h-11 w-full rounded-xl border-2 border-slate-200 bg-white px-3">
-          <option value="whatsapp">WhatsApp</option>
-          <option value="sms">SMS</option>
-        </select>
-      </div>
-      {testChannel === 'whatsapp' && (
-      <div>
-        <FieldLabel>Testbericht</FieldLabel>
-        <select value={testTemplate} onChange={(event) => setTestTemplate(event.target.value)} data-testid="messente-test-template"
-          className="mt-1 h-11 w-full rounded-xl border-2 border-slate-200 bg-white px-3">
-          <option value="">Vrije tekst (alleen binnen 24 uur)</option>
-          <option value="receipt">Betaalbewijs-template</option>
-          <option value="receipt_media">Betaalbewijs-afbeeldingstemplate</option>
-          <option value="reminder">Herinnering-template</option>
-          <option value="authentication">Herstelcode-template (testcode)</option>
-        </select>
-      </div>
-      )}
-      {testChannel === 'sms' && d.sms_provider === 'budgetsms' && <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={simulateBudgetSms} onChange={(event) => setSimulateBudgetSms(event.target.checked)}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={simulate} onChange={(event) => setSimulate(event.target.checked)}
           data-testid="budgetsms-simulate" />
         Simulatie zonder SMS-verzending of kosten. Uitschakelen verstuurt een echte SMS en kan kosten veroorzaken.
-      </label>}
-      <ActionRow onSave={s.save} onTest={() => s.test({ to: testNumber.trim(), channel: testChannel, ...(testTemplate ? { template_kind: testTemplate } : {}),
-        ...(testChannel === 'sms' && d.sms_provider === 'budgetsms'
-          ? { simulate: simulateBudgetSms, expected_sms_provider: 'budgetsms' } : {}) })}
+      </label>
+      <ActionRow onSave={s.save} onTest={() => s.test({ to: testNumber.trim(), channel: 'sms', simulate, expected_sms_provider: 'budgetsms' })}
         saving={s.saving} testing={s.testing} canTest={d.enabled && !!testNumber.trim()} />
     </SectionShell>
   );
@@ -686,7 +631,7 @@ export function InvoicingForm({ initial, onSaved, onDirty }) {
           type="number"
           value={d.reminder_days_before} onChange={(v) => s.onField('reminder_days_before', Math.max(0, Math.min(14, parseInt(v, 10) || 0)))}
           placeholder="3"
-          helper="Aantal dagen vóór vervaldatum waarop een herinnering (eerst SMS, daarna eventueel WhatsApp, plus email) wordt gestuurd. 0 = uit. Bericht wordt max. 1× per drempel verstuurd." />
+          helper="Aantal dagen vóór vervaldatum waarop een herinnering per SMS en e-mail wordt gestuurd. 0 = uit. Bericht wordt max. 1× per drempel verstuurd." />
         <div>
           <FieldLabel>Laatst uitgevoerd</FieldLabel>
           <input type="text" value={d.last_auto_run || '—'} disabled
@@ -702,19 +647,17 @@ export function InvoicingForm({ initial, onSaved, onDirty }) {
           <div className="flex-1">
             <b className="text-purple-800">Automatische reminder actief:</b>{' '}
             huurders krijgen <b>{d.reminder_days_before}</b> dag{Number(d.reminder_days_before) === 1 ? '' : 'en'} vóór de vervaldatum
-            eerst een SMS + email (mits kanaal is ingeschakeld en huurder een telefoon/email heeft).
-            Bij een geweigerde SMS wordt WhatsApp geprobeerd als een WhatsApp-afzender is ingesteld.
-            Bij een onzekere verzendstatus gebeurt dit niet, om dubbele berichten te voorkomen.
-            Ook bij een later afleverrapport ‘niet afgeleverd’ volgt WhatsApp.
+            een SMS + email (mits kanaal is ingeschakeld en huurder een telefoon/email heeft).
+            Er wordt geen WhatsApp-reservebericht verstuurd.
             Als de factuur nog openstaat, volgt eenmalig een dringende herinnering op de dag na de vervaldatum,
-            met dezelfde kanaalvolgorde, mits Messente is ingeschakeld en de huurder een telefoonnummer heeft.
+            via SMS, mits BudgetSMS is ingeschakeld en de huurder een telefoonnummer heeft.
             De loop draait tussen 09:00 en 10:00 (Suriname-tijd).
           </div>
           <button type="button"
             onClick={async () => {
               try {
                 await api.post('/admin/run-upcoming-invoice-reminders');
-                s.setMsg('Reminder-cyclus handmatig uitgevoerd. Controleer WhatsApp/mail-log voor bezorging.');
+                s.setMsg('Reminder-cyclus handmatig uitgevoerd. Controleer BudgetSMS en de e-maillog voor bezorging.');
               } catch (e) { s.setErr(formatError(e)); }
             }}
             data-testid="invoicing-reminder-run-now"
@@ -1299,7 +1242,7 @@ export default function SettingsPage({ initialSection, hideSubNav = false, kiosk
         </div>
       )}
       {section === 'smtp' && <SmtpForm initial={settings.smtp} kiosk={kiosk} />}
-      {section === 'messente' && <MessenteForm initial={settings.messente} receiptMediaUrl={settings.whatsapp_receipt_media_url} />}
+      {section === 'messente' && <BudgetSmsForm initial={settings.messente} />}
       {section === 'shelly' && <ShellyForm initial={settings.shelly} />}
       {section === 'invoicing' && <InvoicingForm initial={settings.invoicing} />}
       {section === 'deposit' && <DepositForm initial={settings.deposit} />}

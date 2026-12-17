@@ -59,7 +59,7 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
         message: action === 'message' ? message : '',
         ...(action === 'reminder' ? { include_payment_link: includePaymentLink } : {}),
       });
-      setSent('SMS aangenomen door Messente. De aflevering is nog niet bevestigd.');
+      setSent('SMS aangenomen door BudgetSMS. De aflevering is nog niet bevestigd.');
       if (action === 'message') setMessage('');
     } catch (err) {
       setError(formatError(err));

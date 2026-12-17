@@ -832,8 +832,7 @@ async def _deliver_checkout_sms(link: dict, tenant: dict, *, label: str = "Huurb
                                 whatsapp_fallback: dict | None = None):
     cid = link["company_id"]
     cfg = await _deps.get_company_section(cid, "messente")
-    sender = cfg.get({"gatewayapi": "gatewayapi_sender", "budgetsms": "budgetsms_sender"}.get(
-        cfg.get("sms_provider"), "sms_from"))
+    sender = cfg.get("budgetsms_sender")
     if not cfg.get("enabled") or not sender:
         raise HTTPException(400, "Configureer eerst de SMS-verzending van dit bedrijf.")
     from messente_service import MessenteError, _validate_number, validate_sms_body
@@ -841,6 +840,11 @@ async def _deliver_checkout_sms(link: dict, tenant: dict, *, label: str = "Huurb
     token = secrets.token_urlsafe(24)
     url = f"{_origin()}/huur/{token}"
     message = f"{message_prefix}{label} {link['currency']} {Decimal(link['amount_cents']) / 100:.2f}. Betaal veilig: {url}"
+    from sms_templates import render
+    message = render(cfg, "checkout", message, {
+        "extra": message_prefix, "omschrijving": label,
+        "bedrag": f"{link['currency']} {Decimal(link['amount_cents']) / 100:.2f}", "link": url,
+    })
     try:
         phone = _validate_number(tenant["phone"])
         validate_sms_body(message, max_segments=max_segments)
@@ -1347,6 +1351,10 @@ async def _summary(link: dict):
     company = await _deps.db.companies.find_one(
         {"id": link["company_id"]}, {"_id": 0, "name": 1, "logo_url": 1},
     ) or {}
+    tenant = await _deps.db.tenants.find_one(
+        {"id": link["tenant_id"], "company_id": link["company_id"]},
+        {"_id": 0, "name": 1, "apartment_id": 1, "archived_apartment_id": 1, "archived_apartment_number": 1},
+    ) or {}
     debt = link.get("kind") == "restschuld"
     installments = link.get("kind") == "termijnen"
     rows = (await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
@@ -1357,8 +1365,40 @@ async def _summary(link: dict):
     if installments and link["status"] == "open":
         from .installment_checkout import current_installments
         installment_rows, _ = await current_installments(link)
+    apartment_ids = []
+    apartment_label = "Appartement"
+    archived_number = tenant.get("archived_apartment_number") if debt else None
+    if debt:
+        if not archived_number and tenant.get("archived_apartment_id"):
+            apartment_ids = [tenant["archived_apartment_id"]]
+        apartment_label = "Voormalig appartement"
+    elif not installments:
+        invoice_ids = list(dict.fromkeys(row["id"] for row in rows if row.get("id")))
+        if invoice_ids:
+            invoice_apartments = await _deps.db.invoices.find(
+                {"id": {"$in": invoice_ids}, "company_id": link["company_id"], "tenant_id": link["tenant_id"]},
+                {"_id": 0, "id": 1, "apartment_id": 1},
+            ).to_list(len(invoice_ids))
+            if len(invoice_apartments) == len(invoice_ids) and all(row.get("apartment_id") for row in invoice_apartments):
+                apartment_ids = list(dict.fromkeys(row["apartment_id"] for row in invoice_apartments))
+    if not debt and not apartment_ids and tenant.get("apartment_id"):
+        apartment_ids = [tenant["apartment_id"]]
+        apartment_label = "Huidig appartement"
+    apartments = []
+    if archived_number:
+        apartments = [str(archived_number)]
+    elif apartment_ids:
+        apartment_docs = await _deps.db.apartments.find(
+            {"id": {"$in": apartment_ids}, "company_id": link["company_id"]},
+            {"_id": 0, "id": 1, "number": 1},
+        ).to_list(len(apartment_ids))
+        if len(apartment_docs) == len(apartment_ids):
+            apartments = [str(row["number"]) for row in apartment_docs if row.get("number")]
+    if apartment_label == "Appartement" and len(apartments) > 1:
+        apartment_label = "Appartementen"
     result = {
         "status": link["status"], "company_name": company.get("name") or "Uw verhuurder",
+        "tenant_name": tenant.get("name"), "apartment_numbers": apartments, "apartment_label": apartment_label,
         "logo_url": company.get("logo_url"), "currency": link["currency"],
         "amount": float(Decimal(link["amount_cents"]) / 100),
         "expires_at": link["expires_at"], "receipt_number": link.get("receipt_number"),
@@ -1378,10 +1418,6 @@ async def _summary(link: dict):
         ),
     }
     if link["status"] == "paid":
-        tenant = await _deps.db.tenants.find_one(
-            {"id": link["tenant_id"], "company_id": link["company_id"]},
-            {"_id": 0, "name": 1},
-        ) or {}
         result["receipt_details"] = {
             "tenant_name": tenant.get("name"),
             "method": {
