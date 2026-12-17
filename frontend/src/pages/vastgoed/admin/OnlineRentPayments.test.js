@@ -10,6 +10,28 @@ const stripe = { id: 'one', tenant_name: 'Ada', amount_cents: 10000, currency: '
   status: 'pending', method: 'ideal', provider_reference: 'pi_1',
   invoices: [{ invoice_number: 'F1' }], can_cancel: true };
 
+test('describes transferred and processing old links', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [
+    { ...stripe, id: 'transferred', status: 'transferred', can_cancel: false },
+    { ...stripe, id: 'legacy-processing', status: 'legacy_processing', can_cancel: false },
+  ] } });
+  const element = document.createElement('div');
+  document.body.appendChild(element);
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<OnlineRentPayments />));
+    expect(element.textContent).toContain('Eerder betaalverzoek overgedragen');
+    expect(element.textContent).toContain('Oude betaallink wordt verwerkt');
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+    get.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('shows open requests and only reports release after provider confirmation', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -134,6 +156,8 @@ test('shows the remaining balance without the closed Uni5Pay request, retaining 
     await act(async () => root.render(<OnlineRentPayments />));
     expect(element.textContent).toContain('Openstaand:');
     expect(element.textContent).toContain('50,00');
+    expect(element.textContent).toContain('facturen kunnen elders gereserveerd zijn');
+    expect(element.textContent).not.toContain('Nieuwe betaling kan worden gestart');
     expect(element.textContent).not.toContain('Eerder Uni5Pay-verzoek');
     expect(element.textContent).not.toContain('old-id');
     expect(element.textContent).toContain('Een oude betaling kan nog binnenkomen');
@@ -186,6 +210,33 @@ test('reveals an existing private SuriRent link only on request', async () => {
     expect(element.querySelector('#checkout-link-value-one').value).toBe(url);
     expect(element.querySelector('a').href).toBe(url);
     expect(element.textContent).toContain('Deel hem alleen met de huurder');
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    post.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('revoking the SuriRent link warns that provider pages may remain payable', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [
+    { ...stripe, checkout_link_available: true },
+  ] } });
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { ok: true } });
+  hostConfirm.mockResolvedValue(true);
+  const element = document.createElement('div');
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<OnlineRentPayments />));
+    await act(async () => [...element.querySelectorAll('button')]
+      .find((button) => button.textContent === 'SuriRent-link intrekken').click());
+    expect(hostConfirm.mock.calls.at(-1)[0]).toContain('providerpagina’s kunnen nog betaalbaar zijn');
+    expect(post).toHaveBeenCalledWith('/rent-checkouts/one/revoke-link');
+    expect(element.textContent).toContain('SuriRent-betaallink ingetrokken');
+    expect(element.textContent).toContain('Eerdere betalingen blijven gecontroleerd');
+    expect(element.textContent).not.toContain('SuriRent-link tonen');
   } finally {
     await act(async () => root.unmount());
     get.mockRestore();

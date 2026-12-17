@@ -711,9 +711,12 @@ async def lifespan(app: FastAPI):
     )
     await db.rent_checkouts.create_index("id", unique=True)
     await db.rent_checkouts.create_index("token_hash", unique=True)
+    from routes.rent_checkout import ensure_permanent_link_index
+    await ensure_permanent_link_index(db)
     await db.rent_checkouts.create_index([("status", 1), ("last_checked", 1)])
     await db.rent_checkouts.create_index([("status", 1), ("live_update_sent", 1), ("last_checked", 1)])
     await db.rent_checkouts.create_index([("company_id", 1), ("tenant_id", 1)])
+    await db.rent_checkouts.create_index([("company_id", 1), ("tenant_id", 1), ("created_at", -1), ("id", -1)])
     await db.rent_checkouts.create_index([("superseded_pending", 1), ("status", 1), ("superseded_checked", 1)])
     await db.rent_checkouts.create_index([("status", 1), ("review_checked", 1)])
     await db.invoices.create_index([("company_id", 1), ("status", 1)])
@@ -1027,7 +1030,8 @@ async def lifespan(app: FastAPI):
     except Exception as _e:  # noqa: BLE001
         print(f"[startup] borgverrekening backfill failed: {_e}")
 
-    from routes.rent_checkout import poll_pending
+    from routes.rent_checkout import migrate_valid_legacy_links, poll_pending
+    await migrate_valid_legacy_links()
     rent_checkout_task = asyncio.create_task(poll_pending())
     contract_delivery_task = asyncio.create_task(_contract_delivery_loop())
     salary_delivery_task = asyncio.create_task(_salary_delivery_loop())
@@ -25832,6 +25836,14 @@ async def tenant_payment_reminder(
     if channel == "sms" and body.get("include_payment_link", False):
         from routes.rent_checkout import _send_checkout
 
+        currencies = {invoice.get("currency") or "SRD" for invoice in invs}
+        payment_currency = body.get("payment_currency")
+        if payment_currency is None and len(currencies) > 1:
+            raise HTTPException(status_code=400, detail="Kies de valuta van het bedrag in de herinnerings-sms.")
+        if payment_currency is not None:
+            if not isinstance(payment_currency, str) or payment_currency not in currencies:
+                raise HTTPException(status_code=400, detail="Er staan geen herinneringsfacturen in deze valuta open.")
+            invs = [invoice for invoice in invs if (invoice.get("currency") or "SRD") == payment_currency]
         result = await _send_checkout(
             [invoice["id"] for invoice in invs], company_id_of(user),
             message_prefix=f"{custom_msg}\n" if custom_msg else "",
@@ -25843,7 +25855,11 @@ async def tenant_payment_reminder(
         }
 
     cur = invs[0].get("currency", "SRD")
-    total = round(sum(i["_reminder_outstanding"] for i in invs), 2)
+    totals = {}
+    for invoice in invs:
+        currency = invoice.get("currency") or cur
+        totals[currency] = totals.get(currency, Decimal("0")) + Decimal(str(invoice["_reminder_outstanding"]))
+    total_label = ", ".join(f"{currency} {amount:.2f}" for currency, amount in totals.items())
     lines = []
     for i in invs:
         image_link = _public_url(f"/api/invoices/{i['id']}/image")
@@ -25878,7 +25894,7 @@ async def tenant_payment_reminder(
               {rows}
               <tr style="border-top:2px solid #e2e8f0">
                 <td><b>Totaal openstaand</b></td>
-                <td style='text-align:right;color:#dc2626'><b>{cur} {total:.2f}</b></td>
+                <td style='text-align:right;color:#dc2626'><b>{total_label}</b></td>
               </tr>
             </table>
             <p style="margin-top:20px">Heeft u vragen? Neem gerust contact met ons op.</p>
@@ -25903,7 +25919,7 @@ async def tenant_payment_reminder(
         f"Vriendelijke herinnering — u heeft {len(invs)} openstaande "
         f"factu{'ren' if len(invs) > 1 else 'ur'}:\n\n"
         + "\n".join(lines)
-        + f"\n\nTotaal openstaand: *{cur} {total:.2f}*\n\n"
+        + f"\n\nTotaal openstaand: *{total_label}*\n\n"
         f"Periodes: {period_label}\n\n"
         f"Gelieve zo spoedig mogelijk te betalen.\n\n— {brand_name}"
     )
@@ -25912,17 +25928,17 @@ async def tenant_payment_reminder(
         invoice_word = "factuur" if len(invs) == 1 else "facturen"
         msg = (
             f"{extra}Herinnering voor {tenant_label}: {len(invs)} openstaande "
-            f"{invoice_word}, totaal {cur} {total:.2f}."
+            f"{invoice_word}, totaal {total_label}."
         )
         from sms_templates import render
-        default = f"Herinnering voor {tenant_label}: {len(invs)} openstaande {invoice_word}, totaal {cur} {total:.2f}."
+        default = f"Herinnering voor {tenant_label}: {len(invs)} openstaande {invoice_word}, totaal {total_label}."
         msg = extra + render(cfg, "reminder_summary", default, {
-            "huurder": tenant_label, "aantal": len(invs), "facturen": invoice_word, "bedrag": f"{cur} {total:.2f}",
+            "huurder": tenant_label, "aantal": len(invs), "facturen": invoice_word, "bedrag": total_label,
         })
     await _messente_send(
         cfg, channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Betalingsherinnering",
         variables=whatsapp_variables(
-            tenant.get("name") or "Huurder", brand_name, f"{cur} {total:.2f}",
+            tenant.get("name") or "Huurder", brand_name, total_label,
             period_label, _public_url("/kiosk/huurder"),
         ),
         max_segments=2 if channel == "sms" else 1,
@@ -26012,6 +26028,7 @@ class KioskTenantSmsIn(BaseModel):
     document_id: Optional[str] = None
     message: str = ""
     include_payment_link: bool = False
+    payment_currency: Optional[Literal["SRD", "USD", "EUR"]] = None
 
 
 async def _kiosk_sms_tenant(tenant_id: str, session: dict) -> dict:
@@ -26066,7 +26083,8 @@ async def kiosk_tenant_send_sms(tenant_id: str, body: KioskTenantSmsIn, session=
             await message_payment_receipt(body.document_id, request, user=user)
     elif body.action == "reminder":
         await tenant_payment_reminder(
-            tenant_id, {"channel": "sms", "include_payment_link": body.include_payment_link}, user=user,
+            tenant_id, {"channel": "sms", "include_payment_link": body.include_payment_link,
+                        **({"payment_currency": body.payment_currency} if body.payment_currency else {})}, user=user,
         )
     elif body.action == "signature":
         await request_tenant_signature(tenant_id, SignatureRequestIn(channel="sms"), user=user)

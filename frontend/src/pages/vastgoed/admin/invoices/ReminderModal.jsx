@@ -25,6 +25,16 @@ export default function ReminderModal({ group, initialChannel = 'sms', onClose, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [includePaymentLink, setIncludePaymentLink] = useState(true);
+  const [paymentCurrency, setPaymentCurrency] = useState('');
+  const reminderInvoices = [...(group.overdue || []), ...(group.current || [])];
+  const currencies = [...new Set(reminderInvoices.map((invoice) => invoice.currency || 'SRD'))];
+  const selectedCurrency = paymentCurrency || currencies[0];
+  const amounts = currencies.map((currency) => {
+    const total = reminderInvoices.filter((invoice) => (invoice.currency || 'SRD') === currency)
+      .reduce((sum, invoice) => sum + Number(invoice.remaining_amount
+        ?? Math.max(0, Number(invoice.amount_due ?? invoice.amount ?? 0) - Number(invoice.paid_amount ?? 0))), 0);
+    return fmtMoney(total, currency);
+  });
   const smsWithLink = channel === 'sms' && includePaymentLink;
   const selectedTone = TONES.find((option) => option.key === tone);
   const message = smsWithLink ? selectedTone.sms : selectedTone.text;
@@ -35,6 +45,7 @@ export default function ReminderModal({ group, initialChannel = 'sms', onClose, 
       await api.post(`/tenants/${group.tenant_id}/reminder`, {
         channel, message,
         ...(channel === 'sms' ? { include_payment_link: includePaymentLink } : {}),
+        ...(smsWithLink && currencies.length > 1 ? { payment_currency: selectedCurrency } : {}),
       });
       onSent(channel);
     } catch (e) { setError(formatError(e)); }
@@ -55,7 +66,7 @@ export default function ReminderModal({ group, initialChannel = 'sms', onClose, 
             <X className="w-4 h-4" />
           </button>
         </div>
-        <p className="text-sm text-slate-500">Naar <b className="text-slate-900">{group.tenant_name}</b> · {group.openCount} openstaande maand{group.openCount !== 1 ? 'en' : ''} · {fmtMoney(group.totalOpen, group.currency)}</p>
+        <p className="text-sm text-slate-500">Naar <b className="text-slate-900">{group.tenant_name}</b> · {group.openCount} openstaande maand{group.openCount !== 1 ? 'en' : ''} · {currencies.length > 1 ? amounts.join(' · ') : fmtMoney(group.totalOpen, group.currency)}</p>
       </KeyboardSafeModal.Header>
       <KeyboardSafeModal.Body>
         {error && <div className="mb-3 p-2.5 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm">{error}</div>}
@@ -87,8 +98,16 @@ export default function ReminderModal({ group, initialChannel = 'sms', onClose, 
           </label>
           <p className="mt-2 text-xs text-slate-600">
             De huurder kan direct online betalen met uw geactiveerde betaalmethoden.
-            De link is zeven dagen geldig. Het bericht mag maximaal twee SMS-delen zijn.
+            De persoonlijke link blijft geldig totdat deze wordt ingetrokken. Het bericht mag maximaal twee SMS-delen zijn.
           </p>
+          {includePaymentLink && currencies.length > 1 && <label className="mt-3 block text-xs font-bold">
+            Valuta van het bedrag in de SMS
+            <select aria-label="Valuta van het bedrag in de SMS" value={selectedCurrency} disabled={loading}
+              onChange={(event) => setPaymentCurrency(event.target.value)} className="mt-1 block w-full rounded-lg border p-2">
+              {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+            </select>
+            <span className="mt-1 block font-normal">De link toont ook de overige valuta.</span>
+          </label>}
         </div>}
 
         <div className="space-y-2">

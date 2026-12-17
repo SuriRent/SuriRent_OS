@@ -519,6 +519,170 @@ def test_sms_is_explicit_scoped_and_token_is_encrypted(store):
     checkout.mope._create_request.assert_not_awaited()
 
 
+def test_repeated_sms_reuses_the_same_permanent_link_and_payment_state(store):
+    async def scenario():
+        await send()
+        await start()
+        original = copy.deepcopy(store.rent_checkouts.rows[0])
+        first_sms = _deps.send_company_sms.await_args.args[3]
+        result = await send()
+        assert result["expires_at"] is None
+        assert len(store.rent_checkouts.rows) == 1
+        saved = store.rent_checkouts.rows[0]
+        assert saved["permanent_link"] is True and saved["token_hash"] == original["token_hash"]
+        assert saved["status"] == "pending" and saved["provider_id"] == original["provider_id"]
+        assert saved["attempt_id"] == original["attempt_id"]
+        assert f"/huur/{TOKEN}" in first_sms and f"/huur/{TOKEN}" in _deps.send_company_sms.await_args.args[3]
+        checkout.mope._create_request.assert_awaited_once()
+    asyncio.run(scenario())
+
+
+def test_latest_valid_existing_link_is_promoted_and_reused(store):
+    from settings_service import encrypt
+
+    async def scenario():
+        await send()
+        older = store.rent_checkouts.rows[0]
+        older.pop("permanent_link")
+        newer = {
+            **older, "id": "newer", "token_hash": checkout._hash("b" * 32),
+            "access_token_encrypted": encrypt("b" * 32),
+            "created_at": older["created_at"] + timedelta(seconds=1),
+        }
+        store.rent_checkouts.rows.append(newer)
+        await send()
+        assert len(store.rent_checkouts.rows) == 2
+        assert not older.get("permanent_link") and newer["permanent_link"]
+        assert f"/huur/{'b' * 32}" in _deps.send_company_sms.await_args.args[3]
+        newer["expires_at"] = checkout._now() - timedelta(days=1)
+        assert (await checkout._load("b" * 32))["id"] == "newer"
+        assert (await checkout._summary(newer))["expires_at"] is None
+    asyncio.run(scenario())
+
+
+def test_expired_legacy_link_is_not_reactivated(store, monkeypatch):
+    async def scenario():
+        await send()
+        old = store.rent_checkouts.rows[0]
+        old.pop("permanent_link")
+        old["expires_at"] = checkout._now() - timedelta(seconds=1)
+        monkeypatch.setattr(checkout.secrets, "token_urlsafe", lambda size: "b" * 32)
+        with pytest.raises(HTTPException) as error:
+            await checkout._load(TOKEN)
+        assert error.value.status_code == 410
+        await send()
+        assert not old.get("permanent_link")
+        assert store.rent_checkouts.rows[1]["permanent_link"] is True
+        assert f"/huur/{'b' * 32}" in _deps.send_company_sms.await_args.args[3]
+        with pytest.raises(HTTPException) as error:
+            await checkout._load(TOKEN)
+        assert error.value.status_code == 410
+    asyncio.run(scenario())
+
+
+def test_revoking_permanent_link_allows_replacement_without_reusing_token(store, monkeypatch):
+    async def scenario():
+        await send()
+        await checkout.admin_revoke_checkout_link(store.rent_checkouts.rows[0]["id"], USER)
+        monkeypatch.setattr(checkout.secrets, "token_urlsafe", lambda size: "b" * 32)
+        await send()
+        assert not store.rent_checkouts.rows[0].get("permanent_link")
+        assert store.rent_checkouts.rows[1]["permanent_link"] is True
+        with pytest.raises(HTTPException) as error:
+            await checkout._load(TOKEN)
+        assert error.value.status_code == 410
+        assert (await checkout._load("b" * 32))["id"] == store.rent_checkouts.rows[1]["id"]
+    asyncio.run(scenario())
+
+
+def test_unconfirmed_sms_does_not_send_another_or_rotate_link(store):
+    asyncio.run(send())
+    store.rent_checkouts.rows[0]["sms_status"] = "unconfirmed"
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(send())
+    assert error.value.status_code == 409
+    assert len(store.rent_checkouts.rows) == 1
+    assert _deps.send_company_sms.await_count == 1
+
+
+def test_permanent_link_shows_and_pays_each_currency_separately(store):
+    async def scenario():
+        store.invoices.rows.extend([
+            {**store.invoices.rows[0], "id": "usd", "currency": "USD", "amount": 25, "invoice_number": "USD-1"},
+            {**store.invoices.rows[0], "id": "other", "tenant_id": "tenant-b", "currency": "USD", "amount": 999},
+        ])
+        await send()
+        summary = await checkout.checkout(TOKEN, Response())
+        assert [(item["currency"], item["amount"]) for item in summary["currency_options"]] == [("SRD", 100), ("USD", 25)]
+        assert [row["id"] for row in summary["currency_options"][1]["invoices"]] == ["usd"]
+        selected = await checkout.select_currency(TOKEN, checkout.CurrencyIn(currency="USD"), Response())
+        assert selected["currency"] == "USD" and selected["amount"] == 25
+        assert [row["id"] for row in selected["invoices"]] == ["usd"]
+        await checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["usd"]), Response())
+        assert checkout.mope._create_request.await_args.args[:4] == ("company-a", "tenant-a", 25.0, "USD")
+        assert "rent_checkout_reservation" not in store.invoices.rows[0]
+        assert store.invoices.rows[1]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
+    asyncio.run(scenario())
+
+
+def test_sms_for_other_currency_reuses_existing_personal_link(store):
+    store.invoices.rows.append({**store.invoices.rows[0], "id": "usd", "currency": "USD", "amount": 25})
+    asyncio.run(send())
+    asyncio.run(checkout.send_checkout(checkout.CheckoutIn(invoice_ids=["usd"]), USER))
+    assert len(store.rent_checkouts.rows) == 1
+    assert f"/huur/{TOKEN}" in _deps.send_company_sms.await_args.args[3]
+
+
+def test_unsupported_invoice_currency_is_shown_as_unavailable(store):
+    store.invoices.rows.append({**store.invoices.rows[0], "id": "unknown", "currency": "XYZ"})
+    asyncio.run(send())
+    summary = asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert {"currency": "XYZ", "available": False} in summary["currency_options"]
+
+
+def test_pending_payment_cannot_switch_currency_without_preparing_new_payment(store):
+    async def scenario():
+        store.invoices.rows.append({**store.invoices.rows[0], "id": "usd", "currency": "USD", "amount": 25})
+        await send()
+        await start()
+        with pytest.raises(HTTPException) as error:
+            await checkout.select_currency(TOKEN, checkout.CurrencyIn(currency="USD"), Response())
+        assert error.value.status_code == 409
+        assert store.rent_checkouts.rows[0]["currency"] == "SRD"
+    asyncio.run(scenario())
+
+
+def test_currency_switch_preserves_paid_receipt_and_legacy_attempt_currency(store):
+    async def scenario():
+        store.invoices.rows.append({**store.invoices.rows[0], "id": "usd", "currency": "USD", "amount": 25})
+        await send()
+        link = store.rent_checkouts.rows[0]
+        link.update({
+            "status": "paid", "live_update_sent": True, "payment_id": "payment-1", "receipt_number": "R1",
+            "completed_payments": [{"receipt_number": "R0", "amount_cents": 2000}],
+            "superseded_attempts": [{"status": "paid", "provider_id": "old", "amount_cents": 5000}],
+        })
+        result = await checkout.select_currency(TOKEN, checkout.CurrencyIn(currency="USD"), Response())
+        assert result["currency"] == "USD"
+        assert [(item["receipt_number"], item["currency"]) for item in result["previous_payments"]] == [
+            ("R0", "SRD"), ("R1", "SRD"),
+        ]
+        assert store.rent_checkouts.rows[0]["superseded_attempts"][0]["currency"] == "SRD"
+    asyncio.run(scenario())
+
+
+def test_currency_switch_does_not_bypass_unconfirmed_failure(store):
+    async def scenario():
+        store.invoices.rows.append({**store.invoices.rows[0], "id": "usd", "currency": "USD", "amount": 25})
+        await send()
+        store.rent_checkouts.rows[0]["status"] = "failed"
+        with pytest.raises(HTTPException) as error:
+            await checkout.select_currency(TOKEN, checkout.CurrencyIn(currency="USD"), Response())
+        assert error.value.status_code == 409
+        assert store.rent_checkouts.rows[0]["currency"] == "SRD"
+    asyncio.run(scenario())
+
+
 def test_admin_can_show_own_unexpired_link_without_exposing_it_in_list(store):
     asyncio.run(send())
     link = store.rent_checkouts.rows[0]
@@ -537,11 +701,90 @@ def test_admin_can_show_own_unexpired_link_without_exposing_it_in_list(store):
         assert error.value.status_code in (403, 404)
 
 
+def test_admin_revokes_link_without_stopping_pending_provider_checks(store):
+    async def scenario():
+        await send()
+        await start()
+        link_id = store.rent_checkouts.rows[0]["id"]
+        for user in ({"company_id": "company-a", "role": "kiosk"}, {"company_id": "company-b", "role": "admin"}):
+            with pytest.raises(HTTPException) as error:
+                await checkout.admin_revoke_checkout_link(link_id, user)
+            assert error.value.status_code in (403, 404)
+        assert await checkout.admin_revoke_checkout_link(link_id, USER) == {"ok": True}
+        assert await checkout.admin_revoke_checkout_link(link_id, USER) == {"ok": True}
+        for call in (
+            checkout.checkout(TOKEN, Response()),
+            checkout.admin_checkout_link(link_id, checkout.CheckoutLinkIn(), Response(), USER),
+        ):
+            with pytest.raises(HTTPException) as error:
+                await call
+            assert error.value.status_code == 410
+        result = await checkout.admin_active_checkouts(Response(), user=USER)
+        assert result["items"][0]["checkout_link_revoked"] is True
+        await checkout.admin_refresh_checkout(link_id, user=USER)
+        assert checkout._provider_tx.await_count == 1
+        assert store.invoices.rows[0]["rent_checkout_reservation"] == store.rent_checkouts.rows[0]["attempt_id"]
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", ["creating", "processing", "cash_processing", "retiring",
+                                   "previous_processing", "releasing_expired"])
+def test_admin_cannot_revoke_link_during_financial_transition(store, status):
+    asyncio.run(send())
+    store.rent_checkouts.rows[0]["status"] = status
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(checkout.admin_revoke_checkout_link(store.rent_checkouts.rows[0]["id"], USER))
+    assert error.value.status_code == 409
+    assert "revoked_at" not in store.rent_checkouts.rows[0]
+
+
+def test_cannot_retire_provider_attempt_after_link_was_revoked(store, monkeypatch):
+    async def scenario():
+        checkout._methods.return_value = [{"id": "uni5pay_link", "label": "Uni5Pay+"}]
+        monkeypatch.setattr(checkout.uni5pay, "_create_request", AsyncMock(return_value={
+            "id": "provider-old", "payment_link": "https://payment.uni5pay.sr/old",
+        }))
+        await send()
+        await start("uni5pay_link")
+        stale = copy.deepcopy(store.rent_checkouts.rows[0])
+        await checkout.admin_revoke_checkout_link(stale["id"], USER)
+        with pytest.raises(HTTPException) as error:
+            await checkout._retire_uni5pay_attempt(stale, "pending", require_active_link=True)
+        assert error.value.status_code == 409
+        assert store.rent_checkouts.rows[0]["status"] == "pending"
+        assert store.rent_checkouts.rows[0]["provider_id"] == "provider-old"
+    asyncio.run(scenario())
+
+
+def test_revoking_does_not_stop_late_superseded_uni5pay_payment(store, monkeypatch):
+    async def scenario():
+        checkout._methods.return_value = [{"id": "uni5pay_link", "label": "Uni5Pay+"}]
+        monkeypatch.setattr(checkout.uni5pay, "_create_request", AsyncMock(return_value={
+            "id": "provider-old", "payment_link": "https://payment.uni5pay.sr/old",
+        }))
+        monkeypatch.setattr(checkout, "_superseded_provider_tx", AsyncMock(return_value={
+            "status": "paid", "original_amount": "100.00", "currency": "SRD",
+        }))
+        await send()
+        await start("uni5pay_link")
+        await checkout._retire_uni5pay_attempt(copy.deepcopy(store.rent_checkouts.rows[0]), "pending")
+        await checkout.admin_revoke_checkout_link(store.rent_checkouts.rows[0]["id"], USER)
+        await checkout._sync_superseded(copy.deepcopy(store.rent_checkouts.rows[0]))
+        assert store.rent_checkouts.rows[0]["superseded_attempts"][0]["status"] == "paid"
+        _deps.book_rent_checkout.assert_awaited_once()
+        checkout.uni5pay.consume_uni5pay_payment.assert_awaited_once()
+        with pytest.raises(HTTPException) as error:
+            await checkout._load(TOKEN)
+        assert error.value.status_code == 410
+    asyncio.run(scenario())
+
+
 def test_admin_lists_new_unexpired_checkout_before_any_payment_attempt(store):
     asyncio.run(send())
     result = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
     assert len(result["items"]) == 1
     assert result["items"][0]["checkout_link_available"] is True
+    store.rent_checkouts.rows[0].pop("permanent_link")
     store.rent_checkouts.rows[0]["expires_at"] = checkout._now() - timedelta(seconds=1)
     assert asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))["items"] == []
 
@@ -575,6 +818,7 @@ def test_admin_can_link_original_sms_url_without_rotating_token(store):
 def test_admin_cannot_reveal_or_restore_expired_or_corrupt_link(store):
     asyncio.run(send())
     link = store.rent_checkouts.rows[0]
+    link.pop("permanent_link")
     link["expires_at"] = checkout._now() - timedelta(seconds=1)
     for body in (checkout.CheckoutLinkIn(), checkout.CheckoutLinkIn(url=f"https://app.example.test/huur/{TOKEN}")):
         with pytest.raises(HTTPException) as error:
@@ -631,7 +875,10 @@ def test_admin_lists_only_own_active_checkouts_without_secrets(store):
 
 def test_admin_open_checkout_shows_current_balance_after_cash_payment(store):
     asyncio.run(send())
-    store.rent_checkouts.rows[0].update({"status": "open", "superseded_pending": True})
+    store.rent_checkouts.rows[0].update({
+        "status": "open", "superseded_pending": True,
+        "superseded_attempts": [{"status": "pending", "selected_invoice_ids": ["invoice-a"]}],
+    })
     store.invoices.rows[0]["paid_amount"] = 30
     result = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
     assert result["items"][0]["amount_cents"] == 7000
@@ -1102,6 +1349,7 @@ def test_sms_validation_errors_are_actionable_and_do_not_create_links(store, mon
 
 def test_public_scope_expiry_and_input_restrictions(store):
     asyncio.run(send())
+    store.rent_checkouts.rows[0].pop("permanent_link")
     with pytest.raises(ValidationError):
         checkout.StartIn(method="mope", amount=1, company_id="company-b")
     with pytest.raises(ValidationError):
@@ -1122,6 +1370,110 @@ def test_fresh_link_opens_for_existing_tenant_without_optional_status(store):
     assert result["status"] == "open"
     assert result["amount"] == 100
     assert result["invoices"][0]["id"] == "invoice-a"
+
+
+def test_latest_link_includes_new_open_invoices_only_for_its_tenant_company_and_currency(store):
+    async def scenario():
+        await send()
+        original = store.invoices.rows[0]
+        store.invoices.rows.extend([
+            {**original, "id": "invoice-b", "amount": 250},
+            {**original, "id": "foreign-tenant", "tenant_id": "tenant-b"},
+            {**original, "id": "foreign-company", "company_id": "company-b"},
+            {**original, "id": "other-currency", "currency": "USD"},
+            {**original, "id": "paid", "paid_amount": 100},
+            {**original, "id": "archived", "archived": True},
+        ])
+        summary = await checkout.checkout(TOKEN, Response())
+        assert {row["id"] for row in summary["invoices"]} == {"invoice-a", "invoice-b"}
+        assert summary["amount"] == 350
+        result = await checkout.start_payment(
+            TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-b"]), Response(),
+        )
+        assert result["amount"] == 250
+        assert store.rent_checkouts.rows[0]["selected_invoice_ids"] == ["invoice-b"]
+        assert "rent_checkout_reservation" not in store.invoices.rows[0]
+    asyncio.run(scenario())
+
+
+def test_older_link_keeps_its_original_invoice_scope(store):
+    async def scenario():
+        await send()
+        original = store.rent_checkouts.rows[0]
+        original.pop("permanent_link")
+        store.invoices.rows.append({**store.invoices.rows[0], "id": "invoice-b"})
+        store.rent_checkouts.rows.append({
+            **original, "id": "newer", "token_hash": checkout._hash("b" * 32),
+            "created_at": original["created_at"] + timedelta(seconds=1),
+        })
+        summary = await checkout.checkout(TOKEN, Response())
+        assert [row["id"] for row in summary["invoices"]] == ["invoice-a"]
+        with pytest.raises(HTTPException) as error:
+            await checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-b"]), Response())
+        assert error.value.status_code == 400
+    asyncio.run(scenario())
+
+
+def test_newly_discovered_invoice_does_not_override_another_checkout_reservation(store):
+    async def scenario():
+        await send()
+        store.invoices.rows.append({
+            **store.invoices.rows[0], "id": "invoice-b", "rent_checkout_reservation": "other-attempt",
+        })
+        with pytest.raises(HTTPException) as error:
+            await checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-b"]), Response())
+        assert error.value.status_code == 409
+        assert store.invoices.rows[1]["rent_checkout_reservation"] == "other-attempt"
+        assert store.rent_checkouts.rows[0]["status"] == "open"
+        checkout.mope._create_request.assert_not_awaited()
+    asyncio.run(scenario())
+
+
+def test_latest_paid_link_can_continue_with_a_new_invoice(store):
+    async def scenario():
+        await send()
+        link = store.rent_checkouts.rows[0]
+        link.update({
+            "status": "paid", "method": "mope", "provider_id": "provider-a", "attempt_id": "attempt-a",
+            "payment_id": "payment-a", "receipt_number": "B001", "live_update_sent": True,
+            "selected_invoice_ids": ["invoice-a"], "invoice_snapshot": [{"id": "invoice-a"}],
+        })
+        store.invoices.rows[0]["paid_amount"] = 100
+        store.invoices.rows.append({**store.invoices.rows[0], "id": "invoice-b", "paid_amount": 0, "amount": 75})
+        summary = await checkout.checkout(TOKEN, Response())
+        assert summary["status"] == "paid" and summary["can_continue"] is True
+        result = await checkout.continue_checkout(TOKEN, Response())
+        assert result["status"] == "open" and result["amount"] == 75
+        assert [row["id"] for row in result["invoices"]] == ["invoice-b"]
+        assert store.rent_checkouts.rows[0]["completed_payments"][0]["payment_id"] == "payment-a"
+    asyncio.run(scenario())
+
+
+def test_latest_link_does_not_guess_unknown_balance_but_preserves_paid_receipt(store):
+    async def scenario():
+        await send()
+        store.invoices.rows.append({**store.invoices.rows[0], "id": "unknown", "paid_amount": None})
+        with pytest.raises(HTTPException) as error:
+            await checkout.checkout(TOKEN, Response())
+        assert error.value.status_code == 409
+        link = store.rent_checkouts.rows[0]
+        link.update({"status": "paid", "live_update_sent": True, "receipt_number": "B001"})
+        summary = await checkout.checkout(TOKEN, Response())
+        assert summary["status"] == "paid" and summary["receipt_number"] == "B001"
+        assert summary["remaining_invoices_unavailable"] and not summary["can_continue"]
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("changes", [
+    {"amount": float("nan")}, {"paid_amount": float("inf")}, {"amount": None},
+])
+def test_latest_link_rejects_invalid_invoice_balances(store, changes):
+    asyncio.run(send())
+    store.invoices.rows.append({**store.invoices.rows[0], "id": "invalid", **changes})
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(checkout.checkout(TOKEN, Response()))
+    assert error.value.status_code == 409
+    assert "saldo" in error.value.detail
 
 
 @pytest.mark.parametrize("change", ["missing", "archived", "other-company"])
@@ -1193,7 +1545,7 @@ def test_pending_uni5pay_shows_current_invoice_balance_and_hides_old_link_when_l
     asyncio.run(send())
     link = store.rent_checkouts.rows[0]
     link.update({
-        "status": "pending", "method": "uni5pay_link", "amount_cents": 10000,
+        "status": "pending", "method": "uni5pay_link", "provider_id": "provider-old", "amount_cents": 10000,
         "payment": {"url": "https://payment.uni5pay.sr/example", "mode": "test"},
     })
     store.invoices.rows[0]["paid_amount"] = paid_amount
@@ -1209,8 +1561,24 @@ def test_pending_uni5pay_shows_current_invoice_balance_and_hides_old_link_when_l
     else:
         assert result["payment"]["url"] == "https://payment.uni5pay.sr/example"
         assert "payment_link_hidden_reason" not in result
+        assert result["can_start_new_payment"] is True
     assert result["payment"]["mode"] == "test"
     assert link["status"] == "pending"
+
+
+def test_pending_uni5pay_hides_old_link_when_invoice_balance_increases(store):
+    asyncio.run(send())
+    link = store.rent_checkouts.rows[0]
+    link.update({
+        "status": "pending", "method": "uni5pay_link", "provider_id": "provider-old", "amount_cents": 10000,
+        "payment": {"url": "https://payment.uni5pay.sr/example"},
+    })
+    store.invoices.rows[0]["amount"] = 120
+    result = asyncio.run(checkout._summary(copy.deepcopy(link)))
+    assert result["current_invoice_amount"] == 120
+    assert result["payment_link_hidden_reason"] == "balance_changed"
+    assert "url" not in result["payment"]
+    assert result["can_start_new_payment"] is True
 
 
 @pytest.mark.parametrize("cash_amount,legacy", [(40, False), (100, False), (40, True)])
@@ -1254,7 +1622,8 @@ def test_cash_retires_uni5pay_and_keeps_same_checkout_for_remaining_balance(stor
     asyncio.run(scenario())
 
 
-def test_existing_lower_balance_can_be_retired_once_without_sending_sms(store, monkeypatch):
+@pytest.mark.parametrize("paid_amount", [0, 40])
+def test_existing_uni5pay_can_be_retired_once_without_sending_sms(store, monkeypatch, paid_amount):
     async def scenario():
         checkout._methods.return_value = [{"id": "uni5pay_link", "label": "Uni5Pay+"}]
         monkeypatch.setattr(checkout.uni5pay, "_create_request", AsyncMock(return_value={
@@ -1263,16 +1632,36 @@ def test_existing_lower_balance_can_be_retired_once_without_sending_sms(store, m
         checkout._provider_tx.return_value = {"status": "pending", "original_amount": "100.00", "currency": "SRD"}
         await send()
         await start("uni5pay_link")
-        with pytest.raises(HTTPException) as error:
-            await checkout.new_payment(TOKEN, Response())
-        assert error.value.status_code == 409
-        store.invoices.rows[0]["paid_amount"] = 40
+        store.invoices.rows[0]["paid_amount"] = paid_amount
         result = await checkout.new_payment(TOKEN, Response())
-        assert result["status"] == "open" and result["amount"] == 60
+        assert result["status"] == "open" and result["amount"] == 100 - paid_amount
         assert result["has_previous_uni5pay"]
         assert (await checkout.new_payment(TOKEN, Response()))["status"] == "open"
         assert len(store.rent_checkouts.rows[0]["superseded_attempts"]) == 1
         assert _deps.send_company_sms.await_count == 1
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", ["provider", "settled"])
+def test_new_payment_keeps_existing_attempt_when_unsafe(store, monkeypatch, failure):
+    async def scenario():
+        checkout._methods.return_value = [{"id": "uni5pay_link", "label": "Uni5Pay+"}]
+        create = AsyncMock(return_value={"id": "provider-old", "payment_link": "https://payment.uni5pay.sr/old"})
+        monkeypatch.setattr(checkout.uni5pay, "_create_request", create)
+        await send()
+        await start("uni5pay_link")
+        if failure == "provider":
+            checkout._provider_tx.side_effect = HTTPException(502, "Provider niet bereikbaar")
+        else:
+            checkout._provider_tx.return_value = {"status": "pending", "original_amount": "100.00", "currency": "SRD"}
+            store.invoices.rows[0]["paid_amount"] = 100
+        with pytest.raises(HTTPException) as error:
+            await checkout.new_payment(TOKEN, Response())
+        assert error.value.status_code == (502 if failure == "provider" else 409)
+        link = store.rent_checkouts.rows[0]
+        assert link["status"] == "pending" and link["provider_id"] == "provider-old"
+        assert not link.get("superseded_attempts")
+        assert create.await_count == 1
     asyncio.run(scenario())
 
 
@@ -1286,6 +1675,7 @@ def test_expired_checkout_still_warns_and_serializes_cash_against_earlier_reques
         await start("uni5pay_link")
         link = copy.deepcopy(store.rent_checkouts.rows[0])
         await checkout._retire_uni5pay_attempt(link, "pending")
+        store.rent_checkouts.rows[0].pop("permanent_link")
         store.rent_checkouts.rows[0]["expires_at"] = checkout._now() - timedelta(seconds=1)
         link = await checkout._expire_superseded_reservations(copy.deepcopy(store.rent_checkouts.rows[0]))
         assert link["superseded_reservations_released"]
@@ -1381,8 +1771,10 @@ def test_failed_replacement_restores_only_original_reservations(store, monkeypat
         with pytest.raises(HTTPException) as error:
             await checkout.start_payment(TOKEN, checkout.StartIn(
                 method="uni5pay_link", invoice_ids=["invoice-a", "invoice-b", "invoice-c"],
+                acknowledge_previous_payment=True,
             ), Response())
         assert error.value.status_code == 409
+        assert "Neem contact op met uw verhuurder" in error.value.detail
         assert store.rent_checkouts.rows[0]["status"] == "open"
         assert store.invoices.rows[0]["rent_checkout_reservation"] == old_attempt
         assert "rent_checkout_reservation" not in store.invoices.rows[1]
@@ -1452,7 +1844,7 @@ def test_new_payment_remains_available_for_other_original_invoices(store):
     asyncio.run(send())
     link = store.rent_checkouts.rows[0]
     link.update({
-        "status": "pending", "method": "uni5pay_link", "amount_cents": 10000,
+        "status": "pending", "method": "uni5pay_link", "provider_id": "provider-old", "amount_cents": 10000,
         "invoice_ids": ["invoice-a", "invoice-b"], "selected_invoice_ids": ["invoice-a"],
         "payment": {"url": "https://payment.uni5pay.sr/example"},
     })
@@ -1677,7 +2069,8 @@ def test_selected_payments_reuse_link_without_reusing_booking_identity(store, mo
     assert asyncio.run(checkout._summary(paid))["can_continue"] is True
     assert first["paid_amount"] == 0 and store.invoices.rows[1]["paid_amount"] == 60
     reopened = asyncio.run(checkout.continue_checkout(TOKEN, Response()))
-    assert reopened["status"] == "open" and reopened["amount"] == 40
+    assert reopened["status"] == "open" and reopened["amount"] == 540
+    assert {row["id"] for row in reopened["invoices"]} == {"invoice-a", "outside"}
     assert store.rent_checkouts.rows[0]["completed_payments"][0]["receipt_number"] == "B001"
 
     second = asyncio.run(checkout.start_payment(TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-a"]), Response()))
@@ -1746,6 +2139,7 @@ def test_late_provider_response_does_not_expose_link_after_checkout_enters_revie
 def test_verified_payment_books_once_even_after_link_expires(store):
     asyncio.run(send())
     asyncio.run(start())
+    store.rent_checkouts.rows[0].pop("permanent_link")
     store.rent_checkouts.rows[0]["expires_at"] = checkout._now() - checkout.timedelta(days=1)
     checkout._provider_tx.return_value["status"] = "paid"
     async def sync_twice():
@@ -1831,6 +2225,22 @@ def test_cancelled_payment_releases_invoice_reservation(store):
     assert "rent_checkout_reservation" not in store.invoices.rows[0]
     _deps.book_rent_checkout.assert_not_awaited()
     _deps.broadcast_company_event.assert_not_awaited()
+
+
+def test_confirmed_cancelled_payment_can_restart_on_same_permanent_link(store):
+    async def scenario():
+        await send()
+        await start()
+        checkout._provider_tx.return_value["status"] = "cancelled"
+        failed = await checkout.checkout(TOKEN, Response())
+        assert failed["status"] == "failed" and failed["can_retry"]
+        result = await checkout.continue_checkout(TOKEN, Response())
+        assert result["status"] == "open"
+        assert store.rent_checkouts.rows[0]["token_hash"] == checkout._hash(TOKEN)
+        assert "failure_confirmed" not in store.rent_checkouts.rows[0]
+        assert "rent_checkout_reservation" not in store.invoices.rows[0]
+        assert not _deps.book_rent_checkout.await_count
+    asyncio.run(scenario())
 
 
 def test_unconfirmed_payment_does_not_publish_a_live_update(store):
@@ -1920,6 +2330,7 @@ def test_methods_require_company_license_and_exclude_direct_qr(store, monkeypatc
     methods = asyncio.run(METHODS("company-a", "SRD"))
     assert {method["id"] for method in methods} == {"creditcard", "ideal", "mope", "uni5pay_link"}
     assert "uni5pay_link" not in {method["id"] for method in asyncio.run(METHODS("company-a", "EUR"))}
+    assert "uni5pay_link" not in {method["id"] for method in asyncio.run(METHODS("company-a", "USD"))}
     _deps.company_has_plan_feature.return_value = False
     assert asyncio.run(METHODS("company-a", "SRD")) == []
     checkout.cards._cfg_doc.assert_awaited_with("company-a")
@@ -2390,6 +2801,7 @@ def reminder_function(store):
         "_messente_or_400": AsyncMock(return_value={}), "_brand_name_of": AsyncMock(return_value="Landlord A"),
         "_tenant_sms_identity": AsyncMock(return_value="Private tenant"),
         "_messente_send": send_plain, "whatsapp_variables": lambda *args: {}, "_public_url": lambda path: path,
+        "Decimal": Decimal, "InvalidOperation": InvalidOperation,
     }
     return server_function("tenant_payment_reminder", namespace), send_plain
 
@@ -4182,7 +4594,9 @@ def test_verified_checkout_uses_real_invoice_allocation_and_preserves_every_cent
         {**first, "id": "not-selected", "amount": 700, "period_month": 10},
     ])
     asyncio.run(checkout.send_checkout(checkout.CheckoutIn(invoice_ids=["invoice-a", "invoice-b"]), USER))
-    asyncio.run(start())
+    asyncio.run(checkout.start_payment(
+        TOKEN, checkout.StartIn(method="mope", invoice_ids=["invoice-a", "invoice-b"]), Response(),
+    ))
     for row, amount in zip(store.invoices.rows[:2], paid_amounts):
         row.update({"paid_amount": amount, "status": "paid" if amount == row["amount_due"] else "partial"})
     published = []

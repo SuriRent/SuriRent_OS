@@ -30,6 +30,7 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
   const [documentId, setDocumentId] = useState('');
   const [message, setMessage] = useState('');
   const [includePaymentLink, setIncludePaymentLink] = useState(true);
+  const [paymentCurrency, setPaymentCurrency] = useState('');
   const [error, setError] = useState('');
   const [sent, setSent] = useState('');
   const [sending, setSending] = useState(false);
@@ -44,6 +45,10 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
 
   const count = smsLength(message);
   const documents = action === 'invoice' ? data?.invoices : data?.payments;
+  const currencies = [...new Set((data?.invoices || [])
+    .filter((invoice) => Number(invoice.amount_due ?? invoice.amount ?? 0) > Number(invoice.paid_amount ?? 0))
+    .map((invoice) => invoice.currency || 'SRD'))];
+  const selectedCurrency = paymentCurrency || currencies[0];
   const needsDocument = action === 'invoice' || action === 'receipt';
   const canSend = Boolean(data?.tenant?.phone) && !sending
     && (!needsDocument || !!documentId)
@@ -58,6 +63,8 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
         action, document_id: needsDocument ? documentId : null,
         message: action === 'message' ? message : '',
         ...(action === 'reminder' ? { include_payment_link: includePaymentLink } : {}),
+        ...(action === 'reminder' && includePaymentLink && currencies.length > 1
+          ? { payment_currency: selectedCurrency } : {}),
       });
       setSent('SMS aangenomen door BudgetSMS. De aflevering is nog niet bevestigd.');
       if (action === 'message') setMessage('');
@@ -135,8 +142,16 @@ export default function KioskTenantSms({ apartment, onClose, Shell }) {
                 </label>
                 <p className="mt-2 text-xs text-slate-600">
                   De huurder kan direct online betalen met uw geactiveerde betaalmethoden.
-                  De link is zeven dagen geldig. Het bericht mag maximaal twee SMS-delen zijn.
+                  De persoonlijke link blijft geldig totdat deze wordt ingetrokken. Het bericht mag maximaal twee SMS-delen zijn.
                 </p>
+                {includePaymentLink && currencies.length > 1 && <label className="mt-3 block text-xs font-bold">
+                  Valuta van het bedrag in de SMS
+                  <select aria-label="Valuta van het bedrag in de SMS" value={selectedCurrency} disabled={sending}
+                    onChange={(event) => setPaymentCurrency(event.target.value)} className="mt-1 block w-full rounded-lg border p-2">
+                    {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+                  </select>
+                  <span className="mt-1 block font-normal">De link toont ook de overige valuta.</span>
+                </label>}
               </div>
             </div>
           )}

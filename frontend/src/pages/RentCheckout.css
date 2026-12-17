@@ -261,6 +261,48 @@ body.rent-checkout-page {
   overflow-wrap: anywhere;
 }
 
+.rent-checkout-currencies {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.rent-checkout-currencies h2 {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.rent-checkout-currencies p {
+  color: #88500a;
+  font-size: 12px;
+}
+
+.rent-checkout-currency {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 12px;
+}
+
+.rent-checkout-currency div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.rent-checkout-currency span {
+  color: #516077;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rent-checkout-currency button {
+  flex: none;
+}
+
 .rent-checkout-list-heading {
   display: flex;
   align-items: center;
@@ -638,6 +680,14 @@ body.rent-checkout-page {
 .rent-checkout-status-warning {
   background: #fffbeb;
   color: #92400e;
+}
+
+.rent-checkout-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+  cursor: pointer;
 }
 
 .rent-checkout-status h2 {
