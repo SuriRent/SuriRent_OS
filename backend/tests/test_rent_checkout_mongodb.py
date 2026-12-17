@@ -15,8 +15,223 @@ from pymongo.errors import DuplicateKeyError
 
 from models import PaymentIn
 from payment_plans import _build_pay_core
+import payment_audit
 from test_rent_checkout import server_function
 from routes import _deps, rent_checkout as checkout
+
+
+@pytest.mark.parametrize("order", ["old-before-new", "paid-before-start", "old-first", "new-first",
+                                  "concurrent", "full-cash", "inflight-before-cash", "double-start",
+                                  "legacy-new-first", "different-checkout"])
+def test_replaced_uni5pay_attempts_with_real_mongodb(monkeypatch, order):
+    url = os.environ.get("TEST_MONGO_URL")
+    if not url:
+        pytest.skip("TEST_MONGO_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_URL must point to a local test database")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, serverSelectionTimeoutMS=5000)
+        name = f"surirent_checkout_test_{uuid.uuid4().hex}"
+        db = client[name]
+        now = checkout._now()
+        token = "b" * 32
+        try:
+            await db.payments.create_index("rent_checkout_id", unique=True, sparse=True)
+            await db.rent_checkouts.create_index("id", unique=True)
+            await db.rent_checkouts.create_index("token_hash", unique=True)
+            await db.tenants.insert_one({"id": "tenant", "company_id": "company", "apartment_id": "apartment"})
+            await db.companies.insert_one({"id": "company", "name": "Test"})
+            await db.invoices.insert_one({
+                "id": "invoice", "company_id": "company", "tenant_id": "tenant",
+                "currency": "SRD", "amount": 100.0, "paid_amount": 0.0, "status": "open",
+                "invoice_number": "F001", "period_month": 1, "period_year": 2026,
+            })
+            await db.rent_checkouts.insert_one({
+                "id": "link", "token_hash": checkout._hash(token), "status": "open",
+                "company_id": "company", "tenant_id": "tenant", "currency": "SRD",
+                "invoice_ids": ["invoice"], "invoice_snapshot": [], "amount_cents": 10000,
+                "created_at": now, "expires_at": now + timedelta(days=7),
+            })
+            monkeypatch.setattr(_deps, "db", db)
+            monkeypatch.setattr(_deps, "enrich_rent_invoices", AsyncMock(side_effect=lambda rows: rows))
+            monkeypatch.setattr(_deps, "broadcast_company_event", AsyncMock())
+            monkeypatch.setattr(checkout, "_methods", AsyncMock(return_value=[{"id": "uni5pay_link", "label": "Uni5Pay+"}]))
+            monkeypatch.setattr(checkout, "_origin", lambda: "https://app.example.test")
+            monkeypatch.setattr(checkout.uni5pay, "consume_uni5pay_payment", AsyncMock())
+            provider_ids = iter(["old-provider", "new-provider"])
+            statuses = {"old-provider": "pending", "new-provider": "pending"}
+            provider_entered, release_provider = asyncio.Event(), asyncio.Event()
+
+            async def create_provider(*args, **kwargs):
+                provider_id = next(provider_ids)
+                return {"id": provider_id, "payment_link": f"https://payment.uni5pay.sr/{provider_id}"}
+
+            async def current_provider(link):
+                if order == "inflight-before-cash" and link["provider_id"] == "old-provider":
+                    provider_entered.set()
+                    await release_provider.wait()
+                return {"status": statuses[link["provider_id"]], "original_amount": str(link["amount_cents"] / 100),
+                        "currency": "SRD"}
+
+            async def old_provider(link, attempt):
+                return {"status": statuses[attempt["provider_id"]], "original_amount": str(attempt["amount_cents"] / 100),
+                        "currency": "SRD"}
+
+            monkeypatch.setattr(checkout.uni5pay, "_create_request", AsyncMock(side_effect=create_provider))
+            monkeypatch.setattr(checkout, "_provider_tx", AsyncMock(side_effect=current_provider))
+            monkeypatch.setattr(checkout, "_superseded_provider_tx", AsyncMock(side_effect=old_provider))
+            context = {
+                "db": db, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
+                "Optional": Optional, "List": List, "asyncio": asyncio, "payment_audit": payment_audit,
+                "_next_receipt_number": AsyncMock(side_effect=lambda: uuid.uuid4().hex),
+                "new_id": lambda: uuid.uuid4().hex, "iso": lambda date: date.isoformat(),
+                "now_utc": checkout._now, "_notify_tenant_payment": AsyncMock(),
+                "_reconcile_power_after_payment": AsyncMock(),
+                "_sync_plan_installments_with_invoice": AsyncMock(),
+            }
+            for function in ("_apply_payment_to_invoice", "_allocate_payment_to_invoices",
+                             "_create_payment_doc", "_book_rent_checkout"):
+                server_function(function, context)
+            monkeypatch.setattr(_deps, "book_rent_checkout", context["_book_rent_checkout"])
+            await checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response())
+            if order == "legacy-new-first":
+                await db.rent_checkouts.update_one({"id": "link"}, {"$unset": {"attempt_id": ""}})
+                await db.invoices.update_one({"id": "invoice"}, {"$set": {"rent_checkout_reservation": "link"}})
+            inflight = None
+            if order == "inflight-before-cash":
+                statuses["old-provider"] = "paid"
+                initial = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                inflight = asyncio.create_task(checkout._sync(initial, force=True))
+                await asyncio.wait_for(provider_entered.wait(), 10)
+            cash_amount = 100 if order == "full-cash" else 40
+            body = PaymentIn(tenant_id="tenant", amount=cash_amount, method="contant", currency="SRD",
+                             invoice_ids=["invoice"], acknowledge_online_payment_risk=True,
+                             cash_request_id="cash-request-0001")
+            async with checkout.cash_payment_claims(body, "company") as reservations:
+                await context["_create_payment_doc"](body, company_id="company", cash_reservations=reservations)
+            link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+            assert link["status"] == "open" and link["superseded_pending"]
+            assert link["superseded_attempts"][0]["provider_id"] == "old-provider"
+            if inflight:
+                release_provider.set()
+                assert (await inflight)["status"] == "open"
+            if order == "different-checkout":
+                await db.rent_checkouts.update_one({"id": "link"}, {"$set": {"expires_at": now - timedelta(seconds=1)}})
+                link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                await checkout._expire_superseded_reservations(link)
+                await db.invoices.update_one({"id": "invoice"}, {"$set": {"rent_checkout_reservation": "other-attempt"}})
+                statuses["old-provider"] = "paid"
+                link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                with pytest.raises(HTTPException) as error:
+                    await checkout._sync_superseded(link)
+                assert error.value.status_code == 502
+                link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                assert link["status"] == "review"
+                await checkout._check_review_providers(link)
+                link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                assert link["review_paid_provider_ids"] == ["old-provider"]
+                assert (await db.invoices.find_one({"id": "invoice"}))["rent_checkout_reservation"] == "other-attempt"
+                checkout.uni5pay.consume_uni5pay_payment.assert_not_awaited()
+                assert await db.payments.count_documents({"method": "uni5pay_link"}) == 0
+                return
+            if order in {"old-before-new", "paid-before-start", "full-cash", "inflight-before-cash"}:
+                statuses["old-provider"] = "paid"
+                if order == "paid-before-start":
+                    with pytest.raises(HTTPException) as error:
+                        if order == "double-start":
+                            await asyncio.gather(
+                                checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response()),
+                                checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response()),
+                            )
+                            assert checkout.uni5pay._create_request.await_count == 2
+                        else:
+                            await checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response())
+                    assert error.value.status_code == 409
+                    assert checkout.uni5pay._create_request.await_count == 1
+                else:
+                    await checkout._sync_superseded(link)
+                assert (await checkout.checkout(token, Response()))["status"] == "settled"
+            else:
+                await checkout.start_payment(token, checkout.StartIn(method="uni5pay_link"), Response())
+                link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                assert link["provider_id"] == "new-provider" and link["amount_cents"] == 6000
+                statuses["old-provider"] = "paid"
+                statuses["new-provider"] = "paid"
+                if order == "old-first":
+                    await checkout._sync_superseded(link)
+                    await checkout._sync(await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0}), force=True)
+                elif order in {"new-first", "legacy-new-first"}:
+                    await checkout._sync(link, force=True)
+                    await checkout._sync_superseded(await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0}))
+                else:
+                    await asyncio.gather(checkout._sync(link, force=True), checkout._sync_superseded(copy.deepcopy(link)))
+                    for _ in range(3):
+                        link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                        await checkout._sync(link, force=True)
+                        link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+                        await checkout._sync_superseded(link)
+            link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+            assert link["superseded_attempts"][0]["status"] == "paid"
+            assert not link["superseded_pending"]
+            payments = await db.payments.find({"method": "uni5pay_link"}).to_list(None)
+            assert len(payments) == (1 if order in {"old-before-new", "paid-before-start", "full-cash", "inflight-before-cash"} else 2)
+            assert len({payment["rent_checkout_id"] for payment in payments}) == len(payments)
+            assert (await db.invoices.find_one({"id": "invoice"}))["paid_amount"] == 100
+            assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == (
+                40 if order in {"old-before-new", "paid-before-start", "inflight-before-cash"} else 100
+            )
+            allocated = sum(allocation["amount"] for payment in payments for allocation in payment.get("allocations", []))
+            assert allocated == 100 - cash_amount
+            assert all(payment.get("duplicate_receipt_state") == "review"
+                       for payment in payments if payment.get("duplicate_receipt_amount"))
+            assert all(not payment.get("credit_remaining") for payment in payments)
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
+def test_review_continues_verifying_a_nonfinal_uni5pay_link_with_real_mongodb(monkeypatch):
+    url = os.environ.get("TEST_MONGO_URL")
+    if not url:
+        pytest.skip("TEST_MONGO_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_URL must point to a local test database")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, serverSelectionTimeoutMS=5000)
+        name = f"surirent_checkout_test_{uuid.uuid4().hex}"
+        db = client[name]
+        try:
+            await db.rent_checkouts.insert_one({
+                "id": "link", "company_id": "company", "tenant_id": "tenant", "status": "review",
+                "currency": "SRD", "method": "uni5pay_link", "provider_id": "provider",
+                "amount_cents": 10000,
+            })
+            await db.kiosk_uni5pay_payments.insert_one({
+                "id": "provider", "company_id": "company", "tenant_id": "tenant",
+                "mode": "test", "method": "link", "provider_method": "link", "status": "failed",
+                "original_amount": "100.00", "currency": "SRD",
+            })
+            monkeypatch.setattr(_deps, "db", db)
+            monkeypatch.setattr(checkout.uni5pay, "_config", AsyncMock(return_value={"test_api_key": "test-key"}))
+            verify = AsyncMock(side_effect=["failed", "paid"])
+            monkeypatch.setattr(checkout.uni5pay.provider, "_verified_provider_status", verify)
+            link = await db.rent_checkouts.find_one({"id": "link"}, {"_id": 0})
+            await checkout._check_review_providers(link)
+            assert (await db.kiosk_uni5pay_payments.find_one({"id": "provider"}))["status"] == "failed"
+            assert not (await db.rent_checkouts.find_one({"id": "link"})).get("review_paid_provider_ids")
+            await checkout._check_review_providers(link)
+            assert (await db.kiosk_uni5pay_payments.find_one({"id": "provider"}))["status"] == "paid"
+            assert (await db.rent_checkouts.find_one({"id": "link"}))["review_paid_provider_ids"] == ["provider"]
+            assert await db.payments.count_documents({}) == 0
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
 
 
 def test_reusable_checkout_with_real_mongodb(monkeypatch):
@@ -241,7 +456,7 @@ def test_cash_and_late_online_debt_with_real_mongodb(monkeypatch):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("kind", ["huur", "termijnen"])
+@pytest.mark.parametrize("kind", ["huur", "legacy-huur", "termijnen"])
 def test_cash_and_late_online_payment_with_real_mongodb(monkeypatch, kind):
     url = os.environ.get("TEST_MONGO_URL")
     if not url:
@@ -263,10 +478,14 @@ def test_cash_and_late_online_payment_with_real_mongodb(monkeypatch, kind):
         }
         link = {
             "id": "link", "company_id": "company", "tenant_id": "tenant", "currency": "SRD",
-            "kind": kind, "status": "pending", "method": "mope", "provider_id": "provider",
+            "kind": "huur" if kind == "legacy-huur" else kind,
+            "status": "pending", "method": "mope", "provider_id": "provider",
             "attempt_id": attempt, "amount_cents": 5000, "invoice_ids": ["invoice"],
             "selected_invoice_ids": ["invoice"], "invoice_snapshot": [], "attempted_at": now,
         }
+        if kind == "legacy-huur":
+            del link["attempt_id"]
+            del link["selected_invoice_ids"]
         if kind == "termijnen":
             link.update({
                 "installment_ids": ["due"],
@@ -338,7 +557,7 @@ def test_cash_and_late_online_payment_with_real_mongodb(monkeypatch, kind):
             try:
                 body.acknowledge_online_payment_risk = False
                 with pytest.raises(HTTPException) as warning:
-                    if kind == "huur":
+                    if kind != "termijnen":
                         async with checkout.cash_payment_claims(body, "company"):
                             pytest.fail("Cash requires explicit confirmation")
                     else:
@@ -347,7 +566,7 @@ def test_cash_and_late_online_payment_with_real_mongodb(monkeypatch, kind):
                 assert warning.value.detail["code"] == "online_payment_risk"
                 assert await db.payments.count_documents({}) == 0
                 body.acknowledge_online_payment_risk = True
-                if kind == "huur":
+                if kind != "termijnen":
                     async with checkout.cash_payment_claims(body, "company") as reservations:
                         await context["_create_payment_doc"](body, company_id="company", cash_reservations=reservations)
                     with pytest.raises(HTTPException, match="al geregistreerd"):

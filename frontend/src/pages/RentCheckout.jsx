@@ -7,7 +7,8 @@ import { createRentCheckoutReceipt } from '../lib/rentCheckoutReceipt';
 import { StripePayElements } from '../components/StripePayElements';
 import './RentCheckout.css';
 
-const waiting = (status) => ['pending', 'creating', 'processing'].includes(status);
+const waiting = (status) => ['pending', 'creating', 'processing', 'cash_processing', 'retiring',
+  'previous_processing', 'releasing_expired'].includes(status);
 const noCache = { headers: { 'Cache-Control': 'no-cache' } };
 
 export default function RentCheckout() {
@@ -60,8 +61,10 @@ export default function RentCheckout() {
       setSelectedIds(data.invoices.filter((invoice) => invoice.remaining_amount > 0).map((invoice) => invoice.id));
     }
     if (data?.status === 'open') {
+      const preferredMethod = data.has_previous_uni5pay
+        ? data.methods.find((method) => method.id === 'uni5pay_link')?.id : null;
       setSelectedMethod((current) => data.methods.some((method) => method.id === current)
-        ? current : data.methods[0]?.id || '');
+        ? current : preferredMethod || data.methods[0]?.id || '');
     }
   }, [data]);
 
@@ -137,6 +140,18 @@ export default function RentCheckout() {
     } finally { setBusy(false); }
   };
 
+  const newPayment = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { data: result } = await api.post(`${endpoint}/new-payment`);
+      setData(result);
+    } catch (err) {
+      setError(formatError(err, 'Het afsluiten van het oude betaalverzoek is niet bevestigd. Betaal niet opnieuw.'));
+    } finally { setBusy(false); }
+  };
+
   const saveReceipt = async () => {
     setReceiptError('');
     try {
@@ -160,11 +175,13 @@ export default function RentCheckout() {
   const debt = data?.kind === 'restschuld';
   const installments = data?.kind === 'termijnen';
   const selecting = data?.status === 'open' && !debt && !installments;
+  const currentInvoiceAmount = data?.current_invoice_amount;
+  const hasCurrentInvoices = Array.isArray(data?.current_invoices) && Number.isFinite(currentInvoiceAmount);
   const selectedAmount = selecting
     ? data.invoices.reduce((sum, invoice) => sum + (selectedIds.includes(invoice.id) ? Math.round(invoice.remaining_amount * 100) : 0), 0) / 100
-    : data?.amount;
+    : hasCurrentInvoices ? currentInvoiceAmount : data?.amount;
   const inactive = ['failed', 'review', 'settled'].includes(data?.status);
-  const paymentUrl = data?.payment?.url || data?.payment?.redirect_url;
+  const paymentUrl = data?.payment_link_hidden_reason ? null : (data?.payment?.url || data?.payment?.redirect_url);
   const method = data?.methods?.find((item) => item.id === selectedMethod);
   const formattedAmount = data ? fmtMoney(selectedAmount, data.currency) : '';
 
@@ -213,7 +230,8 @@ export default function RentCheckout() {
 
           <div className={`rent-checkout-total${formattedAmount.length > 11 ? ' rent-checkout-total-long' : ''}`}>
             <span className="rent-checkout-total-icon"><House aria-hidden="true" /></span>
-            <div><span>{paid ? 'Betaald bedrag' : 'Te betalen'}</span>
+            <div><span>{paid ? 'Betaald bedrag' : hasCurrentInvoices ? 'Actueel openstaand'
+              : data.payment_link_hidden_reason === 'invoice_unavailable' ? 'Bedrag oude betaallink' : 'Te betalen'}</span>
               <strong>{formattedAmount}</strong>
             </div>
           </div>
@@ -221,6 +239,10 @@ export default function RentCheckout() {
           <div className="rent-checkout-invoices">
             {debt && <p className="rent-checkout-description">Restschuld na vertrek, inclusief de borgverrekening.</p>}
             {installments && <p className="rent-checkout-description">Alleen achterstallige termijnen zijn opgenomen; toekomstige termijnen niet.</p>}
+            {hasCurrentInvoices && <p className="rent-checkout-description">Actuele stand van de facturen bij deze betaling.</p>}
+            {data.payment_link_hidden_reason === 'invoice_unavailable' && <p className="rent-checkout-description">
+              De actuele factuurstand kon niet worden gecontroleerd; hieronder staat de oorspronkelijke stand.
+            </p>}
             {selecting && <div className="rent-checkout-list-heading">
               <h2><FileText aria-hidden="true" /> Kies de facturen die u wilt betalen</h2>
               <button type="button" disabled={busy} onClick={() =>
@@ -236,7 +258,7 @@ export default function RentCheckout() {
                 </div>
                 {!paid && <strong className="rent-checkout-invoice-amount">{fmtMoney(item.amount, data.currency)}</strong>}
               </div>)}
-              {data.invoices.map((invoice) => <label key={invoice.id} className="rent-checkout-invoice">
+              {(hasCurrentInvoices ? data.current_invoices : data.invoices).map((invoice) => <label key={invoice.id} className="rent-checkout-invoice">
                 {selecting && <input type="checkbox" className="rent-checkout-checkbox"
                   checked={selectedIds.includes(invoice.id)} disabled={busy || invoice.remaining_amount <= 0}
                   onChange={(event) => {
@@ -288,7 +310,13 @@ export default function RentCheckout() {
               Deze betaling is geannuleerd of verlopen. Vraag uw verhuurder om een nieuwe betaallink.
             </p>}
             {data.status === 'open' && <div className="rent-checkout-methods">
-              <h2><CreditCard aria-hidden="true" /> Kies uw betaalmethode</h2>
+              {data.has_previous_uni5pay && <p role="status" className="rent-checkout-status rent-checkout-status-warning">
+                Uw contante betaling is verwerkt en het openstaande saldo is bijgewerkt.
+                {data.previous_uni5pay_pending && <> Een eerder geopende Uni5Pay-pagina kan nog actief zijn; gebruik die niet.</>}
+                {' '}Kies hieronder een nieuwe betaling voor het restbedrag.
+              </p>}
+              <h2><CreditCard aria-hidden="true" /> {data.has_previous_uni5pay
+                ? 'Nieuwe betaling voor het resterende bedrag' : 'Kies uw betaalmethode'}</h2>
               {selecting && !selectedIds.length && <p role="alert" className="rent-checkout-description">Selecteer minimaal één openstaande factuur.</p>}
               {!data.methods.length && <p role="alert" className="rent-checkout-description">
                 Er zijn momenteel geen online betaalmethoden beschikbaar. Neem contact op met uw verhuurder.
@@ -312,16 +340,26 @@ export default function RentCheckout() {
               {data.methods.length > 0 && <button type="button" className="rent-checkout-pay"
                 disabled={busy || !method || (selecting && !selectedIds.length)} onClick={() => start(selectedMethod)}>
                 {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Lock aria-hidden="true" />}
-                <span>{method ? `Betalen met ${method.label}` : 'Kies een betaalmethode'}</span>
+                <span>{method ? (data.has_previous_uni5pay && method.id === 'uni5pay_link'
+                  ? 'Nieuwe Uni5Pay-betaallink voor restbedrag'
+                  : `${data.has_previous_uni5pay ? 'Nieuwe betaling voor restbedrag met' : 'Betalen met'} ${method.label}`)
+                  : 'Kies een betaalmethode'}</span>
                 <ArrowRight aria-hidden="true" />
               </button>}
             </div>}
             {!paid && !inactive && data.status !== 'open' && <div className="rent-checkout-pending">
-              <p role="status">Uw bestaande betaling wordt gecontroleerd. Start geen tweede betaling.</p>
+              {data.payment_link_hidden_reason === 'lower_balance' ? <p role="alert" className="rent-checkout-status rent-checkout-status-warning">
+                Uw openstaande bedrag is gewijzigd. De bestaande Uni5Pay-link vraagt nog {fmtMoney(data.amount, data.currency)}.
+                Gebruik die link niet. Een eerder geopende Uni5Pay-pagina kan nog actief zijn.
+              </p> : data.payment_link_hidden_reason === 'invoice_unavailable' ? <p role="alert" className="rent-checkout-status rent-checkout-status-warning">
+                De actuele factuurstand is niet beschikbaar. Betaal niet opnieuw en neem contact op met uw verhuurder.
+              </p> : <p role="status">Uw bestaande betaling wordt gecontroleerd. Start geen tweede betaling.</p>}
               {data.payment?.mode === 'test' && <p className="rent-checkout-test-badge">Testmodus</p>}
               {paymentUrl && <a href={paymentUrl} rel="noreferrer noopener" className="rent-checkout-pay">
                 Verder met bestaande betaling <ArrowRight aria-hidden="true" />
               </a>}
+              {data.can_start_new_payment && <button type="button" onClick={newPayment} disabled={busy}
+                className="rent-checkout-pay">Nieuwe betaling voorbereiden <ArrowRight aria-hidden="true" /></button>}
               {data.payment?.client_secret && !paymentUrl && <StripePayElements
                 publishableKey={data.payment.publishable_key} clientSecret={data.payment.client_secret}
                 amountLabel={fmtMoney(data.payment.amount_eur_cents / 100, 'EUR')}
