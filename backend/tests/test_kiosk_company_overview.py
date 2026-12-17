@@ -52,7 +52,36 @@ def test_company_overview_counts_only_net_open_balances_by_currency(monkeypatch)
     match = paid.await_args.args[1][0]["$match"]
     assert match["company_id"] == "company-a"
     assert match["status"] == "approved"
+    assert match["method"] == {"$ne": "borgverrekening"}
     assert match["paid_at"] == {"$gte": "2026-11-01T03:00:00+00:00", "$lt": "2026-12-01T03:00:00+00:00"}
+
+
+def test_company_overview_excludes_deposit_settlement_from_received_amount(monkeypatch):
+    import server
+
+    payments = [
+        {"status": "approved", "method": "contant", "currency": "SRD", "amount": 200},
+        {"status": "approved", "method": "borgverrekening", "currency": "SRD", "amount": 100},
+    ]
+
+    async def aggregate(_, pipeline):
+        match = pipeline[0]["$match"]
+        rows = [p for p in payments if p["status"] == match["status"]
+                and p["method"] != match.get("method", {}).get("$ne")]
+        return {"SRD": {"total": sum(p["amount"] for p in rows), "count": len(rows)}}
+
+    empty_cursor = SimpleNamespace(to_list=AsyncMock(return_value=[]))
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        companies=SimpleNamespace(find_one=AsyncMock(return_value={})),
+        company_settings=SimpleNamespace(find_one=AsyncMock(return_value=None)),
+        invoices=SimpleNamespace(find=Mock(return_value=empty_cursor)),
+        payments=SimpleNamespace(),
+        kasgeld=SimpleNamespace(find=Mock(return_value=SimpleNamespace(sort=Mock(return_value=empty_cursor)))),
+    ))
+    monkeypatch.setattr(server, "_agg_by_currency", aggregate)
+    monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 12, 17, tzinfo=timezone.utc))
+    result = asyncio.run(server.kiosk_company_overview(session={"company_id": "company-a"}))
+    assert result["paid"] == {"SRD": 200}
 
 
 def test_company_overview_details_scopes_and_groups_real_balances(monkeypatch):
@@ -114,7 +143,11 @@ def test_company_overview_details_scopes_and_groups_real_balances(monkeypatch):
     match = payments.aggregate.call_args.args[0][0]["$match"]
     assert match["company_id"] == "company-a"
     assert match["status"] == "approved"
+    assert match["method"] == {"$ne": "borgverrekening"}
     assert match["paid_at"] == {"$gte": "2026-11-01T03:00:00+00:00", "$lt": "2026-12-01T03:00:00+00:00"}
+    assert payments.find.call_args_list[0].args[0]["method"] == {"$ne": "borgverrekening"}
+    assert all(call.args[1][0]["$match"]["method"] == {"$ne": "borgverrekening"}
+               for call in aggregate.await_args_list)
     for collection in (db.apartments, db.locations, db.invoices, db.tenants):
         assert collection.find.call_args.args[0]["company_id"] == "company-a"
     assert payments.find.call_args.args[0]["company_id"] == "company-a"

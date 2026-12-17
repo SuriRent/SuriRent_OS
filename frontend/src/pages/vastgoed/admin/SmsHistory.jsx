@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FxEmpty, FxRow } from '../../../components/KioskFx';
 import { Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
@@ -45,8 +45,10 @@ const statusGroup = (status) => (
 );
 
 const smsDate = (date) => date ? new Date(date).toLocaleString('nl-NL') : '—';
+const smsTitle = (item) => [item.apartment_number && `Appartement ${item.apartment_number}`, item.purpose || 'SMS-bericht'].filter(Boolean).join(' · ');
+const HISTORY_PAGE_SIZE = 100;
 
-function SmsDesktop({ items, loading, error, load, filter, setFilter, query, setQuery, page, setPage, refreshStatus, refreshing, selected, toggle, deleteSelected, deleting }) {
+function SmsDesktop({ items, loading, error, load, hasMore, loadOlder, filter, setFilter, query, setQuery, page, setPage, refreshStatus, refreshing, selected, toggle, toggleLoaded, deleteSelected, deleting }) {
   const term = query.trim().toLowerCase();
   const rows = items.filter((item) => (filter === 'all' || statusGroup(item.status) === filter)
     && (!term || `${item.purpose || ''} ${item.to || ''} ${item.apartment_number || ''} ${item.message || ''} ${LABELS[item.status] || 'Status onbekend'} ${item.created_at ? smsDate(item.created_at) : ''}`.toLowerCase().includes(term)));
@@ -79,8 +81,8 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
         className={`min-h-11 rounded-xl px-4 text-sm font-bold ${filter === id ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-700'}`}>
         {label} <span>{total}</span></button>)}
     </div>
-    <p className="text-xs text-slate-500">De laatste 100 SMS-berichten van dit bedrijf. Alleen berichten vanaf de invoering van dit overzicht worden getoond.</p>
-    <DeleteSelected selected={selected} deleting={deleting} onDelete={deleteSelected} />
+    <HistoryNotice items={items} />
+    <DeleteSelected items={items} selected={selected} deleting={deleting} onToggleLoaded={toggleLoaded} onDelete={deleteSelected} />
     {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
     {loading && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
     {!loading && !error && <>
@@ -89,23 +91,47 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
       </div>
       {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="sms-empty">{items.length ? 'Geen SMS-berichten gevonden.' : 'Nog geen SMS-berichten.'}</p>}
       <KioskTablePagination count={rows.length} page={currentPage} setPage={setPage} unit="SMS-berichten" label="Pagina's SMS-berichten" />
+      <LoadOlder hasMore={hasMore} loading={loading} onLoad={loadOlder} />
     </>}
   </section>;
 }
 
-function DeleteSelected({ selected, deleting, onDelete }) {
-  return selected.length > 0 && <button type="button" onClick={onDelete} disabled={deleting}
-    className="rounded-xl bg-red-50 px-4 py-2 text-sm font-bold text-red-700 disabled:opacity-50">
-    {deleting ? 'Verwijderen…' : `${selected.length} geselecteerd verwijderen`}
+function HistoryNotice({ items }) {
+  return <p className="text-xs text-slate-500">
+    Alleen opgeslagen SMS-berichten worden getoond. Zoeken en filters gelden voor geladen berichten.{' '}
+    Berichten kunnen persoonlijke links, pincodes en herstelcodes bevatten.
+    {items.some((item) => !item.message || !item.apartment_number) && ' Bij oudere berichten zijn tekst of appartement soms niet opgeslagen.'}
+  </p>;
+}
+
+function LoadOlder({ hasMore, loading, onLoad }) {
+  return hasMore && <button type="button" onClick={onLoad} disabled={loading}
+    className="rounded-xl bg-orange-50 px-4 py-2 text-sm font-bold text-orange-700 disabled:opacity-50">
+    Oudere SMS laden
   </button>;
+}
+
+function DeleteSelected({ items, selected, deleting, onToggleLoaded, onDelete }) {
+  const ids = items.map((item) => item.id).filter(Boolean);
+  const allSelected = ids.length > 0 && ids.every((id) => selected.includes(id));
+  return <div className="flex flex-wrap gap-2">
+    {ids.length > 0 && <button type="button" onClick={onToggleLoaded} disabled={deleting}
+      className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">
+      {allSelected ? 'Selectie van geladen SMS wissen' : `Alle ${ids.length} geladen SMS selecteren`}
+    </button>}
+    {selected.length > 0 && <button type="button" onClick={onDelete} disabled={deleting}
+      className="rounded-xl bg-red-50 px-4 py-2 text-sm font-bold text-red-700 disabled:opacity-50">
+      {deleting ? 'Verwijderen…' : `${selected.length} geselecteerd verwijderen`}
+    </button>}
+  </div>;
 }
 
 function SmsCard({ item, index, refreshStatus, refreshing, selected, toggle }) {
   const group = statusGroup(item.status);
   const tone = group === 'delivered' ? 'green' : group === 'issues' ? 'red' : group === 'sending' ? 'orange' : 'slate';
-  return <FxRow testId={`sms-row-${index}`} wrapText title={item.purpose || 'SMS-bericht'}
-    sub={<>{item.to || 'Ontvanger onbekend'}{item.apartment_number && <> · Appartement {item.apartment_number}</>}</>}
-    badge={<p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">{item.message || 'SMS-tekst niet beschikbaar'}</p>}
+  return <FxRow testId={`sms-row-${index}`} wrapText title={smsTitle(item)}
+    sub={item.to || 'Ontvanger onbekend'}
+    badge={item.message && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">{item.message}</p>}
     meta={[item.created_at ? smsDate(item.created_at) : '', item.status_at ? `Status opgehaald: ${smsDate(item.status_at)}` : '',
       item.cost_eur != null ? `Kosten: € ${item.cost_eur}${item.segments ? ` · ${item.segments} sms-deel/delen` : ''}` : ''].filter(Boolean).join(' · ') || undefined}
     status={[LABELS[item.status] || 'Status onbekend', fallbackLabel(item)].filter(Boolean).join(' · ')} tone={tone}
@@ -126,25 +152,53 @@ export default function SmsHistory({ embedded = false }) {
   const [refreshing, setRefreshing] = useState('');
   const [selected, setSelected] = useState([]);
   const [deleting, setDeleting] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const loadedPages = useRef(1);
+  const loadVersion = useRef(0);
+  const foregroundLoad = useRef(false);
   const desktopKiosk = embedded && desktopViewport;
   useEffect(() => {
     const update = () => setDesktopViewport(window.innerWidth >= 768);
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, []);
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+  const load = useCallback(async (silent = false, pages = loadedPages.current) => {
+    if (silent && foregroundLoad.current) return;
+    const version = ++loadVersion.current;
+    if (!silent) {
+      foregroundLoad.current = true;
+      setLoading(true);
+    }
     setError('');
     try {
-      const { data } = await api.get('/sms/history');
-      if (!Array.isArray(data)) throw new Error('De SMS-dienst gaf een ongeldig antwoord.');
-      setItems(data);
+      const all = [];
+      let data = [];
+      for (let i = 0; i < pages; i += 1) {
+        const last = all[all.length - 1];
+        if (i && (!last?.created_at || !last?.id)) throw new Error('Oudere SMS-berichten kunnen niet worden geladen.');
+        const response = i
+          ? await api.get('/sms/history', { params: { before: last.created_at, before_id: last.id } })
+          : await api.get('/sms/history');
+        data = response.data;
+        if (!Array.isArray(data)) throw new Error('De SMS-dienst gaf een ongeldig antwoord.');
+        all.push(...data);
+        if (data.length < HISTORY_PAGE_SIZE) break;
+      }
+      if (version === loadVersion.current) {
+        loadedPages.current = pages;
+        setItems(all);
+        setHasMore(data.length === HISTORY_PAGE_SIZE);
+      }
     } catch (e) {
-      setError(formatError(e));
+      if (version === loadVersion.current) setError(formatError(e));
     } finally {
-      if (!silent) setLoading(false);
+      if (version === loadVersion.current) {
+        foregroundLoad.current = false;
+        setLoading(false);
+      }
     }
   }, []);
+  const loadOlder = () => load(false, loadedPages.current + 1);
   const refreshStatus = async (id) => {
     setRefreshing(id); setError('');
     try { await api.post(`/sms/history/${encodeURIComponent(id)}/status`); await load(); }
@@ -152,8 +206,14 @@ export default function SmsHistory({ embedded = false }) {
     finally { setRefreshing(''); }
   };
   const toggle = (id) => setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  const toggleLoaded = () => {
+    const ids = items.map((item) => item.id).filter(Boolean);
+    setSelected((current) => ids.every((id) => current.includes(id))
+      ? current.filter((id) => !ids.includes(id))
+      : [...new Set([...current, ...ids])]);
+  };
   const deleteSelected = async () => {
-    if (!await hostConfirm(`${selected.length} geselecteerde SMS-record(s) definitief verwijderen? De status hiervan wordt niet meer bijgehouden.`)) return;
+    if (!await hostConfirm(`${selected.length} geselecteerde SMS-record(s) definitief verwijderen? De status wordt niet meer bijgehouden. Een SMS die nog onderweg is, kan alsnog worden afgeleverd.`)) return;
     setDeleting(true);
     let failure = '';
     const deleted = [];
@@ -163,7 +223,6 @@ export default function SmsHistory({ embedded = false }) {
         deleted.push(id);
       } catch (e) {
         failure = formatError(e);
-        break;
       }
     }
     setSelected((current) => current.filter((id) => !deleted.includes(id)));
@@ -174,10 +233,10 @@ export default function SmsHistory({ embedded = false }) {
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(() => load(true), 15000);
   if (desktopKiosk) {
-    return <SmsDesktop items={items} loading={loading} error={error} load={load}
+    return <SmsDesktop items={items} loading={loading} error={error} load={load} hasMore={hasMore} loadOlder={loadOlder}
       filter={filter} setFilter={setFilter} query={query} setQuery={setQuery}
       page={page} setPage={setPage} refreshStatus={refreshStatus} refreshing={refreshing}
-      selected={selected} toggle={toggle} deleteSelected={deleteSelected} deleting={deleting} />;
+      selected={selected} toggle={toggle} toggleLoaded={toggleLoaded} deleteSelected={deleteSelected} deleting={deleting} />;
   }
   if (embedded) {
     const deliveredCount = items.filter((item) => statusGroup(item.status) === 'delivered').length;
@@ -204,7 +263,7 @@ export default function SmsHistory({ embedded = false }) {
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="font-black tracking-tight text-slate-900">SMS-status</h2>
-              <p className="text-sm text-slate-500">De laatste 100 SMS-berichten van dit bedrijf</p>
+              <p className="text-sm text-slate-500">SMS-berichten van dit bedrijf</p>
             </div>
             <button type="button" onClick={() => load()} disabled={loading} data-testid="sms-refresh"
               aria-label="SMS-status vernieuwen" title="Vernieuwen"
@@ -213,8 +272,8 @@ export default function SmsHistory({ embedded = false }) {
               <span className="hidden sm:inline">Vernieuwen</span>
             </button>
           </div>
-          <p className="text-xs text-slate-500">Alleen berichten vanaf de invoering van dit overzicht worden getoond.</p>
-          <DeleteSelected selected={selected} deleting={deleting} onDelete={deleteSelected} />
+          <HistoryNotice items={items} />
+          <DeleteSelected items={items} selected={selected} deleting={deleting} onToggleLoaded={toggleLoaded} onDelete={deleteSelected} />
           <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar" data-testid="sms-filter-bar">
             {filters.map(({ id, label, count }) => (
               <button key={id} type="button" onClick={() => setFilter(id)} data-testid={`sms-filter-${id}`}
@@ -246,6 +305,7 @@ export default function SmsHistory({ embedded = false }) {
               {rows.map((item, index) => <SmsCard key={item.id || `${item.created_at}-${index}`} item={item} index={index} refreshStatus={refreshStatus} refreshing={refreshing} selected={selected} toggle={toggle} />)}
             </div>
           )}
+          {!loading && !error && <LoadOlder hasMore={hasMore} loading={loading} onLoad={loadOlder} />}
         </section>
       </div>
     );
@@ -257,8 +317,8 @@ export default function SmsHistory({ embedded = false }) {
         <h2 className="text-xl font-black text-slate-900">SMS-status</h2>
         <button type="button" onClick={() => load()} disabled={loading} className="rounded-xl bg-orange-50 px-4 py-2 font-bold text-[#FF5C00] disabled:opacity-50">Vernieuwen</button>
       </div>
-      <p className="text-sm text-slate-500">De laatste 100 SMS-berichten van dit bedrijf. Alleen berichten vanaf de invoering van dit overzicht worden getoond.</p>
-      <DeleteSelected selected={selected} deleting={deleting} onDelete={deleteSelected} />
+      <HistoryNotice items={items} />
+      <DeleteSelected items={items} selected={selected} deleting={deleting} onToggleLoaded={toggleLoaded} onDelete={deleteSelected} />
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {loading && <p className="text-sm text-slate-500">Laden…</p>}
       {!loading && !error && !items.length && <p className="text-sm text-slate-500">Nog geen SMS-berichten.</p>}
@@ -266,13 +326,12 @@ export default function SmsHistory({ embedded = false }) {
         {items.map((item, index) => (
           <div key={`${item.created_at}-${index}`} className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex flex-wrap justify-between gap-2">
-              <span className="font-bold text-slate-900">{item.purpose}</span>
+              <span className="font-bold text-slate-900">{smsTitle(item)}</span>
               <span className="font-bold text-slate-700">{LABELS[item.status] || 'Status onbekend'}</span>
               {fallbackLabel(item) && <span className="text-xs text-slate-600">{fallbackLabel(item)}</span>}
             </div>
             <p className="mt-1 text-sm text-slate-600">{item.to} · {new Date(item.created_at).toLocaleString('nl-NL')}</p>
-            {item.apartment_number && <p className="text-sm text-slate-600">Appartement {item.apartment_number}</p>}
-            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">{item.message || 'SMS-tekst niet beschikbaar'}</p>
+            {item.message && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">{item.message}</p>}
             {item.cost_eur != null && <p className="text-xs text-slate-500">Kosten: € {item.cost_eur}{item.segments ? ` · ${item.segments} sms-deel/delen` : ''}</p>}
             {item.status_id && <button type="button" disabled={!!refreshing} onClick={() => refreshStatus(item.status_id)}
               className="mt-2 text-sm font-bold text-orange-700 disabled:opacity-50">Status ophalen</button>}
@@ -281,6 +340,7 @@ export default function SmsHistory({ embedded = false }) {
           </div>
         ))}
       </div>
+      {!loading && !error && <LoadOlder hasMore={hasMore} loading={loading} onLoad={loadOlder} />}
     </div>
   );
 }
