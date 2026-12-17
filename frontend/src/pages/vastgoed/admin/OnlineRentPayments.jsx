@@ -9,6 +9,62 @@ const statuses = { pending: 'Wacht op provider', creating: 'Betaalverzoek wordt 
   releasing_expired: 'Verlopen checkout wordt bijgewerkt',
   open: 'Nieuwe betaling kan worden gestart', paid: 'Nieuwste betaling verwerkt', failed: 'Nieuwste betaling mislukt' };
 
+function CheckoutLink({ item }) {
+  const [url, setUrl] = useState('');
+  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [stored, setStored] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const show = async (originalUrl) => {
+    setBusy(true); setError('');
+    try {
+      const { data } = await api.post(`/rent-checkouts/${encodeURIComponent(item.id)}/link`,
+        originalUrl ? { url: originalUrl } : {});
+      setUrl(data.url);
+      setStored(true);
+      setDraft('');
+      setEditing(false);
+    } catch (e) { setError(formatError(e)); }
+    finally { setBusy(false); }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setError('Kopiëren is niet beschikbaar. Selecteer en kopieer de link handmatig.');
+    }
+  };
+  if (item.checkout_link_expired) return <p>SuriRent-betaallink verlopen.</p>;
+  return <div className="mt-2 space-y-2" data-testid={`checkout-link-${item.id}`}>
+    {url ? <>
+      <label className="block font-bold" htmlFor={`checkout-link-value-${item.id}`}>Persoonlijke SuriRent-betaallink</label>
+      <input id={`checkout-link-value-${item.id}`} readOnly value={url}
+        className="w-full rounded-lg border border-slate-300 px-2 py-2" />
+      <p className="text-xs text-slate-600">Deze link geeft toegang tot de betaalpagina. Deel hem alleen met de huurder.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={copy} className="rounded-lg bg-slate-100 px-3 py-2 font-bold">{copied ? 'Gekopieerd' : 'Link kopiëren'}</button>
+        <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+          className="rounded-lg bg-slate-100 px-3 py-2 font-bold">Betaalpagina openen</a>
+        <button type="button" onClick={() => { setUrl(''); setCopied(false); }} className="rounded-lg bg-slate-100 px-3 py-2 font-bold">Link verbergen</button>
+      </div>
+    </> : (stored || item.checkout_link_available) ? <button type="button" disabled={busy} onClick={() => show()}
+      className="rounded-lg bg-slate-100 px-3 py-2 font-bold disabled:opacity-50">SuriRent-link tonen</button>
+      : editing ? <>
+        <label className="block font-bold" htmlFor={`checkout-link-draft-${item.id}`}>Oorspronkelijke SuriRent-link uit de sms</label>
+        <input id={`checkout-link-draft-${item.id}`} type="url" value={draft} onChange={(event) => setDraft(event.target.value)}
+          placeholder="https://.../huur/..." className="w-full rounded-lg border border-slate-300 px-2 py-2" />
+        <button type="button" disabled={busy || !draft.trim()} onClick={() => show(draft.trim())}
+          className="rounded-lg bg-slate-100 px-3 py-2 font-bold disabled:opacity-50">Link koppelen en tonen</button>
+      </> : <button type="button" onClick={() => setEditing(true)}
+        className="rounded-lg bg-slate-100 px-3 py-2 font-bold">Bestaande SuriRent-link koppelen</button>}
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+  </div>;
+}
+
 export default function OnlineRentPayments() {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -54,16 +110,18 @@ export default function OnlineRentPayments() {
   };
   return (
     <section className="mb-3 rounded-2xl border border-slate-200 bg-white p-3" data-testid="online-rent-payments">
-      <h2 className="font-black text-slate-900">Online huurbetalingen</h2>
+      <details>
+      <summary className="cursor-pointer font-black text-slate-900">Online huurbetalingen</summary>
       <div className="mt-3 space-y-3 text-sm">
-        <p>Afsluiten binnen SuriRent annuleert een Uni5Pay-pagina niet. Eerdere verzoeken blijven gecontroleerd worden.</p>
+        <p>Afsluiten binnen SuriRent annuleert de oude Uni5Pay-pagina niet. Een oude betaling kan nog binnenkomen en blijft op de achtergrond gecontroleerd.</p>
         {error && <p role="alert" className="text-red-700">{error}</p>}
         {message && <p role="status" className="font-bold text-slate-800">{message}</p>}
         {busy && <p>Bezig met controleren…</p>}
         {!busy && data && !data.items.length && <p>Geen lopende online betalingen gevonden.</p>}
         {data?.items.map((item) => <div key={item.id} className="rounded-xl border border-slate-200 p-3" data-testid={`online-payment-${item.id}`}>
-          <p className="font-black">{item.tenant_name} · {Number.isFinite(item.amount_cents) && item.currency ? fmtMoney(item.amount_cents / 100, item.currency) : 'Bedrag onbekend'}</p>
-          <p>{methods[item.method] || item.method || 'Provider onbekend'} · {statuses[item.status] || item.status}</p>
+          <p className="font-black">{item.tenant_name} · {item.status === 'open' ? 'Openstaand: ' : ''}{Number.isFinite(item.amount_cents) && item.currency ? fmtMoney(item.amount_cents / 100, item.currency) : 'Bedrag onbekend'}</p>
+          {item.balance_unavailable && <p className="text-amber-800">Het actuele saldo kon niet worden opgehaald. Controleer de facturen.</p>}
+          <p>{methods[item.method] || item.method || (item.status === 'open' ? 'Betaalmethode nog niet gekozen' : 'Provider onbekend')} · {item.status === 'open' && item.amount_cents === 0 ? 'Geen openstaande facturen' : statuses[item.status] || item.status}</p>
           <p>{item.kind === 'termijnen' ? 'Betalingsregeling' : item.kind === 'restschuld' ? 'Restschuld' : 'Huurfactuur'}
             {item.attempted_at && ` · Gestart ${new Date(item.attempted_at).toLocaleString('nl-NL')}`}</p>
           {item.provider_reference && <p className="break-all">{item.method === 'uni5pay_link' ? 'SuriRent-referentie' : 'Providerreferentie'}: {item.provider_reference}</p>}
@@ -74,9 +132,9 @@ export default function OnlineRentPayments() {
           </p>}
           {item.method === 'uni5pay_link' && item.uni5pay_order_no && <p>Controleer het nummer bij Uni5Pay: een betaallink kan meerdere ordernummers hebben.</p>}
           {item.invoices?.length > 0 && <p>Facturen: {item.invoices.map((row) => row.invoice_number).filter(Boolean).join(', ') || 'onbekend'}</p>}
-          {item.previous_attempts?.map((previous) => <div key={previous.provider_reference} className="mt-2 rounded-lg bg-amber-50 p-2">
-            <p className="font-bold">Eerder Uni5Pay-verzoek · {previous.provider_paid_unbooked
-              ? 'betaling ontvangen, controle nodig' : previous.status === 'paid' ? 'betaling verwerkt' : 'controle loopt'}</p>
+          <CheckoutLink key={`${item.id}-${item.checkout_link_expired}`} item={item} />
+          {item.previous_attempts?.filter((previous) => previous.provider_paid_unbooked).map((previous) => <div key={previous.provider_reference} className="mt-2 rounded-lg bg-amber-50 p-2">
+            <p className="font-bold">Eerdere Uni5Pay-betaling ontvangen · controle nodig</p>
             <p>{Number.isFinite(previous.amount_cents) && previous.currency ? fmtMoney(previous.amount_cents / 100, previous.currency) : 'Bedrag onbekend'}</p>
             <p className="break-all">SuriRent-referentie: {previous.provider_reference}</p>
             {previous.uni5pay_order_no && <p className="break-all">Uni5Pay-ordernummer (extOrderNo): {previous.uni5pay_order_no}</p>}
@@ -86,8 +144,7 @@ export default function OnlineRentPayments() {
           {item.provider_paid_unbooked && <p className="text-amber-800">Uni5Pay meldt een ontvangst. Controleer de boeking; registreer niet opnieuw.</p>}
           {item.status === 'pending' && !item.can_cancel && <p className="text-amber-800">Annuleren is hier niet beschikbaar. Controleer bij de provider; de reservering blijft staan tot een definitieve status is bevestigd.</p>}
           <div className="mt-2 flex flex-wrap gap-2">
-            {(item.status === 'pending' || (item.status === 'review' && item.method === 'uni5pay_link' && item.provider_reference)
-              || item.previous_attempts?.some((previous) => previous.status === 'pending')) && <button type="button" disabled={busy} onClick={() => action(item, 'refresh')}
+            {(item.status === 'pending' || (item.status === 'review' && item.method === 'uni5pay_link' && item.provider_reference)) && <button type="button" disabled={busy} onClick={() => action(item, 'refresh')}
               className="rounded-lg bg-slate-100 px-3 py-2 font-bold disabled:opacity-50">Status controleren</button>}
             {item.can_cancel && <button type="button" disabled={busy} onClick={() => action(item, 'cancel')}
               className="rounded-lg bg-orange-100 px-3 py-2 font-bold text-orange-800 disabled:opacity-50">Bij Stripe annuleren</button>}
@@ -99,6 +156,7 @@ export default function OnlineRentPayments() {
           finally { setBusy(false); }
         }} className="rounded-lg bg-slate-100 px-3 py-2 font-bold disabled:opacity-50">Meer laden</button>}
       </div>
+      </details>
     </section>
   );
 }

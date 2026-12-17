@@ -4967,12 +4967,6 @@ function RemoteSignatureRequest({ tenant: t }) {
             Stuur een tijdelijke link naar de huurder ({t.phone || 'geen telefoonnummer'}). De link is 24 uur geldig en éénmalig te gebruiken.
           </p>
           <div className="flex gap-2">
-            <button onClick={() => send('whatsapp')} disabled={sending || !hasPhone}
-              data-testid="signature-request-whatsapp"
-              className="flex-1 h-10 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs disabled:opacity-40 flex items-center justify-center gap-1.5">
-              {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MessageCircle className="w-3.5 h-3.5" />}
-              WhatsApp
-            </button>
             <button onClick={() => send('sms')} disabled={sending || !hasPhone}
               data-testid="signature-request-sms"
               className="flex-1 h-10 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 font-bold text-xs disabled:opacity-40 flex items-center justify-center gap-1.5">
@@ -4990,7 +4984,7 @@ function RemoteSignatureRequest({ tenant: t }) {
             <Check className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
             <div className="flex-1 min-w-0">
               <p className="text-xs font-black text-emerald-800">
-                Link verstuurd via {result.channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} naar {result.sent_to}
+                Link aangeboden via SMS naar {result.sent_to}
               </p>
               <p className="text-[11px] text-emerald-700 mt-1">Verloopt op {(result.expires_at || '').slice(0, 16).replace('T', ' ')}</p>
               <div className="mt-2 flex items-center gap-2 rounded-lg bg-white/70 px-2 py-1.5 border border-emerald-200">

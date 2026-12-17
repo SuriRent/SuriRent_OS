@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { FxEmpty, FxRow } from '../../../components/KioskFx';
 import { Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
+import { useAutoRefresh } from '../../../lib/auto-refresh';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
+import SmsCredit from './SmsCredit';
 
 const LABELS = {
   sending: 'Bezig met verzenden',
-  accepted: 'Aangenomen door Messente',
+  accepted: 'Aangenomen door aanbieder',
   status_unavailable: 'Afleverstatus niet beschikbaar',
   unconfirmed: 'Verzending niet bevestigd',
   rejected: 'SMS geweigerd',
@@ -26,8 +28,8 @@ const FAILED_STATUSES = new Set(['rejected', 'UNDELIV', 'FAILED', 'REJECTD', 'EX
 const DELIVERED_STATUSES = new Set(['DELIVRD', 'SEEN']);
 const SENDING_STATUSES = new Set(['sending', 'accepted', 'ACK', 'ACCEPTD']);
 const FALLBACK_LABELS = {
-  pending: 'WhatsApp na mislukte SMS',
-  sending: 'WhatsApp wordt verzonden',
+  pending: 'WhatsApp-terugval niet meer actief',
+  sending: 'WhatsApp-verzending niet bevestigd',
   accepted: 'WhatsApp aangenomen door Messente',
   failed: 'WhatsApp mislukt',
   unconfirmed: 'WhatsApp-verzending niet bevestigd',
@@ -43,7 +45,7 @@ const statusGroup = (status) => (
 
 const smsDate = (date) => date ? new Date(date).toLocaleString('nl-NL') : '—';
 
-function SmsDesktop({ items, loading, error, load, filter, setFilter, query, setQuery, page, setPage }) {
+function SmsDesktop({ items, loading, error, load, filter, setFilter, query, setQuery, page, setPage, refreshStatus, refreshing }) {
   const term = query.trim().toLowerCase();
   const rows = items.filter((item) => (filter === 'all' || statusGroup(item.status) === filter)
     && (!term || `${item.purpose || ''} ${item.to || ''} ${LABELS[item.status] || 'Status onbekend'} ${item.created_at ? smsDate(item.created_at) : ''}`.toLowerCase().includes(term)));
@@ -56,6 +58,7 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
     ['issues', 'Problemen', items.filter((item) => statusGroup(item.status) === 'issues').length],
   ];
   return <section className="space-y-4 pb-2" data-testid="kiosk-sms-list">
+    <SmsCredit />
     <div className="flex flex-wrap gap-3">
       <label className="flex min-h-14 min-w-[220px] flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
         <Search className="h-5 w-5 shrink-0 text-slate-400" />
@@ -64,7 +67,7 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
           className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
         {query && <button type="button" onClick={() => { setQuery(''); setPage(1); }} aria-label="Zoekopdracht wissen" className="flex h-11 w-11 items-center justify-center"><X className="h-4 w-4" /></button>}
       </label>
-      <button type="button" onClick={load} disabled={loading} data-testid="sms-refresh" aria-label="SMS-status vernieuwen"
+      <button type="button" onClick={() => load()} disabled={loading} data-testid="sms-refresh" aria-label="SMS-status vernieuwen"
         className="inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white disabled:opacity-50">
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Vernieuwen
       </button>
@@ -80,7 +83,7 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
     {loading && <Loader2 className="mx-auto my-8 h-7 w-7 animate-spin text-[#FF5C00]" />}
     {!loading && !error && <>
       <div className="space-y-2" data-testid="kiosk-sms-table">
-        {rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((item, index) => <SmsCard key={`${item.created_at}-${start + index}`} item={item} index={start + index} />)}
+        {rows.slice(start, start + KIOSK_TABLE_PAGE_SIZE).map((item, index) => <SmsCard key={`${item.created_at}-${start + index}`} item={item} index={start + index} refreshStatus={refreshStatus} refreshing={refreshing} />)}
       </div>
       {!rows.length && <p className="rounded-2xl bg-slate-50 py-12 text-center text-sm font-semibold text-slate-500" data-testid="sms-empty">{items.length ? 'Geen SMS-berichten gevonden.' : 'Nog geen SMS-berichten.'}</p>}
       <KioskTablePagination count={rows.length} page={currentPage} setPage={setPage} unit="SMS-berichten" label="Pagina's SMS-berichten" />
@@ -88,13 +91,16 @@ function SmsDesktop({ items, loading, error, load, filter, setFilter, query, set
   </section>;
 }
 
-function SmsCard({ item, index }) {
+function SmsCard({ item, index, refreshStatus, refreshing }) {
   const group = statusGroup(item.status);
   const tone = group === 'delivered' ? 'green' : group === 'issues' ? 'red' : group === 'sending' ? 'orange' : 'slate';
   return <FxRow testId={`sms-row-${index}`} wrapText title={item.purpose || 'SMS-bericht'}
     sub={item.to || 'Ontvanger onbekend'}
-    meta={[item.created_at ? smsDate(item.created_at) : '', item.status_at ? `Status bijgewerkt: ${smsDate(item.status_at)}` : ''].filter(Boolean).join(' · ') || undefined}
-    status={[LABELS[item.status] || 'Status onbekend', fallbackLabel(item)].filter(Boolean).join(' · ')} tone={tone} />;
+    meta={[item.created_at ? smsDate(item.created_at) : '', item.status_at ? `Status opgehaald: ${smsDate(item.status_at)}` : '',
+      item.cost_eur != null ? `Kosten: € ${item.cost_eur}${item.segments ? ` · ${item.segments} sms-deel/delen` : ''}` : ''].filter(Boolean).join(' · ') || undefined}
+    status={[LABELS[item.status] || 'Status onbekend', fallbackLabel(item)].filter(Boolean).join(' · ')} tone={tone}
+    actions={item.status_id && <button type="button" disabled={!!refreshing} onClick={() => refreshStatus(item.status_id)}
+      className="rounded-lg border border-orange-500 px-3 py-2 text-xs font-bold text-orange-700 disabled:opacity-50">Status ophalen</button>} />;
 }
 
 export default function SmsHistory({ embedded = false }) {
@@ -105,14 +111,15 @@ export default function SmsHistory({ embedded = false }) {
   const [query, setQuery] = useState('');
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   const [page, setPage] = useState(1);
+  const [refreshing, setRefreshing] = useState('');
   const desktopKiosk = embedded && desktopViewport;
   useEffect(() => {
     const update = () => setDesktopViewport(window.innerWidth >= 768);
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, []);
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const { data } = await api.get('/sms/history');
@@ -121,14 +128,21 @@ export default function SmsHistory({ embedded = false }) {
     } catch (e) {
       setError(formatError(e));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
+  const refreshStatus = async (id) => {
+    setRefreshing(id); setError('');
+    try { await api.post(`/sms/history/${encodeURIComponent(id)}/status`); await load(); }
+    catch (e) { setError(formatError(e)); }
+    finally { setRefreshing(''); }
+  };
   useEffect(() => { load(); }, [load]);
+  useAutoRefresh(() => load(true), 15000);
   if (desktopKiosk) {
     return <SmsDesktop items={items} loading={loading} error={error} load={load}
       filter={filter} setFilter={setFilter} query={query} setQuery={setQuery}
-      page={page} setPage={setPage} />;
+      page={page} setPage={setPage} refreshStatus={refreshStatus} refreshing={refreshing} />;
   }
   if (embedded) {
     const deliveredCount = items.filter((item) => statusGroup(item.status) === 'delivered').length;
@@ -149,6 +163,7 @@ export default function SmsHistory({ embedded = false }) {
     ];
     return (
       <div className="space-y-4" data-testid="sms-history">
+        <SmsCredit />
         <section className="space-y-3 rounded-3xl border border-slate-100 bg-white p-3 shadow-[0_8px_22px_-14px_rgba(15,23,42,0.28)]"
           data-testid="sms-list-panel">
           <div className="flex items-center justify-between gap-2">
@@ -156,7 +171,7 @@ export default function SmsHistory({ embedded = false }) {
               <h2 className="font-black tracking-tight text-slate-900">SMS-status</h2>
               <p className="text-sm text-slate-500">De laatste 100 SMS-berichten van dit bedrijf</p>
             </div>
-            <button type="button" onClick={load} disabled={loading} data-testid="sms-refresh"
+            <button type="button" onClick={() => load()} disabled={loading} data-testid="sms-refresh"
               aria-label="SMS-status vernieuwen" title="Vernieuwen"
               className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] disabled:opacity-50">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -192,7 +207,7 @@ export default function SmsHistory({ embedded = false }) {
           )}
           {!loading && !error && rows.length > 0 && (
             <div className="space-y-2">
-              {rows.map((item, index) => <SmsCard key={`${item.created_at}-${index}`} item={item} index={index} />)}
+              {rows.map((item, index) => <SmsCard key={`${item.created_at}-${index}`} item={item} index={index} refreshStatus={refreshStatus} refreshing={refreshing} />)}
             </div>
           )}
         </section>
@@ -201,9 +216,10 @@ export default function SmsHistory({ embedded = false }) {
   }
   return (
     <div className="space-y-4" data-testid="sms-history">
+      <SmsCredit />
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xl font-black text-slate-900">SMS-status</h2>
-        <button type="button" onClick={load} disabled={loading} className="rounded-xl bg-orange-50 px-4 py-2 font-bold text-[#FF5C00] disabled:opacity-50">Vernieuwen</button>
+        <button type="button" onClick={() => load()} disabled={loading} className="rounded-xl bg-orange-50 px-4 py-2 font-bold text-[#FF5C00] disabled:opacity-50">Vernieuwen</button>
       </div>
       <p className="text-sm text-slate-500">De laatste 100 SMS-berichten van dit bedrijf. Alleen berichten vanaf de invoering van dit overzicht worden getoond.</p>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
@@ -218,6 +234,9 @@ export default function SmsHistory({ embedded = false }) {
               {fallbackLabel(item) && <span className="text-xs text-slate-600">{fallbackLabel(item)}</span>}
             </div>
             <p className="mt-1 text-sm text-slate-600">{item.to} · {new Date(item.created_at).toLocaleString('nl-NL')}</p>
+            {item.cost_eur != null && <p className="text-xs text-slate-500">Kosten: € {item.cost_eur}{item.segments ? ` · ${item.segments} sms-deel/delen` : ''}</p>}
+            {item.status_id && <button type="button" disabled={!!refreshing} onClick={() => refreshStatus(item.status_id)}
+              className="mt-2 text-sm font-bold text-orange-700 disabled:opacity-50">Status ophalen</button>}
           </div>
         ))}
       </div>

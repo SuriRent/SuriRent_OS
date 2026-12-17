@@ -13,8 +13,9 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException, Request
 
+import budgetsms_service
 import messente_service
-from settings_service import decrypt
+from settings_service import encrypt
 from test_apk_storage_unit import Cursor, load_server_functions
 
 
@@ -111,12 +112,10 @@ def env(monkeypatch):
     monkeypatch.setattr(_deps, "get_kiosk_session", lambda: None)
     monkeypatch.setattr(_deps, "get_tenant_session", lambda: None)
     history = History()
-    sms = AsyncMock(return_value={
-        "omnimessage_id": "omni-1", "messages": [{"channel": "sms", "message_id": "sms-1"}],
-    })
+    sms = AsyncMock(return_value={"message_id": "123"})
     whatsapp = AsyncMock(return_value={"omnimessage_id": "wa-1"})
-    monkeypatch.setattr(messente_service, "send_sms", sms)
-    monkeypatch.setattr(messente_service, "send_whatsapp", whatsapp)
+    monkeypatch.setattr(budgetsms_service, "send_sms", sms)
+    monkeypatch.setattr(messente_service, "send_whatsapp", whatsapp, raising=False)
     monkeypatch.setenv("APP_PUBLIC_URL", "https://example.com")
     context = {
         "Optional": Optional, "HTTPException": HTTPException, "Request": Request,
@@ -131,9 +130,9 @@ def env(monkeypatch):
         "company_id_of": lambda user: "company",
     }
     load_server_functions(
-        "_send_company_sms", "_send_sms_whatsapp_fallback", "_messente_send",
+        "_send_company_sms", "_messente_send",
         "messente_sms_status", "_send_upcoming_invoice_reminders",
-        "_sms_whatsapp_fallback_loop", "sms_history", "_utility_order_process", namespace=context,
+        "sms_history", "_utility_order_process", namespace=context,
     )
     return context, history, sms, whatsapp
 
@@ -145,103 +144,14 @@ def send(context, fallback=PAYLOAD):
     ))
 
 
-def test_sms_is_first_and_acceptance_does_not_trigger_whatsapp(env):
-    context, history, sms, whatsapp = env
-    assert send(context)["channel"] == "sms"
-    sms.assert_awaited_once()
-    whatsapp.assert_not_awaited()
-    record = history.rows[0]
-    assert record["status"] == "accepted"
-    assert "WhatsApp herinnering" not in repr(record)
-    assert json.loads(decrypt(record["whatsapp_fallback"])) == PAYLOAD
-
-
-def test_immediate_rejection_uses_whatsapp_once(env):
-    context, history, sms, whatsapp = env
-    sms.side_effect = messente_service.MessenteError("SMS refused")
-    assert send(context)["channel"] == "whatsapp"
-    record = history.rows[0]
-    assert record["status"] == "rejected"
-    assert record["fallback_status"] == "accepted"
-    asyncio.run(context["_send_sms_whatsapp_fallback"](record["_id"]))
-    whatsapp.assert_awaited_once()
-
-
-def test_uncertain_sms_or_manual_send_does_not_trigger_fallback(env):
-    context, history, sms, whatsapp = env
-    sms.side_effect = messente_service.MessenteError("Timeout", delivery_uncertain=True)
-    with pytest.raises(messente_service.MessenteError):
-        send(context)
-    assert history.rows[0]["status"] == "unconfirmed"
-    whatsapp.assert_not_awaited()
-    sms.side_effect = messente_service.MessenteError("Refused")
-    with pytest.raises(messente_service.MessenteError):
-        send(context, fallback=None)
-    whatsapp.assert_not_awaited()
-
-
-def test_failed_whatsapp_does_not_report_success_or_repeat(env):
-    context, history, sms, whatsapp = env
-    sms.side_effect = messente_service.MessenteError("Refused")
-    whatsapp.side_effect = messente_service.MessenteError("WA refused")
-    with pytest.raises(messente_service.MessenteError):
-        send(context)
-    assert history.rows[0]["fallback_status"] == "failed"
-    asyncio.run(context["_send_sms_whatsapp_fallback"](history.rows[0]["_id"]))
-    whatsapp.assert_awaited_once()
-
-
-def test_uncertain_whatsapp_is_visible_and_never_retried(env):
-    context, history, sms, whatsapp = env
-    sms.side_effect = messente_service.MessenteError("Refused")
-    whatsapp.side_effect = messente_service.MessenteError("Timeout", delivery_uncertain=True)
-    with pytest.raises(messente_service.MessenteError):
-        send(context)
-    assert history.rows[0]["fallback_status"] == "unconfirmed"
-    asyncio.run(context["_send_sms_whatsapp_fallback"](history.rows[0]["_id"]))
-    whatsapp.assert_awaited_once()
-
-
-def test_sms_length_rejection_can_use_whatsapp_without_sending_sms(env):
-    context, history, sms, whatsapp = env
-    result = asyncio.run(context["_send_company_sms"](
-        "company", CFG, "+5971234567", "A" * 161, "Herinnering", whatsapp_fallback=PAYLOAD,
-    ))
-    assert result["channel"] == "whatsapp"
-    assert history.rows[0]["status"] == "rejected"
-    sms.assert_not_awaited()
-    whatsapp.assert_awaited_once()
-
-
 def test_history_never_exposes_encrypted_payload_or_callback_secret(env):
     context, _, _, _ = env
     send(context)
     result = asyncio.run(context["sms_history"](user={}))
     assert len(result) == 1
-    assert result[0]["fallback_status"] == "pending"
+    assert result[0]["status"] == "status_unavailable"
     assert "whatsapp_fallback" not in result[0]
     assert "callback_secret" not in result[0]
-
-
-def test_worker_recovers_saved_failure_expires_old_payloads_and_does_not_retry_uncertain(env):
-    context, history, _, whatsapp = env
-    for _ in range(3):
-        send(context)
-    pending, expired, interrupted = history.rows
-    pending["status"] = "FAILED"
-    expired.update(status="FAILED", fallback_expires_at="2000-01-01")
-    interrupted.update(status="FAILED", fallback_status="sending", fallback_started_at="2000-01-01")
-
-    async def stop_loop(delay):
-        raise asyncio.CancelledError
-
-    context["asyncio"] = SimpleNamespace(sleep=stop_loop)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(context["_sms_whatsapp_fallback_loop"]())
-    assert pending["fallback_status"] == "accepted"
-    assert expired["fallback_status"] == "expired"
-    assert interrupted["fallback_status"] == "unconfirmed"
-    whatsapp.assert_awaited_once()
 
 
 async def callback(context, record, status, timestamp="2026-12-09T12:00:00Z", valid=True, **changes):
@@ -258,63 +168,59 @@ async def callback(context, record, status, timestamp="2026-12-09T12:00:00Z", va
     return await context["messente_sms_status"](record["_id"], request)
 
 
+def historical_record(history):
+    record = {
+        "_id": "historical", "company_id": "company", "to": "+5971234567",
+        "message_id": "sms-1", "omnimessage_id": "omni-1", "status": "accepted",
+        "callback_secret": encrypt("test-secret"), "fallback_status": "pending",
+    }
+    history.rows.append(record)
+    return record
+
+
 @pytest.mark.parametrize("status", ["UNDELIV", "FAILED", "REJECTD", "EXPIRED", "NACK"])
-def test_later_failed_delivery_triggers_exactly_one_whatsapp(env, status):
+def test_historical_failed_delivery_updates_status_without_whatsapp(env, status):
     context, history, _, whatsapp = env
-    send(context)
-    record = history.rows[0]
+    record = historical_record(history)
     asyncio.run(callback(context, record, status))
     asyncio.run(callback(context, record, status))
-    assert record["fallback_status"] == "accepted"
-    whatsapp.assert_awaited_once()
+    assert record["status"] == status
+    assert record["fallback_status"] == "pending"
+    whatsapp.assert_not_awaited()
 
 
 @pytest.mark.parametrize("status", ["ACK", "DELIVRD", "SEEN", "UNKNOWN"])
 def test_delivered_pending_or_unknown_sms_never_triggers_whatsapp(env, status):
     context, history, _, whatsapp = env
-    send(context)
-    asyncio.run(callback(context, history.rows[0], status))
+    record = historical_record(history)
+    asyncio.run(callback(context, record, status))
+    assert record["status"] == status
     whatsapp.assert_not_awaited()
 
 
 def test_invalid_or_older_callback_cannot_trigger_whatsapp(env):
     context, history, _, whatsapp = env
-    send(context)
-    record = history.rows[0]
+    record = historical_record(history)
     with pytest.raises(HTTPException) as error:
         asyncio.run(callback(context, record, "FAILED", valid=False))
     assert error.value.status_code == 401
     asyncio.run(callback(context, record, "DELIVRD", timestamp="2026-12-09T12:01:00Z"))
     asyncio.run(callback(context, record, "FAILED"))
+    assert record["status"] == "DELIVRD"
     asyncio.run(callback(context, record, "FAILED", timestamp="2026-12-09T12:02:00Z"))
+    assert record["status"] == "FAILED"
     whatsapp.assert_not_awaited()
 
 
 @pytest.mark.parametrize("field", ["to", "message_id", "omnimessage_id"])
 def test_authenticated_report_for_wrong_message_cannot_trigger_fallback(env, field):
     context, history, _, whatsapp = env
-    send(context)
+    record = historical_record(history)
     with pytest.raises(HTTPException) as error:
-        asyncio.run(callback(context, history.rows[0], "FAILED", **{field: "other"}))
+        asyncio.run(callback(context, record, "FAILED", **{field: "other"}))
     assert error.value.status_code == 400
-    assert history.rows[0]["status"] == "accepted"
+    assert record["status"] == "accepted"
     whatsapp.assert_not_awaited()
-
-
-def test_expired_code_and_concurrent_workers_do_not_duplicate_fallback(env):
-    context, history, _, whatsapp = env
-    send(context)
-    record = history.rows[0]
-    record.update(status="FAILED", fallback_expires_at="2000-01-01")
-    asyncio.run(context["_send_sms_whatsapp_fallback"](record["_id"]))
-    whatsapp.assert_not_awaited()
-    record["fallback_expires_at"] = "2099-01-01"
-
-    async def concurrent():
-        await asyncio.gather(context["_send_sms_whatsapp_fallback"](record["_id"]),
-                             context["_send_sms_whatsapp_fallback"](record["_id"]))
-    asyncio.run(concurrent())
-    whatsapp.assert_awaited_once()
 
 
 def test_automatic_invoice_reminders_send_sms_first_and_keep_dedup(env, monkeypatch):
@@ -413,13 +319,12 @@ def test_admin_reminder_run_only_sends_for_active_company(env, monkeypatch):
     sms.assert_awaited_once()
 
 
-@pytest.mark.parametrize("channel,expected", [("sms", "accepted"), ("whatsapp", "whatsapp_accepted")])
-def test_utility_order_uses_sms_fallback_and_reports_actual_channel(env, channel, expected):
+def test_utility_order_reports_sms_acceptance(env):
     context, _, _, whatsapp = env
     order = {"id": "order", "company_id": "company", "recipients": [{
         "employee_id": "employee", "name": "Medewerker", "sms": {"status": "pending"},
     }]}
-    send_sms = AsyncMock(return_value={"channel": channel})
+    send_sms = AsyncMock(return_value={"channel": "sms"})
     updates = AsyncMock(side_effect=[
         SimpleNamespace(modified_count=1), SimpleNamespace(modified_count=1),
         SimpleNamespace(modified_count=0),
@@ -436,4 +341,4 @@ def test_utility_order_uses_sms_fallback_and_reports_actual_channel(env, channel
     send_sms.assert_awaited_once()
     whatsapp.assert_not_awaited()
     assert send_sms.await_args.kwargs["whatsapp_fallback"]["body"].endswith("https://example.com/order")
-    assert updates.await_args_list[1].args[1]["$set"]["recipients.$.sms.status"] == expected
+    assert updates.await_args_list[1].args[1]["$set"]["recipients.$.sms.status"] == "accepted"

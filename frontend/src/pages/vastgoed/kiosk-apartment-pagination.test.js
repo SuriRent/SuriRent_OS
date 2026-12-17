@@ -11,11 +11,11 @@ describe('getKioskApartmentPage', () => {
     });
   });
 
-  test('keeps two four-column desktop rows on each page', () => {
+  test('keeps two five-column desktop rows on each page', () => {
     const apartments = Array.from({ length: 21 }, (_, index) => index + 1);
 
-    expect(getKioskApartmentPage(apartments, 2, 8)).toEqual({
-      items: [9, 10, 11, 12, 13, 14, 15, 16],
+    expect(getKioskApartmentPage(apartments, 2, 10)).toEqual({
+      items: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
       pageCount: 3,
       currentPage: 2,
     });

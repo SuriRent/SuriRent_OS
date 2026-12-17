@@ -177,6 +177,9 @@ export default function RentCheckout() {
   const selecting = data?.status === 'open' && !debt && !installments;
   const currentInvoiceAmount = data?.current_invoice_amount;
   const hasCurrentInvoices = Array.isArray(data?.current_invoices) && Number.isFinite(currentInvoiceAmount);
+  const invoiceRows = hasCurrentInvoices ? data.current_invoices : data?.invoices || [];
+  const visibleInvoices = selecting || hasCurrentInvoices
+    ? invoiceRows.filter((invoice) => invoice.remaining_amount > 0) : invoiceRows;
   const selectedAmount = selecting
     ? data.invoices.reduce((sum, invoice) => sum + (selectedIds.includes(invoice.id) ? Math.round(invoice.remaining_amount * 100) : 0), 0) / 100
     : hasCurrentInvoices ? currentInvoiceAmount : data?.amount;
@@ -225,7 +228,13 @@ export default function RentCheckout() {
               ? paid ? 'Restschuldbetaling ontvangen' : 'Uw restschuld betalen'
               : installments ? paid ? 'Termijnbetaling ontvangen' : 'Achterstallige termijnen betalen'
               : paid ? 'Huurbetaling ontvangen' : 'Uw huur betalen'}</h1>
-            <p>U betaalt aan {data.company_name}.</p>
+            <p className="rent-checkout-landlord">U betaalt aan {data.company_name}.</p>
+            {(data.tenant_name || data.apartment_numbers?.length > 0) && <dl className="rent-checkout-person">
+              {data.tenant_name && <div><dt>Huurder</dt><dd>{data.tenant_name}</dd></div>}
+              {data.apartment_numbers?.length > 0 && <div>
+                <dt>{data.apartment_label || 'Appartement'}</dt><dd>{data.apartment_numbers.join(', ')}</dd>
+              </div>}
+            </dl>}
           </header>
 
           <div className={`rent-checkout-total${formattedAmount.length > 11 ? ' rent-checkout-total-long' : ''}`}>
@@ -258,7 +267,7 @@ export default function RentCheckout() {
                 </div>
                 {!paid && <strong className="rent-checkout-invoice-amount">{fmtMoney(item.amount, data.currency)}</strong>}
               </div>)}
-              {(hasCurrentInvoices ? data.current_invoices : data.invoices).map((invoice) => <label key={invoice.id} className="rent-checkout-invoice">
+              {visibleInvoices.map((invoice) => <label key={invoice.id} className="rent-checkout-invoice">
                 {selecting && <input type="checkbox" className="rent-checkout-checkbox"
                   checked={selectedIds.includes(invoice.id)} disabled={busy || invoice.remaining_amount <= 0}
                   onChange={(event) => {

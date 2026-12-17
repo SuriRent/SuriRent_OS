@@ -151,13 +151,13 @@ Optionele integraties zijn niet bruikbaar totdat ze correct zijn geconfigureerd.
 
 Wachtwoordherstel en meldingen over websitecontact en Enterprise-aanvragen gebruiken de SMTP-instellingen onder **SaaS-instellingen**, met `PLATFORM_SMTP_*` als terugval wanneer SaaS-SMTP niet is ingesteld. Een mislukte herinnering voor een achterstallige abonnementsfactuur wordt bij de volgende dagelijkse controle opnieuw geprobeerd.
 
-Automatische platformmails over registratie, proefperioden, achterstallige abonnementsfacturen, ontvangen betalingen, opzegging en heractivering, websitecontact en Enterprise-aanvragen krijgen ook een korte sms via de Messente-instellingen onder **SaaS-instellingen**. Configureer daar het sms-nummer van iedere superadmin en bij ieder bedrijf het sms-nummer voor de eigenaar; zelfregistratie gebruikt het opgegeven telefoonnummer. Nummers moeten een landcode bevatten. De verzendgeschiedenis toont ontbrekende of ongeldige nummers, uitgeschakelde sms en afleverstatussen. Overgeslagen, mislukte en onbevestigde sms-pogingen worden niet automatisch opnieuw verstuurd; bij e-mailherstel blijft de herstelcode uitsluitend via het gekozen kanaal gaan. Pdf-bijlagen worden niet via sms verstuurd.
+Automatische platformmails over registratie, proefperioden, achterstallige abonnementsfacturen, ontvangen betalingen, opzegging en heractivering, websitecontact en Enterprise-aanvragen krijgen ook een korte sms via de berichteninstellingen onder **SaaS-instellingen**. Configureer daar het sms-nummer van iedere superadmin en bij ieder bedrijf het sms-nummer voor de eigenaar; zelfregistratie gebruikt het opgegeven telefoonnummer. Nummers moeten een landcode bevatten. De verzendgeschiedenis toont ontbrekende of ongeldige nummers, uitgeschakelde sms en afleverstatussen. Overgeslagen, mislukte en onbevestigde sms-pogingen worden niet automatisch opnieuw verstuurd; bij e-mailherstel blijft de herstelcode uitsluitend via het gekozen kanaal gaan. Pdf-bijlagen worden niet via sms verstuurd.
 
 Uni5Pay+ voor SaaS-abonnementen wordt ingesteld onder **Admin → SaaS-instellingen**; test- en live-API-keys worden versleuteld opgeslagen. De checkout ondersteunt een Uni5Pay-hosted betaallink en directe QR-betaling, alleen in SRD. Facturen worden pas betaald gemarkeerd nadat de backend status, bedrag en valuta server-side bij Uni5Pay heeft geverifieerd. Hiervoor moeten `APP_PUBLIC_URL` en de publieke `/api`-route bereikbaar zijn voor Uni5Pay. Dit schakelt geen Uni5Pay-betaalflow voor huurders of kioskbetalingen in.
 
 Nieuwe abonnementsfacturen bevatten een betaallink die zonder inloggen toegang geeft tot alleen die factuur. Ook de factuurmail en de automatische betalingsherinnering bevatten deze betaalknop in de e-mail zelf, zolang de factuur openstaat. De link is 180 dagen geldig; wie de PDF of e-mail ontvangt kan de factuur bekijken en betalen. Voor een verlopen link kan een nieuwe PDF worden verstuurd. De backend controleert de status en het saldo opnieuw bij het starten van de betaling. Een eerder bij een provider geopend betaalverzoek wordt hierdoor niet automatisch ingetrokken: controleer een onzekere betaling voordat u opnieuw betaalt. Voor bankoverschrijving via deze publieke checkout wordt het betaalbewijs via support aangeleverd. De frontend en backend moeten beide zijn bijgewerkt; voor terugkeer van de betaalprovider is hetzelfde browsertabblad nodig.
 
-Platform-sms bij directe betaalregistratie, bevestiging van een abonnement na de proefperiode, een automatisch aangemaakte abonnementsfactuur en een factuurherinnering bevat een factuurgebonden betaallink zonder inloggen, zolang de factuur openstaat. Een proefherinnering voor betaling of een verlopen proefperiode na akkoord bevat deze link alleen als er al een openstaande factuur bestaat; hiervoor wordt niet voortijdig een factuur aangemaakt. De link is 180 dagen geldig. Platform-sms vereist een ingeschakeld Messente-platformaccount en een geldig telefoonnummer en kan maximaal twee sms-delen gebruiken. Bekijk de verzendstatus bij **Superadmin → WhatsApp & SMS (Messente)**; acceptatie door Messente betekent niet dat de sms is afgeleverd.
+Platform-sms bij directe betaalregistratie, bevestiging van een abonnement na de proefperiode, een automatisch aangemaakte abonnementsfactuur en een factuurherinnering bevat een factuurgebonden betaallink zonder inloggen, zolang de factuur openstaat. Een proefherinnering voor betaling of een verlopen proefperiode na akkoord bevat deze link alleen als er al een openstaande factuur bestaat; hiervoor wordt niet voortijdig een factuur aangemaakt. De link is 180 dagen geldig. Platform-sms vereist een ingeschakeld berichtenaccount en een geldig telefoonnummer en kan maximaal twee sms-delen gebruiken. Bekijk de verzendstatus bij **Superadmin → WhatsApp & SMS**; acceptatie door de aanbieder betekent niet dat het bericht is afgeleverd.
 
 Superadmins ontvangen via hetzelfde platformaccount een sms bij een nieuwe klantregistratie en bij een bevestigde abonnementsbetaling, ook bij een deelbetaling. Elke superadmin heeft hiervoor een geldig telefoonnummer bij het eigen account nodig. Een aanvraag die nog op goedkeuring wacht veroorzaakt geen betalingsmelding. Per gebeurtenis en ontvanger wordt maximaal één sms-poging gedaan.
 
@@ -235,13 +235,17 @@ Het abonnementsoverzicht toont per factuur het factuurbedrag, betaald en opensta
 
 Bij bestaande betaalde abonnementen toont het abonnementsvenster via de kroon vanaf het begin van de achterstand een melding met het openstaande bedrag en de resterende respijtperiode. Zeven dagen na het einde van de oudste vervaldag in Surinaamse tijd worden beheerfuncties beperkt. Het abonnementsoverzicht, de beschikbare SaaS-betaalmethoden, profiel en export blijven toegankelijk; de huurderkiosk en huurbetalingen blijven werken. Na een beperking wordt de toegang hersteld zodra alle achterstallige saldi zijn voldaan en de betaling is bevestigd. Ook bestaande achterstanden tellen mee zodra deze versie is uitgerold.
 
-Messente-SMS'jes zijn beperkt tot één segment: maximaal 160 GSM-septetten (sommige tekens tellen dubbel) of 70 UTF-16-code-eenheden. Betaalbewijzen gebruiken een korte link die 30 dagen geldig is; hiervoor moet `APP_PUBLIC_URL` een publiek bereikbare HTTPS-origin zijn. Te lange berichten worden niet verzonden.
+Bedrijf en platform gebruiken elk een eigen **BudgetSMS**-instelling. Vul de gebruikersnaam, numerieke gebruikers-ID, API-handle en afzender in; gebruikersnaam en handle worden versleuteld bewaard. Bestaande bedrijven moeten BudgetSMS zelf instellen: oude aanbiedergegevens worden niet automatisch overgenomen. De verbindingstest simuleert standaard zonder SMS of kosten; uitschakelen verzendt een echte SMS. Het actuele saldo in euro staat in **SMS-status**. Voor nieuwe SMS-berichten worden, indien door BudgetSMS teruggegeven, de kosten en het aantal berichtdelen bewaard.
 
-Alle automatische telefoonberichten gebruiken **SMS eerst, WhatsApp daarna**: huurfacturen, herinneringen, kioskbonnen, regelingtermijnen, stroommeldingen, salarisbonnen, utility-betaalopdrachten en herstelcodes. Bij automatisch aangemaakte huurfacturen bevat de SMS zo mogelijk een persoonlijke betaallink met het openstaande totaal. Als een online betaalmethode ontbreekt of het betaalde saldo van een oudere factuur onbekend is, wordt een gewone factuurlink verstuurd. Hiervoor zijn een telefoonnummer en ingeschakelde Messente-instellingen nodig. Handmatige kanaalkeuzes en afzonderlijke e-mail- en pushmeldingen blijven behouden.
+Onder **BudgetSMS → SMS-sjablonen** kan een bedrijfsbeheerder de bedrijfsberichten aanpassen; de superadmin beheert apart de platformberichten. Velden tussen accolades worden bij verzending vervangen. Herstelcodes en betaal- of ondertekenlinks blijven verplicht; bij documentberichten wordt de beveiligde link automatisch toegevoegd. Voor berichten met een betaallink wordt het sjabloon **Betaallink** gebruikt in plaats van het bericht zonder betaallink. Vrij getypte berichten blijven ongewijzigd. Controleer de lengte: langere teksten kunnen tot extra SMS-delen of een fout leiden. Met **Standaardtekst herstellen** vervalt de aangepaste tekst na opslaan.
 
-WhatsApp wordt alleen geprobeerd na een duidelijke SMS-afwijzing of een ondertekend afleverrapport met een mislukte status. **Aangenomen is niet afgeleverd**; bij timeouts, ontbrekende afleverrapporten en onbekende statussen wordt niet blind opnieuw verzonden. Stel `APP_PUBLIC_URL` in op een publiek bereikbare HTTPS-origin zodat Messente afleverrapporten kan terugsturen. De WhatsApp-afzender en toepasselijke goedgekeurde templates moeten zijn ingesteld; zonder template kan WhatsApp buiten het 24-uursvenster weigeren. Fallbackgegevens worden versleuteld opgeslagen en na een herstart bij bevestigde SMS-mislukking verwerkt, maximaal 24 uur na verzending (herstelcodes: 15 minuten). Een mislukte of onzekere WhatsApp-poging wordt niet automatisch herhaald. De SMS-geschiedenis toont de afzonderlijke WhatsApp-verzendstatus; provideracceptatie bevestigt ook daar geen aflevering.
+Voor automatische afleverstatussen is een publiek bereikbare HTTPS `APP_PUBLIC_URL` nodig. Kies onder BudgetSMS-instellingen **DLR-callback URL tonen** en stel de getoonde URL bij BudgetSMS in als Push DLR-URL, voor elk BudgetSMS-account dat berichten verstuurt. Dezelfde URL werkt voor bedrijf en platform. Nieuwe berichten krijgen een unieke referentie; SuriRent controleert ontvangen meldingen met de BudgetSMS-API voordat een status wordt bijgewerkt. Het openstaande SMS-overzicht ververst automatisch. Oudere berichten zonder referentie kunnen handmatig met **Status ophalen** worden gecontroleerd en hebben niet altijd kosteninformatie. BudgetSMS levert niet voor ieder bericht gegarandeerd een afleverstatus. **Aangenomen is niet afgeleverd** en een onzekere verzending mag niet blind opnieuw worden verstuurd.
 
-Als factuurherinneringen zijn ingeschakeld (`reminder_days_before` groter dan 0), verstuurt de dagelijkse herinneringsloop tussen 09:00 en 10:00 Surinaamse tijd herinneringen vooraf en eenmalig een dringende SMS op de dag na de vervaldatum als de factuur nog openstaat. Dezelfde SMS-poging wordt niet automatisch herhaald; de opgeslagen WhatsApp-terugval geldt ook hier. Bij langdurige uitval wordt een gemiste herinneringsdag niet ingehaald.
+De API gebruikt HTTPS met gegevens in de URL; zorg dat uitgaande verzoek-URL's niet worden gelogd. DLR-verzoeken bevatten telefoonnummers en berichtreferenties. De meegeleverde Nginx-configuratie schakelt access logging voor de DLR-route uit en de backend verwijdert de querystring uit zijn accesslog; zorg dat ook externe proxies en loadbalancers de DLR-querystring niet loggen.
+
+Automatische telefoonberichten gebruiken SMS zonder WhatsApp-terugval. SMS-lengte wordt gecontroleerd; verschillende berichttypen staan één of twee segmenten toe. Betaalbewijzen gebruiken een korte link die 30 dagen geldig is; hiervoor moet `APP_PUBLIC_URL` een publiek bereikbare HTTPS-origin zijn. Bij automatisch aangemaakte huurfacturen bevat de SMS zo mogelijk een persoonlijke betaallink met het openstaande totaal. Afzonderlijke e-mail- en pushmeldingen blijven behouden.
+
+Als factuurherinneringen zijn ingeschakeld (`reminder_days_before` groter dan 0), verstuurt de dagelijkse herinneringsloop tussen 09:00 en 10:00 Surinaamse tijd herinneringen vooraf en eenmalig een dringende SMS op de dag na de vervaldatum als de factuur nog openstaat. Dezelfde SMS-poging wordt niet automatisch herhaald. Bij langdurige uitval wordt een gemiste herinneringsdag niet ingehaald.
 
 In de ontgrendelde bedrijfskiosk staat bij een geselecteerd appartement de knop **SMS**. Daarmee kan een medewerker een eigen bericht, factuur, betaalbewijs, herinnering of handtekeningverzoek sturen naar de gekoppelde huurder.
 
@@ -569,7 +573,8 @@ De persoonlijke `/huur/<token>`-link is zeven dagen geldig en vereist geen login
 Hij biedt de bedrijfseigen Mopé-, Uni5Pay+-betaallink-, creditcard- en
 iDEAL-koppelingen aan, voor zover geactiveerd. Stripe rekent om naar EUR volgens
 de bestaande bedrijfskoppeling; de huurfactuur behoudt haar oorspronkelijke valuta.
-De huurder kan alle of één of meer openstaande facturen uit deze link kiezen.
+De huurder kan alle of één of meer openstaande facturen uit deze link kiezen;
+volledig betaalde facturen met een saldo van nul staan niet in de keuzelijst.
 Na een bevestigde deelbetaling blijven de overige oorspronkelijke facturen binnen
 de geldigheidsduur via dezelfde link beschikbaar; nieuwe facturen worden niet toegevoegd.
 Directe Uni5Pay-QR wordt hier niet aangeboden zolang volledige verificatie ontbreekt.
@@ -596,7 +601,14 @@ betaalverzoeken en eventuele aandachtspunten. Stripe-verzoeken kunnen daar worde
 geannuleerd; andere providers vereisen controle of annulering bij de provider zelf.
 Gebruik **Status controleren** om de providerstatus opnieuw op te vragen.
 Het overzicht blijft zichtbaar en heeft geen knop meer om het te verbergen.
-Oude Uni5Pay-pogingen blijven zichtbaar zolang ze nog gecontroleerd worden.
+Het overzicht toont voor een heropende checkout het actuele openstaande saldo.
+Afgesloten Uni5Pay-pogingen worden op de achtergrond gecontroleerd; een ontvangen
+betaling die nog controle vereist blijft als aandachtspunt zichtbaar.
+Beheerders kunnen een geldige SuriRent-betaallink op verzoek tonen en kopiëren;
+nieuwe links worden daarvoor versleuteld opgeslagen. Bij oudere links kan de
+beheerder de oorspronkelijke sms-link eenmalig koppelen: die moet bij het
+betreffende betaalverzoek horen en blijft ongewijzigd. De persoonlijke link geeft
+toegang tot de betaalpagina en mag alleen met de huurder worden gedeeld.
 Nadat alle pogingen zijn verwerkt, verdwijnt de checkout uit deze lijst met
 actieve verzoeken; de betaalregistraties blijven in de betalingshistorie staan.
 Bij Uni5Pay toont dit overzicht het bij aanmaken ontvangen `extOrderNo`, indien
@@ -616,9 +628,9 @@ verschijnt eerst **Nieuwe betaling voorbereiden**. Bij een saldo van nul is er
 geen nieuwe betaling.
 Een oncontroleerbare factuurstand blokkeert een nieuwe poging.
 
-Intern afsluiten annuleert de oude Uni5Pay-pagina niet. Eerdere verzoeken blijven
-afzonderlijk zichtbaar bij online huurbetalingen en worden ook na verloop van de
-SuriRent-link gecontroleerd. De factuurreservering blijft tijdens de geldigheid van
+Intern afsluiten annuleert de oude Uni5Pay-pagina niet. Eerdere verzoeken worden
+ook na verloop van de SuriRent-link op de achtergrond gecontroleerd.
+De factuurreservering blijft tijdens de geldigheid van
 de SuriRent-link beschermd; na afloop kan deze worden vrijgegeven terwijl oude
 Uni5Pay-verzoeken verder worden gevolgd. Een latere ontvangst die niet veilig
 automatisch kan worden toegewezen, bijvoorbeeld door een ander actief verzoek,

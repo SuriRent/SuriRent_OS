@@ -287,6 +287,7 @@ const EN_TRANSLATIONS = {
   'Overzicht van betaalde, openstaande en achterstallige huur.': 'Track paid, outstanding and overdue rent.',
   'Betalingsherinneringen': 'Payment reminders',
   'Automatische WhatsApp- en e-mailherinneringen aan huurders.': 'Automatic WhatsApp and email reminders for tenants.',
+  'Automatische SMS- en e-mailherinneringen aan huurders.': 'Automatic SMS and email reminders for tenants.',
   'Voor wie is SuriRent?': 'Who is SuriRent for?',
   'Particuliere verhuurders met één of meerdere huurwoningen': 'Private landlords with one or more rental properties',
   'Eigenaren van appartementencomplexen': 'Owners of apartment complexes',
