@@ -713,6 +713,8 @@ async def lifespan(app: FastAPI):
     await db.rent_checkouts.create_index([("status", 1), ("last_checked", 1)])
     await db.rent_checkouts.create_index([("status", 1), ("live_update_sent", 1), ("last_checked", 1)])
     await db.rent_checkouts.create_index([("company_id", 1), ("tenant_id", 1)])
+    await db.rent_checkouts.create_index([("superseded_pending", 1), ("status", 1), ("superseded_checked", 1)])
+    await db.rent_checkouts.create_index([("status", 1), ("review_checked", 1)])
     await db.invoices.create_index([("company_id", 1), ("status", 1)])
     await db.invoices.create_index([("company_id", 1), ("created_at", -1)])
     await db.apartments.create_index([("company_id", 1), ("status", 1)])
@@ -12327,7 +12329,7 @@ async def _book_rent_checkout(checkout: dict) -> dict:
     )
     payment = await _create_payment_doc(
         body, company_id=checkout["company_id"], approved_by="Online huur-checkout",
-        bank_statement_metadata=metadata,
+        bank_statement_metadata=metadata, cash_reservations=checkout.get("reservation_ids"),
     )
     stored = await db.payments.find_one(
         {"id": payment["id"], "company_id": checkout["company_id"]}, {"_id": 0},
