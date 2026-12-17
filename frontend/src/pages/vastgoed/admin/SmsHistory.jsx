@@ -6,7 +6,7 @@ import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components
 
 const LABELS = {
   sending: 'Bezig met verzenden',
-  accepted: 'Aangenomen door Messente',
+  accepted: 'Aangenomen door aanbieder',
   status_unavailable: 'Afleverstatus niet beschikbaar',
   unconfirmed: 'Verzending niet bevestigd',
   rejected: 'SMS geweigerd',

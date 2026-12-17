@@ -146,6 +146,20 @@ test('selecting invoices changes the total and sends only the selected IDs', asy
   expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['invoice-b'] });
 });
 
+test('fully paid invoices are hidden while open invoices remain selectable', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, amount: 150,
+    invoices: [{ ...invoice, id: 'paid', invoice_number: 'F-BETAALD', remaining_amount: 0 },
+      { ...invoice, id: 'open', invoice_number: 'F-OPEN', remaining_amount: 50 }],
+  } });
+  await render();
+  expect(host.textContent).not.toContain('F-BETAALD');
+  expect(host.textContent).toContain('F-OPEN');
+  expect(host.textContent).toContain('SRD 50');
+  await click(button('Betalen met Creditcard'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, { method: 'creditcard', invoice_ids: ['open'] });
+});
+
 test('a confirmed partial payment allows returning to remaining invoices', async () => {
   api.get.mockResolvedValue({ data: { ...open, status: 'paid', can_continue: true, receipt_number: 'B001' } });
   api.post.mockResolvedValue({ data: open });

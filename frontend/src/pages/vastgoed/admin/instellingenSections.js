@@ -6,7 +6,7 @@ export const INSTELLINGEN_SECTIONS = [
   { id: 'bedrijf', label: 'Bedrijfsgegevens', desc: 'Naam, adres, KvK en contactgegevens van je bedrijf.', icon: Briefcase },
   { id: 'branding', label: 'Branding', desc: 'Logo, kleuren en visuele identiteit.', icon: Palette },
   { id: 'smtp', label: 'E-mail (SMTP)', desc: 'Verstuur kwitanties en facturen via je eigen SMTP server.', icon: Mail },
-  { id: 'messente', label: 'WhatsApp & SMS (Messente)', desc: 'Stel WhatsApp- en SMS-berichten voor huurders in via Messente.', icon: MessageCircle },
+  { id: 'messente', label: 'WhatsApp & SMS', desc: 'Stel WhatsApp en de SMS-aanbieder voor huurders in.', icon: MessageCircle },
   { id: 'invoicing', label: 'Facturen automatisering', desc: 'Automatische maand-facturen na grace periode.', icon: FileText },
   { id: 'deposit', label: 'Borg', desc: 'Stel de standaardborg in als veelvoud van de maandhuur.', icon: ShieldCheck },
   { id: 'betaalmethoden', label: 'Betaalmethoden', desc: 'Beheer Uni5Pay+, Stripe en Mopé voor uw kiosks.', icon: CreditCard, anyFeatures: ['allow_uni5pay', 'allow_stripe', 'allow_mope'] },

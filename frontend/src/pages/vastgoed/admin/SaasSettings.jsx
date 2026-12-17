@@ -69,7 +69,7 @@ export function PlatformSmsHistory() {
   useEffect(() => { load(); }, [load]);
   const labels = {
     preparing: 'Wordt voorbereid', sending: 'Wordt verzonden',
-    accepted: 'Aangenomen door Messente', status_unavailable: 'Afleverstatus niet beschikbaar',
+    accepted: 'Aangenomen door aanbieder', status_unavailable: 'Afleverstatus niet beschikbaar',
     unconfirmed: 'Verzending niet bevestigd', missing_number: 'Geen sms-nummer',
     invalid_number: 'Ongeldig sms-nummer', disabled: 'Platform-sms uitgeschakeld',
     not_payable: 'Factuur niet meer betaalbaar',
@@ -588,7 +588,7 @@ export default function SaasSettings() {
         <Uni5PaySection />
         <MopeSection />
 
-        <Section title="WhatsApp & SMS (Messente)" icon={Smartphone}>
+        <Section title="WhatsApp & SMS" icon={Smartphone}>
           <MessenteForm initial={data.messente} receiptMediaUrl={data.whatsapp_receipt_media_url} platform />
           <PlatformSmsHistory />
         </Section>

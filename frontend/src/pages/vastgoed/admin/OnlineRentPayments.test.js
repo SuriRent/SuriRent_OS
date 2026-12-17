@@ -41,7 +41,7 @@ test('shows open requests and only reports release after provider confirmation',
   }
 });
 
-test('online rent payments stay visible without a hide toggle', async () => {
+test('online rent payments start collapsed and can be opened and closed', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [stripe] } });
@@ -51,10 +51,14 @@ test('online rent payments stay visible without a hide toggle', async () => {
   const root = createRoot(element);
   try {
     await act(async () => root.render(<OnlineRentPayments />));
-    expect(element.textContent).toContain('Ada');
-    expect(element.querySelector('[data-testid="online-payment-one"]')).not.toBeNull();
-    expect(element.textContent).not.toContain('Online huurbetalingen verbergen');
-    expect(element.textContent).not.toContain('Online huurbetalingen bekijken');
+    const details = element.querySelector('details');
+    const summary = details.querySelector('summary');
+    expect(details.open).toBe(false);
+    await act(async () => summary.click());
+    expect(details.open).toBe(true);
+    expect(element.querySelector('[data-testid="online-payment-one"]').textContent).toContain('Ada');
+    await act(async () => summary.click());
+    expect(details.open).toBe(false);
     expect(get).toHaveBeenCalledTimes(1);
     expect(post).not.toHaveBeenCalled();
   } finally {
@@ -116,31 +120,125 @@ test('shows the Uni5Pay order number when available and distinguishes the intern
   }
 });
 
-test('shows and checks an earlier Uni5Pay request after the SuriRent checkout was reopened', async () => {
+test('shows the remaining balance without the closed Uni5Pay request, retaining the warning', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [{
-    ...stripe, id: 'renewed', status: 'open', method: 'uni5pay_link', provider_reference: null,
+    ...stripe, id: 'renewed', status: 'open', method: 'uni5pay_link', provider_reference: null, amount_cents: 5000,
     previous_attempts: [{ provider_reference: 'old-id', amount_cents: 10000, currency: 'SRD', status: 'pending' }],
   }] } });
-  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { status: 'open' } });
   const element = document.createElement('div');
   document.body.appendChild(element);
   const root = createRoot(element);
   try {
     await act(async () => root.render(<OnlineRentPayments />));
-    expect(element.textContent).toContain('Eerder Uni5Pay-verzoek');
-    expect(element.textContent).toContain('SuriRent-referentie: old-id');
-    expect(element.textContent).toContain('kan nog worden betaald');
-    const refresh = [...element.querySelectorAll('button')].find((item) => item.textContent.includes('Status controleren'));
-    await act(async () => refresh.click());
-    expect(post).toHaveBeenCalledWith('/rent-checkouts/renewed/refresh');
-    expect(element.textContent).toContain('bijgewerkte status van ieder betaalverzoek');
+    expect(element.textContent).toContain('Openstaand:');
+    expect(element.textContent).toContain('50,00');
+    expect(element.textContent).not.toContain('Eerder Uni5Pay-verzoek');
+    expect(element.textContent).not.toContain('old-id');
+    expect(element.textContent).toContain('Een oude betaling kan nog binnenkomen');
+    expect(element.textContent).not.toContain('Status controleren');
   } finally {
     await act(async () => root.unmount());
     element.remove();
     get.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('keeps actionable warnings for an earlier unbooked Uni5Pay payment', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [{
+    ...stripe, id: 'attention', status: 'review', method: 'uni5pay_link', provider_reference: null,
+    previous_attempts: [{ provider_reference: 'old-id', amount_cents: 10000, currency: 'SRD',
+      status: 'pending', provider_paid_unbooked: true }],
+  }] } });
+  const element = document.createElement('div');
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<OnlineRentPayments />));
+    expect(element.textContent).toContain('Eerdere Uni5Pay-betaling ontvangen · controle nodig');
+    expect(element.textContent).toContain('old-id');
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('reveals an existing private SuriRent link only on request', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [
+    { ...stripe, checkout_link_available: true },
+  ] } });
+  const url = `https://app.example.test/huur/${'a'.repeat(32)}`;
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { url } });
+  const element = document.createElement('div');
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<OnlineRentPayments />));
+    expect(post).not.toHaveBeenCalled();
+    const show = [...element.querySelectorAll('button')].find((item) => item.textContent === 'SuriRent-link tonen');
+    await act(async () => show.click());
+    expect(post).toHaveBeenCalledWith('/rent-checkouts/one/link', {});
+    expect(element.querySelector('#checkout-link-value-one').value).toBe(url);
+    expect(element.querySelector('a').href).toBe(url);
+    expect(element.textContent).toContain('Deel hem alleen met de huurder');
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
     post.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('links a legacy SMS URL and can reveal it again without replacing it', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [stripe] } });
+  const url = `https://app.example.test/huur/${'a'.repeat(32)}`;
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { url } });
+  const element = document.createElement('div');
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<OnlineRentPayments />));
+    await act(async () => [...element.querySelectorAll('button')].find((item) => item.textContent === 'Bestaande SuriRent-link koppelen').click());
+    const input = element.querySelector('#checkout-link-draft-one');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, url);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    await act(async () => [...element.querySelectorAll('button')].find((item) => item.textContent === 'Link koppelen en tonen').click());
+    expect(post).toHaveBeenCalledWith('/rent-checkouts/one/link', { url });
+    await act(async () => [...element.querySelectorAll('button')].find((item) => item.textContent === 'Link verbergen').click());
+    await act(async () => [...element.querySelectorAll('button')].find((item) => item.textContent === 'SuriRent-link tonen').click());
+    expect(post).toHaveBeenLastCalledWith('/rent-checkouts/one/link', {});
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    post.mockRestore();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('does not offer an expired checkout link', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [
+    { ...stripe, checkout_link_available: true, checkout_link_expired: true },
+  ] } });
+  const element = document.createElement('div');
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<OnlineRentPayments />));
+    expect(element.textContent).toContain('SuriRent-betaallink verlopen');
+    expect(element.textContent).not.toContain('SuriRent-link tonen');
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });

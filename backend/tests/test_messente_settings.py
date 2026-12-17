@@ -421,7 +421,9 @@ def test_messente_templates_and_encrypted_credentials_are_persisted_per_company(
 
 @pytest.mark.parametrize("key,value", [
     ("receipt_template", "HX" + "a" * 32), ("receipt_media_template", "Bad template"),
-    ("template_language", "Dutch"), ("sms_from", []),
+    ("template_language", "Dutch"), ("sms_from", []), ("sms_provider", "unknown"),
+    ("gatewayapi_region", "unknown"), ("gatewayapi_sender", []),
+    ("budgetsms_userid", "not-numeric"), ("budgetsms_sender", "bad sender!"),
 ])
 def test_invalid_template_configuration_is_not_saved(monkeypatch, key, value):
     import server
@@ -1402,6 +1404,68 @@ def test_platform_messente_save_masks_credentials_and_preserves_existing_secrets
     assert decrypt(persisted["api_username"]) == "platform-user"
     assert decrypt(persisted["api_password"]) == "original"
     assert update.await_args.args[0] == {"id": server.SAAS_SETTINGS_ID}
+
+
+@pytest.mark.parametrize("platform", [False, True])
+def test_gatewayapi_settings_test_uses_selected_provider(monkeypatch, platform):
+    import gatewayapi_service
+    import server
+
+    send = AsyncMock(return_value={"msg_id": "gateway-1"})
+    monkeypatch.setattr(gatewayapi_service, "send_sms", send)
+    if not platform:
+        monkeypatch.setattr(server, "_send_company_sms", send)
+    result = asyncio.run(server._test_messente_settings(
+        {"enabled": True, "sms_provider": "gatewayapi", "gatewayapi_sender": "SuriRent"},
+        server.SettingsTestIn(to="+5971234567", channel="sms"), "SuriRent",
+        company_id=None if platform else "company-1",
+    ))
+    assert result["ok"] is True
+    assert "GatewayAPI" in result["detail"]
+    send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("platform", [False, True])
+@pytest.mark.parametrize("simulate", [False, True])
+def test_budgetsms_settings_test_uses_correct_mode(monkeypatch, platform, simulate):
+    import budgetsms_service
+    import server
+
+    send = AsyncMock(return_value={"message_id": "1234"})
+    company_send = AsyncMock(return_value={"message_id": "1234"})
+    monkeypatch.setattr(budgetsms_service, "send_sms", send)
+    monkeypatch.setattr(server, "_send_company_sms", company_send)
+    cfg = {"enabled": True, "sms_provider": "budgetsms", "budgetsms_sender": "SuriRent"}
+    result = asyncio.run(server._test_messente_settings(
+        cfg, server.SettingsTestIn(to="+5971234567", channel="sms", simulate=simulate),
+        "SuriRent", company_id=None if platform else "company-1",
+    ))
+    assert result["ok"] is True
+    if simulate:
+        assert "geen SMS verstuurd" in result["detail"]
+        assert send.await_args.kwargs["simulate"] is True
+        company_send.assert_not_awaited()
+    elif platform:
+        send.assert_awaited_once()
+        company_send.assert_not_awaited()
+    else:
+        company_send.assert_awaited_once()
+        send.assert_not_awaited()
+
+
+def test_unsaved_budgetsms_selection_cannot_send_through_another_provider(monkeypatch):
+    import server
+    send = AsyncMock()
+    monkeypatch.setattr(server, "_send_company_sms", send)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server._test_messente_settings(
+            {"enabled": True, "sms_provider": "messente", "sms_from": "SuriRent"},
+            server.SettingsTestIn(to="+5971234567", channel="sms", simulate=False,
+                                  expected_sms_provider="budgetsms"),
+            "SuriRent", company_id="company-1",
+        ))
+    assert error.value.status_code == 400
+    send.assert_not_awaited()
 
 
 @pytest.mark.parametrize("role,expected", [("admin", 403), ("superadmin", 200)])

@@ -177,6 +177,9 @@ export default function RentCheckout() {
   const selecting = data?.status === 'open' && !debt && !installments;
   const currentInvoiceAmount = data?.current_invoice_amount;
   const hasCurrentInvoices = Array.isArray(data?.current_invoices) && Number.isFinite(currentInvoiceAmount);
+  const invoiceRows = hasCurrentInvoices ? data.current_invoices : data?.invoices || [];
+  const visibleInvoices = selecting || hasCurrentInvoices
+    ? invoiceRows.filter((invoice) => invoice.remaining_amount > 0) : invoiceRows;
   const selectedAmount = selecting
     ? data.invoices.reduce((sum, invoice) => sum + (selectedIds.includes(invoice.id) ? Math.round(invoice.remaining_amount * 100) : 0), 0) / 100
     : hasCurrentInvoices ? currentInvoiceAmount : data?.amount;
@@ -258,7 +261,7 @@ export default function RentCheckout() {
                 </div>
                 {!paid && <strong className="rent-checkout-invoice-amount">{fmtMoney(item.amount, data.currency)}</strong>}
               </div>)}
-              {(hasCurrentInvoices ? data.current_invoices : data.invoices).map((invoice) => <label key={invoice.id} className="rent-checkout-invoice">
+              {visibleInvoices.map((invoice) => <label key={invoice.id} className="rent-checkout-invoice">
                 {selecting && <input type="checkbox" className="rent-checkout-checkbox"
                   checked={selectedIds.includes(invoice.id)} disabled={busy || invoice.remaining_amount <= 0}
                   onChange={(event) => {

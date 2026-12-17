@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
+from urllib.parse import urlsplit
 
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -354,6 +355,11 @@ class ConfirmDuplicateRefundIn(BaseModel):
     currency: Literal["SRD", "USD", "EUR"]
 
 
+class CheckoutLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str | None = Field(default=None, max_length=2048)
+
+
 def _checkout_admin(user: dict) -> str:
     cid = _deps.company_id_of(user)
     if not cid or user.get("staff") or user.get("role") not in {"admin", "owner", "superadmin"}:
@@ -395,14 +401,28 @@ async def confirm_duplicate_refund(
     return {"ok": True}
 
 
-def _admin_checkout(link: dict, tenant: dict, uni5pay_order_no=None, orders=None) -> dict:
+async def _admin_checkout(link: dict, tenant: dict, uni5pay_order_no=None, orders=None) -> dict:
     orders = orders or {}
+    amount_cents = link.get("amount_cents")
+    balance_unavailable = False
+    if link["status"] == "open" and link.get("kind") not in {"restschuld", "termijnen"}:
+        try:
+            rows = await _invoices(link["invoice_ids"], link["company_id"], link["tenant_id"])
+            _check_currency(rows, link["currency"])
+            amount_cents = _total(rows)
+        except HTTPException:
+            log.warning("Actueel saldo niet beschikbaar voor checkout %s", link["id"], exc_info=True)
+            amount_cents = None
+            balance_unavailable = True
     return {
         "id": link["id"], "tenant_name": tenant.get("name") or "Onbekende huurder",
         "kind": link.get("kind") or "huur", "status": link["status"],
         "method": link.get("method"), "provider_reference": link.get("provider_id"),
         "uni5pay_order_no": uni5pay_order_no,
-        "amount_cents": link.get("amount_cents"), "currency": link.get("currency"),
+        "amount_cents": amount_cents, "currency": link.get("currency"),
+        "balance_unavailable": balance_unavailable,
+        "checkout_link_available": bool(link.get("access_token_encrypted")),
+        "checkout_link_expired": link["expires_at"].replace(tzinfo=timezone.utc) <= _now(),
         "attempted_at": link.get("attempted_at"),
         "invoices": [{"invoice_number": row.get("invoice_number")}
                      for row in link.get("invoice_snapshot") or []],
@@ -428,6 +448,7 @@ async def admin_active_checkouts(response: Response, offset: int = 0, user: dict
         {"company_id": cid, "$or": [
             {"status": {"$in": ["pending", "creating", "processing", "cash_processing", "review",
                                 "retiring", "previous_processing", "releasing_expired"]}},
+            {"status": "open", "expires_at": {"$gt": _now()}},
             {"superseded_pending": True},
         ]},
         {"_id": 0},
@@ -448,12 +469,55 @@ async def admin_active_checkouts(response: Response, offset: int = 0, user: dict
             {"_id": 0, "id": 1, "tenant_id": 1, "ext_order_no": 1},
         ).to_list(None)
         orders = {(tx["id"], tx.get("tenant_id")): tx.get("ext_order_no") for tx in transactions}
-    return {"items": [_admin_checkout(
+    return {"items": [await _admin_checkout(
                 row, by_id.get(row["tenant_id"], {}),
                 orders.get((row.get("provider_id"), row["tenant_id"])) if row.get("method") == "uni5pay_link" else None,
                 orders,
             ) for row in rows[:50]],
             "has_more": len(rows) > 50}
+
+
+@router.post("/rent-checkouts/{checkout_id}/link")
+async def admin_checkout_link(checkout_id: str, body: CheckoutLinkIn, response: Response,
+                              user: dict = Depends(_deps.get_current_user)):
+    from settings_service import decrypt, encrypt
+
+    _private(response)
+    cid = _checkout_admin(user)
+    link = await _deps.db.rent_checkouts.find_one({"id": checkout_id, "company_id": cid}, {"_id": 0})
+    if not link:
+        raise HTTPException(404, "Online betaling niet gevonden.")
+    if link["expires_at"].replace(tzinfo=timezone.utc) <= _now():
+        raise HTTPException(410, "Deze SuriRent-betaallink is verlopen.")
+    if body.url is not None:
+        try:
+            parsed = urlsplit(body.url.strip())
+            origin = urlsplit(_origin())
+        except ValueError as exc:
+            raise HTTPException(400, "Ongeldige SuriRent-betaallink.") from exc
+        if (parsed.scheme != origin.scheme or parsed.netloc != origin.netloc
+                or parsed.query or parsed.fragment or not re.fullmatch(r"/huur/[A-Za-z0-9_-]{32}", parsed.path)):
+            raise HTTPException(400, "Gebruik de oorspronkelijke SuriRent-betaallink uit de sms.")
+        token = parsed.path.rsplit("/", 1)[-1]
+        if _hash(token) != link["token_hash"]:
+            raise HTTPException(400, "Deze link hoort niet bij dit betaalverzoek.")
+        saved = await _deps.db.rent_checkouts.update_one(
+            {"id": checkout_id, "company_id": cid, "token_hash": link["token_hash"],
+             "expires_at": {"$gt": _now()}},
+            {"$set": {"access_token_encrypted": encrypt(token)}},
+        )
+        if not saved.matched_count:
+            raise HTTPException(409, "Het betaalverzoek is gewijzigd of de link is verlopen.")
+    else:
+        encrypted = link.get("access_token_encrypted")
+        if not encrypted:
+            raise HTTPException(404, "De oorspronkelijke link is niet opgeslagen. Koppel de link uit de sms.")
+        token = decrypt(encrypted)
+        if not token:
+            raise HTTPException(409, "De opgeslagen betaallink kon niet worden ontsleuteld.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32}", token) or _hash(token) != link.get("token_hash"):
+            raise HTTPException(409, "De opgeslagen betaallink kon niet worden gecontroleerd.")
+    return {"url": f"{_origin()}/huur/{token}"}
 
 
 @router.post("/rent-checkouts/{checkout_id}/refresh")
@@ -768,9 +832,12 @@ async def _deliver_checkout_sms(link: dict, tenant: dict, *, label: str = "Huurb
                                 whatsapp_fallback: dict | None = None):
     cid = link["company_id"]
     cfg = await _deps.get_company_section(cid, "messente")
-    if not cfg.get("enabled") or not cfg.get("sms_from"):
+    sender = cfg.get({"gatewayapi": "gatewayapi_sender", "budgetsms": "budgetsms_sender"}.get(
+        cfg.get("sms_provider"), "sms_from"))
+    if not cfg.get("enabled") or not sender:
         raise HTTPException(400, "Configureer eerst de SMS-verzending van dit bedrijf.")
     from messente_service import MessenteError, _validate_number, validate_sms_body
+    from settings_service import encrypt
     token = secrets.token_urlsafe(24)
     url = f"{_origin()}/huur/{token}"
     message = f"{message_prefix}{label} {link['currency']} {Decimal(link['amount_cents']) / 100:.2f}. Betaal veilig: {url}"
@@ -781,7 +848,8 @@ async def _deliver_checkout_sms(link: dict, tenant: dict, *, label: str = "Huurb
         raise HTTPException(400, str(exc)) from exc
     now = _now()
     link = {
-        **link, "id": _deps.new_id(), "token_hash": _hash(token), "status": "open",
+        **link, "id": _deps.new_id(), "token_hash": _hash(token),
+        "access_token_encrypted": encrypt(token), "status": "open",
         "created_at": now, "expires_at": now + timedelta(days=7), "sms_status": "sending",
     }
     await _deps.db.rent_checkouts.insert_one(link)

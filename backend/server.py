@@ -15681,7 +15681,9 @@ async def kiosk_whatsapp_receipt(payment_id: str, _session=Depends(get_kiosk_ses
     cfg = await get_company_section(cid, "messente")
     if not cfg.get("enabled"):
         return {"sent": False, "reason": "messente_disabled"}
-    if not cfg.get("sms_from") and not cfg.get("whatsapp_from"):
+    sms_sender = cfg.get({"gatewayapi": "gatewayapi_sender", "budgetsms": "budgetsms_sender"}.get(
+        cfg.get("sms_provider"), "sms_from"))
+    if not sms_sender and not cfg.get("whatsapp_from"):
         return {"sent": False, "reason": "no_channel_configured"}
 
     p_enriched = await _enrich_payment(p, include_logo=True)
@@ -24358,11 +24360,14 @@ class SettingsTestIn(BaseModel):
     to: Optional[str] = None
     template_kind: Optional[Literal["receipt", "receipt_media", "reminder", "authentication"]] = None
     channel: Optional[Literal["whatsapp", "sms"]] = None
+    simulate: bool = False
+    expected_sms_provider: Optional[Literal["budgetsms"]] = None
 
 
 def _validate_messente_settings(merged: dict) -> None:
     for key in ("receipt_template", "receipt_media_template", "reminder_template", "authentication_template",
-                "template_language", "whatsapp_from", "sms_from"):
+                "template_language", "whatsapp_from", "sms_from", "gatewayapi_sender",
+                "budgetsms_sender", "budgetsms_userid"):
         value = merged.get(key)
         if not isinstance(value, str):
             raise HTTPException(status_code=422, detail=f"{key} moet tekst zijn.")
@@ -24372,13 +24377,22 @@ def _validate_messente_settings(merged: dict) -> None:
         if key == "template_language" and not re.fullmatch(r"[a-z]{2,3}(?:_[A-Z]{2})?", value):
             raise HTTPException(status_code=422, detail="Ongeldige WhatsApp-taalcode; gebruik bijvoorbeeld nl of en_US.")
         merged[key] = value
+    if merged.get("sms_provider") not in ("messente", "gatewayapi", "budgetsms"):
+        raise HTTPException(status_code=422, detail="Onbekende SMS-aanbieder.")
+    if merged.get("gatewayapi_region") not in ("global", "eu"):
+        raise HTTPException(status_code=422, detail="Onbekende GatewayAPI-regio.")
+    if merged["budgetsms_userid"] and not re.fullmatch(r"[0-9]+", merged["budgetsms_userid"]):
+        raise HTTPException(status_code=422, detail="BudgetSMS gebruikers-ID moet uit cijfers bestaan.")
+    sender = merged["budgetsms_sender"]
+    if sender and not (re.fullmatch(r"[0-9]{1,16}", sender) or re.fullmatch(r"[A-Za-z0-9]{1,11}", sender)):
+        raise HTTPException(status_code=422, detail="Ongeldige BudgetSMS-afzender: maximaal 11 letters/cijfers of 16 cijfers.")
 
 
 async def _test_messente_settings(cfg: dict, body: Optional[SettingsTestIn], brand_name: str, company_id: Optional[str] = None):
     from messente_service import send_whatsapp, send_sms, MessenteError, _validate_number
     if not cfg.get("enabled"):
-        raise HTTPException(status_code=400, detail="Schakel Messente in en bewaar eerst de instellingen.")
-    if not cfg.get("whatsapp_from") and not cfg.get("sms_from"):
+        raise HTTPException(status_code=400, detail="Schakel de berichtenkoppeling in en bewaar eerst de instellingen.")
+    if not any(cfg.get(key) for key in ("whatsapp_from", "sms_from", "gatewayapi_sender", "budgetsms_sender")):
         raise HTTPException(status_code=400, detail="Vul minimaal WhatsApp- of SMS-afzender in")
     try:
         target = _validate_number((body.to or "").strip() if body else "", "ontvanger")
@@ -24387,6 +24401,12 @@ async def _test_messente_settings(cfg: dict, body: Optional[SettingsTestIn], bra
     test_msg = f"{brand_name} test bericht — als je dit ontvangt is je Messente configuratie correct."
     try:
         channel = (body.channel if body else None) or ("whatsapp" if cfg.get("whatsapp_from") else "sms")
+        if body and body.expected_sms_provider and (
+            channel != "sms" or cfg.get("sms_provider") != body.expected_sms_provider
+        ):
+            raise HTTPException(status_code=400, detail="Bewaar eerst BudgetSMS als SMS-aanbieder voordat u test.")
+        if body and body.simulate and (channel != "sms" or cfg.get("sms_provider") != "budgetsms"):
+            raise HTTPException(status_code=400, detail="Simulatie is alleen beschikbaar voor BudgetSMS.")
         if body and body.template_kind and channel != "whatsapp":
             raise HTTPException(status_code=400, detail="Kies WhatsApp om een template te testen.")
         if channel == "whatsapp":
@@ -24405,13 +24425,26 @@ async def _test_messente_settings(cfg: dict, body: Optional[SettingsTestIn], bra
                 variables = {"1": "123456"}
             await send_whatsapp(cfg, target, test_msg, template_kind=template_kind, variables=variables)
         else:
-            test_msg = "Dit is een testbericht van uw Messente SMS-koppeling."
+            provider = {"gatewayapi": "GatewayAPI", "budgetsms": "BudgetSMS"}.get(cfg.get("sms_provider"), "Messente")
+            test_msg = f"Dit is een testbericht van uw {provider} SMS-koppeling."
+            if body and body.simulate:
+                from budgetsms_service import send_sms as send_budget_sms
+                await send_budget_sms(cfg, target, test_msg, simulate=True)
+                return {"section": "messente", "ok": True, "detail": "BudgetSMS-simulatie geslaagd. Er is geen SMS verstuurd en geen tegoed afgeschreven."}
             if company_id:
                 await _send_company_sms(company_id, cfg, target, test_msg, "Testbericht")
+            elif cfg.get("sms_provider") == "gatewayapi":
+                from gatewayapi_service import send_sms as send_gateway_sms
+                await send_gateway_sms(cfg, target, test_msg)
+            elif cfg.get("sms_provider") == "budgetsms":
+                from budgetsms_service import send_sms as send_budget_sms
+                await send_budget_sms(cfg, target, test_msg)
             else:
                 await send_sms(cfg, target, test_msg)
         label = "WhatsApp" if channel == "whatsapp" else "SMS"
-        return {"section": "messente", "ok": True, "detail": f"Messente heeft het {label}-testbericht geaccepteerd voor {target}. Controleer de afleverstatus in Messente."}
+        provider = ({"gatewayapi": "GatewayAPI", "budgetsms": "BudgetSMS"}.get(cfg.get("sms_provider"), "Messente")
+                    if channel == "sms" else "Messente")
+        return {"section": "messente", "ok": True, "detail": f"{provider} heeft het {label}-testbericht geaccepteerd voor {target}. Controleer de afleverstatus bij {provider}."}
     except MessenteError as e:
         return {"section": "messente", "ok": False, "detail": str(e)}
 
@@ -25334,15 +25367,16 @@ async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body:
     if whatsapp_fallback is None:
         validate_sms_body(body, max_segments=max_segments)
     record_id = record_id or secrets.token_urlsafe(24)
+    provider = cfg.get("sms_provider") or "messente"
     base = (os.environ.get("APP_PUBLIC_URL") or "").rstrip("/")
     parsed = urlsplit(base)
     callback = f"{base}/api/public/messente/sms-status/{record_id}" if (
         parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password
-        and not parsed.path and not parsed.query and not parsed.fragment
+        and not parsed.path and not parsed.query and not parsed.fragment and provider == "messente"
     ) else None
     await db.sms_history.insert_one({
         "_id": record_id, "company_id": company_id, "to": recipient, "purpose": purpose,
-        "created_at": iso(now_utc()), "status": "sending",
+        "created_at": iso(now_utc()), "status": "sending", "provider": provider,
         "callback_secret": encrypt(cfg.get("api_password")) if callback else None,
         **({"whatsapp_fallback": encrypt(json.dumps(whatsapp_fallback)), "fallback_status": "pending",
             "fallback_expires_at": iso(now_utc() + timedelta(minutes=whatsapp_fallback.get("valid_minutes", 1440)))}
@@ -25353,7 +25387,17 @@ async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body:
         send_options = {"dlr_url": callback}
         if max_segments > 1:
             send_options["max_segments"] = max_segments
-        result = await send_sms(cfg, recipient, body, **send_options)
+        if provider == "gatewayapi":
+            from gatewayapi_service import send_sms as send_gateway_sms
+            result = await send_gateway_sms(cfg, recipient, body, max_segments=max_segments)
+        elif provider == "budgetsms":
+            from budgetsms_service import send_sms as send_budget_sms
+            result = await send_budget_sms(cfg, recipient, body, max_segments=max_segments)
+        elif provider == "messente":
+            result = await send_sms(cfg, recipient, body, **send_options)
+        else:
+            from messente_service import MessenteError
+            raise MessenteError("Onbekende SMS-aanbieder.")
     except Exception as error:
         from messente_service import MessenteError
         rejected = (whatsapp_fallback is not None and isinstance(error, MessenteError)
@@ -25367,11 +25411,15 @@ async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body:
             if fallback is not None:
                 return {**fallback, "channel": "whatsapp"}
         raise
-    sms = next(item for item in result["messages"] if isinstance(item, dict)
-               and item.get("channel") == "sms" and item.get("message_id"))
-    await db.sms_history.update_one({"_id": record_id}, {"$set": {
-        "omnimessage_id": result["omnimessage_id"], "message_id": sms["message_id"],
-    }})
+    if provider == "gatewayapi":
+        ids = {"message_id": result["msg_id"]}
+    elif provider == "budgetsms":
+        ids = {"message_id": result["message_id"]}
+    else:
+        sms = next(item for item in result["messages"] if isinstance(item, dict)
+                   and item.get("channel") == "sms" and item.get("message_id"))
+        ids = {"omnimessage_id": result["omnimessage_id"], "message_id": sms["message_id"]}
+    await db.sms_history.update_one({"_id": record_id}, {"$set": ids})
     await db.sms_history.update_one(
         {"_id": record_id, "status": "sending"},
         {"$set": {"status": "accepted" if callback else "status_unavailable"}},

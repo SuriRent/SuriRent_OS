@@ -45,7 +45,7 @@ def decrypt(token: str | None) -> str | None:
 # Map of section -> secret field names (everything else is plain).
 SECTION_SECRETS = {
     "smtp": ["password"],
-    "messente": ["api_username", "api_password"],
+    "messente": ["api_username", "api_password", "gatewayapi_token", "budgetsms_username", "budgetsms_handle"],
     "shelly": ["cloud_token"],
     "domain": [],
     "invoicing": [],
@@ -63,6 +63,10 @@ def empty_section(section: str) -> dict:
                  "from_email": "", "from_name": "", "use_tls": True, "enabled": False},
         "messente": {"api_username": None, "api_password": None,
                    "whatsapp_from": "", "sms_from": "", "enabled": False,
+                   "sms_provider": "messente", "gatewayapi_token": None,
+                   "gatewayapi_sender": "", "gatewayapi_region": "global",
+                   "budgetsms_username": None, "budgetsms_userid": "", "budgetsms_handle": None,
+                   "budgetsms_sender": "",
                    "receipt_template": "", "receipt_media_template": "", "reminder_template": "",
                    "authentication_template": "", "template_language": "nl"},
         "shelly": {"cloud_token": None, "server": "shelly-cloud.shelly.cloud", "enabled": False},

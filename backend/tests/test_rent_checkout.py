@@ -51,6 +51,12 @@ def matches(row, query):
         elif key == "$or":
             if not any(matches(row, option) for option in value):
                 return False
+        elif key == "$expr":
+            left, right = value["$gt"]
+            left = row.get(left[1:]) if isinstance(left, str) and left.startswith("$") else left
+            right = row.get(right[1:]) if isinstance(right, str) and right.startswith("$") else right
+            if left is None or right is None or left <= right:
+                return False
         elif isinstance(value, dict):
             for op, expected in value.items():
                 actual = row.get(key)
@@ -65,6 +71,8 @@ def matches(row, query):
                 if op == "$lte" and (actual is None or actual > expected):
                     return False
                 if op == "$gte" and (actual is None or actual < expected):
+                    return False
+                if op == "$gt" and (actual is None or actual <= expected):
                     return False
                 if op == "$lt" and (actual is None or actual >= expected):
                     return False
@@ -212,6 +220,22 @@ def store(monkeypatch):
 
 async def send():
     return await checkout.send_checkout(checkout.CheckoutIn(invoice_ids=["invoice-a"]), USER)
+
+
+def test_checkout_sms_accepts_gatewayapi_sender_without_messente_sender(store, monkeypatch):
+    monkeypatch.setattr(_deps, "get_company_section", AsyncMock(return_value={
+        "enabled": True, "sms_provider": "gatewayapi", "gatewayapi_sender": "SuriRent",
+    }))
+    asyncio.run(send())
+    assert _deps.send_company_sms.await_args.args[1]["sms_provider"] == "gatewayapi"
+
+
+def test_checkout_sms_accepts_budgetsms_sender_without_messente_sender(store, monkeypatch):
+    monkeypatch.setattr(_deps, "get_company_section", AsyncMock(return_value={
+        "enabled": True, "sms_provider": "budgetsms", "budgetsms_sender": "SuriRent",
+    }))
+    asyncio.run(send())
+    assert _deps.send_company_sms.await_args.args[1]["sms_provider"] == "budgetsms"
 
 
 async def start(method="mope"):
@@ -467,17 +491,112 @@ def test_cash_then_paid_online_books_only_remainder_for_review(store, monkeypatc
     asyncio.run(scenario())
 
 
-def test_sms_is_explicit_scoped_and_only_token_hash_is_stored(store):
+def test_sms_is_explicit_scoped_and_token_is_encrypted(store):
+    from settings_service import decrypt
+
     result = asyncio.run(send())
     link = store.rent_checkouts.rows[0]
     assert link["token_hash"] == hashlib.sha256(TOKEN.encode()).hexdigest()
     assert TOKEN not in str(link) and TOKEN not in str(result)
+    assert decrypt(link["access_token_encrypted"]) == TOKEN
     assert link["sms_status"] == "accepted"
     assert (link["expires_at"] - link["created_at"]).days == 7
     args = _deps.send_company_sms.await_args.args
     assert args[0] == "company-a" and args[2] == "+5978123456"
     assert f"https://app.example.test/huur/{TOKEN}" in args[3]
     checkout.mope._create_request.assert_not_awaited()
+
+
+def test_admin_can_show_own_unexpired_link_without_exposing_it_in_list(store):
+    asyncio.run(send())
+    link = store.rent_checkouts.rows[0]
+    link["status"] = "pending"
+    response = Response()
+    result = asyncio.run(checkout.admin_active_checkouts(response, user=USER))
+    assert result["items"][0]["checkout_link_available"] is True
+    assert TOKEN not in str(result) and "access_token_encrypted" not in str(result)
+    response = Response()
+    shown = asyncio.run(checkout.admin_checkout_link(link["id"], checkout.CheckoutLinkIn(), response, USER))
+    assert shown["url"] == f"https://app.example.test/huur/{TOKEN}"
+    assert response.headers["cache-control"] == "no-store"
+    for user in ({"company_id": "company-a", "role": "kiosk"}, {"company_id": "company-b", "role": "admin"}):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(checkout.admin_checkout_link(link["id"], checkout.CheckoutLinkIn(), Response(), user))
+        assert error.value.status_code in (403, 404)
+
+
+def test_admin_lists_new_unexpired_checkout_before_any_payment_attempt(store):
+    asyncio.run(send())
+    result = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
+    assert len(result["items"]) == 1
+    assert result["items"][0]["checkout_link_available"] is True
+    store.rent_checkouts.rows[0]["expires_at"] = checkout._now() - timedelta(seconds=1)
+    assert asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))["items"] == []
+
+
+def test_admin_can_link_original_sms_url_without_rotating_token(store):
+    from settings_service import decrypt
+
+    asyncio.run(send())
+    link = store.rent_checkouts.rows[0]
+    link.pop("access_token_encrypted")
+    link_id = link["id"]
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(checkout.admin_checkout_link(link_id, checkout.CheckoutLinkIn(), Response(), USER))
+    assert error.value.status_code == 404
+    for invalid in (f"https://app.example.test/huur/{'b' * 32}",
+                    f"https://other.example.test/huur/{TOKEN}",
+                    f"https://app.example.test/huur/{TOKEN}?extra=1"):
+        with pytest.raises(HTTPException):
+            asyncio.run(checkout.admin_checkout_link(link_id, checkout.CheckoutLinkIn(url=invalid), Response(), USER))
+        assert "access_token_encrypted" not in store.rent_checkouts.rows[0]
+    url = f"https://app.example.test/huur/{TOKEN}"
+    result = asyncio.run(checkout.admin_checkout_link(link_id, checkout.CheckoutLinkIn(url=url), Response(), USER))
+    stored = store.rent_checkouts.rows[0]
+    assert result["url"] == url
+    assert decrypt(stored["access_token_encrypted"]) == TOKEN
+    assert stored["token_hash"] == checkout._hash(TOKEN)
+    assert TOKEN not in str(stored)
+    assert asyncio.run(checkout._load(TOKEN))["id"] == link_id
+
+
+def test_admin_cannot_reveal_or_restore_expired_or_corrupt_link(store):
+    asyncio.run(send())
+    link = store.rent_checkouts.rows[0]
+    link["expires_at"] = checkout._now() - timedelta(seconds=1)
+    for body in (checkout.CheckoutLinkIn(), checkout.CheckoutLinkIn(url=f"https://app.example.test/huur/{TOKEN}")):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(checkout.admin_checkout_link(link["id"], body, Response(), USER))
+        assert error.value.status_code == 410
+    link["expires_at"] = checkout._now() + timedelta(days=1)
+    link["access_token_encrypted"] = "corrupt"
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(checkout.admin_checkout_link(link["id"], checkout.CheckoutLinkIn(), Response(), USER))
+    assert error.value.status_code == 409
+
+
+def test_checkout_link_endpoint_requires_admin_and_returns_private_response(store):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    asyncio.run(send())
+    app = FastAPI()
+    app.include_router(checkout.router)
+    route = next(route for route in app.routes if route.path == "/rent-checkouts/{checkout_id}/link")
+    auth_dependency = next(dep.call for dep in route.dependant.dependencies if dep.name == "user")
+
+    async def scenario():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="https://app.example.test") as client:
+            app.dependency_overrides[auth_dependency] = lambda: {"company_id": "company-a", "role": "kiosk"}
+            denied = await client.post("/rent-checkouts/checkout-0/link", json={})
+            assert denied.status_code == 403
+            app.dependency_overrides[auth_dependency] = lambda: USER
+            response = await client.post("/rent-checkouts/checkout-0/link", json={})
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json()["url"] == f"https://app.example.test/huur/{TOKEN}"
+
+    asyncio.run(scenario())
 
 
 def test_admin_lists_only_own_active_checkouts_without_secrets(store):
@@ -496,6 +615,24 @@ def test_admin_lists_only_own_active_checkouts_without_secrets(store):
     with pytest.raises(HTTPException) as error:
         asyncio.run(checkout.admin_active_checkouts(Response(), user={"company_id": "company-a", "role": "kiosk"}))
     assert error.value.status_code == 403
+
+
+def test_admin_open_checkout_shows_current_balance_after_cash_payment(store):
+    asyncio.run(send())
+    store.rent_checkouts.rows[0].update({"status": "open", "superseded_pending": True})
+    store.invoices.rows[0]["paid_amount"] = 30
+    result = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
+    assert result["items"][0]["amount_cents"] == 7000
+    assert result["items"][0]["balance_unavailable"] is False
+
+
+def test_admin_open_checkout_does_not_show_stale_balance_when_invoice_unavailable(store):
+    asyncio.run(send())
+    store.rent_checkouts.rows[0].update({"status": "open", "superseded_pending": True})
+    store.invoices.rows[0]["archived"] = True
+    result = asyncio.run(checkout.admin_active_checkouts(Response(), user=USER))
+    assert result["items"][0]["amount_cents"] is None
+    assert result["items"][0]["balance_unavailable"] is True
 
 
 def test_admin_lists_uni5pay_order_number_only_for_matching_company_and_tenant(store):

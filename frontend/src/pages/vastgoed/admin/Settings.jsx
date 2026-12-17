@@ -217,6 +217,7 @@ export function MessenteForm({ initial, receiptMediaUrl, platform = false }) {
   const [testNumber, setTestNumber] = useState('');
   const [testTemplate, setTestTemplate] = useState('');
   const [testChannel, setTestChannel] = useState(platform ? 'sms' : 'whatsapp');
+  const [simulateBudgetSms, setSimulateBudgetSms] = useState(true);
   const d = s.data;
   return (
     <SectionShell msg={s.msg} err={s.err}>
@@ -228,16 +229,56 @@ export function MessenteForm({ initial, receiptMediaUrl, platform = false }) {
       </p>}
       <SwitchField label="Ingeschakeld" testid="messente-enabled"
         value={d.enabled} onChange={(v) => s.onField('enabled', v)}
-        desc="Verstuur WhatsApp en SMS via je eigen Messente-account. Vul nieuwe Messente-gegevens in; gegevens van de vorige provider worden niet overgenomen." />
+        desc="Schakel WhatsApp en SMS in. WhatsApp gebruikt Messente; kies hieronder de SMS-aanbieder." />
+      <div>
+        <FieldLabel>SMS-aanbieder</FieldLabel>
+        <select value={d.sms_provider || 'messente'} onChange={(event) => s.onField('sms_provider', event.target.value)}
+          data-testid="sms-provider" className="mt-1 h-11 w-full rounded-xl border-2 border-slate-200 bg-white px-3">
+          <option value="messente">Messente</option>
+          <option value="gatewayapi">GatewayAPI</option>
+          <option value="budgetsms">BudgetSMS</option>
+        </select>
+      </div>
+      {d.sms_provider === 'budgetsms' && <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+        <TextField label="BudgetSMS gebruikersnaam" testid="budgetsms-username" type="password" value={d.budgetsms_username ?? ''}
+          onChange={(v) => s.onField('budgetsms_username', v)} placeholder="Laat leeg om huidige te behouden"
+          helper="De gebruikersnaam wordt versleuteld opgeslagen." />
+        <TextField label="BudgetSMS gebruikers-ID" testid="budgetsms-userid" value={d.budgetsms_userid ?? ''}
+          onChange={(v) => s.onField('budgetsms_userid', v)} placeholder="Alleen cijfers" />
+        <TextField label="BudgetSMS API-handle" testid="budgetsms-handle" type="password" value={d.budgetsms_handle ?? ''}
+          onChange={(v) => s.onField('budgetsms_handle', v)} placeholder="Laat leeg om huidige te behouden"
+          helper="De API-handle wordt versleuteld opgeslagen." />
+        <TextField label="BudgetSMS afzender" testid="budgetsms-sender" value={d.budgetsms_sender ?? ''}
+          onChange={(v) => s.onField('budgetsms_sender', v)} placeholder="SuriRent"
+          helper="Maximaal 11 letters/cijfers of 16 cijfers; gebruik een toegestane afzender." />
+        <p className="text-xs text-slate-600">De afleverstatus is niet beschikbaar in SuriRent; controleer die in BudgetSMS. WhatsApp-reserve werkt bij directe afwijzing, niet bij latere afleverfouten.</p>
+      </div>}
+      {d.sms_provider === 'gatewayapi' && <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+        <TextField label="GatewayAPI API-token" testid="gatewayapi-token" type="password" value={d.gatewayapi_token ?? ''}
+          onChange={(v) => s.onField('gatewayapi_token', v)} placeholder="Laat leeg om huidige te behouden"
+          helper="Maak een API-token aan in GatewayAPI. Het token wordt versleuteld opgeslagen." />
+        <TextField label="GatewayAPI afzender" testid="gatewayapi-sender" value={d.gatewayapi_sender ?? ''}
+          onChange={(v) => s.onField('gatewayapi_sender', v)} placeholder="SuriRent"
+          helper="Gebruik een door GatewayAPI toegestane afzender." />
+        <div>
+          <FieldLabel>GatewayAPI accountregio</FieldLabel>
+          <select value={d.gatewayapi_region || 'global'} onChange={(event) => s.onField('gatewayapi_region', event.target.value)}
+            data-testid="gatewayapi-region" className="mt-1 h-11 w-full rounded-xl border-2 border-slate-200 bg-white px-3">
+            <option value="global">Global (.com)</option>
+            <option value="eu">EU (.eu)</option>
+          </select>
+        </div>
+        <p className="text-xs text-slate-600">GatewayAPI kan berichten als RCS of SMS versturen. De afleverstatus is niet beschikbaar in SuriRent; controleer die in GatewayAPI. WhatsApp-reserve werkt bij directe afwijzing, niet bij latere afleverfouten.</p>
+      </div>}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <TextField label="API-gebruikersnaam" testid="messente-username" type="password" value={d.api_username ?? ''}
+        <TextField label="Messente API-gebruikersnaam" testid="messente-username" type="password" value={d.api_username ?? ''}
           onChange={(v) => s.onField('api_username', v)} placeholder="Laat leeg om huidige te behouden"
           helper="API-gebruikersnaam uit Messente, niet je dashboard-login. Wordt versleuteld opgeslagen." />
-        <TextField label="API-wachtwoord" testid="messente-password" type="password" value={d.api_password ?? ''}
+        <TextField label="Messente API-wachtwoord" testid="messente-password" type="password" value={d.api_password ?? ''}
           onChange={(v) => s.onField('api_password', v)} placeholder="Laat leeg om huidige te behouden" />
         <TextField label="WhatsApp afzender" testid="messente-wa-from" value={d.whatsapp_from} onChange={(v) => s.onField('whatsapp_from', v)}
           placeholder="Afzender uit Messente" helper="Neem de geregistreerde WhatsApp-afzender exact over uit Messente, zonder whatsapp:-prefix." />
-        <TextField label="SMS afzender" testid="messente-sms-from" value={d.sms_from} onChange={(v) => s.onField('sms_from', v)}
+        <TextField label="Messente SMS afzender" testid="messente-sms-from" value={d.sms_from} onChange={(v) => s.onField('sms_from', v)}
           placeholder="SuriRent" helper="Een door Messente toegestane afzendernaam of telefoonnummer." />
         <p className="text-sm text-muted-foreground">{platform
           ? 'Platformmeldingen kunnen maximaal twee SMS-delen gebruiken; Messente kan per deel kosten rekenen.'
@@ -319,7 +360,14 @@ export function MessenteForm({ initial, receiptMediaUrl, platform = false }) {
         </select>
       </div>
       )}
-      <ActionRow onSave={s.save} onTest={() => s.test({ to: testNumber.trim(), channel: testChannel, ...(testTemplate ? { template_kind: testTemplate } : {}) })}
+      {testChannel === 'sms' && d.sms_provider === 'budgetsms' && <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={simulateBudgetSms} onChange={(event) => setSimulateBudgetSms(event.target.checked)}
+          data-testid="budgetsms-simulate" />
+        Simulatie zonder SMS-verzending of kosten. Uitschakelen verstuurt een echte SMS en kan kosten veroorzaken.
+      </label>}
+      <ActionRow onSave={s.save} onTest={() => s.test({ to: testNumber.trim(), channel: testChannel, ...(testTemplate ? { template_kind: testTemplate } : {}),
+        ...(testChannel === 'sms' && d.sms_provider === 'budgetsms'
+          ? { simulate: simulateBudgetSms, expected_sms_provider: 'budgetsms' } : {}) })}
         saving={s.saving} testing={s.testing} canTest={d.enabled && !!testNumber.trim()} />
     </SectionShell>
   );

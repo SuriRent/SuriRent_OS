@@ -156,6 +156,93 @@ def test_sms_is_first_and_acceptance_does_not_trigger_whatsapp(env):
     assert json.loads(decrypt(record["whatsapp_fallback"])) == PAYLOAD
 
 
+def test_gatewayapi_selection_records_acceptance_without_fabricating_delivery_status(env, monkeypatch):
+    import gatewayapi_service
+
+    context, history, sms, whatsapp = env
+    gateway = AsyncMock(return_value={"msg_id": "gateway-1"})
+    monkeypatch.setattr(gatewayapi_service, "send_sms", gateway)
+    cfg = {**CFG, "sms_provider": "gatewayapi", "gatewayapi_sender": "SuriRent"}
+    result = asyncio.run(context["_send_company_sms"](
+        "company", cfg, "+5971234567", "Test", "Testbericht", whatsapp_fallback=PAYLOAD,
+    ))
+    assert result["channel"] == "sms"
+    assert history.rows[0]["provider"] == "gatewayapi"
+    assert history.rows[0]["message_id"] == "gateway-1"
+    assert history.rows[0]["status"] == "status_unavailable"
+    assert history.rows[0]["callback_secret"] is None
+    sms.assert_not_awaited()
+    whatsapp.assert_not_awaited()
+
+
+def test_budgetsms_selection_records_id_without_claiming_delivery(env, monkeypatch):
+    import budgetsms_service
+
+    context, history, sms, whatsapp = env
+    send_budget = AsyncMock(return_value={"message_id": "12345678"})
+    monkeypatch.setattr(budgetsms_service, "send_sms", send_budget)
+    cfg = {**CFG, "sms_provider": "budgetsms", "budgetsms_sender": "SuriRent"}
+    result = asyncio.run(context["_send_company_sms"](
+        "company", cfg, "+5971234567", "Test", "Testbericht", whatsapp_fallback=PAYLOAD,
+    ))
+    assert result["channel"] == "sms"
+    assert history.rows[0]["provider"] == "budgetsms"
+    assert history.rows[0]["message_id"] == "12345678"
+    assert history.rows[0]["status"] == "status_unavailable"
+    assert history.rows[0]["callback_secret"] is None
+    sms.assert_not_awaited()
+    whatsapp.assert_not_awaited()
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_budgetsms_fallback_only_for_confirmed_rejection(env, monkeypatch, uncertain):
+    import budgetsms_service
+
+    context, history, sms, whatsapp = env
+    monkeypatch.setattr(budgetsms_service, "send_sms", AsyncMock(
+        side_effect=messente_service.MessenteError("failed", delivery_uncertain=uncertain),
+    ))
+    cfg = {**CFG, "sms_provider": "budgetsms"}
+    attempt = context["_send_company_sms"](
+        "company", cfg, "+5971234567", "Test", "Testbericht", whatsapp_fallback=PAYLOAD,
+    )
+    if uncertain:
+        with pytest.raises(messente_service.MessenteError):
+            asyncio.run(attempt)
+        assert history.rows[0]["status"] == "unconfirmed"
+        whatsapp.assert_not_awaited()
+    else:
+        assert asyncio.run(attempt)["channel"] == "whatsapp"
+        whatsapp.assert_awaited_once()
+    sms.assert_not_awaited()
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_gatewayapi_fallback_only_for_confirmed_rejection(env, monkeypatch, uncertain):
+    import gatewayapi_service
+
+    context, history, sms, whatsapp = env
+    monkeypatch.setattr(gatewayapi_service, "send_sms", AsyncMock(
+        side_effect=messente_service.MessenteError("failed", delivery_uncertain=uncertain),
+    ))
+    cfg = {**CFG, "sms_provider": "gatewayapi"}
+
+    async def attempt():
+        return await context["_send_company_sms"](
+            "company", cfg, "+5971234567", "Test", "Testbericht", whatsapp_fallback=PAYLOAD,
+        )
+
+    if uncertain:
+        with pytest.raises(messente_service.MessenteError):
+            asyncio.run(attempt())
+        assert history.rows[0]["status"] == "unconfirmed"
+        whatsapp.assert_not_awaited()
+    else:
+        assert asyncio.run(attempt())["channel"] == "whatsapp"
+        whatsapp.assert_awaited_once()
+    sms.assert_not_awaited()
+
+
 def test_immediate_rejection_uses_whatsapp_once(env):
     context, history, sms, whatsapp = env
     sms.side_effect = messente_service.MessenteError("SMS refused")
