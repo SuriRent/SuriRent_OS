@@ -563,20 +563,34 @@ Ook **Betalingsherinnering > SMS** voegt standaard een persoonlijke betaallink
 toe voor de openstaande, niet-toekomstige facturen uit die herinnering. De optie
 kan worden uitgeschakeld voor een gewone herinnerings-sms. Een actieve online
 betaalmethode is nodig voor de link; inclusief eventuele extra tekst blijft het
-bericht beperkt tot twee SMS-delen. Bij automatische factuurmeldingen en
+bericht beperkt tot twee SMS-delen. Bij facturen in meerdere valuta kiest de
+verzender welke valuta in het SMS-bedrag staat; de persoonlijke link toont ook
+de overige valuta. Bij automatische factuurmeldingen en
 herinneringen wordt waar mogelijk ook een betaallink toegevoegd. Nieuwe handmatige
 en historische facturen beginnen met een betaald saldo van nul; beschikbaar tegoed
 kan daarna worden verrekend. Bij oudere facturen met een onbekend betaald saldo
 wordt geen automatisch totaal geraden.
 
-De persoonlijke `/huur/<token>`-link is zeven dagen geldig en vereist geen login.
+De persoonlijke `/huur/<token>`-link vereist geen login. Nieuwe gewone huurlinks
+blijven geldig totdat een beheerder ze intrekt of de huurder wordt gearchiveerd.
+Bij het opstarten wordt de laatst aangeboden, nog geldige gewone huurlink per
+actieve huurder blijvend gemaakt; al verlopen of ingetrokken links worden niet
+opnieuw geactiveerd. Oudere links behouden hun oorspronkelijke vervaldatum.
+Een onzekere berichtverzending wordt niet automatisch herhaald.
 Hij biedt de bedrijfseigen Mopé-, Uni5Pay+-betaallink-, creditcard- en
 iDEAL-koppelingen aan, voor zover geactiveerd. Stripe rekent om naar EUR volgens
 de bestaande bedrijfskoppeling; de huurfactuur behoudt haar oorspronkelijke valuta.
-De huurder kan alle of één of meer openstaande facturen uit deze link kiezen;
-volledig betaalde facturen met een saldo van nul staan niet in de keuzelijst.
-Na een bevestigde deelbetaling blijven de overige oorspronkelijke facturen binnen
-de geldigheidsduur via dezelfde link beschikbaar; nieuwe facturen worden niet toegevoegd.
+De huurder kan alle of één of meer openstaande facturen kiezen; volledig betaalde
+facturen met een saldo van nul staan niet in de keuzelijst. De laatst aangeboden
+gewone huur-betaallink toont ook later aangemaakte openstaande facturen van dezelfde
+huurder en hetzelfde bedrijf, afzonderlijk per valuta. De huurder kiest één valuta
+per betaling; bedragen worden nooit samengevoegd. Uni5Pay blijft alleen voor SRD
+beschikbaar. Zolang een betaling wordt gecontroleerd kan een andere valuta pas
+worden gekozen nadat die betaling is afgerond of, bij Uni5Pay, een nieuw verzoek
+is voorbereid. Eerdere links blijven beperkt tot hun oorspronkelijke facturen.
+Bij een onbekend factuursaldo kan geen nieuwe betaling worden gestart.
+Na een bevestigde betaling blijven overige openstaande facturen via dezelfde
+geldige link beschikbaar.
 Directe Uni5Pay-QR wordt hier niet aangeboden zolang volledige verificatie ontbreekt.
 De SaaS-betaalaccounts van de superadmin worden niet gebruikt.
 
@@ -609,6 +623,9 @@ nieuwe links worden daarvoor versleuteld opgeslagen. Bij oudere links kan de
 beheerder de oorspronkelijke sms-link eenmalig koppelen: die moet bij het
 betreffende betaalverzoek horen en blijft ongewijzigd. De persoonlijke link geeft
 toegang tot de betaalpagina en mag alleen met de huurder worden gedeeld.
+Een beheerder kan een gewone huur-betaallink hier intrekken. Dit voorkomt nieuwe
+betaalacties via die SuriRent-link, maar annuleert geen providerpagina's; eerder
+gestarte betalingen blijven gecontroleerd worden.
 Nadat alle pogingen zijn verwerkt, verdwijnt de checkout uit deze lijst met
 actieve verzoeken; de betaalregistraties blijven in de betalingshistorie staan.
 Bij Uni5Pay toont dit overzicht het bij aanmaken ontvangen `extOrderNo`, indien
@@ -623,10 +640,21 @@ Na een bevestigde contante betaling op een gewone huurfactuur sluit SuriRent het
 bijbehorende Uni5Pay-verzoek intern af. De oorspronkelijke SMS-link toont direct
 de actuele factuurstand en een nieuwe betaaloptie voor het resterende saldo.
 De huurder kiest de betaalmethode en bevestigt zelf het starten van de nieuwe
-betaling; er wordt geen extra SMS verstuurd. Bij een al gewijzigd ouder verzoek
-verschijnt eerst **Nieuwe betaling voorbereiden**. Bij een saldo van nul is er
-geen nieuwe betaling.
+betaling; er wordt geen extra SMS verstuurd. Bij een lopend Uni5Pay-verzoek kan
+de huurder ook bij een ongewijzigd saldo expliciet **Nieuwe betaling voorbereiden**
+kiezen. De oude Uni5Pay-pagina kan actief blijven: betaal niet via beide pagina's.
+Bij een saldo van nul is er geen nieuwe betaling.
 Een oncontroleerbare factuurstand blokkeert een nieuwe poging.
+Staat een geselecteerde factuur nog op een ander Uni5Pay-verzoek, dan kunnen onder
+bepaalde voorwaarden ook meerdere openstaande Uni5Pay-pogingen samen naar de
+blijvende link worden overgedragen. Iedere poging behoudt haar eigen facturen en valuta. De huurder
+bevestigt eerst dat niet via beide providerpagina's wordt betaald; oude
+providerpagina's kunnen immers actief blijven en worden gecontroleerd. Een nog
+geldige oudere SuriRent-link behoudt haar oorspronkelijke vervaldatum en facturen;
+ook daarmee kan de huurder een nieuwe betaling starten. Een andere lopende
+betaling moet eerst worden gecontroleerd. Een ander actief type betaalverzoek of
+een onzekere overdracht blijft geblokkeerd en kan controle door de verhuurder
+vereisen.
 
 Intern afsluiten annuleert de oude Uni5Pay-pagina niet. Eerdere verzoeken worden
 ook na verloop van de SuriRent-link op de achtergrond gecontroleerd.

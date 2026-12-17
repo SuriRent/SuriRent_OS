@@ -64,6 +64,31 @@ test('opening a personal checkout never starts a payment automatically', async (
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test('a different ongoing payment is shown without a payment link or new-payment action', async () => {
+  api.get.mockResolvedValue({ data: { ...open, status: 'processing', methods: [], legacy_other_payment: true } });
+  await render();
+  expect(host.textContent).toContain('Een andere betaling wordt gecontroleerd');
+  expect(host.querySelector('a[href^="https:"]')).toBeNull();
+  expect(button('Nieuwe betaling voorbereiden')).toBeUndefined();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('requires acknowledgement before paying when an earlier checkout overlaps', async () => {
+  api.get.mockResolvedValue({ data: { ...open, previous_external_payment: true } });
+  await render();
+  const pay = button('Betalen met Creditcard');
+  expect(pay.disabled).toBe(true);
+  expect(host.textContent).toContain('Een eerdere betaalpagina kan nog actief zijn');
+  const acknowledgement = [...host.querySelectorAll('input[type="checkbox"]')]
+    .find((input) => input.parentElement.textContent.includes('Ik betaal niet via beide'));
+  await click(acknowledgement);
+  expect(pay.disabled).toBe(false);
+  await click(pay);
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, {
+    method: 'creditcard', invoice_ids: ['invoice-a'], acknowledge_previous_payment: true,
+  });
+});
+
 test.each(['open', 'pending', 'paid'])('shows tenant and apartment for %s checkout', async (status) => {
   api.get.mockResolvedValue({ data: {
     ...open, status, tenant_name: 'Test Huurder', apartment_label: 'Appartementen',
@@ -186,6 +211,55 @@ test('a confirmed partial payment allows returning to remaining invoices', async
   expect(host.textContent).toContain('Kies de facturen');
 });
 
+test('shows open invoices per currency and switches only after an explicit selection', async () => {
+  const usdInvoice = { ...invoice, id: 'usd', invoice_number: 'USD-001', remaining_amount: 25 };
+  api.get.mockResolvedValue({ data: {
+    ...open, can_select_currency: true,
+    currency_options: [
+      { currency: 'SRD', amount: 100, invoices: [invoice], available: true },
+      { currency: 'USD', amount: 25, invoices: [usdInvoice], available: true },
+    ],
+  } });
+  api.post.mockResolvedValue({ data: { ...open, currency: 'USD', amount: 25, invoices: [usdInvoice] } });
+  await render();
+  expect(host.textContent).toContain('USD-001');
+  expect(api.post).not.toHaveBeenCalled();
+  await click(button('Kies USD'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/currency`, { currency: 'USD' });
+  expect(host.textContent).toContain('USD-001');
+});
+
+test('blocks currency switching while a payment is being checked', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...pending, can_select_currency: false,
+    currency_options: [{ currency: 'USD', amount: 25, invoices: [invoice], available: true }],
+  } });
+  await render();
+  expect(button('Kies USD').disabled).toBe(true);
+  expect(host.textContent).toContain('Rond de huidige betaling eerst af');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('reports an unavailable currency without offering payment for it', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, can_select_currency: true,
+    currency_options: [{ currency: 'USD', available: false }],
+  } });
+  await render();
+  expect(host.textContent).toContain('USD: saldo niet beschikbaar');
+  expect(host.textContent).toContain('Een factuursaldo kon niet worden gecontroleerd');
+  expect(button('Kies USD')).toBeUndefined();
+});
+
+test('a confirmed cancellation can be retried through the same link', async () => {
+  api.get.mockResolvedValue({ data: { ...open, status: 'failed', can_retry: true } });
+  api.post.mockResolvedValue({ data: open });
+  await render();
+  await click(button('Nieuwe betaling voorbereiden'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/continue`);
+  expect(host.textContent).toContain('Kies de facturen');
+});
+
 test('saving a confirmed receipt downloads the generated PDF without starting a payment', async () => {
   const paid = { ...open, status: 'paid', receipt_number: 'B001' };
   const save = jest.fn();
@@ -204,6 +278,16 @@ test('saving a receipt surfaces download errors', async () => {
   await render();
   await click(button('Betaalbewijs opslaan'));
   expect(host.querySelector('[role="alert"]').textContent).toContain('kon niet worden opgeslagen');
+});
+
+test('preserves the receipt and warns when other invoice balances are unavailable', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, status: 'paid', receipt_number: 'B001', remaining_invoices_unavailable: true,
+  } });
+  await render();
+  expect(host.textContent).toContain('Overige openstaande facturen konden niet worden gecontroleerd');
+  expect(button('Betaalbewijs opslaan')).toBeDefined();
+  expect(button('Overige facturen betalen')).toBeUndefined();
 });
 
 test('saving a receipt offers the PDF to the device share sheet', async () => {
@@ -238,6 +322,24 @@ test('returning to an existing link payment resumes it without creating or redir
   expect(api.post).not.toHaveBeenCalled();
 });
 
+test('offers a fresh Uni5Pay attempt at the same balance only after an explicit action', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...pending, current_invoice_amount: 100, current_invoices: [invoice],
+    can_start_new_payment: true, payment: { url: 'https://payment.uni5pay.sr/old' },
+  } });
+  api.post.mockResolvedValue({ data: {
+    ...open, has_previous_uni5pay: true, previous_uni5pay_pending: true,
+  } });
+  await render();
+  expect(host.textContent).toContain('betaal niet via beide links');
+  expect(api.post).not.toHaveBeenCalled();
+  await click(button('Nieuwe betaling voorbereiden'));
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/new-payment`);
+  expect(host.textContent).toContain('eerder geopende Uni5Pay-pagina');
+  expect(host.textContent).not.toContain('contante betaling is verwerkt');
+});
+
 test('shows updated invoice balances and hides the old Uni5Pay link after a cash payment', async () => {
   api.get.mockResolvedValue({ data: {
     ...pending, amount: 100, current_invoice_amount: 60,
@@ -251,6 +353,20 @@ test('shows updated invoice balances and hides the old Uni5Pay link after a cash
   expect(host.textContent).toContain('Uni5Pay-link vraagt nog SRD 100');
   expect(host.textContent).toContain('eerder geopende Uni5Pay-pagina kan nog actief zijn');
   expect(host.querySelector('a')).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('hides an outdated Uni5Pay link when the invoice balance increases', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...pending, amount: 100, current_invoice_amount: 120,
+    current_invoices: [{ ...invoice, remaining_amount: 120 }],
+    payment_link_hidden_reason: 'balance_changed', can_start_new_payment: true,
+    payment: { url: 'https://payment.uni5pay.sr/old' },
+  } });
+  await render();
+  expect(host.textContent).toContain('Uw openstaande bedrag is gewijzigd');
+  expect(host.querySelector('a')).toBeNull();
+  expect(button('Nieuwe betaling voorbereiden')).toBeDefined();
   expect(api.post).not.toHaveBeenCalled();
 });
 
@@ -296,7 +412,7 @@ test('cash-updated checkout immediately offers Uni5Pay for the remaining amount'
   } });
   api.post.mockResolvedValue({ data: { ...open, status: 'pending', amount: 60 } });
   await render();
-  expect(host.textContent).toContain('contante betaling is verwerkt');
+  expect(host.textContent).toContain('Het openstaande saldo is bijgewerkt');
   expect(host.textContent).toContain('SRD 60');
   expect(host.querySelector('[data-testid="rent-method-uni5pay_link"]').getAttribute('aria-pressed')).toBe('true');
   const pay = button('Nieuwe Uni5Pay-betaallink voor restbedrag');
@@ -407,6 +523,22 @@ test('SMS requires explicit confirmation and sends only the selected invoice IDs
   expect(document.querySelector('[role="dialog"]').textContent).toContain('aangeboden voor verzending');
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('SMS amount and selected invoices stay in one currency', async () => {
+  await render(<RentCheckoutSmsDialog invoices={[
+    { ...invoice, currency: 'SRD' },
+    { ...invoice, id: 'usd', invoice_number: 'USD-001', currency: 'USD', remaining_amount: 25 },
+  ]} phone="+5978123456" onClose={jest.fn()} />);
+  const select = document.querySelector('select[aria-label="Valuta van het bedrag in de SMS"]');
+  await act(async () => {
+    select.value = 'USD';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(document.querySelector('[role="dialog"]').textContent).toContain('USD 25');
+  expect(document.querySelector('[role="dialog"]').textContent).not.toContain('SRD 100');
+  await click(button('Verstuur SMS-betaallink'));
+  expect(api.post).toHaveBeenCalledWith('/rent-checkouts', { invoice_ids: ['usd'] });
 });
 
 test('SMS failure is not presented as success', async () => {

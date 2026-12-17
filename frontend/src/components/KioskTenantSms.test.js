@@ -112,7 +112,7 @@ test('offers a personal payment link for reminders and sends the selected choice
     await chooseAction(host, 'reminder');
     const checkbox = host.querySelector('[data-testid="tenant-sms-payment-link"]');
     expect(checkbox.checked).toBe(true);
-    expect(host.textContent).toContain('zeven dagen geldig');
+    expect(host.textContent).toContain('blijft geldig totdat deze wordt ingetrokken');
     const button = host.querySelector('[data-testid="tenant-sms-send"]');
     await act(async () => button.click());
     expect(api.post).toHaveBeenLastCalledWith('/kiosk/tenants/tenant-1/sms', {
@@ -122,6 +122,24 @@ test('offers a personal payment link for reminders and sends the selected choice
     await act(async () => button.click());
     expect(api.post).toHaveBeenLastCalledWith('/kiosk/tenants/tenant-1/sms', {
       action: 'reminder', document_id: null, message: '', include_payment_link: false,
+    });
+  });
+});
+
+test('selects one SMS amount currency when the tenant has several currencies', async () => {
+  api.get.mockResolvedValue({ data: { ...options, invoices: [
+    ...options.invoices, { id: 'usd', amount: 25, currency: 'USD' },
+  ] } });
+  await withComponent(async (host) => {
+    await chooseAction(host, 'reminder');
+    const select = host.querySelector('select[aria-label="Valuta van het bedrag in de SMS"]');
+    await act(async () => {
+      select.value = 'USD';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => host.querySelector('[data-testid="tenant-sms-send"]').click());
+    expect(api.post).toHaveBeenCalledWith('/kiosk/tenants/tenant-1/sms', {
+      action: 'reminder', document_id: null, message: '', include_payment_link: true, payment_currency: 'USD',
     });
   });
 });

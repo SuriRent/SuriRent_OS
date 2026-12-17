@@ -48,6 +48,24 @@ test('SMS reminders request the personal payment link by default only after conf
   expect(onSent).toHaveBeenCalledWith('sms');
 });
 
+test('a mixed-currency reminder sends one selected SMS amount and separate totals', async () => {
+  const mixed = { ...group, overdue: [
+    { currency: 'SRD', amount: 100, paid_amount: 0 },
+    { currency: 'USD', amount: 25, paid_amount: 0 },
+  ] };
+  await act(async () => root.render(<ReminderModal group={mixed} onSent={jest.fn()} onClose={jest.fn()} />));
+  expect(host.textContent).toContain('SRD 100 · USD 25');
+  const select = host.querySelector('select[aria-label="Valuta van het bedrag in de SMS"]');
+  await act(async () => {
+    select.value = 'USD';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('reminder-send');
+  expect(api.post).toHaveBeenCalledWith('/tenants/tenant-a/reminder', {
+    channel: 'sms', message: '', include_payment_link: true, payment_currency: 'USD',
+  });
+});
+
 test('a plain SMS reminder can still be selected explicitly', async () => {
   await setup();
   await click('reminder-payment-link');

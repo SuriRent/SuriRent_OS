@@ -997,6 +997,69 @@ def test_kiosk_sms_reminder_passes_payment_link_choice(monkeypatch, include_link
     )
 
 
+def test_reminder_requires_and_uses_selected_currency_for_mixed_invoices(monkeypatch):
+    from datetime import datetime, timezone
+    import server
+    from routes import rent_checkout
+
+    invoices = [
+        {"id": currency, "tenant_id": "tenant-1", "company_id": "company-1", "currency": currency,
+         "period_month": 12, "period_year": 2026, "status": "open", "amount": amount, "paid_amount": 0}
+        for currency, amount in (("SRD", 100), ("USD", 25))
+    ]
+
+    class Cursor:
+        def sort(self, *_args):
+            return self
+
+        async def to_list(self, _limit):
+            return invoices
+
+    monkeypatch.setattr(server, "scope", lambda user: {"company_id": "company-1"})
+    monkeypatch.setattr(server, "company_id_of", lambda user: "company-1")
+    monkeypatch.setattr(server, "now_utc", lambda: datetime(2026, 12, 2, tzinfo=timezone.utc))
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Huurder", "phone": "+5971234567"})),
+        invoices=SimpleNamespace(find=lambda *_args: Cursor()),
+        company_settings=SimpleNamespace(find_one=AsyncMock(return_value={})),
+    ))
+    send = AsyncMock(return_value={"expires_at": None, "message": "Aangeboden"})
+    monkeypatch.setattr(rent_checkout, "_send_checkout", send)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.tenant_payment_reminder(
+            "tenant-1", {"channel": "sms", "include_payment_link": True}, user={},
+        ))
+    assert error.value.status_code == 400
+    send.assert_not_awaited()
+    result = asyncio.run(server.tenant_payment_reminder(
+        "tenant-1", {"channel": "sms", "include_payment_link": True, "payment_currency": "USD"}, user={},
+    ))
+    assert result["count"] == 1
+    assert send.await_args.args[:2] == (["USD"], "company-1")
+    plain = AsyncMock()
+    monkeypatch.setattr(server, "_messente_or_400", AsyncMock(return_value={"enabled": True}))
+    monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="Test"))
+    monkeypatch.setattr(server, "_tenant_sms_identity", AsyncMock(return_value="Huurder"))
+    monkeypatch.setattr(server, "_messente_send", plain)
+    asyncio.run(server.tenant_payment_reminder("tenant-1", {"channel": "sms"}, user={}))
+    assert "totaal SRD 100.00, USD 25.00" in plain.await_args.args[3]
+
+
+def test_kiosk_forwards_reminder_currency(monkeypatch):
+    import server
+
+    reminder = AsyncMock()
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        tenants=SimpleNamespace(find_one=AsyncMock(return_value={"phone": "+5971234567"})),
+    ))
+    monkeypatch.setattr(server, "tenant_payment_reminder", reminder)
+    asyncio.run(server.kiosk_tenant_send_sms(
+        "tenant-1", server.KioskTenantSmsIn(action="reminder", include_payment_link=True, payment_currency="USD"),
+        session={"company_id": "company-1"},
+    ))
+    assert reminder.await_args.args[1]["payment_currency"] == "USD"
+
+
 def test_invoice_sms_uses_invoice_amount_due(monkeypatch):
     import server
 
