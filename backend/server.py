@@ -1398,7 +1398,7 @@ async def _power_notify_tenant(cid: str, tenant_id: str, text: str, *,
             if template_key:
                 from sms_templates import render
                 text = render(cfg, template_key, text, template_values)
-            await _messente_send(cfg, "sms", t["phone"], text, company_id=cid,
+            await _messente_send(cfg, "sms", t["phone"], text, company_id=cid, tenant_id=tenant_id,
                                  purpose="Stroommelding", whatsapp_fallback_body=text, max_segments=2)
     except Exception as e:  # noqa: BLE001
         print(f"[power] huurder-bericht mislukt: {e}")
@@ -2634,7 +2634,7 @@ async def _send_password_reset_sms(phone: str, name: str, code: str, company_id:
         cfg = _reveal_section("messente", doc.get("messente") or {})
     msg = f"SuriRent herstelcode: {code}. 15 minuten geldig. Niet aangevraagd? Negeer dit bericht."
     msg = render(cfg, "password_reset", msg, {"code": code}, platform=platform)
-    await _send_company_sms(company_id, cfg, phone, msg, "Wachtwoordherstel")
+    await _send_company_sms(company_id, cfg, phone, msg, "Wachtwoordherstel", sensitive_values=[code])
 
 
 @api.get("/auth/me")
@@ -8904,7 +8904,7 @@ async def tenant_forgot_pin(body: TenantForgotPinIn, request: Request):
                                      f"Uw nieuwe kiosk-PIN: {new_pin}. Niet aangevraagd? Neem contact op met de receptie.",
                                      {"code": new_pin})
                     result = await asyncio.wait_for(
-                        _send_company_sms(cid, cfg, phone, sms_msg, "PIN-herstel"), timeout=60,
+                        _send_company_sms(cid, cfg, phone, sms_msg, "PIN-herstel", sensitive_values=[new_pin]), timeout=60,
                     )
                     via.append(result["channel"])
             except Exception as e:
@@ -11093,7 +11093,7 @@ async def request_tenant_signature(tenant_id: str, body: SignatureRequestIn,
         if body.message:
             sms_msg = f"{body.message.strip()}\n{sms_msg}"
         await _send_company_sms(
-            cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek", max_segments=2,
+            cid, messente_cfg, phone, sms_msg, "Handtekeningverzoek", max_segments=2, tenant_id=tenant_id,
         )
 
     from messente_service import MessenteError
@@ -15776,7 +15776,8 @@ async def kiosk_whatsapp_receipt(payment_id: str, _session=Depends(get_kiosk_ses
             cid, payment_id, p_enriched["currency"], p_enriched["amount"],
             tenant_label=tenant_label, max_segments=2, cfg=cfg,
         )
-        result = await _send_company_sms(cid, cfg, to, sms_msg, "Betaalbewijs", max_segments=2)
+        result = await _send_company_sms(cid, cfg, to, sms_msg, "Betaalbewijs", max_segments=2,
+                                         tenant_id=tenant.get("id"))
         return {"sent": True, "channel": result["channel"], "to": to}
     except (MessenteError, HTTPException) as error:
         _logging.getLogger(__name__).warning("Kiosk receipt messaging failed for payment %s: %s", payment_id, error)
@@ -25450,7 +25451,7 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
         text = render(cfg, "invoice", text, {"nummer": invoice["invoice_number"],
                       "huurder": tenant_label, "bedrag": f"{invoice['currency']} {float(invoice['amount']):.2f}"})
         msg = await _sms_document_message(company_id, "invoice", invoice["id"], text, max_segments=2)
-        await _send_company_sms(company_id, cfg, phone, msg, "Nieuwe factuur", max_segments=2,
+        await _send_company_sms(company_id, cfg, phone, msg, "Nieuwe factuur", max_segments=2, tenant_id=invoice.get("tenant_id"),
                                 whatsapp_fallback={**fallback, "body": msg})
     except Exception as exc:
         _logging.getLogger("uvicorn.error").warning(
@@ -25458,20 +25459,56 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
         )
 
 
+def _sms_history_text(body: str, purpose: str, sensitive_values: Optional[list[str]] = None) -> str:
+    security_message = re.search(
+        r"(?i)\b(?:pin(?:code)?|code|(?:herstel|verificatie|beveiligings|wachtwoord)code|wachtwoord\w*)\b",
+        f"{purpose} {body}",
+    )
+    redacted = False
+    for value in sensitive_values or []:
+        if value and str(value) in body:
+            body = body.replace(str(value), "[code afgeschermd]")
+            redacted = True
+    if security_message and not redacted:
+        return "Bericht met beveiligingsgegevens afgeschermd."
+    if purpose == "Vrij bericht":
+        body = re.sub(r"(?<!\d)\d{4,8}(?!\d)", "[getal afgeschermd]", body)
+    return re.sub(
+        r"(?i)\b(?:https?://|www\.)[^\s<>]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+/[^\s<>]+",
+        "[link afgeschermd]", body,
+    )
+
+
 async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body: str, purpose: str,
                             *, max_segments: int = 1, whatsapp_fallback: Optional[dict] = None,
-                            record_id: Optional[str] = None):
+                            record_id: Optional[str] = None, tenant_id: Optional[str] = None,
+                            sensitive_values: Optional[list[str]] = None):
     from budgetsms_service import send_sms
     from messente_service import MessenteError, _validate_number, validate_sms_body
+    from settings_service import encrypt
 
     recipient = _validate_number(to)
     validate_sms_body(body, max_segments=max_segments)
     record_id = record_id or secrets.token_urlsafe(24)
     callback_id = secrets.token_hex(16)
-    await db.sms_history.insert_one({
+    apartment_number = None
+    if company_id and tenant_id:
+        tenant = await db.tenants.find_one(
+            {"id": tenant_id, "company_id": company_id}, {"_id": 0, "apartment_id": 1},
+        )
+        if tenant and tenant.get("apartment_id"):
+            apartment = await db.apartments.find_one(
+                {"id": tenant["apartment_id"], "company_id": company_id}, {"_id": 0, "number": 1},
+            )
+            apartment_number = (apartment or {}).get("number")
+    history_record = {
         "_id": record_id, "company_id": company_id, "to": recipient, "purpose": purpose,
         "created_at": iso(now_utc()), "status": "sending", "provider": "budgetsms", "budget_callback_id": callback_id,
-    })
+    }
+    if company_id:
+        history_record["message_encrypted"] = encrypt(_sms_history_text(body, purpose, sensitive_values))
+        history_record["apartment_number"] = apartment_number
+    await db.sms_history.insert_one(history_record)
     try:
         result = await send_sms(cfg, recipient, body, max_segments=max_segments, custom_id=callback_id)
     except asyncio.CancelledError:
@@ -25546,20 +25583,46 @@ async def messente_sms_status(record_id: str, request: Request):
 
 @api.get("/sms/history")
 async def sms_history(user=Depends(require_role("admin", "superadmin"))):
+    from settings_service import decrypt
+
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
     records = await db.sms_history.find(
         {"company_id": cid}, {"_id": 1, "to": 1, "purpose": 1, "created_at": 1, "status": 1, "status_at": 1,
                              "provider": 1, "message_id": 1, "cost_eur": 1, "segments": 1,
-                             "fallback_status": 1, "fallback_sent_at": 1},
+                             "fallback_status": 1, "fallback_sent_at": 1,
+                             "message_encrypted": 1, "apartment_number": 1},
     ).sort("created_at", -1).to_list(100)
     for record in records:
         record_id = record.pop("_id", None)
+        if isinstance(record_id, str):
+            record["id"] = record_id
         if isinstance(record_id, str) and record.get("provider") == "budgetsms" and record.get("message_id"):
             record["status_id"] = record_id
+        encrypted = record.pop("message_encrypted", None)
+        if encrypted:
+            message = decrypt(encrypted)
+            if message is None:
+                raise HTTPException(status_code=500, detail="De opgeslagen SMS-tekst kon niet worden ontsleuteld.")
+            record["message"] = message
         record.pop("message_id", None)
     return records
+
+
+@api.delete("/sms/history/{record_id}")
+async def delete_sms_history(record_id: str, user=Depends(require_role("admin", "superadmin"))):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    result = await db.sms_history.delete_one({
+        "_id": record_id, "company_id": cid,
+        "status": {"$nin": ["sending", "unconfirmed"]},
+        "fallback_status": {"$nin": ["pending", "sending", "unconfirmed"]},
+    })
+    if not result.deleted_count:
+        raise HTTPException(status_code=409, detail="Bericht niet gevonden of verzending vereist nog controle.")
+    return {"ok": True}
 
 
 async def _refresh_budgetsms_status(record_id: str, company_id: Optional[str], cfg: dict):
@@ -25642,7 +25705,7 @@ async def _messente_send(cfg: dict, channel: str, to: str, body: str,
                        *, template_kind: Optional[str] = None, variables: Optional[dict] = None,
                        media_url: Optional[str] = None, company_id: Optional[str] = None,
                        purpose: str = "Bericht", max_segments: int = 1,
-                       whatsapp_fallback_body: Optional[str] = None):
+                       whatsapp_fallback_body: Optional[str] = None, tenant_id: Optional[str] = None):
     from messente_service import MessenteError
     try:
         if channel == "whatsapp":
@@ -25651,6 +25714,8 @@ async def _messente_send(cfg: dict, channel: str, to: str, body: str,
             if not company_id:
                 raise HTTPException(status_code=400, detail="Bedrijf ontbreekt voor SMS-overzicht.")
             options = {"max_segments": max_segments}
+            if tenant_id:
+                options["tenant_id"] = tenant_id
             if whatsapp_fallback_body is not None:
                 options["whatsapp_fallback"] = {
                     "body": whatsapp_fallback_body, "template_kind": template_kind,
@@ -25708,7 +25773,7 @@ async def message_payment_receipt(payment_id: str, body: MessageSendIn, user=Dep
     await _messente_send(
         cfg, body.channel, to, msg, template_kind=template_kind, variables=variables,
         media_url=_public_url(f"/api/payments/{payment_id}/image"),
-        company_id=company_id_of(user), purpose="Betaalbewijs",
+        company_id=company_id_of(user), purpose="Betaalbewijs", tenant_id=p.get("tenant_id"),
         max_segments=2 if body.channel == "sms" else 1,
     )
     return {"ok": True, "sent_to": to, "channel": body.channel}
@@ -25755,6 +25820,7 @@ async def message_invoice(invoice_id: str, body: MessageSendIn, user=Depends(get
             raise HTTPException(status_code=400, detail=str(e)) from e
     await _messente_send(
         cfg, body.channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Factuur",
+        tenant_id=inv.get("tenant_id"),
         variables=whatsapp_variables(
             tenant.get("name") or "Huurder", brand_name, f"{inv['currency']} {invoice_amount:.2f}",
             inv["invoice_number"], _public_url(f"/api/invoices/{invoice_id}/image"),
@@ -25937,6 +26003,7 @@ async def tenant_payment_reminder(
         })
     await _messente_send(
         cfg, channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Betalingsherinnering",
+        tenant_id=tenant_id,
         variables=whatsapp_variables(
             tenant.get("name") or "Huurder", brand_name, total_label,
             period_label, _public_url("/kiosk/huurder"),
@@ -25979,7 +26046,8 @@ async def message_contract(contract_id: str, body: MessageSendIn, user=Depends(g
         default = f"Contract {c['contract_number']}: {pdf_link}{sign_line}"
         msg = extra + render(cfg, "contract", default, {"nummer": c["contract_number"],
                             "link": pdf_link, "ondertekenen": sign_line})
-    await _messente_send(cfg, body.channel, to, msg, company_id=company_id_of(user), purpose="Contract")
+    await _messente_send(cfg, body.channel, to, msg, company_id=company_id_of(user), purpose="Contract",
+                         tenant_id=c.get("tenant_id"))
     return {"ok": True, "sent_to": to, "channel": body.channel}
 
 
@@ -26014,6 +26082,7 @@ async def message_overdue_reminder(tenant_id: str, body: MessageSendIn, user=Dep
                              {"huurder": tenant_label, "bedrag": amount_text})
     await _messente_send(
         cfg, body.channel, to, msg, template_kind="reminder", company_id=company_id_of(user), purpose="Betalingsherinnering",
+        tenant_id=tenant_id,
         variables=whatsapp_variables(
             t.get("name") or "Huurder", brand_name, f"{bal['currency']} {bal['balance']:.2f}",
             "Openstaand saldo", _public_url("/kiosk/huurder"),
@@ -26092,7 +26161,7 @@ async def kiosk_tenant_send_sms(tenant_id: str, body: KioskTenantSmsIn, session=
         if not body.message.strip():
             raise HTTPException(status_code=400, detail="Vul een SMS-bericht in.")
         cfg = await _messente_or_400(user)
-        await _messente_send(cfg, "sms", phone, body.message, company_id=cid, purpose="Vrij bericht")
+        await _messente_send(cfg, "sms", phone, body.message, company_id=cid, purpose="Vrij bericht", tenant_id=tenant_id)
     return {"ok": True, "sent_to": phone}
 
 
@@ -26517,7 +26586,7 @@ async def _notify_tenant_installment_paid(plan_id: str, seq: int) -> None:
                     sms_body = render(cfg, "installment_paid", default, {"nummer": seq, "totaal": total_inst,
                                       "bedrag": f"{cur} {amount:.2f}", "resterend": remaining})
                 await _messente_send(
-                    cfg, "sms", phone, sms_body, company_id=cid, purpose="Betalingsregeling",
+                    cfg, "sms", phone, sms_body, company_id=cid, purpose="Betalingsregeling", tenant_id=plan.get("tenant_id"),
                 )
             except Exception as e:  # noqa: BLE001
                 print(f"[plan-notify] SMS failed: {e}")
@@ -27397,7 +27466,7 @@ async def _send_upcoming_invoice_reminders(company_id: Optional[str] = None):
                     if checkout is None:
                         sent_channel = await _messente_send(
                             messente_cfg, channel, phone, sms_msg, template_kind="reminder", company_id=cid,
-                            purpose="Betalingsherinnering", variables=variables,
+                            purpose="Betalingsherinnering", variables=variables, tenant_id=tenant.get("id"),
                             whatsapp_fallback_body=wa_msg, max_segments=2,
                         )
                     else:
@@ -27529,7 +27598,7 @@ async def _send_overdue_invoice_sms():
                 if checkout is None:
                     channel = await _messente_send(
                         cfg, "sms", phone, msg, company_id=cid,
-                        purpose="Dringende betalingsherinnering", whatsapp_fallback_body=msg,
+                        purpose="Dringende betalingsherinnering", whatsapp_fallback_body=msg, tenant_id=tenant.get("id"),
                         template_kind="reminder", variables=variables, max_segments=2,
                     )
                 else:
@@ -27667,7 +27736,7 @@ async def _send_overdue_installment_reminders():
                 if checkout is None:
                     await _messente_send(
                         messente_cfg, "sms", tenant["phone"], sms_msg,
-                        template_kind="reminder", company_id=cid, purpose="Betalingsherinnering",
+                        template_kind="reminder", company_id=cid, purpose="Betalingsherinnering", tenant_id=tenant.get("id"),
                         variables=variables, whatsapp_fallback_body=msg, max_segments=2,
                     )
             except Exception as e:  # noqa: BLE001

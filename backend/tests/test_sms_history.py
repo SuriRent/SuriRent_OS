@@ -38,6 +38,95 @@ def test_sms_saves_metadata_without_message_content(monkeypatch):
     }
 
 
+def test_sms_history_stores_masked_text_and_apartment_snapshot(monkeypatch):
+    import server
+    import budgetsms_service
+    from settings_service import decrypt
+
+    insert = AsyncMock()
+    tenant = SimpleNamespace(find_one=AsyncMock(return_value={"apartment_id": "apt-1"}))
+    apartment = SimpleNamespace(find_one=AsyncMock(return_value={"number": "A1"}))
+    history = SimpleNamespace(insert_one=insert, update_one=AsyncMock())
+    monkeypatch.setattr(server, "db", SimpleNamespace(sms_history=history, tenants=tenant, apartments=apartment))
+    monkeypatch.setattr(budgetsms_service, "send_sms", AsyncMock(return_value={"message_id": "123"}))
+    body = "Betaalbewijs voor A1: https://example.test/huur/geheim"
+    asyncio.run(server._send_company_sms("company-1", {}, "+5971234567", body, "Betaalbewijs", tenant_id="tenant-1"))
+    record = insert.await_args.args[0]
+    assert record["apartment_number"] == "A1"
+    assert body not in repr(record)
+    assert decrypt(record["message_encrypted"]) == "Betaalbewijs voor A1: [link afgeschermd]"
+    assert tenant.find_one.await_args.args[0] == {"id": "tenant-1", "company_id": "company-1"}
+    assert apartment.find_one.await_args.args[0] == {"id": "apt-1", "company_id": "company-1"}
+
+
+@pytest.mark.parametrize("body,purpose,expected", [
+    ("Uw PIN: 1234", "Vrij bericht", "Bericht met beveiligingsgegevens afgeschermd."),
+    ("Uw toegang is 1234", "PIN-herstel", "Bericht met beveiligingsgegevens afgeschermd."),
+    ("Uw code is 123456", "Wachtwoordherstel", "Bericht met beveiligingsgegevens afgeschermd."),
+    ("Uw code is a-secret!", "Wachtwoordherstel", "Bericht met beveiligingsgegevens afgeschermd."),
+])
+def test_sms_history_masks_security_messages(body, purpose, expected):
+    import server
+    assert server._sms_history_text(body, purpose) == expected
+
+
+def test_sms_history_masks_known_secret_and_keeps_other_text():
+    import server
+    assert server._sms_history_text("Uw herstelcode: aB3z.", "Wachtwoordherstel", ["aB3z"]) == "Uw herstelcode: [code afgeschermd]."
+
+
+def test_sms_history_masks_unlabelled_numbers_in_free_messages():
+    import server
+    assert server._sms_history_text("Hallo, 123456 voor u.", "Vrij bericht") == "Hallo, [getal afgeschermd] voor u."
+
+
+def test_sms_history_returns_decrypted_masked_text_without_ciphertext(monkeypatch):
+    import server
+    from settings_service import encrypt
+
+    record = {"_id": "record", "message_encrypted": encrypt("Factuur: [link afgeschermd]"), "apartment_number": "A1"}
+    cursor = SimpleNamespace(sort=lambda *args: SimpleNamespace(to_list=AsyncMock(return_value=[record])))
+    monkeypatch.setattr(server, "db", SimpleNamespace(sms_history=SimpleNamespace(find=lambda *args: cursor)))
+    result = asyncio.run(server.sms_history({"role": "admin", "active_company_id": "company-1"}))
+    assert result[0]["id"] == "record"
+    assert result[0]["message"] == "Factuur: [link afgeschermd]"
+    assert result[0]["apartment_number"] == "A1"
+    assert "message_encrypted" not in result[0]
+
+
+def test_delete_sms_history_is_scoped_and_protects_in_flight(monkeypatch):
+    import server
+
+    delete = AsyncMock(return_value=SimpleNamespace(deleted_count=1))
+    monkeypatch.setattr(server, "db", SimpleNamespace(sms_history=SimpleNamespace(delete_one=delete)))
+    assert asyncio.run(server.delete_sms_history("record", {"role": "admin", "active_company_id": "company-1"})) == {"ok": True}
+    query = delete.await_args.args[0]
+    assert query["_id"] == "record" and query["company_id"] == "company-1"
+    assert "sending" in query["status"]["$nin"] and "unconfirmed" in query["status"]["$nin"]
+    delete.return_value = SimpleNamespace(deleted_count=0)
+    with pytest.raises(server.HTTPException) as error:
+        asyncio.run(server.delete_sms_history("record", {"role": "admin", "active_company_id": "company-2"}))
+    assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize("role,expected", [("admin", 200), ("boekhouder", 403)])
+def test_delete_sms_history_requires_admin(monkeypatch, role, expected):
+    import server
+
+    delete = AsyncMock(return_value=SimpleNamespace(deleted_count=1))
+    monkeypatch.setattr(server, "db", SimpleNamespace(sms_history=SimpleNamespace(delete_one=delete)))
+    monkeypatch.setitem(server.app.dependency_overrides, server.get_current_user,
+                        lambda: {"role": role, "active_company_id": "company-1"})
+
+    async def request():
+        async with AsyncClient(transport=ASGITransport(app=server.app), base_url="http://test") as client:
+            return await client.delete("/api/sms/history/record")
+
+    assert asyncio.run(request()).status_code == expected
+    if expected == 403:
+        delete.assert_not_awaited()
+
+
 def test_sms_without_public_https_does_not_claim_delivery(monkeypatch):
     import server
     import budgetsms_service

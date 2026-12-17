@@ -111,8 +111,11 @@ a delivery-report callback; reports are authenticated using Messente's HMAC
 signature and the API password used to send the message. Keep the route
 `/api/public/messente/sms-status/` reachable from Messente. If the origin is
 not configured, the overview shows that delivery status is unavailable.
-Messages sent before this feature cannot be reconstructed. Message bodies,
-PINs, and recovery codes are not stored in the overview.
+Older message bodies cannot be reconstructed. New company SMS history records
+store encrypted message text with links and recognised security codes masked;
+when a security message cannot be masked reliably, its text is hidden. Apartment numbers are
+snapshotted when the tenant is known. Administrators can select and delete
+history records; pending or unconfirmed sends cannot be deleted.
 No automatic request retries are performed: after a network timeout, check
 Messente before resending to avoid duplicates. Switching provider does not
 remove Meta restrictions or the 24-hour window.

@@ -1117,7 +1117,7 @@ async def _deliver_checkout_sms(link: dict, tenant: dict, *, label: str = "Huurb
                 "5": url,
             }
             options["whatsapp_fallback"] = fallback
-        result = await _deps.send_company_sms(cid, cfg, phone, message, purpose, **options)
+        result = await _deps.send_company_sms(cid, cfg, phone, message, purpose, tenant_id=link.get("tenant_id"), **options)
     except Exception:
         await _deps.db.rent_checkouts.update_one(
             {"id": checkout_id, "sms_status": "sending"}, {"$set": {"sms_status": "unconfirmed"}},
