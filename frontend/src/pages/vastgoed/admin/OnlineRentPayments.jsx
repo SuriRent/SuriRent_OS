@@ -6,8 +6,9 @@ const methods = { creditcard: 'Stripe creditcard', ideal: 'Stripe iDEAL', mope: 
 const statuses = { pending: 'Wacht op provider', creating: 'Betaalverzoek wordt aangemaakt',
   processing: 'Betaling wordt verwerkt', cash_processing: 'Contante betaling wordt verwerkt', review: 'Controle nodig',
   retiring: 'Betaalverzoek wordt binnen SuriRent afgesloten', previous_processing: 'Eerdere betaling wordt verwerkt',
-  releasing_expired: 'Verlopen checkout wordt bijgewerkt',
-  open: 'Nieuwe betaling kan worden gestart', paid: 'Nieuwste betaling verwerkt', failed: 'Nieuwste betaling mislukt' };
+  releasing_expired: 'Verlopen checkout wordt bijgewerkt', transferring: 'Eerder betaalverzoek wordt overgedragen',
+  transferred: 'Eerder betaalverzoek overgedragen', legacy_processing: 'Oude betaallink wordt verwerkt',
+  open: 'Betaalverzoek open; facturen kunnen elders gereserveerd zijn', paid: 'Nieuwste betaling verwerkt', failed: 'Nieuwste betaling mislukt' };
 
 function CheckoutLink({ item }) {
   const [url, setUrl] = useState('');
@@ -17,6 +18,7 @@ function CheckoutLink({ item }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [revoked, setRevoked] = useState(item.checkout_link_revoked);
 
   const show = async (originalUrl) => {
     setBusy(true); setError('');
@@ -38,6 +40,18 @@ function CheckoutLink({ item }) {
       setError('Kopiëren is niet beschikbaar. Selecteer en kopieer de link handmatig.');
     }
   };
+  const revoke = async () => {
+    if (!await hostConfirm('SuriRent-betaallink intrekken? De huurder kan deze link niet meer gebruiken. Eerder geopende providerpagina’s kunnen nog betaalbaar zijn en blijven gecontroleerd.')) return;
+    setBusy(true); setError('');
+    try {
+      await api.post(`/rent-checkouts/${encodeURIComponent(item.id)}/revoke-link`);
+      setUrl('');
+      setDraft('');
+      setRevoked(true);
+    } catch (e) { setError(formatError(e)); }
+    finally { setBusy(false); }
+  };
+  if (revoked) return <p>SuriRent-betaallink ingetrokken. Eerdere betalingen blijven gecontroleerd.</p>;
   if (item.checkout_link_expired) return <p>SuriRent-betaallink verlopen.</p>;
   return <div className="mt-2 space-y-2" data-testid={`checkout-link-${item.id}`}>
     {url ? <>
@@ -61,6 +75,8 @@ function CheckoutLink({ item }) {
           className="rounded-lg bg-slate-100 px-3 py-2 font-bold disabled:opacity-50">Link koppelen en tonen</button>
       </> : <button type="button" onClick={() => setEditing(true)}
         className="rounded-lg bg-slate-100 px-3 py-2 font-bold">Bestaande SuriRent-link koppelen</button>}
+    {!['restschuld', 'termijnen'].includes(item.kind) && <button type="button" disabled={busy} onClick={revoke}
+      className="ml-2 rounded-lg bg-red-50 px-3 py-2 font-bold text-red-800 disabled:opacity-50">SuriRent-link intrekken</button>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
   </div>;
 }
