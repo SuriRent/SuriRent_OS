@@ -2634,7 +2634,7 @@ async def _send_password_reset_sms(phone: str, name: str, code: str, company_id:
         cfg = _reveal_section("messente", doc.get("messente") or {})
     msg = f"SuriRent herstelcode: {code}. 15 minuten geldig. Niet aangevraagd? Negeer dit bericht."
     msg = render(cfg, "password_reset", msg, {"code": code}, platform=platform)
-    await _send_company_sms(company_id, cfg, phone, msg, "Wachtwoordherstel", sensitive_values=[code])
+    await _send_company_sms(company_id, cfg, phone, msg, "Wachtwoordherstel")
 
 
 @api.get("/auth/me")
@@ -8904,7 +8904,8 @@ async def tenant_forgot_pin(body: TenantForgotPinIn, request: Request):
                                      f"Uw nieuwe kiosk-PIN: {new_pin}. Niet aangevraagd? Neem contact op met de receptie.",
                                      {"code": new_pin})
                     result = await asyncio.wait_for(
-                        _send_company_sms(cid, cfg, phone, sms_msg, "PIN-herstel", sensitive_values=[new_pin]), timeout=60,
+                        _send_company_sms(cid, cfg, phone, sms_msg, "PIN-herstel",
+                                          tenant_id=tenant["id"]), timeout=60,
                     )
                     via.append(result["channel"])
             except Exception as e:
@@ -25459,30 +25460,9 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
         )
 
 
-def _sms_history_text(body: str, purpose: str, sensitive_values: Optional[list[str]] = None) -> str:
-    security_message = re.search(
-        r"(?i)\b(?:pin(?:code)?|code|(?:herstel|verificatie|beveiligings|wachtwoord)code|wachtwoord\w*)\b",
-        f"{purpose} {body}",
-    )
-    redacted = False
-    for value in sensitive_values or []:
-        if value and str(value) in body:
-            body = body.replace(str(value), "[code afgeschermd]")
-            redacted = True
-    if security_message and not redacted:
-        return "Bericht met beveiligingsgegevens afgeschermd."
-    if purpose == "Vrij bericht":
-        body = re.sub(r"(?<!\d)\d{4,8}(?!\d)", "[getal afgeschermd]", body)
-    return re.sub(
-        r"(?i)\b(?:https?://|www\.)[^\s<>]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+/[^\s<>]+",
-        "[link afgeschermd]", body,
-    )
-
-
 async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body: str, purpose: str,
                             *, max_segments: int = 1, whatsapp_fallback: Optional[dict] = None,
-                            record_id: Optional[str] = None, tenant_id: Optional[str] = None,
-                            sensitive_values: Optional[list[str]] = None):
+                            record_id: Optional[str] = None, tenant_id: Optional[str] = None):
     from budgetsms_service import send_sms
     from messente_service import MessenteError, _validate_number, validate_sms_body
     from settings_service import encrypt
@@ -25506,7 +25486,7 @@ async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body:
         "created_at": iso(now_utc()), "status": "sending", "provider": "budgetsms", "budget_callback_id": callback_id,
     }
     if company_id:
-        history_record["message_encrypted"] = encrypt(_sms_history_text(body, purpose, sensitive_values))
+        history_record["message_encrypted"] = encrypt(body)
         history_record["apartment_number"] = apartment_number
     await db.sms_history.insert_one(history_record)
     try:
@@ -25582,18 +25562,25 @@ async def messente_sms_status(record_id: str, request: Request):
 
 
 @api.get("/sms/history")
-async def sms_history(user=Depends(require_role("admin", "superadmin"))):
+async def sms_history(user=Depends(require_role("admin", "superadmin")),
+                      before: Optional[str] = None, before_id: Optional[str] = None):
     from settings_service import decrypt
 
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
+    if bool(before) != bool(before_id) or (before and (len(before) > 64 or len(before_id) > 128)):
+        raise HTTPException(status_code=400, detail="Ongeldige SMS-paginering.")
+    query = {"company_id": cid}
+    if before:
+        query["$or"] = [{"created_at": {"$lt": before}},
+                        {"created_at": before, "_id": {"$lt": before_id}}]
     records = await db.sms_history.find(
-        {"company_id": cid}, {"_id": 1, "to": 1, "purpose": 1, "created_at": 1, "status": 1, "status_at": 1,
+        query, {"_id": 1, "to": 1, "purpose": 1, "created_at": 1, "status": 1, "status_at": 1,
                              "provider": 1, "message_id": 1, "cost_eur": 1, "segments": 1,
                              "fallback_status": 1, "fallback_sent_at": 1,
                              "message_encrypted": 1, "apartment_number": 1},
-    ).sort("created_at", -1).to_list(100)
+    ).sort([("created_at", -1), ("_id", -1)]).to_list(100)
     for record in records:
         record_id = record.pop("_id", None)
         if isinstance(record_id, str):
@@ -25615,13 +25602,9 @@ async def delete_sms_history(record_id: str, user=Depends(require_role("admin", 
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
-    result = await db.sms_history.delete_one({
-        "_id": record_id, "company_id": cid,
-        "status": {"$nin": ["sending", "unconfirmed"]},
-        "fallback_status": {"$nin": ["pending", "sending", "unconfirmed"]},
-    })
+    result = await db.sms_history.delete_one({"_id": record_id, "company_id": cid})
     if not result.deleted_count:
-        raise HTTPException(status_code=409, detail="Bericht niet gevonden of verzending vereist nog controle.")
+        raise HTTPException(status_code=404, detail="SMS-bericht niet gevonden.")
     return {"ok": True}
 
 

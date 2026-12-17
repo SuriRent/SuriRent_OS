@@ -25,13 +25,127 @@ test('toont bericht en appartement en verwijdert alleen geselecteerde records na
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => root.render(<SmsHistory embedded />));
-    expect(host.textContent).toContain('Appartement A1');
+    expect(host.textContent).toContain('Appartement A1 · Factuur');
     expect(host.textContent).toContain('Uw factuur is klaar.');
+    expect(host.textContent).toContain('Bij oudere berichten zijn tekst of appartement soms niet opgeslagen.');
+    expect(host.textContent).not.toContain('SMS-tekst niet beschikbaar');
     await act(async () => host.querySelector('input[type="checkbox"]').click());
     await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent.includes('geselecteerd verwijderen')).click());
     expect(hostConfirm).toHaveBeenCalled();
+    expect(hostConfirm.mock.calls[0][0]).toContain('kan alsnog worden afgeleverd');
     expect(api.delete).toHaveBeenCalledWith('/sms/history/one');
     expect(api.delete).not.toHaveBeenCalledWith('/sms/history/two');
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test.each([
+  [false, 1280], [true, 400], [true, 1280],
+])('toont het appartement voor het berichttype in weergave %s op %ipx', async (embedded, width) => {
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  api.get.mockResolvedValue({ data: [
+    { id: 'one', apartment_number: 'B2', purpose: 'Betaalbewijs', message: 'Uw code: 1234\nhttps://example.test/geheim', status: 'DELIVRD' },
+    { id: 'two', purpose: 'Oud bericht', status: 'DELIVRD' },
+  ] });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory embedded={embedded} />));
+    expect(host.textContent).toContain('Appartement B2 · Betaalbewijs');
+    expect(host.textContent).toContain('Uw code: 1234\nhttps://example.test/geheim');
+    expect(host.textContent).toContain('Bij oudere berichten zijn tekst of appartement soms niet opgeslagen.');
+    expect(host.textContent).not.toContain('SMS-tekst niet beschikbaar');
+  } finally {
+    await act(async () => root.unmount());
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('selecteert en verwijdert alle geladen berichten alleen na bevestiging', async () => {
+  api.get.mockResolvedValue({ data: [
+    { id: 'one', purpose: 'Eerste', status: 'DELIVRD' },
+    { id: 'two', purpose: 'Tweede', status: 'sending' },
+  ] });
+  api.delete.mockClear().mockResolvedValue({ data: { ok: true } });
+  const { hostConfirm } = require('../../../components/EmbedConfirm');
+  hostConfirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory />));
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Alle 2 geladen SMS selecteren').click());
+    expect([...host.querySelectorAll('input[type="checkbox"]')].every((input) => input.checked)).toBe(true);
+    const remove = () => [...host.querySelectorAll('button')].find((button) => button.textContent.includes('geselecteerd verwijderen')).click();
+    await act(async () => remove());
+    expect(api.delete).not.toHaveBeenCalled();
+    await act(async () => remove());
+    expect(api.delete).toHaveBeenCalledWith('/sms/history/one');
+    expect(api.delete).toHaveBeenCalledWith('/sms/history/two');
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('laadt oudere records met een stabiele cursor en kan ze verwijderen', async () => {
+  const firstPage = Array.from({ length: 100 }, (_, index) => ({
+    id: `record-${index}`, created_at: '2026-01-01T10:00:00Z', purpose: 'Nieuw', status: 'DELIVRD',
+  }));
+  api.get.mockImplementation((url, options) => Promise.resolve({ data: options
+    ? [{ id: 'old', created_at: '2025-01-01T10:00:00Z', purpose: 'Oud', status: 'DELIVRD', fallback_status: 'pending' }]
+    : firstPage }));
+  api.delete.mockResolvedValue({ data: { ok: true } });
+  const { hostConfirm } = require('../../../components/EmbedConfirm');
+  hostConfirm.mockResolvedValue(true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory />));
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Oudere SMS laden').click());
+    expect(api.get).toHaveBeenCalledWith('/sms/history', { params: {
+      before: '2026-01-01T10:00:00Z', before_id: 'record-99',
+    } });
+    expect(host.textContent).toContain('Oud');
+    expect(host.textContent).not.toContain('Oudere SMS laden');
+    await act(async () => host.querySelector('[aria-label="Selecteer SMS Oud "]').click());
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent.includes('geselecteerd verwijderen')).click());
+    expect(api.delete).toHaveBeenCalledWith('/sms/history/old');
+  } finally {
+    await act(async () => root.unmount());
+    api.get.mockReset();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('gaat door met verwijderen als één geselecteerd record niet kan worden verwijderd', async () => {
+  api.get.mockResolvedValue({ data: [
+    { id: 'one', purpose: 'Eerste', status: 'DELIVRD' },
+    { id: 'two', purpose: 'Tweede', status: 'DELIVRD' },
+  ] });
+  api.delete.mockRejectedValueOnce(new Error('Niet gevonden')).mockResolvedValueOnce({ data: { ok: true } });
+  const { hostConfirm } = require('../../../components/EmbedConfirm');
+  hostConfirm.mockResolvedValue(true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => root.render(<SmsHistory />));
+    await act(async () => host.querySelectorAll('input[type="checkbox"]').forEach((input) => input.click()));
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent.includes('geselecteerd verwijderen')).click());
+    expect(api.delete).toHaveBeenCalledWith('/sms/history/one');
+    expect(api.delete).toHaveBeenCalledWith('/sms/history/two');
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Ophalen mislukt');
   } finally {
     await act(async () => root.unmount());
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
