@@ -205,25 +205,34 @@ function ContractForm({ tenants, apartments, onCancel, onSaved, popup = false })
 
 function ContractTemplateEditor({ onClose }) {
   const [template, setTemplate] = useState(null);
+  const [content, setContent] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let active = true;
     api.get('/contracts/template')
-      .then(({ data }) => { if (active) setTemplate(data); })
+      .then(({ data }) => {
+        if (!active) return;
+        const oldDepositText = 'Na beëindiging van de huurovereenkomst wordt de waarborgsom, na verrekening van eventuele openstaande huur, schade of andere verschuldigde bedragen, binnen dertig (30) dagen terugbetaald.';
+        setContent(data.content ?? data.articles.map((article) => {
+          const paragraphs = article.title === 'Artikel 6 – Waarborgsom'
+            && article.paragraphs.length === 1 && article.paragraphs[0] === oldDepositText
+            ? ['De overeengekomen waarborgsom bedraagt {{waarborgsom}}.', ...article.paragraphs]
+            : article.paragraphs;
+          return [article.title, ...paragraphs].join('\n\n');
+        }).join('\n\n'));
+        setTemplate(data);
+      })
       .catch((e) => { if (active) setError(formatError(e, 'Sjabloon laden mislukt.')); });
     return () => { active = false; };
   }, []);
 
-  const updateArticle = (index, update) => setTemplate((current) => ({
-    ...current, articles: current.articles.map((article, i) => i === index ? { ...article, ...update } : article),
-  }));
   const save = async () => {
     setSaving(true);
     setError('');
     try {
-      await api.put('/contracts/template', template);
+      await api.put('/contracts/template', { version: template.version, content });
       onClose();
     } catch (e) {
       setError(formatError(e, 'Sjabloon opslaan mislukt.'));
@@ -240,38 +249,13 @@ function ContractTemplateEditor({ onClose }) {
         </div>
       </KeyboardSafeModal.Header>
       <KeyboardSafeModal.Body>
-        <p className="mb-3 text-sm text-slate-600">Deze tekst geldt voor nieuwe contracten van jouw bedrijf. Bestaande contracten worden niet gewijzigd.</p>
-        <p className="mb-4 text-xs text-slate-500">Invulvelden: {'{{adres}}'}, {'{{appartement}}'}, {'{{huurprijs}}'}, {'{{huurprijs_woorden}}'}, {'{{ingangsdatum}}'} en {'{{betaaldag}}'} worden automatisch ingevuld.</p>
+        <p className="mb-3 text-sm text-slate-600">Bewerk alle artikelen in één tekstvak. Persoonsgegevens en handtekeningen worden automatisch toegevoegd. De tekst geldt voor nieuwe contracten; bestaande contracten worden niet gewijzigd.</p>
+        <p className="mb-4 text-xs text-slate-500">Invulvelden: {'{{adres}}'}, {'{{appartement}}'}, {'{{huurprijs}}'}, {'{{huurprijs_woorden}}'}, {'{{ingangsdatum}}'}, {'{{betaaldag}}'} en {'{{waarborgsom}}'} worden automatisch ingevuld.</p>
         {error && <p role="alert" className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {!template && !error && <ListSkeleton rows={3} testid="contract-template-loading" />}
-        {template && <div className="space-y-4">
-          {template.articles.map((article, index) => (
-            <section key={index} className="space-y-2 rounded-xl border border-slate-200 p-3">
-              <div className="flex items-center gap-2">
-                <input aria-label={`Titel artikel ${index + 1}`} value={article.title}
-                  onChange={(event) => updateArticle(index, { title: event.target.value })}
-                  className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 font-bold" />
-                <button type="button" aria-label={`Artikel ${index + 1} verwijderen`} disabled={template.articles.length === 1}
-                  onClick={() => setTemplate((current) => ({ ...current, articles: current.articles.filter((_, i) => i !== index) }))}
-                  className="rounded-lg bg-red-50 p-2 text-red-600 disabled:opacity-40"><Trash2 className="h-4 w-4" /></button>
-              </div>
-              {article.paragraphs.map((paragraph, paragraphIndex) => (
-                <div key={paragraphIndex} className="flex items-start gap-2">
-                  <textarea aria-label={`Artikel ${index + 1}, alinea ${paragraphIndex + 1}`} rows={4} value={paragraph}
-                    onChange={(event) => updateArticle(index, { paragraphs: article.paragraphs.map((value, i) => i === paragraphIndex ? event.target.value : value) })}
-                    className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-                  <button type="button" aria-label={`Alinea ${paragraphIndex + 1} van artikel ${index + 1} verwijderen`} disabled={article.paragraphs.length === 1}
-                    onClick={() => updateArticle(index, { paragraphs: article.paragraphs.filter((_, i) => i !== paragraphIndex) })}
-                    className="rounded-lg bg-red-50 p-2 text-red-600 disabled:opacity-40"><Trash2 className="h-4 w-4" /></button>
-                </div>
-              ))}
-              <button type="button" onClick={() => updateArticle(index, { paragraphs: [...article.paragraphs, ''] })}
-                className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-bold text-slate-700">Alinea toevoegen</button>
-            </section>
-          ))}
-          <button type="button" onClick={() => setTemplate((current) => ({ ...current, articles: [...current.articles, { title: '', paragraphs: [''] }] }))}
-            className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-bold text-slate-700">Artikel toevoegen</button>
-        </div>}
+        {template && <textarea aria-label="Volledige contracttekst" data-testid="contract-template-content" rows={24}
+          value={content} onChange={(event) => setContent(event.target.value)}
+          className="w-full rounded-xl border border-slate-200 px-3 py-3 text-sm leading-6" />}
       </KeyboardSafeModal.Body>
       <KeyboardSafeModal.Footer className="flex gap-3">
         <button type="button" onClick={onClose} disabled={saving} className="flex-1 rounded-xl bg-slate-100 px-4 py-3 font-bold">Annuleren</button>
@@ -364,7 +348,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
   const [editingPaymentDay, setEditingPaymentDay] = useState(null);
   const [emailing, setEmailing] = useState(null);
   const [detailId, setDetailId] = useState(null);
-  const [filter, setFilter] = useState('all'); // all | signed | draft
+  const [filter, setFilter] = useState('all'); // all | signed | draft | ended
   const [fxQ, setFxQ] = useState('');
   const [tablePage, setTablePage] = useState(1);
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
@@ -411,14 +395,18 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
     onSaved={(updated) => refetchC((current = []) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item), { revalidate: false })} />;
 
   const filtered = items.filter((c) => {
+    if (filter === 'ended') return c.status === 'ended';
+    if (c.status === 'ended') return false;
     if (filter === 'signed') return !!c.signed_at;
     if (filter === 'draft') return !c.signed_at;
     return true;
   });
+  const current = items.filter((c) => c.status !== 'ended');
   const counts = {
-    all: items.length,
-    signed: items.filter((c) => !!c.signed_at).length,
-    draft: items.filter((c) => !c.signed_at).length,
+    all: current.length,
+    signed: current.filter((c) => !!c.signed_at).length,
+    draft: current.filter((c) => !c.signed_at).length,
+    ended: items.length - current.length,
   };
   const renderContract = (c) => {
     const signed = !!c.signed_at;
@@ -427,12 +415,12 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
       title={c.apartment_number || 'Geen appartement'}
       sub={[c.tenant_name || 'Onbekende huurder', c.contract_number].filter(Boolean).join(' · ')}
       meta={<span title={c.deposit_warning || c.delivery?.reason || undefined}>{[c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : '', deliveryLabel(c.delivery), c.deposit_warning].filter(Boolean).join(' · ')}</span>}
-      status={signed ? 'Ondertekend' : 'Concept'} tone={signed ? 'green' : 'amber'}
+      status={c.status === 'ended' ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'} tone={c.status === 'ended' ? 'slate' : signed ? 'green' : 'amber'}
       actions={<>
         <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
         <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>
         {c.status === 'draft' && !signed && <FxIconBtn onClick={() => setEditingPaymentDay(c)} title="Betaaldag en borg aanpassen" testId={`contract-edit-day-${c.id}`}><Pencil className="w-4 h-4" /></FxIconBtn>}
-        {!signed && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
+        {!signed && c.status !== 'ended' && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
         <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
       </>} />;
   };
@@ -511,6 +499,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
                 { value: 'all', label: 'Alle contracten', count: counts.all },
                 { value: 'signed', label: 'Ondertekend', count: counts.signed },
                 { value: 'draft', label: 'Concept', count: counts.draft },
+                { value: 'ended', label: 'Archief', count: counts.ended },
               ].map((item) => (
                 <button key={item.value} type="button" onClick={() => setFilter(item.value)}
                   data-testid={`contract-filter-${item.value}`}
@@ -614,7 +603,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
           </button>
         </div>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter contracten" data-testid="contract-filter-bar">
-          {[['all', 'Alles', counts.all], ['signed', 'Ondertekend', counts.signed], ['draft', 'Concept', counts.draft]].map(([value, label, count]) => (
+          {[['all', 'Alles', counts.all], ['signed', 'Ondertekend', counts.signed], ['draft', 'Concept', counts.draft], ['ended', 'Archief', counts.ended]].map(([value, label, count]) => (
             <button key={value} type="button" onClick={() => { setFilter(value); setTablePage(1); }}
               data-testid={`contract-filter-${value}`} aria-pressed={filter === value}
               className={`min-h-12 rounded-xl px-4 text-sm font-bold transition ${filter === value ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
@@ -688,6 +677,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
               ['all', 'Alles', counts.all],
               ['signed', 'Ondertekend', counts.signed],
               ['draft', 'Concept', counts.draft],
+              ['ended', 'Archief', counts.ended],
             ].map(([value, label, count]) => (
               <button key={value} type="button" onClick={() => setFilter(value)}
                 data-testid={`contract-filter-${value}`} aria-pressed={filter === value}
@@ -764,6 +754,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
           { v: 'all', l: 'Alles', c: counts.all },
           { v: 'signed', l: 'Ondertekend', c: counts.signed },
           { v: 'draft', l: 'Concept', c: counts.draft },
+          { v: 'ended', l: 'Archief', c: counts.ended },
         ].map((f) => (
           <button key={f.v} onClick={() => setFilter(f.v)}
             data-testid={`contract-filter-${f.v}`}
@@ -824,6 +815,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
 function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   const isSigned = !!c.signed_at;
+  const ended = c.status === 'ended';
   return (
     <div data-testid={`contract-row-${c.id}`}
       className="w-full bg-white hover:bg-slate-50 rounded-2xl shadow-sm p-4 flex items-center gap-3 border border-slate-100 transition">
@@ -836,9 +828,9 @@ function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
         <div className="flex items-center gap-2 flex-wrap">
           <p className="font-black text-slate-900 truncate">{c.apartment_number || 'Geen appartement'}</p>
           <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-            isSigned ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+            ended ? 'bg-slate-100 text-slate-700' : isSigned ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
           }`}>
-            {isSigned ? 'Ondertekend' : 'Concept'}
+            {ended ? 'Beëindigd' : isSigned ? 'Ondertekend' : 'Concept'}
           </span>
         </div>
         <p className="text-xs text-slate-500 mt-0.5 font-mono truncate">
@@ -863,7 +855,7 @@ function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 text-slate-700" title="Betaaldag aanpassen">
           <Pencil className="w-3.5 h-3.5" />
         </button>}
-        {!isSigned && (
+        {!isSigned && !ended && (
           <button onClick={stop(onCopyLink)} data-testid={`contract-link-${c.id}`}
             className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#FF5C00]" title="Ondertekenlink kopiëren">
             <Copy className="w-3.5 h-3.5" />
@@ -892,6 +884,7 @@ function ContractSendDialog({ contract, tenants, onClose }) {
 
 function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDelete }) {
   const signed = !!contract.signed_at;
+  const ended = contract.status === 'ended';
   const stop = (handler) => (event) => {
     event.stopPropagation();
     handler();
@@ -910,8 +903,8 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
           <span className="flex flex-wrap items-center gap-2">
             <span className="truncate font-black text-slate-900">{contract.contract_number || 'Contract'}</span>
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-              signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-            }`}>{signed ? 'Ondertekend' : 'Concept'}</span>
+              ended ? 'bg-slate-100 text-slate-700' : signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+            }`}>{ended ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'}</span>
           </span>
           <span className="mt-0.5 block truncate text-xs font-semibold text-slate-600">
             {contract.tenant_name || 'Onbekende huurder'} · {contract.apartment_number || 'Geen appartement'}
@@ -933,7 +926,7 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 sm:h-10 sm:w-10 sm:rounded-xl">
           <Mail className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
         </button>
-        {!signed && (
+        {!signed && !ended && (
           <button type="button" onClick={stop(onCopyLink)} data-testid={`contract-link-${contract.id}`}
             aria-label="Ondertekenlink kopiëren" title="Ondertekenlink kopiëren"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-orange-50 text-[#FF5C00] hover:bg-orange-100 sm:h-10 sm:w-10 sm:rounded-xl">
@@ -953,6 +946,7 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
 function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, onEmail, onEditDay, onCopyLink, onDelete }) {
   const [detailTab, setDetailTab] = useState('overzicht');
   const photoUrl = tenant?.avatar_url || apartment?.photo_url || '';
+  const ended = contract.status === 'ended';
   return (
     <div className="flex min-h-full flex-col gap-3 pb-3" data-testid="contract-detail-page">
       <section className="flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm lg:flex-row lg:items-center lg:p-4">
@@ -978,8 +972,8 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             </p>
           </div>
           <span className={`hidden shrink-0 rounded-full px-3 py-1 text-xs font-black sm:inline-flex ${
-            signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-          }`}>{signed ? 'Ondertekend' : 'Concept'}</span>
+            ended ? 'bg-slate-100 text-slate-700' : signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+          }`}>{ended ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'}</span>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button type="button" onClick={onBack} data-testid="contract-detail-back"
@@ -999,7 +993,7 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">
             <Pencil className="h-4 w-4" /> Betaaldag en borg aanpassen
           </button>}
-          {!signed && (
+          {!signed && !ended && (
             <button type="button" onClick={onCopyLink} data-testid={`contract-link-${contract.id}`}
               className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">
               <Copy className="h-4 w-4" /> Kopieer link
@@ -1037,7 +1031,7 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <ContractInfo label="Contractnummer" value={contract.contract_number || '—'} />
-              <ContractInfo label="Status" value={signed ? 'Ondertekend' : 'Concept'} />
+              <ContractInfo label="Status" value={ended ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'} />
               {deliveryLabel(contract.delivery) && <ContractInfo label="Bezorging" value={`${deliveryLabel(contract.delivery)}${contract.delivery.reason ? ` — ${contract.delivery.reason}` : ''}`} />}
               <ContractInfo label="Startdatum" value={contract.start_date || '—'} />
               <ContractInfo label="Einddatum" value={contract.end_date || 'Onbepaalde tijd'} />

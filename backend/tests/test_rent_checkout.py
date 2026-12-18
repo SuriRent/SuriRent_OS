@@ -246,8 +246,16 @@ def test_checkout_sms_uses_company_template_and_keeps_payment_link(store):
     }
     asyncio.run(send())
     message = _deps.send_company_sms.await_args.args[3]
-    assert message.startswith("Te betalen SRD 100.00: https://")
+    assert message.startswith("Beste Private tenant, Te betalen SRD 100.00: https://")
     assert "/huur/" in message
+
+
+def test_checkout_validates_greeting_before_creating_link(store):
+    store.tenants.rows[0]["name"] = "A" * 100
+    with pytest.raises(HTTPException, match="te lang"):
+        asyncio.run(send())
+    assert store.rent_checkouts.rows == []
+    _deps.send_company_sms.assert_not_awaited()
 
 
 async def start(method="mope"):
@@ -2417,7 +2425,7 @@ def test_debt_sms_is_bound_to_departure_and_sending_does_not_collect_or_charge(d
     assert link["amount_cents"] == 10000 and link["invoice_ids"] == []
     assert result["ok"] and link["sms_status"] == "accepted"
     assert TOKEN not in str(link) and TOKEN not in str(result)
-    assert _deps.send_company_sms.await_args.args[3].startswith("Restschuld SRD 100.00.")
+    assert _deps.send_company_sms.await_args.args[3].startswith("Beste Private tenant, Restschuld SRD 100.00.")
     assert debt_store.tenants.rows == before and not debt_store.payments.rows
     checkout.mope._create_request.assert_not_awaited()
     _deps.book_debt_checkout.assert_not_awaited()
@@ -2822,7 +2830,7 @@ def test_sms_reminder_adds_one_scoped_checkout_for_only_due_open_invoices(store)
     _deps.send_company_sms.assert_awaited_once()
     sent = _deps.send_company_sms.await_args
     assert sent.args[2] == "+5978123456"
-    assert sent.args[3].startswith("Graag betalen.\nHuurbetaling SRD 100.00.")
+    assert sent.args[3].startswith("Beste Private tenant, Graag betalen.\nHuurbetaling SRD 100.00.")
     assert f"/huur/{TOKEN}" in sent.args[3]
     assert sent.args[4] == "Betalingsherinnering" and sent.kwargs["max_segments"] == 2
     plain.assert_not_awaited()

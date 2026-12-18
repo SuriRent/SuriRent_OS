@@ -376,7 +376,7 @@ export default function Employees({ embedded = false }) {
             <input value={fxQ} onChange={(e) => setFxQ(e.target.value)}
               placeholder="Zoek werknemer, rol of contact…"
               data-testid="employee-search" aria-label="Zoek werknemers"
-              className="apt-search-input h-full min-w-0 flex-1 px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400" />
+              className="apt-search-input !h-full !min-h-0 min-w-0 flex-1 !rounded-none !border-0 !bg-transparent !px-3 text-sm text-slate-800 !shadow-none outline-none placeholder:text-slate-400" />
             {fxQ && <button type="button" onClick={() => setFxQ('')} aria-label="Zoekopdracht wissen"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
               <X className="h-4 w-4" />

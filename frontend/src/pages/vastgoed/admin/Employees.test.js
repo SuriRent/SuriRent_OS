@@ -31,6 +31,39 @@ afterEach(() => {
   window.matchMedia = originalMatchMedia;
 });
 
+test.each([400, 1280])('salarismaand en werknemers zoeken blijven werken bij breedte %i', async (width) => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const originalWidth = window.innerWidth;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Employees embedded />));
+    const period = host.querySelector('[data-testid="salary-period"]');
+    const initialPeriod = period.textContent;
+    await act(async () => host.querySelector('[aria-label="Volgende salarismaand"]').click());
+    expect(period.textContent).not.toBe(initialPeriod);
+    await act(async () => host.querySelector('[aria-label="Vorige salarismaand"]').click());
+    expect(period.textContent).toBe(initialPeriod);
+
+    const search = host.querySelector('[data-testid="employee-search"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'Persoon 2');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelectorAll('[data-testid^="emp-card-"]')).toHaveLength(1);
+    await act(async () => host.querySelector('[aria-label="Zoekopdracht wissen"]').click());
+    expect(host.querySelectorAll('[data-testid^="emp-card-"]').length).toBeGreaterThan(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('nieuwe werknemer opent op desktop boven de personeelslijst', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   const width = window.innerWidth;

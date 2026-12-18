@@ -117,7 +117,7 @@ test('desktop toont borgtotalen, zoeken, filters en details in de kasgeldstijl',
     expect(host.querySelectorAll('[data-testid^="dep-row-"]')).toHaveLength(8);
     expect(host.querySelector('[data-testid="dep-row-one"] [data-testid="tenant-photo"]').textContent).toBe('A');
     await act(async () => host.querySelector('[aria-label="Pagina 2"]').click());
-    expect(host.querySelectorAll('[data-testid^="dep-row-"]')).toHaveLength(2);
+    expect(host.querySelectorAll('[data-testid^="dep-row-"]')).toHaveLength(1);
     await click('dep-filter-closed');
     expect(host.querySelectorAll('[data-testid^="dep-row-"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="dep-row-three"]').textContent).toContain('Gerestitueerd');
@@ -140,6 +140,45 @@ test('desktop toont borgtotalen, zoeken, filters en details in de kasgeldstijl',
     await act(async () => root.unmount());
     host.remove();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test.each([400, 1280])('afgehandelde borgen staan alleen onder Afgehandeld bij breedte %s', async (width) => {
+  const originalWidth = window.innerWidth;
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  mockDeposits = [
+    { id: 'active', tenant_name: 'Actief', amount: 100, currency: 'SRD', status: 'held' },
+    { id: 'settled', tenant_name: 'Vertrokken', amount: 100, currency: 'SRD', status: 'partial' },
+    { id: 'refunded', tenant_name: 'Terugbetaald', amount: 100, currency: 'SRD', status: 'refunded' },
+  ];
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    expect(host.querySelector('[data-testid="dep-row-active"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="dep-row-settled"]')).toBeNull();
+    expect(host.querySelector('[data-testid="dep-row-refunded"]')).toBeNull();
+    expect(host.querySelector('[data-testid="dep-filter-all"]').textContent).toMatch(/Alle\s*1/);
+    expect(host.querySelector('[data-testid="dep-filter-closed"]').textContent).toMatch(/Afgehandeld\s*2/);
+    await click('dep-filter-held');
+    expect(host.querySelector('[data-testid="dep-row-active"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="dep-row-settled"]')).toBeNull();
+    await click('dep-filter-closed');
+    expect(host.querySelector('[data-testid="dep-row-active"]')).toBeNull();
+    expect(host.querySelector('[data-testid="dep-row-settled"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="dep-row-refunded"]')).not.toBeNull();
+    await click('dep-filter-all');
+    expect(host.querySelector('[data-testid="dep-row-active"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="dep-row-settled"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
