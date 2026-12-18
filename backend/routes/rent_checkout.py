@@ -1073,11 +1073,12 @@ async def _deliver_checkout_sms(link: dict, tenant: dict, *, label: str = "Huurb
         token = secrets.token_urlsafe(24)
     url = f"{_origin()}/huur/{token}"
     message = f"{message_prefix}{label} {link['currency']} {Decimal(link['amount_cents']) / 100:.2f}. Betaal veilig: {url}"
-    from sms_templates import render
+    from sms_templates import add_tenant_greeting, render
     message = render(cfg, "checkout", message, {
         "extra": message_prefix, "omschrijving": label,
         "bedrag": f"{link['currency']} {Decimal(link['amount_cents']) / 100:.2f}", "link": url,
     })
+    message = add_tenant_greeting(message, tenant.get("name"))
     try:
         phone = _validate_number(tenant["phone"])
         validate_sms_body(message, max_segments=max_segments)

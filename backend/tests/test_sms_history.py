@@ -44,19 +44,57 @@ def test_sms_history_stores_full_text_and_apartment_snapshot(monkeypatch):
     from settings_service import decrypt
 
     insert = AsyncMock()
-    tenant = SimpleNamespace(find_one=AsyncMock(return_value={"apartment_id": "apt-1"}))
+    tenant = SimpleNamespace(find_one=AsyncMock(return_value={"name": "Test Huurder", "apartment_id": "apt-1"}))
     apartment = SimpleNamespace(find_one=AsyncMock(return_value={"number": "A1"}))
     history = SimpleNamespace(insert_one=insert, update_one=AsyncMock())
     monkeypatch.setattr(server, "db", SimpleNamespace(sms_history=history, tenants=tenant, apartments=apartment))
-    monkeypatch.setattr(budgetsms_service, "send_sms", AsyncMock(return_value={"message_id": "123"}))
+    send = AsyncMock(return_value={"message_id": "123"})
+    monkeypatch.setattr(budgetsms_service, "send_sms", send)
     body = "Betaalbewijs voor A1: https://example.test/huur/geheim"
     asyncio.run(server._send_company_sms("company-1", {}, "+5971234567", body, "Betaalbewijs", tenant_id="tenant-1"))
     record = insert.await_args.args[0]
     assert record["apartment_number"] == "A1"
     assert body not in repr(record)
-    assert decrypt(record["message_encrypted"]) == body
+    expected = f"Beste Test Huurder, {body}"
+    assert decrypt(record["message_encrypted"]) == expected
+    assert send.await_args.args[2] == expected
     assert tenant.find_one.await_args.args[0] == {"id": "tenant-1", "company_id": "company-1"}
     assert apartment.find_one.await_args.args[0] == {"id": "apt-1", "company_id": "company-1"}
+
+
+@pytest.mark.parametrize("body,expected", [
+    ("Beste Test Huurder, uw stroom wordt afgesloten.", "Beste Test Huurder, uw stroom wordt afgesloten."),
+    ("Uw stroom is weer aangesloten.", "Beste Test Huurder, Uw stroom is weer aangesloten."),
+])
+def test_tenant_greeting_is_added_once(monkeypatch, body, expected):
+    import server
+    import budgetsms_service
+
+    history = SimpleNamespace(insert_one=AsyncMock(), update_one=AsyncMock())
+    tenants = SimpleNamespace(find_one=AsyncMock(return_value={"name": "Test Huurder"}))
+    send = AsyncMock(return_value={"message_id": "123"})
+    monkeypatch.setattr(server, "db", SimpleNamespace(sms_history=history, tenants=tenants))
+    monkeypatch.setattr(budgetsms_service, "send_sms", send)
+    asyncio.run(server._send_company_sms("company-1", {}, "+5971234567", body, "Stroommelding", tenant_id="tenant-1"))
+    assert send.await_args.args[2] == expected
+
+
+def test_tenant_greeting_is_included_in_length_validation(monkeypatch):
+    import server
+    import budgetsms_service
+    from messente_service import MessenteError
+
+    history = SimpleNamespace(insert_one=AsyncMock(), update_one=AsyncMock())
+    tenants = SimpleNamespace(find_one=AsyncMock(return_value={"name": "Test Huurder"}))
+    send = AsyncMock()
+    monkeypatch.setattr(server, "db", SimpleNamespace(sms_history=history, tenants=tenants))
+    monkeypatch.setattr(budgetsms_service, "send_sms", send)
+    with pytest.raises(MessenteError, match="te lang"):
+        asyncio.run(server._send_company_sms(
+            "company-1", {}, "+5971234567", "a" * 150, "Factuur", tenant_id="tenant-1",
+        ))
+    send.assert_not_awaited()
+    history.insert_one.assert_not_awaited()
 
 
 @pytest.mark.parametrize("body,purpose", [

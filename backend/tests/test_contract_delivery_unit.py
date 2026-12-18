@@ -133,7 +133,7 @@ def test_invalid_signature_never_signs():
 def delivery_environment(email, phone, smtp_enabled=True, email_error=None, sms_error=None):
     import email_service
 
-    contract = {"id": "c1", "company_id": "co", "contract_number": "HC1",
+    contract = {"id": "c1", "company_id": "co", "tenant_id": "t1", "contract_number": "HC1",
                 "delivery": {"status": "pending"}, "delivery_contact": {"email": email, "phone": phone},
                 "signed_pdf_b64": base64.b64encode(b"%PDF-signed").decode()}
     contracts = Contracts(contract)
@@ -180,6 +180,7 @@ def test_sms_fallback_for_missing_or_definitely_failed_email(monkeypatch, case):
     monkeypatch.setattr(email_service, "send_email", email_send)
     asyncio.run(ns["_process_contract_delivery"]("c1"))
     assert sms_send.await_count == 1
+    assert sms_send.await_args.kwargs["tenant_id"] == "t1"
     assert contracts.doc["delivery"]["status"] == "accepted"
     assert contracts.doc["delivery"]["channel"] == "sms"
 

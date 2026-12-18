@@ -18008,7 +18008,8 @@ async def _process_contract_delivery(contract_id: str):
         text = render(cfg, "signed_contract", "Uw ondertekende huurovereenkomst (30 dagen):")
         message = await _sms_document_message(cid, "contract", contract_id, text, max_segments=2)
         sending = True
-        await _send_company_sms(cid, cfg, phone, message, "Ondertekende huurovereenkomst", max_segments=2)
+        await _send_company_sms(cid, cfg, phone, message, "Ondertekende huurovereenkomst",
+                                max_segments=2, tenant_id=contract.get("tenant_id"))
         await _contract_delivery_set(contract_id, "accepted", "sms")
     except Exception as error:
         _logging.getLogger("uvicorn.error").warning(
@@ -25466,21 +25467,25 @@ async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body:
     from budgetsms_service import send_sms
     from messente_service import MessenteError, _validate_number, validate_sms_body
     from settings_service import encrypt
+    from sms_templates import add_tenant_greeting
 
     recipient = _validate_number(to)
-    validate_sms_body(body, max_segments=max_segments)
-    record_id = record_id or secrets.token_urlsafe(24)
-    callback_id = secrets.token_hex(16)
     apartment_number = None
     if company_id and tenant_id:
         tenant = await db.tenants.find_one(
-            {"id": tenant_id, "company_id": company_id}, {"_id": 0, "apartment_id": 1},
+            {"id": tenant_id, "company_id": company_id}, {"_id": 0, "apartment_id": 1, "name": 1},
         )
+        if not tenant or not (tenant.get("name") or "").strip():
+            _logging.getLogger(__name__).warning("SMS-aanhef: naam ontbreekt voor huurder %s", tenant_id)
+        body = add_tenant_greeting(body, (tenant or {}).get("name"))
         if tenant and tenant.get("apartment_id"):
             apartment = await db.apartments.find_one(
                 {"id": tenant["apartment_id"], "company_id": company_id}, {"_id": 0, "number": 1},
             )
             apartment_number = (apartment or {}).get("number")
+    validate_sms_body(body, max_segments=max_segments)
+    record_id = record_id or secrets.token_urlsafe(24)
+    callback_id = secrets.token_hex(16)
     history_record = {
         "_id": record_id, "company_id": company_id, "to": recipient, "purpose": purpose,
         "created_at": iso(now_utc()), "status": "sending", "provider": "budgetsms", "budget_callback_id": callback_id,
@@ -27543,7 +27548,7 @@ async def _send_overdue_invoice_sms():
             if remaining <= 0.01:
                 continue
             tenant = await db.tenants.find_one(
-                {"id": inv.get("tenant_id"), "company_id": cid}, {"_id": 0, "phone": 1},
+                {"id": inv.get("tenant_id"), "company_id": cid}, {"_id": 0, "id": 1, "name": 1, "phone": 1},
             ) or {}
             phone = (tenant.get("phone") or "").strip()
             if not phone:

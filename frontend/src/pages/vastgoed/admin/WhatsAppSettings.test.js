@@ -31,6 +31,11 @@ test.each([false, true])('BudgetSMS wordt opgeslagen en veilig getest (platform=
     await act(async () => root.render(<BudgetSmsForm initial={{ enabled: true, sms_provider: 'messente' }} platform={platform} />));
     const template = host.querySelector('[data-testid="sms-template-password_reset"]');
     expect(template.value).toBe('Code: {code}');
+    if (platform) {
+      expect(host.textContent).not.toContain('SMS-berichten aan huurders beginnen automatisch');
+    } else {
+      expect(host.textContent).toContain('SMS-berichten aan huurders beginnen automatisch');
+    }
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(template, 'Herstel: {code}');
       template.dispatchEvent(new Event('input', { bubbles: true }));
