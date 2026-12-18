@@ -7,10 +7,10 @@ import NumPad from './NumPad';
 export function SalaryPeriodControls({ month, year, onStep, cashEnabled, settingsLoading, onCashChange }) {
   const isStaff = localStorage.getItem('kiosk_staff') === '1';
   return <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
-    <div className="flex items-center gap-2">
-      <button type="button" onClick={() => onStep(-1)} aria-label="Vorige salarismaand" className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200"><ChevronLeft className="h-4 w-4" /></button>
-      <span className="min-w-36 text-center text-sm font-bold capitalize" data-testid="salary-period">{MONTHS_NL[month - 1]} {year}</span>
-      <button type="button" onClick={() => onStep(1)} aria-label="Volgende salarismaand" className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200"><ChevronRight className="h-4 w-4" /></button>
+    <div className="flex w-full min-w-0 items-center gap-2" data-testid="salary-period-controls">
+      <button type="button" onClick={() => onStep(-1)} aria-label="Vorige salarismaand" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200"><ChevronLeft className="h-4 w-4" /></button>
+      <span className="min-w-0 flex-1 text-center text-sm font-bold capitalize" data-testid="salary-period">{MONTHS_NL[month - 1]} {year}</span>
+      <button type="button" onClick={() => onStep(1)} aria-label="Volgende salarismaand" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200"><ChevronRight className="h-4 w-4" /></button>
     </div>
     <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
       <input type="checkbox" checked={cashEnabled} disabled={settingsLoading || isStaff} onChange={(e) => onCashChange(e.target.checked)} data-testid="salary-cash-setting" />

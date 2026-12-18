@@ -1,11 +1,19 @@
 """Editable SMS text and its explicitly allowed replacement fields."""
 
+import re
 from string import Formatter
 
 
 def _template(label, text, fields=(), required=(), note=""):
     return {"label": label, "default": text, "fields": list(fields),
             "required": list(required), "note": note}
+
+
+def add_tenant_greeting(text, name):
+    name = " ".join(str(name or "").split()) or "huurder"
+    if re.match(rf"^\s*Beste\s+{re.escape(name)}\s*[,!]", text, re.IGNORECASE):
+        return text
+    return f"Beste {name}, {text}"
 
 
 COMPANY = {

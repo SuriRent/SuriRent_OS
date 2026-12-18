@@ -280,6 +280,7 @@ export function BudgetSmsForm({ initial, platform = false }) {
         <div>
           <h3 className="font-bold text-slate-900">SMS-sjablonen</h3>
           <p className="text-sm text-slate-600">Pas de teksten aan en klik op Bewaar. Invulvelden tussen accolades worden automatisch vervangen. Controleer de lengte: langere berichten kunnen meer kosten.</p>
+          {!platform && <p className="text-xs text-slate-600">SMS-berichten aan huurders beginnen automatisch met Beste en de naam van de huurder. Deze aanhef telt mee voor de SMS-lengte.</p>}
           {!platform && <p className="text-xs text-slate-600">Berichten met een online betaallink gebruiken het sjabloon Betaallink; de overige factuur- en herinneringssjablonen gelden wanneer geen betaallink wordt meegestuurd.</p>}
         </div>
         {templateError && <p role="alert" className="text-sm text-red-700">Sjablonen ophalen mislukt: {templateError}</p>}

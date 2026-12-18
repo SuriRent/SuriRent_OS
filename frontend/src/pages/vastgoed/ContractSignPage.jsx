@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { Building2, Check, Loader2, Home, ShieldCheck, FileText } from 'lucide-react';
 import { api, formatError, fmtMoney } from '../../lib/api';
+import { setIosStatusBar } from '../../lib/ios-status-bar';
+import ContractPdfViewer from '../../components/ContractPdfViewer';
 import SignaturePad from '../../components/SignaturePad';
 
 export default function ContractSignPage() {
@@ -10,10 +12,31 @@ export default function ContractSignPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
-  const [accept, setAccept] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [sig, setSig] = useState('');
+  const [showContract, setShowContract] = useState(false);
+  const closeContract = useCallback(() => setShowContract(false), []);
+
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const previousHtmlColor = html.style.backgroundColor;
+    const previousBodyColor = body.style.backgroundColor;
+    const themeColors = [...document.querySelectorAll('meta[name="theme-color"]')]
+      .map((meta) => [meta, meta.getAttribute('content')]);
+    html.style.backgroundColor = '#FFF7F0';
+    body.style.backgroundColor = '#FFF7F0';
+    setIosStatusBar('#FFF7F0');
+    return () => {
+      html.style.backgroundColor = previousHtmlColor;
+      body.style.backgroundColor = previousBodyColor;
+      themeColors.forEach(([meta, color]) => {
+        if (color === null) meta.removeAttribute('content');
+        else meta.setAttribute('content', color);
+      });
+    };
+  }, []);
 
   useEffect(() => {
     document.title = 'Contract ondertekenen';
@@ -28,7 +51,6 @@ export default function ContractSignPage() {
   }, [token]);
 
   const submit = async () => {
-    if (!accept) return setError('Vink eerst aan dat u akkoord gaat');
     if (!name || name.length < 2) return setError('Vul uw volledige naam in');
     if (!sig) return setError('Zet eerst uw handtekening');
     setSubmitting(true); setError('');
@@ -130,11 +152,11 @@ export default function ContractSignPage() {
           </div>
 
           <div className="mb-6">
-            <a href={contractPdf} target="_blank" rel="noreferrer"
+            <button type="button" onClick={() => setShowContract(true)}
               data-testid="sign-preview-pdf"
               className="inline-flex items-center gap-2 text-sm text-[#FF5C00] font-bold hover:underline">
               <FileText className="w-4 h-4" /> Bekijk volledig contract (PDF)
-            </a>
+            </button>
           </div>
 
           {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm">{error}</div>}
@@ -149,17 +171,14 @@ export default function ContractSignPage() {
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Handtekening</label>
               <div className="mt-1"><SignaturePad height={150} onChange={(url, has) => setSig(has ? url : '')} /></div>
             </div>
-            <label className="flex items-start gap-3 p-3 bg-orange-50/50 rounded-xl cursor-pointer">
-              <input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)}
-                data-testid="sign-accept"
-                className="w-5 h-5 mt-0.5 accent-[#FF5C00]" />
-              <span className="text-sm text-slate-700">
-                Ik ga akkoord met de voorwaarden van deze huurovereenkomst en bevestig dat de gegevens kloppen.
-              </span>
-            </label>
+            {showContract && <ContractPdfViewer url={contractPdf} onClose={closeContract} />}
           </div>
 
-          <button onClick={submit} disabled={submitting || !accept || !name || !sig} data-testid="sign-submit"
+          <p className="mb-4 text-sm text-slate-700">
+            Door op Ondertekenen te drukken gaat u akkoord met de voorwaarden van deze huurovereenkomst
+            en bevestigt u dat de gegevens kloppen.
+          </p>
+          <button onClick={submit} disabled={submitting || !name || !sig} data-testid="sign-submit"
             className="w-full h-14 bg-[#FF5C00] hover:bg-[#E05200] text-white font-black rounded-xl text-lg flex items-center justify-center gap-2 shadow-[0_15px_30px_-10px_rgba(255,92,0,0.5)] disabled:opacity-50">
             {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
             Ondertekenen

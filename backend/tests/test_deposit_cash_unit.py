@@ -1,6 +1,7 @@
 import ast
 import asyncio
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, Optional
@@ -9,6 +10,43 @@ from unittest.mock import AsyncMock
 from fastapi import HTTPException
 import pytest
 from pydantic import BaseModel, Field, ValidationError
+
+
+@pytest.mark.parametrize(("status", "amount_due", "expected"), [
+    ("partial", 500, "TE BETALEN:"),
+    ("refunded", 0, "TERUG AAN HUURDER:"),
+])
+def test_settlement_receipt_has_no_tenant_signature_line(status, amount_due, expected):
+    source = Path(__file__).resolve().parents[1] / "server.py"
+    node = next(n for n in ast.parse(source.read_text(encoding="utf-8")).body
+                if isinstance(n, ast.AsyncFunctionDef) and n.name == "_deposit_receipt_data")
+    deposit = {
+        "id": "d1", "company_id": "a", "tenant_name": "Test", "status": status,
+        "amount": 1000, "amount_due": amount_due, "refund_amount": 500,
+        "deduction": 500, "created_at": "2026-01-01T00:00:00+00:00",
+    }
+    db = SimpleNamespace(
+        deposits=SimpleNamespace(find_one=AsyncMock(return_value=deposit)),
+        companies=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Testbedrijf"})),
+        company_settings=SimpleNamespace(find_one=AsyncMock(return_value={})),
+    )
+    namespace = {
+        "db": db, "Optional": Optional, "Literal": Literal, "HTTPException": HTTPException,
+        "datetime": datetime, "timedelta": timedelta, "timezone": timezone,
+        "_enrich_deposit": AsyncMock(return_value=deposit),
+        "_receipt_fonts": lambda _: (1, (1, 1, 1), 1),
+        "_kiosk_device_config": AsyncMock(return_value={"printer": "kt-v520", "paper_width": 58}),
+        "_custom_bon_lines": lambda *args: [], "_bottom_pad": lambda *args: [],
+        "_pick_layout": lambda *args: None,
+    }
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
+    receipt = asyncio.run(namespace["_deposit_receipt_data"]("d1", {"company_id": "a"}, kind="settlement"))
+    text = "\n".join(line["text"] for line in receipt["lines"])
+    assert receipt["receipt_type"] == "deposit_refund"
+    assert "BORGAFREKENING" in text
+    assert expected in text
+    assert "Handtekening huurder" not in text
+    assert "_" * 21 not in text
 
 
 class Cursor:

@@ -97,7 +97,7 @@ def test_overdue_invoice_sms_sends_once_next_day_even_with_whatsapp(monkeypatch,
     }))
     monkeypatch.setattr(server, "_messente_send", send)
     monkeypatch.setattr(server, "_brand_name_of", AsyncMock(return_value="Bedrijf"))
-    tenant_lookup = AsyncMock(return_value={"phone": "+5971234567"})
+    tenant_lookup = AsyncMock(return_value={"id": "tenant-1", "name": "Test Huurder", "phone": "+5971234567"})
     monkeypatch.setattr(server, "db", SimpleNamespace(
         company_settings=SimpleNamespace(find=lambda *args: AsyncItems([
             {"company_id": "company-1", "invoicing": {"reminder_days_before": 4}},
@@ -119,6 +119,8 @@ def test_overdue_invoice_sms_sends_once_next_day_even_with_whatsapp(monkeypatch,
         "Betaal zo spoedig mogelijk om een boete en extra kosten te voorkomen."
     )
     assert tenant_lookup.await_args.args[0] == {"id": "tenant-1", "company_id": "company-1"}
+    assert tenant_lookup.await_args.args[1] == {"_id": 0, "id": 1, "name": 1, "phone": 1}
+    assert send.await_args.kwargs["tenant_id"] == "tenant-1"
     assert markers[("due", -1)]["sms_status"] == "accepted"
 
 
