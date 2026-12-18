@@ -54,7 +54,9 @@ class Contracts:
             self.doc["delivery"]["status"] = "sending"
             self.doc["delivery"]["started_at"] = update["$set"]["delivery.started_at"]
         else:
-            if self.doc.get("signed_at"):
+            if self.doc.get("signed_at") or (
+                query.get("status") == {"$ne": "ended"} and self.doc.get("status") == "ended"
+            ):
                 return None
             self.doc.update(copy.deepcopy(update["$set"]))
         result = copy.deepcopy(self.doc)
@@ -127,6 +129,46 @@ def test_invalid_signature_never_signs():
     with pytest.raises(HTTPException) as error:
         asyncio.run(ns["contract_do_sign"]("secret", body, SimpleNamespace(client=None)))
     assert error.value.status_code == 400
+    assert contracts.doc["signed_at"] is None
+
+
+def test_ended_unsigned_contract_cannot_be_opened_or_signed():
+    contracts = Contracts({"id": "c1", "sign_token": "secret", "signed_at": None, "status": "ended"})
+    ns = load_functions({"contract_sign_info", "contract_sign_pdf", "contract_do_sign"},
+                        {"db": SimpleNamespace(contracts=contracts)})
+    body = SimpleNamespace(accept=True, signed_by="Test")
+    for call in (ns["contract_sign_info"]("secret"), ns["contract_sign_pdf"]("secret"),
+                 ns["contract_do_sign"]("secret", body, SimpleNamespace(client=None))):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(call)
+        assert error.value.status_code == 410
+    assert contracts.doc["status"] == "ended"
+
+
+def test_contract_ending_during_signing_is_not_reactivated():
+    contracts = Contracts({"id": "c1", "company_id": "co", "tenant_id": "t1",
+                           "apartment_id": "a1", "sign_token": "secret", "signed_at": None,
+                           "payment_day": 10, "status": "draft"})
+
+    async def render(*args):
+        contracts.doc["status"] = "ended"
+        return b"%PDF"
+
+    ns = load_functions({"contract_do_sign"}, {
+        "db": SimpleNamespace(
+            contracts=contracts,
+            tenants=SimpleNamespace(find_one=AsyncMock(return_value={"id": "t1"})),
+            apartments=SimpleNamespace(find_one=AsyncMock(return_value={"id": "a1"})),
+        ),
+        "_contract_pdf_bytes": render, "iso": lambda _: "2026-01-01T10:00:00Z",
+        "now_utc": lambda: datetime.now(timezone.utc),
+    })
+    body = SimpleNamespace(accept=True, signed_by="Test", signed_via="link",
+                           signature_png="data:image/png;base64," + base64.b64encode(png_signature()).decode())
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(ns["contract_do_sign"]("secret", body, SimpleNamespace(client=None)))
+    assert error.value.status_code == 409
+    assert contracts.doc["status"] == "ended"
     assert contracts.doc["signed_at"] is None
 
 

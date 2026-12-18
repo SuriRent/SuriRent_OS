@@ -197,3 +197,41 @@ def test_pdf_shows_deposit_in_new_standard_and_custom_contracts_but_not_legacy_s
         assert "17,000.00" in text(doc)
         assert "waarborgsom bedraagt" in text(doc)
     assert "17,000.00" not in text({**contract, "signed_at": "2026-01-02"})
+
+
+def test_deposit_amount_appears_in_article_six_for_new_and_existing_standard_templates():
+    from pdf_gen import default_contract_articles
+
+    tenant = {"id": "t1", "name": "Huurder"}
+    apartment = {"id": "a1", "number": "1", "rent_amount": 100, "currency": "USD"}
+    contract = {"id": "c1", "start_date": "2026-01-01", "payment_day": 5, "deposit_amount": 17000}
+    old_articles = default_contract_articles()
+    old_articles[5]["paragraphs"] = old_articles[5]["paragraphs"][1:]
+
+    def text(doc):
+        with pymupdf.open(stream=contract_pdf(doc, tenant, apartment), filetype="pdf") as pdf:
+            return " ".join(page.get_text() for page in pdf)
+
+    for doc in (contract, {**contract, "template_articles": default_contract_articles()},
+                {**contract, "template_articles": old_articles},
+                {**contract, "signed_at": "2026-01-02", "_generating_signature": True}):
+        output = text(doc)
+        article_six = output.split("Artikel 6", 1)[1].split("Artikel 7", 1)[0]
+        assert "USD 17,000.00" in article_six
+        assert output.count("17,000.00") == 1
+
+    zero = text({**contract, "deposit_amount": 0})
+    assert "USD 0.00" in zero.split("Artikel 6", 1)[1].split("Artikel 7", 1)[0]
+    legacy = text({**contract, "signed_at": "2026-01-02", "template_articles": old_articles})
+    assert "17,000.00" not in legacy
+
+
+def test_custom_template_can_place_deposit_with_placeholder():
+    tenant = {"id": "t1", "name": "Huurder"}
+    apartment = {"id": "a1", "number": "1", "rent_amount": 100, "currency": "SRD"}
+    contract = {"id": "c1", "start_date": "2026-01-01", "deposit_amount": 5000,
+                "template_articles": [{"title": "Eigen afspraak", "paragraphs": ["Borg: {{waarborgsom}}"]}]}
+    with pymupdf.open(stream=contract_pdf(contract, tenant, apartment), filetype="pdf") as pdf:
+        output = " ".join(page.get_text() for page in pdf)
+    assert "Borg: SRD 5,000.00" in output
+    assert output.count("5,000.00") == 1

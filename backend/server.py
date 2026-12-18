@@ -10649,7 +10649,9 @@ async def _link_tenant_apartment(cid: str, tenant_id: str, apartment_id: str) ->
                 "status": "draft", "active": False, "sign_token": secrets.token_urlsafe(24),
                 "signed_at": None, "signed_by": None, "signed_ip": None,
                 "created_at": iso(now_utc()), "auto_created_from_tenant": True,
-                **({"template_articles": template["articles"], "template_version": template["version"]}
+                **({("template_content" if template.get("content") is not None else "template_articles"):
+                    (template["content"] if template.get("content") is not None else template["articles"]),
+                    "template_version": template["version"]}
                    if template["version"] != "standaard" else {}),
             })
     except Exception as _e:  # noqa: BLE001
@@ -17428,13 +17430,16 @@ class ContractTemplateArticle(BaseModel):
 
 class ContractTemplateUpdate(BaseModel):
     version: str
-    articles: List[ContractTemplateArticle] = Field(min_length=1, max_length=50)
+    articles: Optional[List[ContractTemplateArticle]] = Field(default=None, min_length=1, max_length=50)
+    content: Optional[str] = Field(default=None, min_length=1, max_length=100000)
 
 
 async def _company_contract_template(cid: str) -> dict:
     doc = await db.contract_templates.find_one({"company_id": cid}, {"_id": 0})
     if not doc:
         return {"version": "standaard", "articles": default_contract_articles()}
+    if doc.get("content") is not None:
+        return {"version": doc["version"], "content": doc["content"]}
     return {"version": doc["version"], "articles": doc["articles"]}
 
 
@@ -17451,31 +17456,34 @@ async def update_contract_template(body: ContractTemplateUpdate, user=Depends(re
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
-    articles = [article.model_dump() for article in body.articles]
-    allowed = {"adres", "appartement", "huurprijs", "huurprijs_woorden", "ingangsdatum", "betaaldag"}
-    for article in articles:
-        for text in [article["title"], *article["paragraphs"]]:
-            if not text.strip() or len(text) > 10000:
-                raise HTTPException(status_code=422, detail="Elk artikel en iedere alinea moet tekst bevatten (maximaal 10.000 tekens).")
-            placeholders = re.findall(r"\{\{([^{}]+)\}\}", text)
-            if any(name not in allowed for name in placeholders):
-                raise HTTPException(status_code=422, detail="Onbekend invulveld in de contracttekst.")
-    if sum(len(article["title"]) + sum(map(len, article["paragraphs"])) for article in articles) > 100000:
+    if (body.articles is None) == (body.content is None):
+        raise HTTPException(status_code=422, detail="Geef één contracttekst of artikelen op.")
+    articles = [article.model_dump() for article in body.articles] if body.articles is not None else None
+    allowed = {"adres", "appartement", "huurprijs", "huurprijs_woorden", "ingangsdatum", "betaaldag", "waarborgsom"}
+    texts = ([body.content] if body.content is not None else
+             [text for article in articles for text in [article["title"], *article["paragraphs"]]])
+    for text in texts:
+        if not text.strip() or (articles is not None and len(text) > 10000):
+            raise HTTPException(status_code=422, detail="De contracttekst en iedere alinea moeten tekst bevatten.")
+        if any(name not in allowed for name in re.findall(r"\{\{([^{}]+)\}\}", text)):
+            raise HTTPException(status_code=422, detail="Onbekend invulveld in de contracttekst.")
+    if sum(map(len, texts)) > 100000:
         raise HTTPException(status_code=422, detail="De contracttekst is te lang.")
+    template = {"articles": articles, "content": body.content}
     version = new_id()
     if body.version == "standaard":
         try:
-            await db.contract_templates.insert_one({"company_id": cid, "version": version, "articles": articles})
+            await db.contract_templates.insert_one({"company_id": cid, "version": version, **template})
         except DuplicateKeyError:
             raise HTTPException(status_code=409, detail="Het sjabloon is ondertussen gewijzigd. Laad het opnieuw.")
     else:
         result = await db.contract_templates.update_one(
             {"company_id": cid, "version": body.version},
-            {"$set": {"version": version, "articles": articles}},
+            {"$set": {"version": version, **template}},
         )
         if not result.matched_count:
             raise HTTPException(status_code=409, detail="Het sjabloon is ondertussen gewijzigd. Laad het opnieuw.")
-    return {"version": version, "articles": articles}
+    return {"version": version, **({"content": body.content} if body.content is not None else {"articles": articles})}
 
 
 class ContractIn(BaseModel):
@@ -17642,7 +17650,10 @@ async def create_contract(body: ContractIn, user=Depends(get_current_user)):
     }
     template = await _company_contract_template(cid)
     if template["version"] != "standaard":
-        doc["template_articles"] = template["articles"]
+        if template.get("content") is not None:
+            doc["template_content"] = template["content"]
+        else:
+            doc["template_articles"] = template["articles"]
         doc["template_version"] = template["version"]
     await db.contracts.insert_one(doc)
     doc.pop("_id", None)
@@ -17826,7 +17837,10 @@ async def contract_pdf_preview(body: ContractPreviewIn, user=Depends(get_current
     }
     template = await _company_contract_template(cid)
     if template["version"] != "standaard":
-        c["template_articles"] = template["articles"]
+        if template.get("content") is not None:
+            c["template_content"] = template["content"]
+        else:
+            c["template_articles"] = template["articles"]
     c = {**c, **(await _company_brand_info(cid))}
     id_photo_bytes = await _load_tenant_id_photo_bytes(t)
     ev = await _load_tenant_evidence_bundle(t, cid)
@@ -17840,6 +17854,8 @@ async def contract_sign_info(token: str):
     c = await db.contracts.find_one({"sign_token": token}, {"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Ondertekenlink ongeldig")
+    if c.get("status") == "ended" and not c.get("signed_at"):
+        raise HTTPException(status_code=410, detail="Dit contract is beëindigd en kan niet meer worden ondertekend.")
     t = await db.tenants.find_one({"id": c["tenant_id"]}, {"_id": 0}) or {}
     a = await db.apartments.find_one({"id": c["apartment_id"]}, {"_id": 0}) or {}
     deposits = await db.deposits.find(
@@ -17861,6 +17877,8 @@ async def contract_sign_pdf(token: str):
     c = await db.contracts.find_one({"sign_token": token}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Ondertekenlink ongeldig")
+    if c.get("status") == "ended" and not c.get("signed_at"):
+        raise HTTPException(status_code=410, detail="Dit contract is beëindigd en kan niet meer worden ondertekend.")
     response = _pdf_response(await _contract_pdf_bytes(c), f"contract-{c.get('contract_number') or c['id']}.pdf")
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -17882,6 +17900,8 @@ async def contract_do_sign(token: str, body: SignIn, request: Request):
     c = await db.contracts.find_one({"sign_token": token}, {"_id": 0, "signed_pdf_b64": 0, "delivery_contact": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Link ongeldig")
+    if c.get("status") == "ended":
+        raise HTTPException(status_code=410, detail="Dit contract is beëindigd en kan niet meer worden ondertekend.")
     if c.get("signed_at"):
         raise HTTPException(status_code=400, detail="Contract is al ondertekend")
     if type(c.get("payment_day")) is not int or not 1 <= c["payment_day"] <= 31:
@@ -17913,7 +17933,8 @@ async def contract_do_sign(token: str, body: SignIn, request: Request):
     delivery = {"status": "pending" if contact["email"] or contact["phone"] else "unavailable"}
     from pymongo import ReturnDocument
     updated = await db.contracts.find_one_and_update(
-        {"sign_token": token, "$or": [{"signed_at": None}, {"signed_at": {"$exists": False}}]},
+        {"sign_token": token, "status": {"$ne": "ended"},
+         "$or": [{"signed_at": None}, {"signed_at": {"$exists": False}}]},
         {"$set": {
             "signed_at": signed_at,
             "signed_by": body.signed_by,
@@ -18046,7 +18067,8 @@ async def kiosk_contract_to_sign(tenant_id: str, _session=Depends(get_kiosk_sess
     t = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, {"_id": 0, "id": 1, "name": 1, "apartment_id": 1})
     if not t:
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
-    q = {"company_id": cid, "tenant_id": tenant_id, "$or": [{"signed_at": None}, {"signed_at": {"$exists": False}}]}
+    q = {"company_id": cid, "tenant_id": tenant_id, "status": {"$ne": "ended"},
+         "$or": [{"signed_at": None}, {"signed_at": {"$exists": False}}]}
     if t.get("apartment_id"):
         q["apartment_id"] = t["apartment_id"]
     c = await db.contracts.find_one(q, {"_id": 0, "id": 1, "contract_number": 1, "sign_token": 1, "start_date": 1,
@@ -22872,7 +22894,6 @@ async def _deposit_receipt_data(did: str, session: dict, force_ktp: bool = False
             lines += pair("TERUG AAN HUURDER:", money(d.get("refund_amount")), bold=True)
         if d.get("refund_note"):
             lines += [L(dash), L(d["refund_note"])]
-        lines += [L(""), L("Handtekening huurder:"), L(""), L("_" * W), L(""), L("")]
     else:
         if cfgo["show_method"]:
             lines += pair("Methode:", methods.get(d.get("method") or "", d.get("method") or "-"))
@@ -25286,7 +25307,7 @@ async def email_contract(contract_id: str, body: EmailSendIn, user=Depends(get_c
     extra_note = f"<p>{body.message}</p>" if body.message else ""
     # If contract is unsigned, include a signing link.
     sign_block = ""
-    if c.get("sign_token") and not c.get("signed_at"):
+    if c.get("sign_token") and not c.get("signed_at") and c.get("status") != "ended":
         backend_url = (os.environ.get("APP_PUBLIC_URL")
                        or os.environ.get("PUBLIC_APP_URL", "")).rstrip("/")
         if backend_url:
@@ -26016,7 +26037,7 @@ async def message_contract(contract_id: str, body: MessageSendIn, user=Depends(g
     extra = f"{body.message.strip()}\n\n" if body.message else ""
     pdf_link = _public_url(f"/api/contracts/{contract_id}/pdf")
     sign_line = ""
-    if c.get("sign_token") and not c.get("signed_at"):
+    if c.get("sign_token") and not c.get("signed_at") and c.get("status") != "ended":
         sign_url = _public_url(f"/onderteken/{c['sign_token']}")
         sign_line = f"\nOnderteken hier: {sign_url}"
     msg = (

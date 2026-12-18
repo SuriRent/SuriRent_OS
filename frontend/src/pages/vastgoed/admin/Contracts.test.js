@@ -74,6 +74,49 @@ describe('contracts in the desktop kiosk popup', () => {
 
   const renderPage = () => root.render(<Contracts embedded desktopPopup />);
 
+  test.each([
+    ['desktop popup', { embedded: true, desktopPopup: true }, 1280],
+    ['mobiel', { embedded: true, desktopPopup: true }, 375],
+    ['kioskbeheer', { kioskLayout: true }, 1280],
+    ['beheer', {}, 1280],
+  ])('plaatst beëindigde contracten in het archief: %s', async (_label, props, width) => {
+    window.innerWidth = width;
+    const records = [
+      { ...contracts[0], id: 'new', apartment_number: 'Huis 7E', status: 'active', signed_at: '2026-12-13' },
+      { ...contracts[0], id: 'old', apartment_number: 'Huis 7E', status: 'ended', signed_at: null },
+      { ...contracts[1], id: 'old-signed', status: 'ended' },
+      { ...contracts[0], id: 'draft', status: 'draft', end_date: '2020-01-01' },
+    ];
+    useApiSWR.mockImplementation((key) => ({ data: key === '/contracts' ? records : [], mutate: refresh, isLoading: false }));
+    await act(async () => root.render(<Contracts {...props} />));
+    const row = (id) => host.querySelector(`[data-testid="contract-row-${id}"]`);
+    const click = async (id) => act(async () => host.querySelector(`[data-testid="contract-filter-${id}"]`).click());
+    expect(row('new')).not.toBeNull();
+    expect(row('draft')).not.toBeNull();
+    expect(row('old')).toBeNull();
+    expect(row('old-signed')).toBeNull();
+    expect(host.querySelector('[data-testid="contract-filter-ended"]').textContent).toMatch(/Archief\s*\(?2/);
+    await click('signed');
+    expect(row('new')).not.toBeNull();
+    expect(row('old-signed')).toBeNull();
+    await click('draft');
+    expect(row('draft')).not.toBeNull();
+    expect(row('old')).toBeNull();
+    await click('ended');
+    expect(row('new')).toBeNull();
+    expect(row('old').textContent).toContain('Beëindigd');
+    expect(row('old-signed').textContent).toContain('Beëindigd');
+    expect(host.querySelector('[data-testid="contract-pdf-old"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="contract-link-old"]')).toBeNull();
+    expect(host.querySelector('[data-testid="contract-email-old"]')).not.toBeNull();
+    if (props.kioskLayout) {
+      await act(async () => row('old').querySelector('button').click());
+      expect(host.querySelector('[data-testid="contract-detail-page"]').textContent).toContain('Beëindigd');
+      expect(host.querySelector('[data-testid="contract-link-old"]')).toBeNull();
+    }
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
   test('shows the tenant portrait, or initials when no portrait exists', async () => {
     await act(async () => renderPage());
     const first = host.querySelector('[data-testid="contract-row-contract-1"]');
@@ -106,14 +149,37 @@ describe('contracts in the desktop kiosk popup', () => {
   test('edits and saves the company contract template', async () => {
     await act(async () => renderPage());
     await act(async () => host.querySelector('[data-testid="contract-template-edit"]').click());
-    const paragraph = document.querySelector('[aria-label="Artikel 1, alinea 1"]');
-    expect(paragraph.value).toBe('Oude regel voor {{adres}}');
-    await act(async () => setValue(paragraph, 'Nieuwe regel voor {{adres}}'));
+    const text = document.querySelector('[aria-label="Volledige contracttekst"]');
+    expect(document.querySelector('[data-testid="contract-template-modal"]').querySelectorAll('textarea')).toHaveLength(1);
+    expect(text.value).toBe('Artikel 1\n\nOude regel voor {{adres}}');
+    await act(async () => setValue(text, 'Artikel 1\n\nNieuwe regel voor {{adres}}\n\nNog een bepaling.'));
     await act(async () => document.querySelector('[data-testid="contract-template-save"]').click());
     expect(api.put).toHaveBeenCalledWith('/contracts/template', {
-      version: 'standaard', articles: [{ title: 'Artikel 1', paragraphs: ['Nieuwe regel voor {{adres}}'] }],
+      version: 'standaard', content: 'Artikel 1\n\nNieuwe regel voor {{adres}}\n\nNog een bepaling.',
     });
     expect(document.querySelector('[data-testid="contract-template-modal"]')).toBeNull();
+  });
+
+  test('shows and saves a previously edited single-text template without changing its text', async () => {
+    const content = 'Eigen titel\n\nEerste regel.\nTweede regel.\n\nArtikel 6 – Waarborgsom\n\n{{waarborgsom}}';
+    api.get.mockResolvedValueOnce({ data: { version: 'v1', content } });
+    await act(async () => renderPage());
+    await act(async () => host.querySelector('[data-testid="contract-template-edit"]').click());
+    expect(document.querySelector('[data-testid="contract-template-content"]').value).toBe(content);
+    await act(async () => document.querySelector('[data-testid="contract-template-save"]').click());
+    expect(api.put).toHaveBeenCalledWith('/contracts/template', { version: 'v1', content });
+  });
+
+  test('preserves the amount when editing a legacy standard article six', async () => {
+    api.get.mockResolvedValueOnce({ data: { version: 'v1', articles: [{
+      title: 'Artikel 6 – Waarborgsom',
+      paragraphs: ['Na beëindiging van de huurovereenkomst wordt de waarborgsom, na verrekening van eventuele openstaande huur, schade of andere verschuldigde bedragen, binnen dertig (30) dagen terugbetaald.'],
+    }] } });
+    await act(async () => renderPage());
+    await act(async () => host.querySelector('[data-testid="contract-template-edit"]').click());
+    const text = document.querySelector('[data-testid="contract-template-content"]').value;
+    expect(text).toContain('De overeengekomen waarborgsom bedraagt {{waarborgsom}}.');
+    expect(text).toContain('binnen dertig (30) dagen terugbetaald.');
   });
 
   test('paginates and resets the page when searching or filtering', async () => {

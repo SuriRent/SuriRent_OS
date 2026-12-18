@@ -111,7 +111,7 @@ function DesktopDeposits({ items, loading, error, onNew, onOpen }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const term = search.trim().toLocaleLowerCase('nl');
-  const rows = items.filter((item) => (filter === 'all' || (filter === 'held' ? item.status === 'held' : item.status !== 'held'))
+  const rows = items.filter((item) => (filter === 'closed' ? item.status !== 'held' : item.status === 'held')
     && (!term || [item.tenant_name, item.apartment_number, item.receipt_no, item.note, item.currency]
       .some((value) => String(value || '').toLocaleLowerCase('nl').includes(term))));
   const currentPage = Math.min(page, Math.max(1, Math.ceil(rows.length / KIOSK_TABLE_PAGE_SIZE)));
@@ -140,7 +140,7 @@ function DesktopDeposits({ items, loading, error, onNew, onOpen }) {
         <button type="button" onClick={onNew} data-testid="dep-new-btn" className="inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white hover:bg-[#E05200]"><Plus className="h-4 w-4" /> Nieuwe borg</button>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Filter borgen">
-        {[['all', 'Alle', items.length], ['held', 'Ontvangen', heldCount], ['closed', 'Afgehandeld', items.length - heldCount]].map(([value, label, count]) =>
+        {[['all', 'Alle', heldCount], ['held', 'Ontvangen', heldCount], ['closed', 'Afgehandeld', items.length - heldCount]].map(([value, label, count]) =>
           <button key={value} type="button" onClick={() => { setFilter(value); setPage(1); }} data-testid={`dep-filter-${value}`}
             aria-pressed={filter === value} className={`min-h-11 rounded-xl px-4 text-sm font-bold ${filter === value ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-700'}`}>{label} {loading || error ? '—' : count}</button>)}
       </div>
@@ -401,11 +401,11 @@ export default function Deposits({ embedded = false }) {
       {embedded && !desktopKiosk && (() => {
         const held = items.filter((d) => d.status === 'held');
         const n = fxQ.trim().toLowerCase();
-        const rows = items.filter((d) => (fxTab === 'all' || (fxTab === 'held' ? d.status === 'held' : d.status !== 'held'))
+        const rows = items.filter((d) => (fxTab === 'closed' ? d.status !== 'held' : d.status === 'held')
           && (!n || `${d.tenant_name || ''} ${d.apartment_number || ''}`.toLowerCase().includes(n)));
         const TONE = { held: 'orange', refunded: 'green', partial: 'blue' };
         const tabs = [
-          { v: 'all', label: 'Alle', count: items.length },
+          { v: 'all', label: 'Alle', count: held.length },
           { v: 'held', label: 'Ontvangen', count: held.length },
           { v: 'closed', label: 'Afgehandeld', count: items.length - held.length },
         ];

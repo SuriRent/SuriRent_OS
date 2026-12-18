@@ -1536,7 +1536,7 @@ def receipt_pdf(payment: dict) -> bytes:
 
 
 # ============== Contract PDF ==============
-def _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date, payment_day=10):
+def _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date, payment_day=10, deposit_amount=None):
     # === Artikel 1 ===
     el.append(Paragraph("Artikel 1 – Het gehuurde", art))
     el.append(Paragraph(
@@ -1630,6 +1630,8 @@ def _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amo
 
     # === Artikel 6 ===
     el.append(Paragraph("Artikel 6 – Waarborgsom", art))
+    if deposit_amount is not None:
+        el.append(Paragraph(f"De overeengekomen waarborgsom bedraagt <b>{deposit_amount}</b>.", body))
     el.append(Paragraph(
         "Na beëindiging van de huurovereenkomst wordt de waarborgsom, na verrekening "
         "van eventuele openstaande huur, schade of andere verschuldigde bedragen, "
@@ -1714,7 +1716,7 @@ def default_contract_articles():
     elements = []
     _contract_standard_articles(
         elements, body, art, "{{adres}}", "{{appartement}}",
-        "{{huurprijs}}", "{{huurprijs_woorden}}", "{{ingangsdatum}}", "{{betaaldag}}",
+        "{{huurprijs}}", "{{huurprijs_woorden}}", "{{ingangsdatum}}", "{{betaaldag}}", "{{waarborgsom}}",
     )
     articles = []
     for element in elements:
@@ -1727,16 +1729,35 @@ def default_contract_articles():
     return articles
 
 
-def _append_contract_template_articles(el, articles, body, art, values):
+def _append_contract_template_articles(el, articles, body, art, values, deposit_article=None):
     def render(text):
         def substitute(match):
             return str(values.get(match.group(1), match.group(0)))
         return html.escape(re.sub(r"\{\{([a-z_]+)\}\}", substitute, text)).replace("\n", "<br/>")
 
-    for article in articles:
+    for index, article in enumerate(articles):
         el.append(Paragraph(render(article["title"]), art))
+        if index == deposit_article:
+            el.append(Paragraph(render("De overeengekomen waarborgsom bedraagt {{waarborgsom}}."), body))
         for paragraph in article["paragraphs"]:
             el.append(Paragraph(render(paragraph), body))
+
+
+def _append_contract_template_text(el, content, body, art, values):
+    def render(text):
+        text = re.sub(r"\{\{([a-z_]+)\}\}", lambda match: str(values.get(match.group(1), match.group(0))), text)
+        return html.escape(text).replace("\n", "<br/>")
+
+    for block in re.split(r"\n[ \t]*\n", content.replace("\r\n", "\n").replace("\r", "\n")):
+        if not block.strip():
+            continue
+        lines = block.split("\n", 1)
+        if re.match(r"^\s*artikel\s+\d+\b", lines[0], re.IGNORECASE):
+            el.append(Paragraph(render(lines[0]), art))
+            if len(lines) > 1 and lines[1].strip():
+                el.append(Paragraph(render(lines[1]), body))
+        else:
+            el.append(Paragraph(render(block), body))
 
 
 def contract_pdf(contract: dict, tenant: dict, apartment: dict,
@@ -1830,24 +1851,50 @@ def contract_pdf(contract: dict, tenant: dict, apartment: dict,
         body,
     ))
 
-    if contract.get("deposit_amount") is not None and (not contract.get("signed_at") or contract.get("_generating_signature")):
-        el.append(Paragraph(
-            f"De overeengekomen waarborgsom bedraagt <b>{_fmt_money(contract['deposit_amount'], cur)}</b>.",
-            body,
-        ))
-
-    if contract.get("template_articles"):
-        _append_contract_template_articles(el, contract["template_articles"], body, art, {
+    show_deposit = contract.get("deposit_amount") is not None and (not contract.get("signed_at") or contract.get("_generating_signature"))
+    deposit_amount = _fmt_money(contract["deposit_amount"], cur) if show_deposit else None
+    content = contract.get("template_content")
+    articles = contract.get("template_articles")
+    if content is not None:
+        if show_deposit and "{{waarborgsom}}" not in content:
+            el.append(Paragraph(f"De overeengekomen waarborgsom bedraagt <b>{deposit_amount}</b>.", body))
+        _append_contract_template_text(el, content, body, art, {
             "adres": apt_address,
             "appartement": apt_number,
             "huurprijs": rent_amount,
             "huurprijs_woorden": rent_zegge,
             "ingangsdatum": start_date,
             "betaaldag": contract.get("payment_day") or UNSET,
+            "waarborgsom": deposit_amount if deposit_amount is not None else UNSET,
         })
+    elif articles:
+        has_placeholder = any(
+            "{{waarborgsom}}" in text
+            for article in articles for text in [article["title"], *article["paragraphs"]]
+        )
+        old_standard_deposit = (
+            "Na beëindiging van de huurovereenkomst wordt de waarborgsom, na verrekening van eventuele "
+            "openstaande huur, schade of andere verschuldigde bedragen, binnen dertig (30) dagen terugbetaald."
+        )
+        deposit_article = next((index for index, article in enumerate(articles)
+                                if article["title"] == "Artikel 6 – Waarborgsom"
+                                and article["paragraphs"] == [old_standard_deposit]), None)
+        if not show_deposit or has_placeholder:
+            deposit_article = None
+        if show_deposit and not has_placeholder and deposit_article is None:
+            el.append(Paragraph(f"De overeengekomen waarborgsom bedraagt <b>{deposit_amount}</b>.", body))
+        _append_contract_template_articles(el, articles, body, art, {
+            "adres": apt_address,
+            "appartement": apt_number,
+            "huurprijs": rent_amount,
+            "huurprijs_woorden": rent_zegge,
+            "ingangsdatum": start_date,
+            "betaaldag": contract.get("payment_day") or UNSET,
+            "waarborgsom": deposit_amount if deposit_amount is not None else UNSET,
+        }, deposit_article=deposit_article)
     else:
         payment_day = (contract.get("payment_day") or UNSET) if not contract.get("signed_at") or contract.get("_generating_signature") else 10
-        _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date, payment_day)
+        _contract_standard_articles(el, body, art, apt_address, apt_number, rent_amount, rent_zegge, start_date, payment_day, deposit_amount)
 
     el.append(Spacer(1, 10))
     el.append(Paragraph(
