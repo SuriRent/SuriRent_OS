@@ -24885,6 +24885,8 @@ async def kiosk_list_cash(_session=Depends(get_kiosk_session)):
 async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = False, opts: Optional[dict] = None) -> dict:
     """Kasgeld-mutatie als 58mm bon-regels (zelfde vorm als _receipt_print_data)."""
     cid = session.get("company_id")
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
     e = await db.kasgeld.find_one({"id": entry_id, **kiosk_scope(session), **utility_cash.VISIBLE_CASH}, {"_id": 0})
     if not e:
         raise HTTPException(status_code=404, detail="Mutatie niet gevonden")
@@ -24899,6 +24901,8 @@ async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = 
     # Zelfde opmaak als de KT-V520 kasbon; 21 tekens (Groot) zodat niets (ook geen streepjes) afbreekt.
     W = 34 if paper == 80 else 21
     cur = e.get("currency") or "SRD"
+    lay = _pick_layout(((cs or {}).get("receipts") or {}).get("layouts", {}).get("kasbon"), (opts or {}).get("_layout"))
+    balance = (await _cash_balance_snapshot_values(kiosk_scope(session))).get(cur, 0) if cfgo["show_balance"] or lay else None
 
     def money(v):
         return f"{cur} " + f"{float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
@@ -24937,8 +24941,8 @@ async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = 
              L(f"NR. {nr}"), L(f"DATUM {datum}"), L(dash),
              L("Kasstorting" if is_in else "Kasopname")]
     lines += pair("Ontvangen:" if is_in else "Uitbetaald:", money(e.get("amount")), bold=True)
-    if cfgo["show_balance"] and e.get("balance_after") is not None:
-        lines += pair("Kassaldo:", money(e["balance_after"]))
+    if cfgo["show_balance"]:
+        lines += pair("Actueel kassaldo:", money(balance))
     lines.append(L(dash))
     if cfgo["show_employee"]:
         lines += pair("Medewerker:", e.get("created_by_name") or "-")
@@ -24951,13 +24955,12 @@ async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = 
     lines[2:2] = _custom_bon_lines(cfgo.get("extra_lines"), "top", W)
     lines += _custom_bon_lines(cfgo.get("extra_lines"), "bottom", W)
     lines += _bottom_pad(cfgo, 2)
-    lay = _pick_layout(((cs or {}).get("receipts") or {}).get("layouts", {}).get("kasbon"), (opts or {}).get("_layout"))
     if lay:
         lines = _render_layout(lay["blocks"], {
             "bedrijfsnaam": company.get("name") or "SuriRent", "titel": "KASBON", "nummer": nr, "datum": datum,
             "soort": "Kasstorting" if is_in else "Kasopname", "label": "Ontvangen:" if is_in else "Uitbetaald:",
             "bedrag": money(e.get("amount")),
-            "kassaldo": money(e["balance_after"]) if e.get("balance_after") is not None else "",
+            "kassaldo": money(balance),
             "medewerker": e.get("created_by_name") or "", "opmerking": e.get("description") or "",
         }, W, "kas", bool((opts or {}).get("_marks")))
     return {
