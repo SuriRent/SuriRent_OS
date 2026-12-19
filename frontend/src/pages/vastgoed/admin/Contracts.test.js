@@ -79,6 +79,40 @@ describe('contracts in the desktop kiosk popup', () => {
     ['mobiel', { embedded: true, desktopPopup: true }, 375],
     ['kioskbeheer', { kioskLayout: true }, 1280],
     ['beheer', {}, 1280],
+  ])('toont een ontbrekend contract en biedt later uploaden aan: %s', async (_label, props, width) => {
+    window.innerWidth = width;
+    const missing = { ...contracts[0], id: 'missing', status: 'active', sign_token: null,
+      imported_document: true, document_missing: true };
+    useApiSWR.mockImplementation((key) => ({ data: key === '/contracts' ? [missing] : [], mutate: refresh, isLoading: false }));
+    const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { ok: true } });
+    await act(async () => root.render(<Contracts {...props} />));
+    const row = host.querySelector('[data-testid="contract-row-missing"]');
+    expect(row.textContent).toContain('Contract ontbreekt');
+    expect(host.querySelector('[data-testid="contract-pdf-missing"]')).toBeNull();
+    expect(host.querySelector('[data-testid="contract-email-missing"]')).toBeNull();
+    expect(host.querySelector('[data-testid="contract-link-missing"]')).toBeNull();
+    expect(host.querySelector('[data-testid="contract-filter-signed"]').textContent).toMatch(/Ondertekend\s*\(?0/);
+    await act(async () => host.querySelector('[data-testid="contract-filter-signed"]').click());
+    expect(host.querySelector('[data-testid="contract-row-missing"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="contract-filter-missing"]').click());
+    expect(host.querySelector('[data-testid="contract-row-missing"]')).not.toBeNull();
+    const input = host.querySelector('[data-testid="contract-upload-missing"]');
+    Object.defineProperty(input, 'files', { value: [new File(['%PDF-1.4'], 'contract.pdf', { type: 'application/pdf' })] });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(post).toHaveBeenCalledWith('/contracts/missing/imported-pdf', {
+      contract_pdf_base64: expect.any(String),
+    });
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  test.each([
+    ['desktop popup', { embedded: true, desktopPopup: true }, 1280],
+    ['mobiel', { embedded: true, desktopPopup: true }, 375],
+    ['kioskbeheer', { kioskLayout: true }, 1280],
+    ['beheer', {}, 1280],
   ])('plaatst beëindigde contracten in het archief: %s', async (_label, props, width) => {
     window.innerWidth = width;
     const records = [

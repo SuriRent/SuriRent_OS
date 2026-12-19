@@ -127,13 +127,17 @@ def test_full_text_contract_renders_every_line_and_uses_placeholders():
     assert output.count("17,000.00") == 1
 
 
-def test_auto_created_contract_snapshots_full_text_template():
+def test_auto_created_contract_snapshots_full_text_template(monkeypatch):
+    import mongo_transactions
+
+    monkeypatch.setattr(mongo_transactions, "transactions_available", AsyncMock(return_value=False))
     source = Path(__file__).resolve().parents[1] / "server.py"
     node = next(n for n in ast.parse(source.read_text(encoding="utf-8")).body
                 if isinstance(n, ast.AsyncFunctionDef) and n.name == "_link_tenant_apartment")
     saved = []
     namespace = {
         "db": SimpleNamespace(
+            tenants=SimpleNamespace(find_one=AsyncMock(return_value={"apartment_id": "a1"})),
             apartments=SimpleNamespace(update_one=AsyncMock(), find_one=AsyncMock(return_value={"rent_amount": 100})),
             contracts=SimpleNamespace(find_one=AsyncMock(return_value=None), insert_one=AsyncMock(side_effect=lambda doc: saved.append(doc))),
             companies=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Bedrijf"})),
@@ -142,7 +146,7 @@ def test_auto_created_contract_snapshots_full_text_template():
         "_company_contract_template": AsyncMock(return_value={"version": "v1", "content": "Artikel 1\n\nEigen tekst."}),
         "_contract_payment_day": lambda _: 10, "_next_seq": AsyncMock(return_value=1),
         "now_utc": lambda: SimpleNamespace(year=2026), "iso": lambda _: "2026-01-01",
-        "new_id": lambda: "contract-1", "secrets": secrets,
+        "new_id": lambda: "contract-1", "secrets": secrets, "HTTPException": HTTPException,
     }
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
     asyncio.run(namespace["_link_tenant_apartment"]("co", "t1", "a1"))

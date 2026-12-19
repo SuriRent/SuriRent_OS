@@ -6,7 +6,7 @@ op het kiosk-scherm). Bedragen in SRD/USD worden naar EUR omgerekend.
 from __future__ import annotations
 
 import secrets
-from typing import Literal, Optional
+from typing import Callable, Literal, Optional
 
 import stripe
 from fastapi import APIRouter, Depends, HTTPException
@@ -121,7 +121,9 @@ class KioskIntentIn(BaseModel):
     origin: Optional[str] = None
 
 
-async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[str] = None):
+async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[str] = None,
+                         deposit_checkout_id: Optional[str] = None,
+                         before_provider_request: Optional[Callable[[], None]] = None):
     await _deps.require_plan_feature(cid, "allow_stripe", "Stripe-betalingen")
     a = _active((await _cfg_doc(cid)).get("stripe_config") or {})
     if not a["enabled"] or body.method not in a["methods"]:
@@ -135,12 +137,17 @@ async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[
     if body.method == "ideal" and body.origin:
         extra = {"confirm": True, "payment_method_data": {"type": "ideal"},
                  "return_url": return_url or f"{body.origin.rstrip('/')}/betalen/{token}"}
+    metadata = {"company_id": cid, "tenant_id": body.tenant_id, "source": "surirent_kiosk",
+                "original": f"{body.currency} {body.amount}"}
+    if deposit_checkout_id:
+        metadata.update({"source": "surirent_deposit", "deposit_checkout_id": deposit_checkout_id})
+    if before_provider_request is not None:
+        before_provider_request()
     try:
         pi = stripe.PaymentIntent.create(
             api_key=a["secret_key"], amount=cents, currency="eur", payment_method_types=[body.method],
-            metadata={"company_id": cid, "tenant_id": body.tenant_id, "source": "surirent_kiosk",
-                      "original": f"{body.currency} {body.amount}"},
-            description=f"Huur {tenant.get('name') or ''}".strip(), **extra,
+            metadata=metadata,
+            description=f"{'Borg' if deposit_checkout_id else 'Huur'} {tenant.get('name') or ''}".strip(), **extra,
         )
     except stripe.error.StripeError as e:
         msg = e.user_message or str(e)
@@ -157,6 +164,8 @@ async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[
         "mode": a["mode"], "method": body.method, "amount": body.amount, "currency": body.currency,
         "amount_eur_cents": cents, "eur_rate": rate, "status": "pending", "consumed": False,
         "created_at": now, "updated_at": now,
+        **({"deposit_checkout_id": deposit_checkout_id, "deposit_publishable_key": a["publishable_key"],
+            "deposit_redirect_url": redirect_url} if deposit_checkout_id else {}),
     })
     return {"token": token, "payment_intent_id": pi.id, "client_secret": pi.client_secret,
             "publishable_key": a["publishable_key"], "amount_eur_cents": cents, "method": body.method, "mode": a["mode"], "redirect_url": redirect_url}
@@ -164,7 +173,11 @@ async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[
 
 @router.post("/kiosk/stripe/intent")
 async def kiosk_stripe_intent(body: KioskIntentIn, session: dict = Depends(_deps.get_kiosk_session)):
-    return await _create_intent(body, session.get("company_id"))
+    from .rent_checkout import _start_direct_provider
+    return await _start_direct_provider(
+        session.get("company_id"), body.tenant_id, "stripe",
+        lambda mark: _create_intent(body, session.get("company_id"), before_provider_request=mark),
+    )
 
 
 async def _refresh(tx: dict) -> dict:
@@ -218,6 +231,8 @@ async def consume_kiosk_stripe_payment(cid: str, pi_id: str) -> dict:
     tx = await _deps.db.kiosk_stripe_payments.find_one({"payment_intent_id": pi_id, "company_id": cid}, {"_id": 0})
     if not tx:
         raise HTTPException(404, "Stripe-betaling niet gevonden")
+    if tx.get("deposit_checkout_id"):
+        raise HTTPException(409, "Deze betaling is bestemd voor een borg.")
     tx = await _refresh(tx)
     if tx["status"] != "paid":
         raise HTTPException(400, "Stripe-betaling is nog niet voltooid")

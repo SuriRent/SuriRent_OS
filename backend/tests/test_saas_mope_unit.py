@@ -328,8 +328,8 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
     async def email(*args):
         emails.append(args)
 
-    async def sms_notification(*args):
-        sms.append(args)
+    async def sms_notification(*args, **kwargs):
+        sms.append((args, kwargs))
 
     db = SimpleNamespace(subscription_invoices=Invoices(), companies=Companies(), subscription_payments=Payments())
     setattr(db, f"saas_{provider}_transactions", Transactions())
@@ -355,8 +355,18 @@ def test_verified_payment_is_recorded_notified_and_activates_once(
     )]
     assert activated == ["company-1"]
     assert sms == [(
-        f"subscription-payment:{provider}:{transaction_id}", "Abonnementsbetaling ontvangen",
-        f"SuriRent: betaling SRD {float(original_amount):.2f} ontvangen van Example.",
+        (
+            f"subscription-payment:{provider}:{transaction_id}",
+            "Abonnementsbetaling ontvangen",
+            f"SuriRent: betaling SRD {float(original_amount):.2f} ontvangen van Example.",
+        ),
+        {
+            "template_key": "payment_received_admin",
+            "template_values": {
+                "bedrag": f"SRD {float(original_amount):.2f}",
+                "bedrijf": "Example",
+            },
+        },
     )]
     assert len(emails) == 1
     assert db.subscription_invoices.operation_id is None

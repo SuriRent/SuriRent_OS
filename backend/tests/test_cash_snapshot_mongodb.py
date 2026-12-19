@@ -72,6 +72,51 @@ def test_snapshot_matches_live_balances_and_remains_unchanged(monkeypatch, local
     asyncio.run(scenario())
 
 
+def test_kasgeld_receipt_matches_current_kiosk_balance(monkeypatch, local_mongo_url):
+    async def scenario():
+        import server
+        from unittest.mock import AsyncMock
+
+        client = AsyncIOMotorClient(local_mongo_url, serverSelectionTimeoutMS=3000)
+        name = f"surirent_cash_receipt_test_{uuid.uuid4().hex}"
+        db = client[name]
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_kiosk_device_config", AsyncMock(
+            return_value={"printer": "kt-v520", "paper_width": 58},
+        ))
+        try:
+            await db.kasgeld.insert_many([
+                {"id": "entry", "company_id": "a", "type": "in", "amount": 100,
+                 "currency": "SRD", "balance_after": 100, "created_at": "2026-01-01T00:00:00+00:00"},
+                {"id": "other", "company_id": "b", "type": "in", "amount": 900, "currency": "SRD"},
+            ])
+            await db.payments.insert_one({
+                "company_id": "a", "status": "approved", "amount": 20, "currency": "SRD",
+            })
+            await db.deposits.insert_one({"company_id": "a", "amount": 30, "currency": "SRD"})
+            await db.salary_periods.insert_one({
+                "company_id": "a", "currency": "SRD",
+                "payouts": [{"cash_enabled": True, "reversed": False, "amount_cents": 500}],
+            })
+
+            session = {"company_id": "a"}
+            assert (await server.kiosk_cash_balance(session))["SRD"] == 145
+            data = await server.kiosk_kasgeld_print_data("entry", session)
+            assert "SRD 145,00" in "\n".join(line["text"] for line in data["lines"])
+            await db.kasgeld.insert_one({
+                "company_id": "a", "type": "out", "amount": 10, "currency": "SRD",
+            })
+            assert (await server.kiosk_cash_balance(session))["SRD"] == 135
+            data = await server.kiosk_kasgeld_print_data("entry", session)
+            assert "SRD 135,00" in "\n".join(line["text"] for line in data["lines"])
+            assert (await db.kasgeld.find_one({"id": "entry"}))["balance_after"] == 100
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
 def test_daily_scheduler_captures_other_companies_when_one_fails(monkeypatch, local_mongo_url, caplog):
     class StopScheduler(Exception):
         pass

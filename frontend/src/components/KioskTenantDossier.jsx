@@ -51,7 +51,8 @@ export default function KioskTenantDossier({ Shell, tenant, canViewContracts, on
   const openPdf = async (item) => {
     setPdfError('');
     try {
-      await openAuthedPdf(`/${tab === 'contracts' ? 'contracts' : 'invoices'}/${encodeURIComponent(item.id)}/pdf`);
+      const suffix = tab === 'contracts' && item.imported_document ? 'imported-pdf' : 'pdf';
+      await openAuthedPdf(`/${tab === 'contracts' ? 'contracts' : 'invoices'}/${encodeURIComponent(item.id)}/${suffix}`);
     } catch (error) {
       setPdfError(formatError(error, 'PDF openen mislukt.'));
     }
@@ -94,7 +95,7 @@ export default function KioskTenantDossier({ Shell, tenant, canViewContracts, on
                     <div className="min-w-0">
                       <h4 className="font-bold text-slate-900">{itemTitle(item, tab)}</h4>
                       <p className="mt-1 text-sm text-slate-600">
-                        {STATUS[item.status] || item.status || 'Status onbekend'}
+                        {tab === 'contracts' && item.document_missing ? 'Contract ontbreekt' : STATUS[item.status] || item.status || 'Status onbekend'}
                         {tab === 'contracts' && item.start_date ? ` · Vanaf ${item.start_date}` : ''}
                         {tab === 'invoices' && item.period_month >= 1 && item.period_month <= 12
                           ? ` · ${MONTHS_NL[item.period_month - 1]} ${item.period_year || ''}` : ''}
@@ -109,7 +110,10 @@ export default function KioskTenantDossier({ Shell, tenant, canViewContracts, on
                   {tab === 'deposits' && item.status !== 'held' && <p className="mt-1 text-sm text-slate-600">
                     Terugbetaald: {fmtMoney(item.refund_amount, item.currency)}
                   </p>}
-                  {tab !== 'deposits' && <button type="button" onClick={() => openPdf(item)}
+                  {tab === 'contracts' && item.document_missing && <p className="mt-2 text-sm text-amber-800">
+                    Upload het document later via Contracten of maak samen met de huurder een nieuw contract.
+                  </p>}
+                  {tab !== 'deposits' && !item.document_missing && <button type="button" onClick={() => openPdf(item)}
                     className="mt-2 min-h-11 rounded-lg bg-white px-3 text-sm font-bold text-[#FF5C00]">
                     Bekijk PDF
                   </button>}

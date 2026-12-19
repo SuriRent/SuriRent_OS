@@ -38,6 +38,355 @@ beforeEach(() => {
   ];
 });
 
+test('beheer toont ook onbevestigde betaalpogingen zonder borgregistratie', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockDeposits = [];
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const get = jest.spyOn(api, 'get').mockImplementation((url, config) => {
+    if (url === '/online-deposits/review-queue') {
+      return Promise.resolve({ data: {
+        offset: config.params.offset, has_more: config.params.offset === 0,
+        items: config.params.offset === 0
+          ? [{ tenant_id: 'tenant-a', tenant_name: 'Ada', checkout: { id: 'attempt', status: 'creating' } }]
+          : [{ tenant_id: 'tenant-b', tenant_name: 'Bo', checkout: { id: 'other', status: 'pending' } }],
+      } });
+    }
+    if (url === '/tenants/tenant-a/online-deposit/review') {
+      return Promise.resolve({ data: {
+        checkout: { id: 'attempt', status: 'creating', method: 'mope', amount_cents: 12525, currency: 'SRD' },
+        provider_evidence: { provider: 'mope', lookup_supported: true, order_reference: 'prepared-order', records: [], truncated: false },
+        deposit_status: 'pending',
+        snapshot_warning: 'Momentopname.', payments: [],
+      } });
+    }
+    return Promise.resolve({ data: [] });
+  });
+  const post = jest.spyOn(api, 'post');
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    expect(get.mock.calls.some(([url]) => url === '/online-deposits/review-queue')).toBe(false);
+    await click('online-deposit-queue-load');
+    expect(host.textContent).toContain('Betaalverzoek in aanmaak of onbevestigd');
+    await click('online-deposit-queue-select-tenant-a');
+    await click('online-deposit-review-load');
+    const report = host.querySelector('[data-testid="online-deposit-review-report"]');
+    expect(report.textContent).toContain('geen betaalbevestiging');
+    expect(report.textContent).toContain('125,25');
+    expect(report.textContent).toContain('kan desondanks bij de provider bestaan');
+    expect(report.textContent).toContain('Voorbereide orderreferentie: prepared-order');
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Volgende').click());
+    expect(host.textContent).toContain('Bo');
+    expect(host.querySelector('[data-testid="online-deposit-review-report"]')).toBeNull();
+    expect(get).toHaveBeenCalledWith('/online-deposits/review-queue', { params: { offset: 25 } });
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    post.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('controlelijst meldt fouten en is niet beschikbaar voor medewerkers', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const get = jest.spyOn(api, 'get').mockRejectedValue(new Error('Overzicht niet beschikbaar'));
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    await act(async () => host.querySelector('[data-testid="online-deposit-queue-load"]').click());
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Overzicht niet beschikbaar');
+    mockUser = { role: 'admin', staff: true };
+    await act(async () => root.render(<Deposits embedded />));
+    expect(host.querySelector('[data-testid="online-deposit-queue"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('beheerder kan online borg controleren zonder betalingen of berichten opnieuw uit te voeren', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockDeposits[0].method = 'mope';
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: {
+    checkout: { id: 'one', status: 'paid' }, deposit_status: 'paid',
+    snapshot_warning: 'Momentopname; controleer het dossier.',
+    invoice_followup: { state: 'credit_processing', sms_state: 'sending', invoice_id: 'inv-1' },
+    invoice_lookup: 'single',
+    notification_state: 'pending', notification_history_state: 'complete',
+    invoice: { id: 'inv-1', amount: 100, paid_amount: 40, currency: 'SRD', status: 'partial', reserved: true },
+    provider_evidence: { provider: 'mope', lookup_supported: true, truncated: true,
+      records: [{ reference: 'provider-1', recorded_status: 'paid' }, { reference: 'provider-2', recorded_status: 'open' }] },
+    payments: [{ id: 'credit', currency: 'SRD', credit_remaining: 0, credit_application_state: 'review',
+      allocations: [{ amount: 40 }] }],
+    payments_truncated: true,
+  } });
+  const post = jest.spyOn(api, 'post');
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    await click('dep-row-one');
+    expect(get.mock.calls.some(([url]) => url.includes('/online-deposit/review'))).toBe(false);
+    await click('online-deposit-review-load');
+    expect(get).toHaveBeenCalledWith('/tenants/tenant-a/online-deposit/review');
+    const report = host.querySelector('[data-testid="online-deposit-review-report"]');
+    expect(report.textContent).toContain('Tegoedverrekening bezig of onderbroken');
+    expect(report.textContent).toContain('Verzending bezig of uitkomst onbekend');
+    expect(report.textContent).toContain('Betaal niet opnieuw');
+    expect(report.textContent).toContain('Betaling credit');
+    expect(report.textContent).toContain('Reserveringsveld aanwezig: Ja');
+    expect(report.textContent).toContain('bewijst niet dat de factuur-ID elders uniek is');
+    expect(report.textContent).toContain('Niet alle betalingen');
+    expect(report.textContent).toContain('provider-1');
+    expect(report.textContent).toContain('geen actuele bevestiging');
+    expect(report.textContent).toContain('Meerdere betaalverzoeken');
+    expect(report.textContent).toContain('Niet alle betaalverzoeken');
+    expect(host.querySelector('[data-testid="online-deposit-prepare-start"]')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    post.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('controleoverzicht verduidelijkt een regelingblokkade zonder eerdere pogingen uit te sluiten', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockDeposits[0].method = 'mope';
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: {
+    checkout: { id: 'one', status: 'paid' }, deposit_status: 'paid',
+    invoice_followup: { state: 'review', reason: 'linked_plan_before_credit', invoice_id: 'inv-1' },
+    linked_plans: [
+      { id: 'plan-1', status: 'active', currency: 'SRD',
+        installments_snapshot: { status: 'snapshot', records: [
+          { sequence: 1, due_date: '2026-03-01', amount: 40, status: 'pending_payment' },
+        ], truncated: true } },
+      { id: 'plan-2', status: 'active',
+        installments_snapshot: { status: 'ambiguous', records: [], truncated: false } },
+      { id: 'plan-3', status: 'active',
+        installments_snapshot: { status: 'snapshot', records: [], truncated: false } },
+    ], linked_plans_truncated: true, payments: [],
+    positive_credit_records: [
+      { id: 'credit-1', currency: 'SRD', credit_remaining: 40, credit_application_state: 'review', credit_claim_present: true },
+      { id: 'credit-2', currency: 'USD', credit_remaining: 15, credit_claim_present: false },
+    ],
+    positive_credit_records_truncated: true,
+  } });
+  const post = jest.spyOn(api, 'post');
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    await click('dep-row-one');
+    await click('online-deposit-review-load');
+    const report = host.querySelector('[data-testid="online-deposit-review-report"]');
+    expect(report.textContent).toContain('in deze poging is geen tegoed geboekt');
+    expect(report.textContent).toContain('Controleer ook eerdere pogingen');
+    const plans = host.querySelector('[data-testid="online-deposit-linked-plans"]');
+    expect(plans.textContent).toContain('plan-1');
+    expect(plans.textContent).toContain('Actief');
+    expect(plans.textContent).toContain('Ontbrekende gegevens sluiten een afwijkende koppeling niet uit');
+    expect(plans.textContent).toContain('Niet alle gekoppelde regelingen worden getoond');
+    expect(plans.textContent).toContain('Termijn 1');
+    expect(plans.textContent).toContain('2026-03-01');
+    expect(plans.textContent).toContain('Betaling in behandeling');
+    expect(plans.textContent).toContain('Niet alle termijnen worden getoond');
+    expect(plans.textContent).toContain('regelingnummer ontbreekt of is niet uniek');
+    expect(plans.textContent).toContain('Geen termijnen met dit regelingnummer en bedrijf gevonden');
+    expect(plans.textContent).toContain('termijnen zonder bedrijfskenmerk ontbreken');
+    const credits = host.querySelector('[data-testid="online-deposit-positive-credits"]');
+    expect(credits.textContent).toContain('credit-1');
+    expect(credits.textContent).toContain('credit-2');
+    expect(credits.textContent).toContain('Reserveringsveld aanwezig: Ja');
+    expect(credits.textContent).toContain('Reserveringsveld aanwezig: Nee');
+    expect(credits.textContent).toContain('bevestigt niet dat ze beschikbaar zijn');
+    expect(credits.textContent).toContain('Niet alle positieve tegoeden');
+    expect(host.querySelector('[data-testid="online-deposit-prepare-start"]')).toBeNull();
+    get.mockResolvedValue({ data: {
+      checkout: { id: 'one', status: 'paid' }, deposit_status: 'paid',
+      invoice_followup: { state: 'review', invoice_id: 'inv-1' },
+      invoice_lookup: 'ambiguous', invoice: null,
+      positive_credit_records: [], positive_credit_records_truncated: false, payments: [],
+    } });
+    await click('online-deposit-review-load');
+    expect(host.querySelector('[data-testid="online-deposit-positive-credits"]').textContent)
+      .toContain('Geen positief goedgekeurd tegoed gevonden');
+    expect(host.querySelector('[data-testid="online-deposit-invoice-identity"]').textContent)
+      .toContain('Meerdere facturen met deze ID');
+    get.mockResolvedValue({ data: {
+      checkout: { id: 'one', status: 'paid' }, deposit_status: 'paid',
+      invoice_followup: { state: 'review', invoice_id: 'inv-1' },
+      invoice_lookup: 'missing', invoice: null, payments: [],
+    } });
+    await click('online-deposit-review-load');
+    expect(host.querySelector('[data-testid="online-deposit-invoice-identity"]').textContent)
+      .toContain('Geen factuur met deze ID gevonden');
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    post.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('beheerder kan alleen na bevestiging de wachtende factuur voorbereiden', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockDeposits[0].method = 'mope';
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let state = 'pending';
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data:
+    url.includes('/online-deposit/review') ? {
+      checkout: { id: 'one', status: 'paid' }, deposit_status: 'paid',
+      invoice_followup: { state }, snapshot_warning: 'Momentopname.', payments: [],
+    } : [],
+  }));
+  const post = jest.spyOn(api, 'post').mockImplementation(() => {
+    state = 'credit_pending';
+    return Promise.resolve({ data: { state } });
+  });
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    await click('dep-row-one');
+    await click('online-deposit-review-load');
+    await click('online-deposit-prepare-start');
+    expect(post).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('geen betaling gestart, tegoed verrekend of bericht verzonden');
+    await act(async () => {
+      const button = host.querySelector('[data-testid="online-deposit-prepare-confirm"]');
+      button.click();
+      button.click();
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('/tenants/tenant-a/online-deposit/prepare-invoice', { checkout_id: 'one' });
+    expect(host.textContent).toContain('Deze actie verrekent geen tegoed en verzendt geen bericht');
+    expect(host.querySelector('[data-testid="online-deposit-prepare-start"]')).toBeNull();
+    expect(get.mock.calls.filter(([url]) => url.includes('/online-deposit/review'))).toHaveLength(2);
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    post.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('een onzekere factuurvoorbereiding moet opnieuw gecontroleerd worden', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockDeposits[0].method = 'mope';
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data:
+    url.includes('/online-deposit/review') ? {
+      checkout: { id: 'one', status: 'paid' }, deposit_status: 'paid',
+      invoice_followup: { state: 'pending' }, payments: [],
+    } : [],
+  }));
+  const post = jest.spyOn(api, 'post').mockRejectedValue(new Error('Verbinding onderbroken'));
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    await click('dep-row-one');
+    await click('online-deposit-review-load');
+    await click('online-deposit-prepare-start');
+    await click('online-deposit-prepare-confirm');
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Controleer de actuele status');
+    expect(host.querySelector('[data-testid="online-deposit-prepare-confirm"]')).toBeNull();
+    expect(host.querySelector('[data-testid="online-deposit-review-report"]')).toBeNull();
+    expect(post).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    post.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('online borgcontrole toont geen gegevens van een andere borg en blijft verborgen voor medewerkers', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockDeposits[0].method = 'mope';
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { checkout: { id: 'other' } } });
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    await click('dep-row-one');
+    await click('online-deposit-review-load');
+    expect(host.querySelector('[role="alert"]').textContent).toContain('hoort niet bij deze borg');
+    expect(host.querySelector('[data-testid="online-deposit-review-report"]')).toBeNull();
+    mockUser = { role: 'admin', staff: true };
+    await act(async () => root.render(<Deposits embedded />));
+    expect(host.querySelector('[data-testid="online-deposit-review"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('online borgcontrole laat een laadfout zien en wist de oude momentopname', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockUser = { role: 'boekhouder' };
+  mockDeposits[0].method = 'ideal';
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let reviewCalls = 0;
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => {
+    if (!url.includes('/online-deposit/review')) return Promise.resolve({ data: [] });
+    reviewCalls += 1;
+    return reviewCalls === 1
+      ? Promise.resolve({ data: { checkout: { id: 'one', status: 'paid' }, payments: [] } })
+      : Promise.reject(new Error('Geen toegang tot het controleoverzicht'));
+  });
+  const click = async (id) => act(async () => host.querySelector(`[data-testid="${id}"]`).click());
+  try {
+    await act(async () => root.render(<Deposits embedded />));
+    await click('dep-row-one');
+    await click('online-deposit-review-load');
+    expect(host.querySelector('[data-testid="online-deposit-review-report"]')).not.toBeNull();
+    await click('online-deposit-review-load');
+    expect(host.querySelector('[data-testid="online-deposit-review-report"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]').textContent).toContain('Geen toegang');
+  } finally {
+    await act(async () => root.unmount());
+    get.mockRestore();
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('beheerder kan een oude borg na bevestiging uitsluiten en weer meetellen', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
