@@ -62,6 +62,7 @@ import deposit_audit
 import payment_audit
 import pos_connector_registry
 import pos_payment_dispatch
+from pos_proxy_origin import TrustedPosProxyMiddleware
 
 # =====================================================================
 # Config
@@ -1431,6 +1432,7 @@ async def _power_enforce_loop():
 
 
 app = FastAPI(title="Vastgoed Kiosk API", lifespan=lifespan)
+app.add_middleware(TrustedPosProxyMiddleware)
 
 @app.middleware("http")
 async def _protect_budgetsms_callback_query(request: Request, call_next):
