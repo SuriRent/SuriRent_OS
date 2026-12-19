@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Callable, Literal, Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -87,7 +87,9 @@ class PaymentRequestIn(BaseModel):
 
 async def _create_request(
     body: PaymentRequestIn, cid: str, tenant_id: str, *, return_url: Optional[str] = None,
-    tenant_portal: bool = False,
+    tenant_portal: bool = False, deposit_checkout_id: Optional[str] = None,
+    order_no: Optional[str] = None,
+    before_provider_request: Optional[Callable[[], None]] = None,
 ) -> dict:
     await _deps.require_plan_feature(cid, "allow_uni5pay", "Uni5Pay-betalingen")
     config = _active(await _config(cid))
@@ -105,14 +107,16 @@ async def _create_request(
     return_url = return_url or (
         f"{origin}/api/kiosk/uni5pay/return" + ("?portal=tenant" if tenant_portal else "")
     )
-    order_no = provider._merchant_order_no()
+    order_no = order_no if order_no is not None else provider._merchant_order_no()
     payload = {
         "mchtOrderNo": order_no, "amount": f"{Decimal(cents) / 100:.2f}",
         "currency": provider.CURRENCY_CODE, "terminalId": "WEB",
         "url_success": return_url, "url_failure": return_url,
         "url_notify": f"{origin}/api/kiosk/uni5pay/notify",
     }
-    payload["payment_desc"] = f"SuriRent huurbetaling - {tenant.get('name') or 'huurder'}"[:120]
+    payload["payment_desc"] = f"SuriRent {'borgbetaling' if deposit_checkout_id else 'huurbetaling'} - {tenant.get('name') or 'huurder'}"[:120]
+    if before_provider_request is not None:
+        before_provider_request()
     result = await provider._provider_post(
         "qrcode_online", config["api_key"], payload,
     )
@@ -133,6 +137,7 @@ async def _create_request(
         "method": body.method, "provider_method": "link", "mode": config["mode"], "status": "pending",
         "original_amount": payload["amount"], "amount_cents": cents, "currency": "SRD",
         "booked_amount_cents": 0, "created_at": now, "updated_at": now,
+        **({"deposit_checkout_id": deposit_checkout_id} if deposit_checkout_id else {}),
     }
     await _deps.db.kiosk_uni5pay_payments.insert_one(tx)
     if body.method == "qr":
@@ -196,6 +201,8 @@ async def consume_uni5pay_payment(
     if not payment_id:
         raise HTTPException(400, "Uni5Pay vereist een voltooide betaling")
     tx = await _get_payment(payment_id, company_id, tenant_id)
+    if tx.get("deposit_checkout_id"):
+        raise HTTPException(409, "Deze betaling is bestemd voor een borg.")
     if tx["status"] != "paid":
         raise HTTPException(400, "Uni5Pay-betaling is nog niet voltooid")
     if currency != tx["currency"] or method != f'uni5pay_{tx["method"]}':
@@ -226,7 +233,11 @@ async def kiosk_config(session: dict = Depends(_deps.get_kiosk_session)):
 async def kiosk_request(body: PaymentRequestIn, session: dict = Depends(_deps.get_kiosk_session)):
     if not body.tenant_id:
         raise HTTPException(400, "Huurder ontbreekt")
-    return await _create_request(body, session["company_id"], body.tenant_id)
+    from .rent_checkout import _start_direct_provider
+    return await _start_direct_provider(
+        session["company_id"], body.tenant_id, "uni5pay",
+        lambda mark: _create_request(body, session["company_id"], body.tenant_id, before_provider_request=mark),
+    )
 
 
 @router.get("/kiosk/uni5pay/status/{payment_id}")
@@ -246,7 +257,13 @@ async def kiosk_retry_qr(payment_id: str, session: dict = Depends(_deps.get_kios
 
 @router.post("/tenant-portal/uni5pay/request")
 async def tenant_request(body: PaymentRequestIn, tenant: dict = Depends(_deps.get_tenant_session)):
-    return await _create_request(body, tenant["company_id"], tenant["id"], tenant_portal=True)
+    from .rent_checkout import _start_direct_provider
+    return await _start_direct_provider(
+        tenant["company_id"], tenant["id"], "uni5pay",
+        lambda mark: _create_request(
+            body, tenant["company_id"], tenant["id"], tenant_portal=True, before_provider_request=mark,
+        ),
+    )
 
 
 @router.get("/tenant-portal/uni5pay/status/{payment_id}")
