@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from brotli_asgi import BrotliMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, HTMLResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorGridFSBucket
 from contextlib import asynccontextmanager
 import io
@@ -60,6 +60,8 @@ import cash_history
 import cash_reconciliation
 import deposit_audit
 import payment_audit
+import pos_connector_registry
+import pos_payment_dispatch
 
 # =====================================================================
 # Config
@@ -14581,6 +14583,607 @@ class PrinterRegisterIn(BaseModel):
 
 class LinkKioskIdIn(BaseModel):
     kiosk_id: str = Field(min_length=3, max_length=64)
+
+
+class PosConnectorCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+
+class PosConnectorSimulationResultIn(BaseModel):
+    status: Literal["simulated_success", "review"]
+
+
+class PosConnectorSimulationReviewIn(BaseModel):
+    confirmation: Literal["simulation_only"]
+
+
+class PosLiveConnectorRevokeIn(BaseModel):
+    confirmation: Literal["revoke_live_connector"]
+
+
+class PosLiveConnectorReleaseIn(BaseModel):
+    confirmation: Literal["release_live_connector"]
+
+
+class PosLiveProbeAckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    probe_id: str = Field(min_length=36, max_length=36, strict=True)
+
+
+class PosLiveOperationInspectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    obligation_kind: str = Field(min_length=1, max_length=32, strict=True)
+    obligation_id: str = Field(min_length=1, max_length=128, strict=True)
+    transaction_id: str = Field(min_length=1, max_length=128, strict=True)
+
+
+class PosLiveOperationReportIn(PosLiveOperationInspectIn):
+    report: Literal["unverified_terminal_pending", "unverified_terminal_success", "review"]
+
+
+def _pos_connector_company(user: dict) -> str:
+    cid = company_id_of(user)
+    if not cid or user.get("staff") or user.get("original_user_id"):
+        raise HTTPException(403, "Selecteer een bedrijf met beheerdersrechten.")
+    return cid
+
+
+def _pos_connector_require_enabled(cid: str) -> None:
+    allowed = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    if os.environ.get("ENABLE_POS_CONNECTOR") != "1" or not allowed or cid != allowed:
+        raise HTTPException(503, "De pinautomaatconnector is voor dit bedrijf niet beschikbaar.")
+
+
+def _pos_connector_bearer(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(401, "Ongeldige connectorregistratie.")
+    token = auth[7:]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        raise HTTPException(401, "Ongeldige connectorregistratie.")
+    return token
+
+
+def _pos_live_require_https(request: Request) -> None:
+    if request.url.scheme != "https":
+        raise HTTPException(400, "De productieconnector vereist een beveiligde HTTPS-verbinding.")
+
+
+def _pos_live_require_same_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "Ongeldige oorsprong voor de productieconnector.")
+    if request.method != "GET" and not origin and (
+        request.cookies.get("access_token") or request.cookies.get("session_token")
+    ):
+        raise HTTPException(403, "De oorsprong van de beheersessie ontbreekt.")
+
+
+def _pos_live_require_kiosk_origin(request: Request) -> None:
+    _pos_live_require_same_origin(request)
+    if request.cookies.get("kiosk_token") and not request.headers.get("origin"):
+        raise HTTPException(403, "De oorsprong van de kiosksessie ontbreekt.")
+
+
+def _pos_live_is_enabled(cid: str) -> bool:
+    allowed = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    return os.environ.get("ENABLE_POS_LIVE_CONNECTOR") == "1" and bool(allowed) and cid == allowed
+
+
+def _pos_live_require_enabled(cid: str) -> None:
+    if not _pos_live_is_enabled(cid):
+        raise HTTPException(503, "De productieconnector is voor dit bedrijf niet beschikbaar.")
+
+
+@api.get("/settings/pos-live-connectors/availability")
+async def pos_live_connector_availability(
+    request: Request, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_same_origin(request)
+    enabled = _pos_live_is_enabled(cid)
+    has_connectors = bool(await db.pos_live_connectors.find_one(
+        {"company_id": cid, "mode": "live"}, {"_id": 1},
+    ))
+    if enabled or has_connectors:
+        _pos_live_require_https(request)
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": enabled, "has_connectors": has_connectors}
+
+
+@api.post("/settings/pos-live-connectors")
+async def pos_live_connector_create(
+    body: PosConnectorCreateIn, request: Request, response: Response,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.create(db, company_id=cid, name=body.name, created_by=user.get("id"))
+    response.headers["Cache-Control"] = "no-store"
+    return {"mode": "live", **result}
+
+
+@api.get("/settings/pos-live-connectors")
+async def pos_live_connector_list(request: Request, response: Response, user=Depends(require_role("admin", "owner"))):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    docs = await db.pos_live_connectors.find(
+        {"company_id": cid, "mode": "live"},
+        {"_id": 1, "name": 1, "status": 1, "created_at": 1, "enrolled_at": 1, "revoked_at": 1, "last_seen": 1},
+    ).sort("created_at", -1).to_list(100)
+    response.headers["Cache-Control"] = "no-store"
+    return [{"id": row["_id"], "name": row["name"], "status": row["status"],
+             "created_at": row["created_at"], "enrolled_at": row.get("enrolled_at"),
+             "revoked_at": row.get("revoked_at"), "last_seen": row.get("last_seen"),
+             "online": _pos_live_is_enabled(cid) and row["status"] == "active"
+                       and _is_online(row.get("last_seen"), threshold_seconds=30)} for row in docs]
+
+
+@api.get("/settings/pos-live-connectors/{connector_id}/operations")
+async def pos_live_connector_operations(
+    connector_id: str, request: Request, response: Response, after: str | None = None,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_payment_dispatch.admin_operation_snapshot(
+        db, company_id=cid, connector_id=connector_id, after=after,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/settings/pos-live-connectors/{connector_id}/connection-probe")
+async def pos_live_create_connection_probe(
+    connector_id: str, request: Request, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.create_connection_probe(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.get("/settings/pos-live-connectors/{connector_id}/connection-probe")
+async def pos_live_connection_probe_status(
+    connector_id: str, request: Request, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.connection_probe_status(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/kiosk/pos-live-connectors/{connector_id}/connection-probe")
+async def kiosk_pos_live_create_connection_probe(
+    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_kiosk_origin(request)
+    result = await pos_connector_registry.create_connection_probe(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.get("/kiosk/pos-live-connectors/{connector_id}/connection-probe")
+async def kiosk_pos_live_connection_probe_status(
+    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.connection_probe_status(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/settings/pos-live-connectors/{connector_id}/revoke")
+async def pos_live_connector_revoke(
+    connector_id: str, body: PosLiveConnectorRevokeIn, request: Request, response: Response,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.revoke(db, company_id=cid, connector_id=connector_id, revoked_by=user.get("id"))
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/enroll")
+async def pos_live_connector_enroll(connector_id: str, request: Request, response: Response):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    token = _pos_connector_bearer(request)
+    result = await pos_connector_registry.enroll(db, company_id=cid, connector_id=connector_id, enrollment_token=token)
+    response.headers["Cache-Control"] = "no-store"
+    return {"mode": "live", **result}
+
+
+@api.post("/pos-live-connectors/{connector_id}/heartbeat")
+async def pos_live_connector_heartbeat(connector_id: str, request: Request, response: Response):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    result = await pos_connector_registry.heartbeat(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/connection-probe/ack")
+async def pos_live_acknowledge_connection_probe(
+    connector_id: str, body: PosLiveProbeAckIn, request: Request, response: Response,
+):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    result = await pos_connector_registry.acknowledge_connection_probe(
+        db, company_id=cid, connector_id=connector_id,
+        device_token=_pos_connector_bearer(request), probe_id=body.probe_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/inspect")
+async def pos_live_operation_inspect(
+    connector_id: str, body: PosLiveOperationInspectIn, request: Request, response: Response,
+):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if os.environ.get("ENABLE_POS_LIVE_OPERATION_INSPECTION") != "1":
+        raise HTTPException(503, "De POS-statuscontrole is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_inspect(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/recovery-candidates")
+async def pos_live_recovery_candidates(connector_id: str, request: Request, response: Response):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if (os.environ.get("ENABLE_POS_LIVE_OPERATION_INSPECTION") != "1"
+            or os.environ.get("ENABLE_POS_LIVE_RECOVERY_CANDIDATES") != "1"):
+        raise HTTPException(503, "De POS-herstelcontrole is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_recovery_candidates(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/report")
+async def pos_live_operation_report(
+    connector_id: str, body: PosLiveOperationReportIn, request: Request, response: Response,
+):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1":
+        raise HTTPException(503, "De POS-statusmelding is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_report_unverified(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id,
+        transaction_id=body.transaction_id, report=body.report,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/settings/pos-live-connectors/{connector_id}/local-release-code")
+async def pos_live_connector_local_release_code(
+    connector_id: str, body: PosLiveConnectorReleaseIn, request: Request, response: Response,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.issue_local_release(
+        db, company_id=cid, connector_id=connector_id, issued_by=user.get("id"),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/release-local")
+async def pos_live_connector_release_local(connector_id: str, request: Request, response: Response):
+    _pos_live_require_https(request)
+    token = _pos_connector_bearer(request)
+    result = await pos_connector_registry.consume_local_release(db, connector_id=connector_id, release_token=token)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.get("/settings/pos-connectors/availability")
+async def pos_connector_availability(response: Response, user=Depends(require_role("admin", "owner"))):
+    cid = _pos_connector_company(user)
+    allowed = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": os.environ.get("ENABLE_POS_CONNECTOR") == "1" and bool(allowed) and cid == allowed}
+
+
+@api.post("/settings/pos-connectors")
+async def pos_connector_create(
+    body: PosConnectorCreateIn, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Geef de connector een naam.")
+    token = secrets.token_urlsafe(32)
+    connector_id = str(uuid.uuid4())
+    created = now_utc()
+    expires = created + timedelta(minutes=10)
+    await db.pos_connectors.insert_one({
+        "_id": connector_id, "company_id": cid, "name": name, "status": "pending",
+        "enrollment_hash": _hash_device_token(token), "enrollment_expires": expires,
+        "created_at": iso(created), "created_by": user.get("id"), "last_seen": None,
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": connector_id, "name": name, "enrollment_token": token, "expires_at": iso(expires)}
+
+
+@api.get("/settings/pos-connectors")
+async def pos_connector_list(response: Response, user=Depends(require_role("admin", "owner"))):
+    cid = _pos_connector_company(user)
+    docs = await db.pos_connectors.find(
+        {"company_id": cid}, {"_id": 1, "name": 1, "status": 1, "created_at": 1, "last_seen": 1,
+                              "simulation_job.id": 1, "simulation_job.mode": 1, "simulation_job.state": 1},
+    ).sort("created_at", -1).to_list(100)
+    response.headers["Cache-Control"] = "no-store"
+    return [{"id": row["_id"], "name": row["name"], "status": row["status"],
+             "created_at": row["created_at"], "last_seen": row.get("last_seen"),
+             "online": row["status"] == "active" and _is_online(row.get("last_seen"), threshold_seconds=30),
+             "simulation_job": row.get("simulation_job")} for row in docs]
+
+
+@api.post("/pos-connectors/{connector_id}/enroll")
+async def pos_connector_enroll(connector_id: str, request: Request, response: Response):
+    from pymongo import ReturnDocument
+
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    device_token = secrets.token_urlsafe(32)
+    doc = await db.pos_connectors.find_one_and_update(
+        {"_id": connector_id, "company_id": cid, "status": "pending",
+         "enrollment_hash": _hash_device_token(token), "enrollment_expires": {"$gt": now_utc()}},
+        {"$set": {"status": "active", "device_hash": _hash_device_token(device_token),
+                  "enrolled_at": iso(now_utc())},
+         "$unset": {"enrollment_hash": "", "enrollment_expires": ""}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        raise HTTPException(401, "De koppelcode is ongeldig, verlopen of al gebruikt.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": connector_id, "device_token": device_token}
+
+
+@api.post("/pos-connectors/{connector_id}/heartbeat")
+async def pos_connector_heartbeat(connector_id: str, request: Request, response: Response):
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid, "status": "active",
+         "device_hash": _hash_device_token(token)},
+        {"$set": {"last_seen": iso(now_utc())}},
+    )
+    if not result.matched_count:
+        raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "connected"}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/simulation-jobs")
+async def pos_connector_create_simulation_job(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    from pymongo import ReturnDocument
+
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    job = {"id": str(uuid.uuid4()), "state": "queued", "mode": "simulation",
+           "amount_cents": 1000, "currency": "SRD", "created_at": iso(now_utc())}
+    doc = await db.pos_connectors.find_one_and_update(
+        {"_id": connector_id, "company_id": cid, "status": "active",
+         "$or": [{"simulation_job": {"$exists": False}},
+                 {"simulation_job.mode": "simulation",
+                  "simulation_job.state": {"$in": ["simulated_success", "review_resolved"]}}]},
+        {"$set": {"simulation_job": job}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        raise HTTPException(409, "De connector is niet beschikbaar of de eerdere proefopdracht vereist controle.")
+    response.headers["Cache-Control"] = "no-store"
+    return job
+
+
+@api.get("/settings/pos-connectors/{connector_id}/simulation-job")
+async def pos_connector_get_simulation_job(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    doc = await db.pos_connectors.find_one(
+        {"_id": connector_id, "company_id": cid}, {"_id": 0, "simulation_job": 1},
+    )
+    if not doc:
+        raise HTTPException(404, "Connector niet gevonden.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"job": doc.get("simulation_job")}
+
+
+@api.get("/settings/pos-connectors/{connector_id}/simulation-review-history")
+async def pos_connector_simulation_review_history(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    doc = await db.pos_connectors.find_one(
+        {"_id": connector_id, "company_id": cid}, {"_id": 0, "simulation_review_history": {"$slice": -100}},
+    )
+    if doc is None:
+        raise HTTPException(404, "Connector niet gevonden.")
+    history = doc.get("simulation_review_history", [])
+    entries = [{key: entry[key] for key in ("job_id", "resolved_at", "resolved_by", "outcome")}
+               for entry in reversed(history)]
+    response.headers["Cache-Control"] = "no-store"
+    return {"connector_id": connector_id, "entries": entries}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/simulation-jobs/{job_id}/resolve-review")
+async def pos_connector_resolve_simulation_review(
+    connector_id: str, job_id: str, body: PosConnectorSimulationReviewIn,
+    response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    identity = {"_id": connector_id, "company_id": cid, "status": "active",
+                "simulation_job.id": job_id, "simulation_job.mode": "simulation"}
+    resolved_at = iso(now_utc())
+    result = await db.pos_connectors.update_one(
+        {**identity, "simulation_job.state": "review"},
+        {"$set": {"simulation_job.state": "review_resolved",
+                  "simulation_job.resolved_at": resolved_at, "simulation_job.resolved_by": user.get("id")},
+         "$push": {"simulation_review_history": {"$each": [{
+             "job_id": job_id, "resolved_at": resolved_at, "resolved_by": user.get("id"),
+             "outcome": "closed_without_payment",
+         }], "$slice": -100}}},
+    )
+    if not result.matched_count:
+        existing = await db.pos_connectors.find_one({**identity, "simulation_job.state": "review_resolved"}, {"_id": 1})
+        if not existing:
+            raise HTTPException(409, "De proefopdracht is gewijzigd of kan niet worden afgesloten.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "review_resolved"}
+
+
+@api.post("/pos-connectors/{connector_id}/simulation-jobs/claim")
+async def pos_connector_claim_simulation_job(connector_id: str, request: Request, response: Response):
+    from pymongo import ReturnDocument
+
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    identity = {"_id": connector_id, "company_id": cid, "status": "active",
+                "device_hash": _hash_device_token(token)}
+    doc = await db.pos_connectors.find_one_and_update(
+        {**identity, "simulation_job.state": "queued", "simulation_job.mode": "simulation"},
+        {"$set": {"simulation_job.state": "dispatched", "simulation_job.dispatched_at": iso(now_utc())}},
+        projection={"simulation_job": 1}, return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        current = await db.pos_connectors.find_one(identity, {"simulation_job.state": 1, "simulation_job.mode": 1})
+        if not current:
+            raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
+        previous_job = current.get("simulation_job")
+        blocked = previous_job is not None and (
+            previous_job.get("mode") != "simulation"
+            or previous_job.get("state") not in ("simulated_success", "review_resolved")
+        )
+    else:
+        blocked = False
+    response.headers["Cache-Control"] = "no-store"
+    return {"job": doc.get("simulation_job") if doc else None, "blocked": blocked}
+
+
+@api.post("/pos-connectors/{connector_id}/simulation-jobs/{job_id}/result")
+async def pos_connector_report_simulation_job(
+    connector_id: str, job_id: str, body: PosConnectorSimulationResultIn,
+    request: Request, response: Response,
+):
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    identity = {"_id": connector_id, "company_id": cid, "status": "active",
+                "device_hash": _hash_device_token(token)}
+    result = await db.pos_connectors.update_one(
+        {**identity, "simulation_job.id": job_id, "simulation_job.mode": "simulation",
+         "simulation_job.state": "dispatched"},
+        {"$set": {"simulation_job.state": body.status, "simulation_job.reported_at": iso(now_utc())}},
+    )
+    if not result.matched_count:
+        doc = await db.pos_connectors.find_one(identity, {"simulation_job": 1})
+        if not doc:
+            raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
+        job = doc.get("simulation_job") or {}
+        if job.get("id") != job_id or job.get("mode") != "simulation" or job.get("state") != body.status:
+            raise HTTPException(409, "De proefopdracht is gewijzigd of vereist controle.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": body.status}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/revoke")
+async def pos_connector_revoke(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid},
+        {"$set": {"status": "revoked", "revoked_at": iso(now_utc()), "revoked_by": user.get("id")},
+         "$unset": {"enrollment_hash": "", "enrollment_expires": "", "device_hash": "",
+                    "local_release_hash": "", "local_release_expires": ""}},
+    )
+    if not result.matched_count:
+        raise HTTPException(404, "Connector niet gevonden.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "revoked"}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/local-release-code")
+async def pos_connector_local_release_code(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    token = secrets.token_urlsafe(32)
+    expires = now_utc() + timedelta(minutes=10)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid, "status": "revoked"},
+        {"$set": {"local_release_hash": _hash_device_token(token), "local_release_expires": expires,
+                  "local_release_issued_by": user.get("id")}},
+    )
+    if not result.matched_count:
+        raise HTTPException(409, "Trek de proefconnector eerst in.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": connector_id, "release_token": token, "expires_at": iso(expires)}
+
+
+@api.post("/pos-connectors/{connector_id}/release-local")
+async def pos_connector_release_local(connector_id: str, request: Request, response: Response):
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid, "status": "revoked",
+         "local_release_hash": _hash_device_token(token), "local_release_expires": {"$gt": now_utc()}},
+        {"$set": {"local_release_used_at": iso(now_utc())},
+         "$unset": {"local_release_hash": "", "local_release_expires": ""}},
+    )
+    if not result.matched_count:
+        raise HTTPException(401, "De ontkoppelcode is ongeldig, verlopen of al gebruikt.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "release_approved"}
 
 
 @api.get("/settings/kiosk-unbound-devices")

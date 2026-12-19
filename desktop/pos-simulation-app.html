@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self';">
+  <title>SuriRent POS proefconnector</title>
+  <link rel="stylesheet" href="pos-simulation-app.css">
+  <script defer src="pos-simulation-app-ui.js"></script>
+</head>
+<body>
+  <header><strong>Suri<span>Rent</span></strong> <small>Proefconnector</small></header>
+  <main>
+    <div class="notice">Alleen lokaal en gesimuleerd. Geen verbinding met Uni5Pay of een echte pinautomaat.</div>
+    <h1>Proefconnector op deze computer</h1>
+    <p>Deze proefversie werkt uitsluitend met de lokale SuriRent-server op deze computer. Sluiten stopt de proefconnector.</p>
+    <section>
+      <h2>1. Eenmalig koppelen</h2>
+      <p>Gebruik alleen proefgegevens van de lokale beheerpagina. De koppelcode wordt niet bewaard; de apparaatsleutel wordt versleuteld opgeslagen.</p>
+      <label for="id">Connector-ID</label>
+      <input id="id" autocomplete="off" spellcheck="false">
+      <label for="token">Eenmalige koppelcode</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false">
+      <button id="enroll">Proefconnector koppelen</button>
+    </section>
+    <section>
+      <h2>2. Proefopdrachten volgen</h2>
+      <p id="status" role="status">Status ophalen…</p>
+      <label class="checkbox"><input type="checkbox" id="simulate-timeout"> Storing nabootsen bij de volgende proefopdracht</label>
+      <div class="buttons"><button id="start">Proefconnector starten</button><button id="stop" class="secondary">Stoppen</button></div>
+      <p>Bij een onzekere uitkomst stopt de verwerking. Controleer en sluit de proefopdracht af in de proeftuin voordat u opnieuw start. Vink de storing daarna uit.</p>
+      <p id="error" role="alert"></p>
+    </section>
+    <section>
+      <h2>3. Veilig ontkoppelen</h2>
+      <p>Stop eerst deze proefconnector en trek hem in de beheerpagina in. Vraag daar een eenmalige ontkoppelcode aan.</p>
+      <button id="show-identity" class="secondary">Toon lokale connector-ID</button>
+      <p id="local-identity" role="status"></p>
+      <label for="release-id">Connector-ID</label>
+      <input id="release-id" autocomplete="off" spellcheck="false">
+      <label for="release-code">Eenmalige ontkoppelcode</label>
+      <input id="release-code" type="password" autocomplete="off" spellcheck="false">
+      <button id="release" class="secondary">Lokale proefkoppeling verwijderen</button>
+    </section>
+  </main>
+</body>
+</html>
