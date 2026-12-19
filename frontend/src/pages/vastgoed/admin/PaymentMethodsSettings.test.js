@@ -133,7 +133,7 @@ test('proefconnector is uitsluitend zichtbaar voor een toegelaten beheerder', as
   expect(host.querySelector('[data-testid="pos-connector-settings"]')).toBeNull();
 });
 
-test('kioskbeheer toont de uitgeschakelde productieconnector zonder een koppeling mogelijk te maken', async () => {
+test('beheer toont de uitgeschakelde productieconnector zonder een koppeling mogelijk te maken', async () => {
   useAuth.mockReturnValue({ user: { id: 'user', role: 'admin' }, activeCompany: { id: 'company', limits: {} } });
   configs['/settings/pos-connectors/availability'] = { enabled: false };
   await act(async () => root.render(<PaymentMethodsSettings kiosk />));
@@ -144,7 +144,10 @@ test('kioskbeheer toont de uitgeschakelde productieconnector zonder een koppelin
   expect(api.post).not.toHaveBeenCalled();
 
   await act(async () => root.render(<PaymentMethodsSettings />));
-  expect(host.querySelector('[data-testid="pos-live-settings"]')).toBeNull();
+  expect(host.querySelector('[data-testid="pos-live-settings"]').textContent).toContain('niet ingeschakeld');
+  expect(api.get.mock.calls.map(([url]) => url)).not.toContain('/company/uni5pay-config');
+  expect(api.get.mock.calls.map(([url]) => url)).not.toContain('/company/stripe-config');
+  expect(api.get.mock.calls.map(([url]) => url)).not.toContain('/company/mope-config');
 
   useAuth.mockReturnValue({ user: { id: 'user', role: 'admin', staff: true }, activeCompany: { id: 'company', limits: {} } });
   await act(async () => root.render(<PaymentMethodsSettings kiosk />));

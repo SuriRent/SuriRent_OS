@@ -36,7 +36,7 @@ function WebsiteSettings() {
   );
 }
 
-export function PaymentMethodsSettings({ kiosk = false, showPosWhenUnavailable = kiosk }) {
+export function PaymentMethodsSettings({ kiosk = false }) {
   const { activeCompany, activeCompanyId, user } = useAuth();
   const limits = activeCompany?.limits || {};
   const uni5payRef = useRef(null);
@@ -101,7 +101,7 @@ export function PaymentMethodsSettings({ kiosk = false, showPosWhenUnavailable =
         <>
           <PosConnectorSettings key={`simulation-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`} />
           <PosLiveConnectorSettings key={`live-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`}
-            showWhenUnavailable={showPosWhenUnavailable} kiosk={kiosk}
+            showWhenUnavailable kiosk={kiosk}
             companyId={activeCompanyId && activeCompanyId !== activeCompany?.id ? null : activeCompany?.id} />
         </>
       )}
@@ -144,7 +144,7 @@ export const RENDER = {
   messente: () => <SettingsPage initialSection="messente" hideSubNav />,
   invoicing: () => <SettingsPage initialSection="invoicing" hideSubNav />,
   deposit: () => <SettingsPage initialSection="deposit" hideSubNav />,
-  betaalmethoden: (_visible, options) => <PaymentMethodsSettings kiosk={options?.kiosk} showPosWhenUnavailable={options?.kiosk || options?.embedded} />,
+  betaalmethoden: (_visible, options) => <PaymentMethodsSettings kiosk={options?.kiosk} />,
   stroom: (_visible, options) => <PowerSettings kiosk={options?.kiosk} />,
   bon: () => <SettingsPage initialSection="receipts" hideSubNav />,
   'bon-printer': () => <BonPrinter />,

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import KioskSettingsPage from './KioskSettingsPage';
 
 jest.mock('../../../lib/auth', () => {
-  const activeCompany = { limits: { allow_uni5pay: true } };
+  const activeCompany = { limits: {} };
   return { useAuth: () => ({ activeCompany }) };
 });
 
