@@ -47,6 +47,7 @@ def make_router(db, helpers):
     company_id_of = helpers["company_id_of"]
     get_current_user = helpers["get_current_user"]
     require_role = helpers["require_role"]
+    create_payment_plan_with_deposit_guard = helpers["create_payment_plan_with_deposit_guard"]
 
     router = APIRouter(prefix="/payment-plans", tags=["payment-plans"])
 
@@ -320,7 +321,10 @@ def make_router(db, helpers):
             "created_by": user.get("id"),
             "created_at": now_iso,
         }
-        await db.payment_plans.insert_one({**plan_doc})
+        installment_docs = [{
+            "id": new_id(), "plan_id": plan_id, "company_id": cid, **it,
+        } for it in installments]
+        await create_payment_plan_with_deposit_guard(plan_doc, installment_docs)
         try:
             from routes import _deps as _pd
             await _pd.notify_kiosk_employees(
@@ -329,15 +333,6 @@ def make_router(db, helpers):
                 {"kind": "payment_plan"}, "plans")
         except Exception as e:  # noqa: BLE001
             print(f"[push] plan employee notify failed: {e}")
-        # Installments
-        for it in installments:
-            await db.payment_plan_installments.insert_one({
-                "id": new_id(),
-                "plan_id": plan_id,
-                "company_id": cid,
-                **it,
-            })
-
         return await _enrich_plan(plan_doc)
 
     @router.get("", response_model=List[PlanOut])

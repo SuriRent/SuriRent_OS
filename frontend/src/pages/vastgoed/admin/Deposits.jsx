@@ -9,6 +9,8 @@ import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
 import { DepositReceiptScreen } from '../../../components/KasgeldReceipt';
 import { TenantMoveOutModal } from '../../../components/TenantMoveOut';
+import OnlineDepositReview from './OnlineDepositReview';
+import OnlineDepositQueue from './OnlineDepositQueue';
 
 function PageHeader({ title, subtitle, action }) {
   return (
@@ -234,6 +236,8 @@ export default function Deposits({ embedded = false }) {
   const [fxQ, setFxQ] = useState('');
   const [desktopViewport, setDesktopViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   const desktopKiosk = embedded && desktopViewport;
+  const canReviewOnlineDeposits = ['admin', 'superadmin', 'boekhouder'].includes(user?.role)
+    && !user?.staff && localStorage.getItem('kiosk_staff') !== '1';
   useEffect(() => {
     const update = () => setDesktopViewport(window.innerWidth >= 768);
     window.addEventListener('resize', update);
@@ -350,6 +354,11 @@ export default function Deposits({ embedded = false }) {
             )}
           </div>
         </div>
+
+        {['creditcard', 'ideal', 'mope', 'uni5pay_qr', 'uni5pay_link'].includes(detail.method)
+          && detail.tenant_id && canReviewOnlineDeposits && (
+          <OnlineDepositReview key={detail.id} deposit={detail} />
+        )}
 
         {/* SUB-CARD: ACTIES */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
@@ -514,6 +523,7 @@ export default function Deposits({ embedded = false }) {
           </div>
         )}
       </div>}
+      {canReviewOnlineDeposits && <OnlineDepositQueue />}
       {creating && <DepositForm tenants={tenants} portalToBody={desktopKiosk}
         onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); load(); }} />}
       {refunding && <TenantMoveOutModal tenant={{ id: refunding.tenant_id, name: refunding.tenant_name, apartment_number: refunding.apartment_number, currency: refunding.currency }} portalToBody={desktopKiosk}

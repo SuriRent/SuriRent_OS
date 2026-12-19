@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from brotli_asgi import BrotliMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, HTMLResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorGridFSBucket
 from contextlib import asynccontextmanager
 import io
@@ -60,6 +60,9 @@ import cash_history
 import cash_reconciliation
 import deposit_audit
 import payment_audit
+import pos_connector_registry
+import pos_payment_dispatch
+from pos_proxy_origin import TrustedPosProxyMiddleware
 
 # =====================================================================
 # Config
@@ -550,6 +553,7 @@ BACKUP_EXTRA_COLLECTIONS = {
     "kiosk_print_log": "id", "kiosk_uni5pay_payments": "id",
     "bank_statements": "id", "landing_assets": "id", "audit_log": "id", "payment_audit": "id",
     "deposit_audit": "id",
+    "imported_contract_documents": "id", "tenant_transfers": "id",
     "cash_balance_snapshots": "snapshot_date",
     "notifications": "id", "fcm_tokens": "id", "sent_invoice_reminders": "invoice_id",
     "kiosk_devices_seen": "key",
@@ -613,6 +617,65 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
         {"_id": 0, "id": 1, "tenant_id": 1, "invoice_number": 1,
          "rent_invoice_change_type": 1, "rent_invoice_change_state": 1, "rent_invoice_change_started_at": 1},
     ).limit(101).to_list(101)
+    invoice_creation_tenants = await db.tenants.find(
+        {"company_id": cid, "invoice_creation_claim": {"$exists": True}, "$or": [
+            {"invoice_creation_state": "review"},
+            {"invoice_creation_started_at": {"$lt": cutoff}},
+            {"invoice_creation_started_at": {"$exists": False}},
+        ]},
+        {"_id": 0, "id": 1, "invoice_creation_invoice_id": 1, "invoice_creation_state": 1,
+         "invoice_creation_started_at": 1},
+    ).limit(101).to_list(101)
+    cash_tenants = await db.tenants.find(
+        {"company_id": cid, "cash_rent_claim_id": {"$exists": True}, "$or": [
+            {"cash_rent_claim_state": "review"},
+            {"cash_rent_claim_started_at": {"$lt": cutoff}},
+            {"cash_rent_claim_started_at": {"$exists": False}},
+        ]},
+        {"_id": 0, "id": 1, "cash_rent_claim_state": 1, "cash_rent_claim_started_at": 1,
+         "cash_rent_claim_method": 1},
+    ).limit(101).to_list(101)
+    online_tenants = await db.tenants.find(
+        {"company_id": cid, "online_rent_claim_id": {"$exists": True}, "$or": [
+            {"online_rent_claim_state": "review"},
+            {"online_rent_claim_started_at": {"$lt": cutoff}},
+            {"online_rent_claim_started_at": {"$exists": False}},
+        ]},
+        {"_id": 0, "id": 1, "online_rent_claim_state": 1, "online_rent_claim_started_at": 1,
+         "online_rent_claim_provider": 1},
+    ).limit(101).to_list(101)
+    pos_preparations = []
+    pos_operations = []
+    if not user.get("staff") and user.get("role") in {"admin", "owner", "superadmin"}:
+        pos_preparations = await db.pos_invoice_preparations.find(
+            {"company_id": cid, "state": {"$ne": "cancelled_not_dispatchable"}},
+            {"_id": 1, "tenant_id": 1, "invoice_id": 1, "state": 1, "created_at": 1},
+        ).limit(101).to_list(101)
+        pos_operations = await db.pos_terminal_operations.find(
+            {"company_id": cid},
+            {"_id": 1, "mode": 1, "obligation_kind": 1, "obligation_id": 1,
+             "state": 1, "created_at": 1, "dispatched_at": 1, "amount_cents": 1, "currency": 1},
+        ).limit(101).to_list(101)
+    pos_invoice_ids = {
+        row["obligation_id"] for row in pos_operations[:100]
+        if row.get("obligation_kind") == "invoice" and isinstance(row.get("obligation_id"), str)
+        and 0 < len(row["obligation_id"]) <= 128 and "\x00" not in row["obligation_id"]
+    }
+    pos_invoice_matches = {}
+    if pos_invoice_ids:
+        matched_invoices = await db.invoices.find(
+            {"company_id": cid, "id": {"$in": list(pos_invoice_ids)}},
+            {"_id": 0, "id": 1, "invoice_number": 1, "tenant_id": 1},
+        ).limit(201).to_list(201)
+        if len(matched_invoices) <= 200:
+            for invoice in matched_invoices:
+                invoice_id = invoice.get("id")
+                if not isinstance(invoice_id, str) or invoice_id not in pos_invoice_ids:
+                    continue
+                if invoice_id in pos_invoice_matches:
+                    pos_invoice_matches[invoice_id] = None
+                else:
+                    pos_invoice_matches[invoice_id] = invoice
     plans = await db.payment_plans.find(
         {"company_id": cid, "$or": [
             {"payment_claim_state": "review"},
@@ -657,19 +720,215 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
         items.append({"kind": "factuurcorrectie", "id": row["id"], "tenant_id": row.get("tenant_id"),
                       "reference": row.get("invoice_number") or row["id"], "reason": reason,
                       "at": row.get("rent_invoice_change_started_at")})
+    for row in invoice_creation_tenants[:100]:
+        reason = ("Factuuraanmaak vereist controle; maak de factuur niet opnieuw aan."
+                  if row.get("invoice_creation_state") == "review"
+                  else "Factuuraanmaak duurt langer dan verwacht en vereist controle.")
+        items.append({"kind": "factuuraanmaak", "id": row["id"], "tenant_id": row["id"],
+                      "reference": row.get("invoice_creation_invoice_id") or row["id"],
+                      "reason": reason, "at": row.get("invoice_creation_started_at")})
+    for row in cash_tenants[:100]:
+        manual = row.get("cash_rent_claim_method") in ("bank", "pin")
+        label = "Handmatige huurbetaling" if manual else "Contante huurbetaling"
+        reason = (f"{label} vereist controle." if row.get("cash_rent_claim_state") == "review"
+                  else f"{label} duurt langer dan verwacht.")
+        items.append({"kind": "handmatige-huurbetaling" if manual else "contante-huurbetaling",
+                      "id": row["id"], "tenant_id": row["id"],
+                      "reference": row["id"], "reason": reason, "at": row.get("cash_rent_claim_started_at")})
+    for row in online_tenants[:100]:
+        reason = ("Online huurbetaling vereist controle." if row.get("online_rent_claim_state") == "review"
+                  else "Online huurbetaling duurt langer dan verwacht.")
+        provider = row.get("online_rent_claim_provider")
+        items.append({"kind": "online-huurbetaling", "id": row["id"], "tenant_id": row["id"],
+                      "reference": row["id"], "reason": reason, "at": row.get("online_rent_claim_started_at"),
+                      "provider": provider if provider in ("uni5pay", "mope", "stripe") else None})
+    for row in pos_preparations[:100]:
+        reason = ("Deze interne POS-voorbereiding kan zelf niet pinnen en blokkeert de factuur. "
+                  "Controleer andere betalingen voordat u opnieuw betaalt."
+                  if row.get("state") == "prepared_not_dispatchable"
+                  else "De status van deze POS-voorbereiding is onbekend en vereist controle.")
+        items.append({"kind": "pos-voorbereiding", "id": str(row["_id"]), "tenant_id": row.get("tenant_id"),
+                      "reference": f"Factuur {row['invoice_id']}" if row.get("invoice_id") else "Factuur onbekend",
+                      "reason": reason, "at": row.get("created_at")})
+    for row in pos_operations[:100]:
+        state = row.get("state") if row.get("mode") == "live" else None
+        if state == "queued":
+            reason = "Deze POS-opdracht wacht volgens de registratie op uitgifte. Controleer ook andere betalingen."
+        elif state == "coordinated_not_dispatchable":
+            reason = "Deze POS-factuuropdracht is gereserveerd maar kan niet worden uitgegeven. Controleer andere betalingen."
+        elif state == "cancelled_not_dispatchable":
+            reason = "Deze niet-uitgeefbare POS-factuuropdracht is intern geannuleerd; dit is geen betaalbevestiging."
+        elif state == "dispatched":
+            reason = "Deze POS-opdracht is uitgegeven; de uitkomst is onzeker. Controleer de pinautomaat en administratie."
+        elif state == "review":
+            reason = "Deze POS-opdracht vereist controle. Een eventuele terminalmelding is niet geverifieerd."
+        else:
+            reason = "De status van deze POS-opdracht is onbekend en vereist controle."
+        reference = (f"Opgegeven factuurreferentie {row['obligation_id']}"
+                     if row.get("obligation_kind") == "invoice"
+                     and isinstance(row.get("obligation_id"), str) and row["obligation_id"] else "POS-opdracht")
+        item = {"kind": "pos-opdracht", "id": str(row["_id"]), "reference": reference,
+                "reason": reason, "at": row.get("dispatched_at") or row.get("created_at")}
+        obligation_id = row.get("obligation_id")
+        invoice = pos_invoice_matches.get(obligation_id) if isinstance(obligation_id, str) \
+            and row.get("obligation_kind") == "invoice" else None
+        if invoice:
+            if isinstance(invoice.get("invoice_number"), str) and invoice["invoice_number"]:
+                item["possible_invoice_number"] = invoice["invoice_number"]
+            if isinstance(invoice.get("tenant_id"), str) and invoice["tenant_id"]:
+                item["possible_tenant_id"] = invoice["tenant_id"]
+        amount = row.get("amount_cents")
+        currency = row.get("currency")
+        if row.get("mode") == "live" and isinstance(amount, int) and not isinstance(amount, bool) \
+                and 0 < amount <= 9007199254740991 \
+                and isinstance(currency, str) and currency in ("SRD", "USD", "EUR"):
+            item.update({"amount_cents": amount, "currency": currency})
+        items.append(item)
     for row in plans[:100]:
         if row.get("payment_claim_id") in pending_ids and row.get("payment_claim_state") != "review":
             continue
         reason = "Betalingsregeling vereist controle." if row.get("payment_claim_state") == "review" else "Verwerking van de betalingsregeling duurt langer dan verwacht."
         items.append({"kind": "betalingsregeling", "id": row["id"], "tenant_id": row.get("tenant_id"),
                       "reference": row["id"], "reason": reason, "at": row.get("payment_claim_started_at")})
-    return {"items": items, "truncated": any(len(rows) > 100 for rows in (checkouts, payments, invoices, plans))}
+    return {"items": items, "truncated": any(
+        len(rows) > 100 for rows in (checkouts, payments, invoices, invoice_creation_tenants, cash_tenants, online_tenants,
+                                     pos_preparations, pos_operations, plans)
+    )}
+
+
+async def pos_invoice_review_diagnostic(operation_id: str, response: Response, user=Depends(get_current_user)):
+    """Return a company-scoped, read-only snapshot, never authorization to pay."""
+    if user.get("staff") or user.get("role") not in ("admin", "owner", "superadmin"):
+        raise HTTPException(403, "Alleen een beheerder kan deze POS-controle bekijken.")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(400, "Selecteer eerst een bedrijf.")
+    if not re.fullmatch(r"[a-f0-9]{64}", operation_id):
+        raise HTTPException(404, "POS-factuuropdracht niet gevonden.")
+    operation = await db.pos_terminal_operations.find_one(
+        {"_id": operation_id, "company_id": cid}, {"_id": 0, "company_id": 1,
+                                                     "obligation_kind": 1, "obligation_id": 1},
+    )
+    if (not operation or operation.get("company_id") != cid
+            or operation.get("obligation_kind") != "invoice"
+            or not pos_connector_registry.valid_identifier(operation.get("obligation_id"))):
+        raise HTTPException(404, "POS-factuuropdracht niet gevonden.")
+    invoice_id = operation["obligation_id"]
+    if pos_payment_dispatch._key(cid, "invoice", invoice_id) != operation_id:
+        raise HTTPException(409, "De POS-referentie vereist controle.")
+    result = await pos_payment_dispatch.inspect_invoice_coordination(db, company_id=cid, invoice_id=invoice_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+async def invoice_creation_review_diagnostic(tenant_id: str, response: Response, user=Depends(get_current_user)):
+    """Return read-only evidence for an interrupted standalone invoice creation."""
+    if user.get("staff") or user.get("role") not in ("admin", "owner", "superadmin"):
+        raise HTTPException(403, "Alleen een beheerder kan deze factuurcontrole bekijken.")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(400, "Selecteer eerst een bedrijf.")
+    if not pos_connector_registry.valid_identifier(tenant_id):
+        raise HTTPException(404, "Factuuraanmaak niet gevonden.")
+    tenants = await db.tenants.find(
+        {"company_id": cid, "id": tenant_id},
+        {"_id": 0, "invoice_creation_claim": 1, "invoice_creation_state": 1,
+         "invoice_creation_started_at": 1, "invoice_creation_invoice_id": 1, "invoice_creation_period": 1},
+    ).limit(2).to_list(2)
+    if len(tenants) != 1 or "invoice_creation_claim" not in tenants[0]:
+        raise HTTPException(404, "Factuuraanmaak niet eenduidig gevonden.")
+    claim = tenants[0]
+    started = claim.get("invoice_creation_started_at")
+    if (claim.get("invoice_creation_state") != "review"
+            and started is not None
+            and (not isinstance(started, str) or started >= iso(now_utc() - timedelta(minutes=15)))):
+        raise HTTPException(409, "Deze factuuraanmaak is nog niet beschikbaar voor controle.")
+
+    invoice_id = claim.get("invoice_creation_invoice_id")
+    identity = "unknown"
+    invoice_number = None
+    if pos_connector_registry.valid_identifier(invoice_id):
+        matches = await db.invoices.find(
+            {"company_id": cid, "id": invoice_id},
+            {"_id": 0, "tenant_id": 1, "invoice_number": 1},
+        ).limit(2).to_list(2)
+        if not matches:
+            identity = "not_found"
+        elif len(matches) > 1:
+            identity = "ambiguous"
+        elif matches[0].get("tenant_id") != tenant_id:
+            identity = "different_tenant"
+        else:
+            identity = "matched"
+            number = matches[0].get("invoice_number")
+            if isinstance(number, str) and 0 < len(number) <= 128:
+                invoice_number = number
+    else:
+        invoice_id = None
+
+    period = claim.get("invoice_creation_period")
+    period_count = None
+    period_truncated = False
+    if (isinstance(period, dict)
+            and type(period.get("month")) is int and 1 <= period["month"] <= 12
+            and type(period.get("year")) is int and 1 <= period["year"] <= 9999):
+        period = {"month": period["month"], "year": period["year"]}
+        period_invoices = await db.invoices.find(
+            {"company_id": cid, "tenant_id": tenant_id,
+             "period_month": period["month"], "period_year": period["year"]},
+            {"_id": 1},
+        ).limit(11).to_list(11)
+        period_count = min(len(period_invoices), 10)
+        period_truncated = len(period_invoices) > 10
+    else:
+        period = None
+
+    current = await db.tenants.find(
+        {"id": tenant_id, "company_id": cid},
+        {"_id": 0, "invoice_creation_claim": 1, "invoice_creation_state": 1,
+         "invoice_creation_started_at": 1, "invoice_creation_invoice_id": 1, "invoice_creation_period": 1},
+    ).limit(2).to_list(2)
+    if len(current) != 1 or current[0] != claim:
+        raise HTTPException(409, "De factuuraanmaak is gewijzigd. Vernieuw het controleoverzicht.")
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "invoice_id": invoice_id, "invoice_identity": identity, "invoice_number": invoice_number,
+        "period": period, "period_invoice_count": period_count, "period_truncated": period_truncated,
+        "release_allowed": False,
+    }
+
+
+async def _diagnose_duplicate_deposit_provider_records(db) -> None:
+    for collection_name in (
+        "kiosk_stripe_payments", "kiosk_mope_payments", "kiosk_uni5pay_payments",
+    ):
+        collection = db[collection_name]
+        duplicates = await collection.aggregate([
+            {"$match": {"deposit_checkout_id": {"$type": "string"}}},
+            {"$group": {
+                "_id": {
+                    "company_id": "$company_id",
+                    "tenant_id": "$tenant_id",
+                    "deposit_checkout_id": "$deposit_checkout_id",
+                },
+                "count": {"$sum": 1},
+            }},
+            {"$match": {"count": {"$gt": 1}}},
+            {"$limit": 2},
+        ]).to_list(2)
+        if duplicates:
+            raise RuntimeError(
+                f"{collection_name} bevat meerdere providerrecords voor een borgpoging "
+                f"({len(duplicates)} groepsconflict(en) gevonden; geen records verwijderd). "
+                "Controleer het dossier voordat de unieke index wordt aangemaakt."
+            )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     superadmin_pin = _validated_superadmin_pin(os.environ.get("SUPERADMIN_PIN"))
     await _customer_display_routes.make_pairings_permanent()
+    await _diagnose_duplicate_deposit_provider_records(db)
     # ---------- Indexes ----------
     # Hot-path indexes voor snelle queries op alle collecties die de
     # app gebruikt. Worden bij elke startup idempotent gegarandeerd.
@@ -686,6 +945,12 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index("paid_at")
     await db.payments.create_index("receipt_number", unique=True)
     await db.payments.create_index([("company_id", 1), ("paid_at", -1)])
+    await db.pos_terminal_operations.create_index([("company_id", 1), ("obligation_id", 1)])
+    await db.pos_terminal_operations.create_index([("company_id", 1), ("tenant_id", 1)])
+    await db.pos_terminal_operations.create_index([("company_id", 1), ("connector_id", 1), ("mode", 1), ("_id", 1)])
+    await db.pos_terminal_operations.create_index([("company_id", 1), ("connector_id", 1), ("mode", 1), ("state", 1), ("_id", 1)])
+    await db.pos_invoice_preparations.create_index([("company_id", 1), ("invoice_id", 1)])
+    await db.pos_invoice_preparations.create_index([("company_id", 1), ("tenant_id", 1)])
     await db.payment_audit.create_index([("company_id", 1), ("at", -1)])
     await db.deposit_audit.create_index([("company_id", 1), ("at", -1)])
     await db.sms_history.create_index([("company_id", 1), ("created_at", -1)])
@@ -756,8 +1021,24 @@ async def lifespan(app: FastAPI):
     await db.kiosk_presence.delete_many({})
     await db.kiosk_print_log.create_index([("company_id", 1), ("printed_at", -1)])
     await db.kiosk_print_log.create_index([("company_id", 1), ("payment_id", 1)])
+    await db.kiosk_stripe_payments.create_index(
+        "payment_intent_id", unique=True, sparse=True,
+        name="unique_kiosk_stripe_payment_intent",
+    )
+    await db.kiosk_stripe_payments.create_index(
+        [("company_id", 1), ("tenant_id", 1), ("deposit_checkout_id", 1)],
+        unique=True,
+        partialFilterExpression={"deposit_checkout_id": {"$type": "string"}},
+        name="one_kiosk_stripe_record_per_deposit_checkout",
+    )
     await db.kiosk_mope_payments.create_index("payment_request_id", unique=True)
     await db.kiosk_mope_payments.create_index([("company_id", 1), ("tenant_id", 1)])
+    await db.kiosk_mope_payments.create_index(
+        [("company_id", 1), ("tenant_id", 1), ("deposit_checkout_id", 1)],
+        unique=True,
+        partialFilterExpression={"deposit_checkout_id": {"$type": "string"}},
+        name="one_kiosk_mope_record_per_deposit_checkout",
+    )
     await db.payments.create_index([("company_id", 1), ("kiosk_employee_id", 1), ("paid_at", -1)])
     await db.payment_plans.create_index([("company_id", 1), ("status", 1)])
     await db.payment_plans.create_index([("tenant_id", 1), ("status", 1)])
@@ -780,6 +1061,12 @@ async def lifespan(app: FastAPI):
     await db.kiosk_uni5pay_payments.create_index("id", unique=True)
     await db.kiosk_uni5pay_payments.create_index("mcht_order_no", unique=True)
     await db.kiosk_uni5pay_payments.create_index([("company_id", 1), ("tenant_id", 1)])
+    await db.kiosk_uni5pay_payments.create_index(
+        [("company_id", 1), ("tenant_id", 1), ("deposit_checkout_id", 1)],
+        unique=True,
+        partialFilterExpression={"deposit_checkout_id": {"$type": "string"}},
+        name="one_kiosk_uni5pay_record_per_deposit_checkout",
+    )
     await db.saas_mope_transactions.create_index("payment_request_id", unique=True)
     await db.landing_assets.create_index("id", unique=True)
     await db.saas_payment_plans.create_index([("company_id", 1), ("created_at", -1)])
@@ -1429,6 +1716,7 @@ async def _power_enforce_loop():
 
 
 app = FastAPI(title="Vastgoed Kiosk API", lifespan=lifespan)
+app.add_middleware(TrustedPosProxyMiddleware)
 
 @app.middleware("http")
 async def _protect_budgetsms_callback_query(request: Request, call_next):
@@ -1573,6 +1861,8 @@ async def _live_sync_broadcast(request: Request, call_next):
 
 api = APIRouter(prefix="/api")
 api.add_api_route("/payments/review-needed", payment_review_needed, methods=["GET"])
+api.add_api_route("/payments/pos-operations/{operation_id}/diagnostic", pos_invoice_review_diagnostic, methods=["GET"])
+api.add_api_route("/payments/invoice-creations/{tenant_id}/diagnostic", invoice_creation_review_diagnostic, methods=["GET"])
 
 
 # =====================================================================
@@ -9026,7 +9316,7 @@ async def tenant_portal_overview(tenant=Depends(get_tenant_session)):
 async def tenant_portal_payment_methods(tenant=Depends(get_tenant_session)):
     """Betaalmethodes voor de huurderkiosk; online betaalmethoden vereisen Professional."""
     from routes.company_stripe import _active, _cfg_doc
-    methods = [{"id": "pin", "label": "PIN", "sub": "Betaal met uw pinpas"}]
+    methods = [{"id": "pin", "label": "PIN", "sub": "Melding ter controle; pinautomaat niet aangesloten"}]
     company_id = tenant.get("company_id")
     if await _company_has_plan_feature(company_id, "allow_stripe"):
         try:
@@ -9084,6 +9374,8 @@ async def _tenant_consume_stripe(tenant: dict, pi_id: str, amount: float, *, bef
         {"payment_intent_id": pi_id, "tenant_id": tenant["id"], "company_id": tenant.get("company_id")}, {"_id": 0})
     if not tx:
         raise HTTPException(status_code=404, detail="Stripe-betaling niet gevonden")
+    if tx.get("deposit_checkout_id"):
+        raise HTTPException(status_code=409, detail="Deze betaling is bestemd voor een borg.")
     tx = await _refresh(tx)
     if tx["status"] != "paid":
         raise HTTPException(status_code=400, detail="Stripe-betaling is nog niet voltooid")
@@ -9943,11 +10235,19 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
         invoice_ids=body.invoice_ids,
     )
     payment_status = "pending_approval" if (needs_proof or body.method == "pin") else "approved"
-    doc = await _create_payment_doc(
-        pin, company_id=tenant.get("company_id"),
-        approved_by=tenant.get("name") or "Huurder Kiosk",
-        status=payment_status,
-    )
+    if pin.method in ("bank", "pin"):
+        async with _rent_checkout_routes.cash_payment_claims(pin, tenant["company_id"]) as reservations:
+            doc = await _create_payment_doc(
+                pin, company_id=tenant.get("company_id"),
+                approved_by=tenant.get("name") or "Huurder Kiosk",
+                status=payment_status, cash_reservations=reservations,
+            )
+    else:
+        doc = await _create_payment_doc(
+            pin, company_id=tenant.get("company_id"),
+            approved_by=tenant.get("name") or "Huurder Kiosk",
+            status=payment_status,
+        )
     # Voeg bewijs-metadata toe (bank)
     if needs_proof:
         await db.payments.update_one(
@@ -9982,12 +10282,12 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
     # Notify admins of the company about the self-service payment.
     try:
         if body.method == "pin":
-            await _notify_company_admins(
-                tenant.get("company_id"),
-                f"Pinbetaling wacht op goedkeuring · {enriched.get('currency', '')} {float(enriched.get('amount', 0)):,.2f}",
-                f"{enriched.get('tenant_name') or tenant.get('name')} via Huurder Kiosk — controleer de pinbetaling",
-                {"kind": "payment_pending", "url": "/admin/payments", "payment_id": enriched.get("id"), "badge_inc": 1},
+            title = f"PIN-melding ter controle · {enriched.get('currency', '')} {float(enriched.get('amount', 0)):,.2f}"
+            body_msg = (
+                f"{enriched.get('tenant_name') or tenant.get('name')} via Huurder Kiosk — "
+                "geen betaalbevestiging. Controleer de ontvangst vóór goedkeuring."
             )
+            kind = "payment_pending"
         elif needs_proof:
             method_label = "Bankoverschrijving"
             extra = ""
@@ -10002,7 +10302,8 @@ async def tenant_portal_create_payment(body: TenantPaymentIn, tenant=Depends(get
             kind = "payment"
         await _notify_company_admins(
             tenant.get("company_id"), title, body_msg,
-            {"kind": kind, "url": "/admin/payments", "payment_id": enriched.get("id"), "badge_inc": 1},
+            {"kind": kind, "url": "/admin/payments", "payment_id": enriched.get("id"), "badge_inc": 1,
+             **({"review_in_app": True} if body.method == "pin" else {})},
         )
     except Exception as e:
         print(f"[push] tenant-portal payment notify failed: {e}")
@@ -10137,56 +10438,140 @@ async def update_apartment(apt_id: str, body: ApartmentIn, user=Depends(get_curr
 
 @api.delete("/apartments/{apt_id}")
 async def delete_apartment(apt_id: str, user=Depends(get_current_user)):
-    apt = await db.apartments.find_one({"id": apt_id, **scope(user)}, {"_id": 0})
-    if not apt:
-        raise HTTPException(status_code=404, detail="Appartement niet gevonden")
-    if apt.get("tenant_id"):
-        await db.tenants.update_one({"id": apt["tenant_id"]}, {"$set": {"apartment_id": None}})
-    await db.apartments.delete_one({"id": apt_id})
+    await _release_apartment(apt_id, user, delete=True)
     return {"ok": True}
 
 
 @api.post("/apartments/{apt_id}/assign-tenant")
 async def assign_tenant(apt_id: str, body: dict, user=Depends(get_current_user)):
+    from deposit_checkout import transactions_available
+
     tenant_id = body.get("tenant_id")
-    if not tenant_id:
+    if not isinstance(tenant_id, str) or not tenant_id:
         raise HTTPException(status_code=400, detail="tenant_id is verplicht")
-    apt = await db.apartments.find_one({"id": apt_id, **scope(user)}, {"_id": 0})
-    if not apt:
-        raise HTTPException(status_code=404, detail="Appartement niet gevonden")
-    tenant = await db.tenants.find_one({"id": tenant_id, **scope(user)}, {"_id": 0})
-    if not tenant:
-        raise HTTPException(status_code=404, detail="Huurder niet gevonden")
-    if apt.get("tenant_id"):
-        await db.tenants.update_one({"id": apt["tenant_id"]}, {"$set": {"apartment_id": None}})
-    if tenant.get("apartment_id") and tenant["apartment_id"] != apt_id:
-        await db.apartments.update_one(
-            {"id": tenant["apartment_id"]},
-            {"$set": {"tenant_id": None, "status": "vacant"}},
+
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        apt = await db.apartments.find_one({"id": apt_id, **scope(user)}, {"_id": 0}, **opts)
+        if not apt:
+            raise HTTPException(status_code=404, detail="Appartement niet gevonden")
+        cid = apt.get("company_id")
+        tenant = await db.tenants.find_one({"id": tenant_id, "company_id": cid, **scope(user)}, {"_id": 0}, **opts)
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+        previous_id, occupied_id = tenant.get("apartment_id"), apt.get("tenant_id")
+        if previous_id == apt_id and occupied_id == tenant_id:
+            return
+        if occupied_id == tenant_id:
+            raise HTTPException(409, "De appartementkoppeling is onjuist. Controleer het dossier.")
+        displaced = None
+        if occupied_id:
+            displaced = await db.tenants.find_one(
+                {"id": occupied_id, "company_id": cid, "apartment_id": apt_id}, {"_id": 0}, **opts,
+            )
+            if not displaced:
+                raise HTTPException(409, "De appartementkoppeling is gewijzigd. Controleer het dossier.")
+        if previous_id and previous_id != apt_id:
+            previous = await db.apartments.find_one(
+                {"id": previous_id, "company_id": cid, "tenant_id": tenant_id}, {"_id": 0, "id": 1}, **opts,
+            )
+            if not previous:
+                raise HTTPException(409, "De huidige appartementkoppeling is gewijzigd. Controleer het dossier.")
+        if not _apartment_change_allowed(tenant) or (displaced and not _apartment_change_allowed(displaced)):
+            raise HTTPException(409, "De online borgverwerking is nog niet afgerond. Controleer het dossier.")
+        changed = await db.tenants.update_one(
+            {"id": tenant_id, "company_id": cid, "apartment_id": previous_id, **_apartment_deposit_guard()},
+            {"$set": {"apartment_id": apt_id}, "$inc": {"apartment_write_version": 1}}, **opts,
         )
-    await db.apartments.update_one(
-        {"id": apt_id}, {"$set": {"tenant_id": tenant_id, "status": "occupied"}}
-    )
-    await db.tenants.update_one({"id": tenant_id}, {"$set": {"apartment_id": apt_id}})
+        if not changed.matched_count:
+            raise HTTPException(409, "De huurder is gewijzigd of de online borgverwerking loopt nog.")
+        if displaced:
+            changed = await db.tenants.update_one(
+                {"id": occupied_id, "company_id": cid, "apartment_id": apt_id, **_apartment_deposit_guard()},
+                {"$set": {"apartment_id": None}}, **opts,
+            )
+            if not changed.matched_count:
+                raise HTTPException(409, "De huidige huurder is gewijzigd of de online borgverwerking loopt nog.")
+        if previous_id and previous_id != apt_id:
+            changed = await db.apartments.update_one(
+                {"id": previous_id, "company_id": cid, "tenant_id": tenant_id},
+                {"$set": {"tenant_id": None, "status": "vacant"}}, **opts,
+            )
+            if not changed.matched_count:
+                raise HTTPException(409, "Het huidige appartement is gewijzigd. Vernieuw het overzicht.")
+        changed = await db.apartments.update_one(
+            {"id": apt_id, "company_id": cid, "tenant_id": occupied_id},
+            {"$set": {"tenant_id": tenant_id, "status": "occupied"}}, **opts,
+        )
+        if not changed.matched_count:
+            raise HTTPException(409, "Het appartement is gewijzigd. Vernieuw het overzicht.")
+
+    if await transactions_available(db):
+        async with await db.client.start_session() as session:
+            await session.with_transaction(write)
+    else:
+        await write()
     return {"ok": True}
 
 
 @api.post("/apartments/{apt_id}/remove-tenant")
 async def remove_tenant(apt_id: str, user=Depends(get_current_user)):
-    apt = await db.apartments.find_one({"id": apt_id, **scope(user)}, {"_id": 0})
-    if not apt:
-        raise HTTPException(status_code=404, detail="Appartement niet gevonden")
-    if apt.get("tenant_id"):
-        await db.tenants.update_one(
-            {"id": apt["tenant_id"]}, {"$set": {"apartment_id": None}}
-        )
-    await db.apartments.update_one(
-        {"id": apt_id}, {"$set": {"tenant_id": None, "status": "vacant"}}
-    )
+    apt = await _release_apartment(apt_id, user)
     asyncio.create_task(_notify_kiosk_employees(
         apt.get("company_id"), "Appartement beschikbaar", f"Appartement {apt.get('number') or ''} is vrijgekomen.",
         {"kind": "apartment"}, category="apartments"))
     return {"ok": True}
+
+
+def _apartment_deposit_guard() -> dict:
+    return {"$or": [{"deposit_checkout": {"$exists": False}},
+                    {"deposit_checkout.status": "paid", "deposit_checkout.followup.invoice.state": "complete",
+                     "deposit_checkout.followup.invoice.sms_state": {"$ne": "sending"}}]}
+
+
+def _apartment_change_allowed(tenant: dict) -> bool:
+    if "deposit_checkout" not in tenant:
+        return True
+    checkout = tenant["deposit_checkout"]
+    if not isinstance(checkout, dict) or checkout.get("status") != "paid":
+        return False
+    followup = checkout.get("followup")
+    invoice = followup.get("invoice") if isinstance(followup, dict) else None
+    return isinstance(invoice, dict) and invoice.get("state") == "complete" and invoice.get("sms_state") != "sending"
+
+
+async def _release_apartment(apt_id: str, user: dict, *, delete: bool = False) -> dict:
+    from mongo_transactions import transactions_available
+
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        apt = await db.apartments.find_one({"id": apt_id, **scope(user)}, {"_id": 0}, **opts)
+        if not apt:
+            raise HTTPException(status_code=404, detail="Appartement niet gevonden")
+        cid, tenant_id = apt.get("company_id"), apt.get("tenant_id")
+        if tenant_id:
+            result = await db.tenants.update_one(
+                {"id": tenant_id, "company_id": cid, "apartment_id": apt_id,
+                 **_apartment_deposit_guard()},
+                {"$set": {"apartment_id": None}}, **opts,
+            )
+            if not result.matched_count:
+                raise HTTPException(409, "De koppeling is gewijzigd of de online borgverwerking is nog niet afgerond. Controleer het dossier.")
+        query = {"id": apt_id, "company_id": cid, "tenant_id": tenant_id}
+        if delete:
+            changed = await db.apartments.delete_one(query, **opts)
+            matched = changed.deleted_count
+        else:
+            changed = await db.apartments.update_one(query, {"$set": {"tenant_id": None, "status": "vacant"}}, **opts)
+            matched = changed.matched_count
+        if not matched:
+            raise HTTPException(409, "Het appartement is gewijzigd. Vernieuw het overzicht.")
+        return apt
+
+    if not await transactions_available(db):
+        return await write()
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(write)
 
 
 @api.get("/tenant-portal/lookup-apartment/{apt_id}")
@@ -10627,39 +11012,84 @@ async def get_tenant_credit_sources(tenant_id: str, user=Depends(get_current_use
 
 
 async def _link_tenant_apartment(cid: str, tenant_id: str, apartment_id: str) -> None:
-    await db.apartments.update_one({"id": apartment_id, "company_id": cid},
-                                   {"$set": {"tenant_id": tenant_id, "status": "occupied"}})
-    # Concept-contract automatisch aanmaken (idempotent per huurder+appartement).
+    from mongo_transactions import transactions_available
+
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        tenant = await db.tenants.find_one(
+            {"id": tenant_id, "company_id": cid, "apartment_id": apartment_id}, {"_id": 0}, **opts,
+        )
+        apt = await db.apartments.find_one(
+            {"id": apartment_id, "company_id": cid, "tenant_id": tenant_id}, {"_id": 0}, **opts,
+        )
+        if not tenant or not apt:
+            raise HTTPException(409, "De appartementkoppeling is gewijzigd. Controleer het dossier.")
+        if session is not None:
+            tenant_write = await db.tenants.update_one(
+                {"id": tenant_id, "company_id": cid, "apartment_id": apartment_id},
+                {"$inc": {"contract_write_version": 1}}, **opts,
+            )
+            apartment_write = await db.apartments.update_one(
+                {"id": apartment_id, "company_id": cid, "tenant_id": tenant_id},
+                {"$inc": {"contract_write_version": 1}}, **opts,
+            )
+            if not tenant_write.matched_count or not apartment_write.matched_count:
+                raise HTTPException(409, "De appartementkoppeling is gewijzigd. Controleer het dossier.")
+        checkout = tenant.get("deposit_checkout")
+        online_paid = (isinstance(checkout, dict) and checkout.get("status") == "paid"
+                       and checkout.get("apartment_id") == apartment_id)
+        if online_paid:
+            checkout_id = checkout.get("id")
+            deposit = await db.deposits.find_one({
+                "id": checkout_id, "company_id": cid, "tenant_id": tenant_id, "apartment_id": apartment_id,
+                "deposit_checkout_id": checkout_id, "status": "held",
+            }, {"_id": 0, "id": 1}, **opts)
+            if (not isinstance(checkout_id, str) or not checkout_id or checkout.get("deposit_id") != checkout_id
+                    or tenant.get("deposit_status") != "paid" or tenant.get("deposit_id") != checkout_id or not deposit):
+                raise HTTPException(409, "De online borgregistratie vereist controle.")
+        existing = await db.contracts.find_one(
+            {"tenant_id": tenant_id, "apartment_id": apartment_id, "company_id": cid}, {"_id": 0, "id": 1}, **opts,
+        )
+        if existing:
+            return
+        year = now_utc().year
+        seq = await _next_seq(f"contract_{year}", **opts)
+        company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1}, **opts)
+        settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "invoicing": 1}, **opts)
+        template = await _company_contract_template(cid, **opts)
+        await db.contracts.insert_one({
+            "id": new_id(), "company_id": cid, "contract_number": f"HC{year}-{seq:04d}",
+            "tenant_id": tenant_id, "apartment_id": apartment_id,
+            "start_date": iso(now_utc())[:10], "end_date": "",
+            "payment_day": _contract_payment_day((settings or {}).get("invoicing")),
+            "deposit_amount": float(apt.get("rent_amount") or 0),
+            "landlord": (company or {}).get("name") or "", "terms": "",
+            "status": "draft", "active": online_paid, "sign_token": secrets.token_urlsafe(24),
+            "signed_at": None, "signed_by": None, "signed_ip": None,
+            "created_at": iso(now_utc()), "auto_created_from_tenant": True,
+            **({("template_content" if template.get("content") is not None else "template_articles"):
+                (template["content"] if template.get("content") is not None else template["articles"]),
+                "template_version": template["version"]}
+               if template["version"] != "standaard" else {}),
+        }, **opts)
+
     try:
-        apt = await db.apartments.find_one({"id": apartment_id, "company_id": cid}, {"_id": 0})
-        existing = await db.contracts.find_one({"tenant_id": tenant_id, "apartment_id": apartment_id, "company_id": cid}, {"_id": 0, "id": 1})
-        if not existing and apt:
-            year = now_utc().year
-            seq = await _next_seq(f"contract_{year}")
-            company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1})
-            settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "invoicing": 1})
-            template = await _company_contract_template(cid)
-            await db.contracts.insert_one({
-                "id": new_id(), "company_id": cid, "contract_number": f"HC{year}-{seq:04d}",
-                "tenant_id": tenant_id, "apartment_id": apartment_id,
-                "start_date": iso(now_utc())[:10], "end_date": "",
-                "payment_day": _contract_payment_day((settings or {}).get("invoicing")),
-                "deposit_amount": float(apt.get("rent_amount") or 0),
-                "landlord": (company or {}).get("name") or "", "terms": "",
-                "status": "draft", "active": False, "sign_token": secrets.token_urlsafe(24),
-                "signed_at": None, "signed_by": None, "signed_ip": None,
-                "created_at": iso(now_utc()), "auto_created_from_tenant": True,
-                **({("template_content" if template.get("content") is not None else "template_articles"):
-                    (template["content"] if template.get("content") is not None else template["articles"]),
-                    "template_version": template["version"]}
-                   if template["version"] != "standaard" else {}),
-            })
-    except Exception as _e:  # noqa: BLE001
-        print(f"[auto-contract on tenant] create failed: {_e}")
+        if await transactions_available(db):
+            async with await db.client.start_session() as session:
+                await session.with_transaction(write)
+        else:
+            await write()
+    except HTTPException:
+        raise
+    except Exception as error:
+        _logging.exception("Conceptcontract niet bevestigd voor huurder %s", tenant_id)
+        raise HTTPException(502, "De huurder is gekoppeld, maar het contract is niet bevestigd. Controleer het dossier voordat u opnieuw probeert.") from error
 
 
 @api.post("/tenants", response_model=TenantOut)
 async def create_tenant(body: TenantIn, user=Depends(get_current_user)):
+    from mongo_transactions import transactions_available
+
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
@@ -10672,11 +11102,283 @@ async def create_tenant(body: TenantIn, user=Depends(get_current_user)):
     doc = {"id": new_id(), "company_id": cid, **payload, "created_at": iso(now_utc()),
            # Nieuwe huurder: eerst borg betalen, pas dan contract actief + facturen.
            "deposit_required": True, "deposit_status": "pending"}
-    await db.tenants.insert_one(doc)
-    doc.pop("_id", None)
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        if doc.get("apartment_id"):
+            claimed = await db.apartments.update_one(
+                {"id": doc["apartment_id"], "company_id": cid,
+                 "$or": [{"tenant_id": None}, {"tenant_id": ""}]},
+                {"$set": {"tenant_id": doc["id"], "status": "occupied"}}, **opts,
+            )
+            if not claimed.modified_count:
+                exists = await db.apartments.find_one({"id": doc["apartment_id"], "company_id": cid}, {"_id": 0, "id": 1}, **opts)
+                if not exists:
+                    raise HTTPException(404, "Appartement niet gevonden")
+                raise HTTPException(409, "Appartement is al bezet")
+        await db.tenants.insert_one(dict(doc), **opts)
+
+    if doc.get("apartment_id") and await transactions_available(db):
+        async with await db.client.start_session() as session:
+            await session.with_transaction(write)
+    else:
+        try:
+            await write()
+        except HTTPException:
+            raise
+        except Exception as error:
+            _logging.exception("Aanmaak huurder niet bevestigd: %s", doc["id"])
+            raise HTTPException(502, "De aanmaak van de huurder is niet bevestigd. Controleer het dossier voordat u opnieuw probeert.") from error
     if doc.get("apartment_id"):
         await _link_tenant_apartment(cid, doc["id"], doc["apartment_id"])
     return await _enrich_tenant(doc)
+
+
+class TransferredArrear(BaseModel):
+    period: str
+    amount: Decimal
+
+
+class TransferTenantIn(BaseModel):
+    request_id: uuid.UUID
+    tenant_id: Optional[str] = None
+    name: str = ""
+    phone: str = ""
+    email: str = ""
+    apartment_id: str
+    contract_start: str
+    contract_end: str = ""
+    billing_start: str
+    deposit_status: Literal["paid", "none", "pending"]
+    deposit_amount: Decimal = Decimal("0")
+    arrears: List[TransferredArrear] = Field(default_factory=list, max_length=120)
+    contract_missing: bool = False
+    contract_pdf_base64: Optional[str] = Field(default=None, max_length=7_000_000)
+
+
+def _transfer_month(value: str) -> str:
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value) or int(value[:4]) < 2000:
+        raise HTTPException(400, "Kies een geldige maand vanaf 2000.")
+    return value
+
+
+def _transfer_date(value: str, label: str) -> str:
+    try:
+        result = datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(400, f"Kies een geldige {label}.") from None
+    if result.isoformat() != value:
+        raise HTTPException(400, f"Kies een geldige {label}.")
+    return value
+
+
+def _transfer_amount(value: Decimal, *, positive: bool = False) -> float:
+    if not value.is_finite() or value < 0 or value > Decimal("999999999.99") or value != value.quantize(Decimal("0.01")):
+        raise HTTPException(400, "Vul een geldig bedrag met maximaal twee decimalen in.")
+    if positive and value <= 0:
+        raise HTTPException(400, "Een openstaande maand moet een bedrag groter dan nul hebben.")
+    return float(value)
+
+
+def _transfer_contract_pdf(encoded: str) -> bytes:
+    from binascii import Error as Base64Error
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+    try:
+        content = base64.b64decode(encoded, validate=True)
+        if not content.startswith(b"%PDF-") or len(content) > 5_000_000:
+            raise ValueError("invalid size or signature")
+        pdf = PdfReader(io.BytesIO(content), strict=True)
+        if pdf.is_encrypted or not pdf.pages:
+            raise ValueError("encrypted or empty")
+    except (ValueError, TypeError, Base64Error, PdfReadError, EOFError) as error:
+        raise HTTPException(400, "Upload een geldig, niet-beveiligd PDF-contract van maximaal 5 MB.") from error
+    return content
+
+
+@api.post("/tenants/transfer-existing")
+async def transfer_existing_tenant(body: TransferTenantIn, user=Depends(get_current_user)):
+    """Registreer een bestaande huur zonder eerdere betalingen opnieuw te boeken."""
+    cid = company_id_of(user)
+    if not cid or user.get("staff") or user.get("role") not in ("admin", "superadmin"):
+        raise HTTPException(403, "Alleen een beheerder kan huurders overzetten.")
+    request_hash = hashlib.sha256(body.model_dump_json().encode("utf-8")).hexdigest()
+    key = f"{cid}:{body.request_id}"
+    existing = await db.tenant_transfers.find_one({"id": key, "company_id": cid}, {"_id": 0})
+    if existing:
+        if existing["request_hash"] != request_hash:
+            raise HTTPException(409, "Deze overzetaanvraag bevat andere gegevens. Controleer de registratie.")
+        return existing["result"]
+    if not body.tenant_id and not body.name.strip():
+        raise HTTPException(400, "Vul de naam van de huurder in.")
+    start = _transfer_date(body.contract_start, "contractstartdatum")
+    end = _transfer_date(body.contract_end, "contracteinddatum") if body.contract_end else ""
+    if end and end < start:
+        raise HTTPException(400, "De contracteinddatum ligt vóór de startdatum.")
+    today = now_utc().date().isoformat()
+    if start > today:
+        raise HTTPException(400, "De contractstart mag niet in de toekomst liggen.")
+    billing_start = _transfer_month(body.billing_start)
+    if billing_start < start[:7]:
+        raise HTTPException(400, "De eerste factuurmaand ligt vóór de contractstart.")
+    if billing_start < today[:7]:
+        raise HTTPException(400, "Kies de huidige maand of een latere eerste factuurmaand. Vul eerdere openstaande maanden apart in.")
+    if end and billing_start > end[:7]:
+        raise HTTPException(400, "De eerste factuurmaand ligt na het contracteinde.")
+    deposit_amount = _transfer_amount(body.deposit_amount)
+    if body.deposit_status == "paid" and deposit_amount <= 0:
+        raise HTTPException(400, "Vul het eerder ontvangen borgbedrag in.")
+    if body.deposit_status == "none" and deposit_amount != 0:
+        raise HTTPException(400, "Bij geen borg moet het borgbedrag nul zijn.")
+    months = []
+    for row in body.arrears:
+        period = _transfer_month(row.period)
+        if period >= billing_start:
+            raise HTTPException(400, "Een oude achterstand moet vóór de eerste nieuwe factuurmaand liggen.")
+        if period < start[:7] or period > today[:7] or (end and period > end[:7]):
+            raise HTTPException(400, "Een openstaande maand moet binnen de bestaande contractperiode liggen en mag niet in de toekomst liggen.")
+        if period in months:
+            raise HTTPException(400, "Een maand mag maar één keer worden ingevoerd.")
+        _transfer_amount(row.amount, positive=True)
+        months.append(period)
+    if body.contract_missing == bool(body.contract_pdf_base64):
+        raise HTTPException(400, "Upload het bestaande contract of geef aan dat het niet beschikbaar is.")
+    pdf = await asyncio.to_thread(_transfer_contract_pdf, body.contract_pdf_base64) if body.contract_pdf_base64 else None
+    if not body.tenant_id:
+        await _enforce_count_limit(cid, "tenants", "max_tenants", "huurders")
+    tenant_id = body.tenant_id or new_id()
+    contract_id = new_id()
+    deposit_id = new_id() if body.deposit_status == "paid" else None
+    now = iso(now_utc())
+    actor = user.get("id") or user.get("sub")
+    actor_name = user.get("name") or user.get("email") or "Beheerder"
+    result = {"tenant_id": tenant_id, "contract_id": contract_id, "apartment_id": body.apartment_id}
+
+    async def write(session):
+        prior = await db.tenant_transfers.find_one({"id": key, "company_id": cid}, session=session)
+        if prior:
+            if prior["request_hash"] != request_hash:
+                raise HTTPException(409, "Deze overzetaanvraag bevat andere gegevens.")
+            return prior["result"]
+        apt = await db.apartments.find_one({"id": body.apartment_id, "company_id": cid}, session=session)
+        if not apt:
+            raise HTTPException(404, "Appartement niet gevonden.")
+        if body.tenant_id:
+            tenant = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, session=session)
+            if not tenant or tenant.get("apartment_id") != body.apartment_id or tenant.get("deposit_status") != "pending":
+                raise HTTPException(409, "Alleen een gekoppelde huurder met een nog niet geregistreerde borg kan worden overgezet.")
+            if "deposit_checkout" in tenant and (tenant.get("deposit_checkout") or {}).get("status") != "paid":
+                raise HTTPException(409, "Voor deze huurder loopt een online borgbetaling. Controleer eerst de betaalstatus.")
+            if apt.get("tenant_id") != tenant_id:
+                raise HTTPException(409, "De koppeling met het appartement is gewijzigd.")
+            if await db.deposits.find_one({"company_id": cid, "tenant_id": tenant_id}, session=session):
+                raise HTTPException(409, "Deze huurder heeft al een borgregistratie. Controleer het dossier.")
+            if await db.invoices.find_one({"company_id": cid, "tenant_id": tenant_id}, session=session):
+                raise HTTPException(409, "Deze huurder heeft al facturen. Controleer het dossier voordat u overzet.")
+            if await db.payments.find_one({"company_id": cid, "tenant_id": tenant_id}, session=session):
+                raise HTTPException(409, "Deze huurder heeft al betalingen of tegoed. Controleer het dossier voordat u overzet.")
+            contracts = await db.contracts.find({"company_id": cid, "tenant_id": tenant_id}, session=session).to_list(2)
+            if any(c.get("status") != "draft" or c.get("signed_at") or not c.get("auto_created_from_tenant") for c in contracts) or len(contracts) > 1:
+                raise HTTPException(409, "Deze huurder heeft al een contract. Controleer het dossier.")
+            if contracts:
+                await db.contracts.delete_one({"_id": contracts[0]["_id"]}, session=session)
+        else:
+            claim = await db.apartments.update_one(
+                {"_id": apt["_id"], "company_id": cid,
+                 "$or": [{"tenant_id": None}, {"tenant_id": ""}, {"tenant_id": {"$exists": False}}]},
+                {"$set": {"tenant_id": tenant_id, "status": "occupied"}}, session=session,
+            )
+            if claim.modified_count != 1:
+                raise HTTPException(409, "Dit appartement is al bezet.")
+            tenant = {
+                "id": tenant_id, "company_id": cid, "name": body.name.strip(),
+                "phone": body.phone.strip(), "phone_digits": "".join(c for c in body.phone if c.isdigit()),
+                "email": body.email.strip().lower(), "apartment_id": body.apartment_id, "created_at": now,
+            }
+            await db.tenants.insert_one(tenant, session=session)
+        fields = {
+            "deposit_required": body.deposit_status != "none",
+            "deposit_status": "paid" if body.deposit_status == "paid" else "pending" if body.deposit_status == "pending" else None,
+            "billing_start_period": billing_start,
+            "transferred_at": now,
+        }
+        if deposit_id:
+            fields["deposit_id"] = deposit_id
+        tenant_update = await db.tenants.update_one(
+            {"id": tenant_id, "company_id": cid,
+             "$or": [{"deposit_checkout": {"$exists": False}}, {"deposit_checkout.status": "paid"}],
+             **({"deposit_status": "pending", "apartment_id": body.apartment_id} if body.tenant_id else {})},
+            {"$set": fields, "$inc": {"invoice_write_version": 1}}, session=session,
+        )
+        if not tenant_update.matched_count:
+            raise HTTPException(409, "De huurder is gewijzigd of er loopt een online borgbetaling. Controleer het dossier.")
+        currency = apt.get("currency") or "SRD"
+        if deposit_id:
+            deposit = {
+                "id": deposit_id, "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+                "amount": deposit_amount, "currency": currency, "method": "overgezet", "status": "held",
+                "cash_excluded": True, "created_at": now, "created_by": actor, "created_by_name": actor_name,
+                "note": "Borg ontvangen vóór overstap naar SuriRent.",
+                "cash_status_history": [{"excluded": True, "before_excluded": True, "changed_at": now,
+                                         "changed_by": actor, "changed_by_name": actor_name,
+                                         "amount": deposit_amount, "currency": currency}],
+            }
+            deposit_audit.record_creation(deposit, actor, actor_name)
+            await db.deposits.insert_one(deposit, session=session)
+        contract = {
+            "id": contract_id, "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+            "contract_number": f"OVER-{body.request_id}", "start_date": start, "end_date": end,
+            "deposit_amount": deposit_amount, "status": "active", "active": body.deposit_status != "pending", "sign_token": None,
+            "signed_at": None, "created_at": now, "imported_document": True, "document_missing": pdf is None,
+        }
+        await db.contracts.insert_one(contract, session=session)
+        if pdf is not None:
+            await db.imported_contract_documents.insert_one(
+                {"_id": contract_id, "id": contract_id, "company_id": cid,
+                 "pdf_base64": base64.b64encode(pdf).decode("ascii")}, session=session,
+            )
+        for index, row in enumerate(body.arrears):
+            year, month = map(int, row.period.split("-"))
+            date = f"{row.period}-01"
+            await db.invoices.insert_one({
+                "id": new_id(), "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+                "invoice_number": f"OVER-{body.request_id}-{index + 1}",
+                "amount": _transfer_amount(row.amount, positive=True), "currency": currency,
+                "period_month": month, "period_year": year, "invoice_date": date, "due_date": date,
+                "status": "open", "paid_amount": 0.0, "created_at": now,
+                "is_historical": True, "description": "Openstaand bij overstap",
+            }, session=session)
+        if billing_start == today[:7] and body.deposit_status != "pending":
+            from pymongo import ReturnDocument
+            year, month = map(int, billing_start.split("-"))
+            settings = await db.company_settings.find_one({"company_id": cid}, session=session) or {}
+            invoice_date, due_date = _compute_invoice_dates(month, year, settings.get("invoicing") or {})
+            counter = await db.counters.find_one_and_update(
+                {"_id": f"invoice_{year}"}, {"$inc": {"seq": 1}}, upsert=True,
+                return_document=ReturnDocument.AFTER, session=session,
+            )
+            await db.invoices.insert_one({
+                "id": new_id(), "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+                "invoice_number": f"F{year}-{counter['seq']:05d}",
+                "amount": apt.get("rent_amount", 0), "currency": currency, "paid_amount": 0.0,
+                "period_month": month, "period_year": year, "invoice_date": invoice_date,
+                "due_date": due_date, "status": "open", "created_at": now,
+            }, session=session)
+        await db.tenant_transfers.insert_one(
+            {"_id": key, "id": key, "company_id": cid, "request_hash": request_hash, "result": result,
+             "created_at": now, "created_by": actor}, session=session,
+        )
+        return result
+
+    try:
+        async with await client.start_session() as session:
+            outcome = await session.with_transaction(write)
+    except DuplicateKeyError:
+        existing = await db.tenant_transfers.find_one({"id": key, "company_id": cid}, {"_id": 0})
+        if not existing or existing["request_hash"] != request_hash:
+            raise HTTPException(409, "De overzetting is gewijzigd. Controleer het dossier.") from None
+        outcome = existing["result"]
+    await _kiosk_overview_invalidate(cid, tenant_id)
+    return outcome
 
 
 @api.put("/tenants/{tenant_id}", response_model=TenantOut)
@@ -10694,7 +11396,8 @@ async def update_tenant(tenant_id: str, body: TenantIn, user=Depends(get_current
         raise HTTPException(status_code=409, detail="Een appartement wijzigen kan niet via dit formulier. Gebruik de vertrek- en koppelprocedure.")
     payload["apartment_id"] = current_apartment
     res = await db.tenants.find_one_and_update(
-        {"id": tenant_id, **scope(user), "apartment_id": current_apartment}, {"$set": payload},
+        {"id": tenant_id, **scope(user), "apartment_id": current_apartment,
+         "deposit_checkout.followup.invoice.sms_state": {"$ne": "sending"}}, {"$set": payload},
         projection={"_id": 0}, return_document=ReturnDocument.AFTER,
     )
     if not res:
@@ -10707,11 +11410,19 @@ async def delete_tenant(tenant_id: str, user=Depends(get_current_user)):
     t = await db.tenants.find_one({"id": tenant_id, **scope(user)}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+    deleted = await db.tenants.delete_one({
+        "id": tenant_id, **scope(user), "apartment_id": t.get("apartment_id"),
+        "$or": [{"deposit_checkout": {"$exists": False}},
+                {"deposit_checkout.status": "paid", "deposit_checkout.followup.invoice.state": "complete",
+                 "deposit_checkout.followup.invoice.sms_state": {"$ne": "sending"}}],
+    })
+    if not deleted.deleted_count:
+        raise HTTPException(status_code=409, detail="De huurder is gewijzigd of er loopt een online borgbetaling. Controleer het dossier.")
     if t.get("apartment_id"):
         await db.apartments.update_one(
-            {"id": t["apartment_id"]}, {"$set": {"tenant_id": None, "status": "vacant"}}
+            {"id": t["apartment_id"], "company_id": t["company_id"], "tenant_id": tenant_id},
+            {"$set": {"tenant_id": None, "status": "vacant"}},
         )
-    await db.tenants.delete_one({"id": tenant_id})
     return {"ok": True}
 
 
@@ -11680,12 +12391,191 @@ async def _invoice_currently_paid(invoice_id: str, exclude_payment_id: Optional[
     return round(total + 1e-9, 2)
 
 
+async def _deposit_invoice_has_unsettled_plan(
+    invoice_id: str, company_id: Optional[str] = None, tenant_id: Optional[str] = None,
+) -> bool:
+    query = {"invoice_ids": invoice_id, "status": {"$nin": ["completed", "cancelled"]}}
+    if company_id:
+        query["company_id"] = company_id
+    if tenant_id:
+        query["tenant_id"] = tenant_id
+    return bool(await db.payment_plans.find_one(query, {"_id": 1}))
+
+
+async def _ensure_deposit_invoice_has_no_unsettled_plan(
+    invoice_id: str, company_id: Optional[str] = None, tenant_id: Optional[str] = None,
+) -> None:
+    if company_id is None or tenant_id is None:
+        invoice = await db.invoices.find_one(
+            {"id": invoice_id},
+            {"_id": 0, "company_id": 1, "tenant_id": 1},
+        )
+        if invoice:
+            company_id = invoice.get("company_id")
+            tenant_id = invoice.get("tenant_id")
+    if await _deposit_invoice_has_unsettled_plan(invoice_id, company_id, tenant_id):
+        await _deposit_credit_plan_preflight(invoice_id, company_id, tenant_id)
+
+
+async def _deposit_credit_plan_preflight(
+    invoice_id: str, company_id: str, tenant_id: str,
+) -> list:
+    """Fail-safe preflight before applying tenant credit to a deposit invoice.
+    Completed/cancelled plans are ignored. Any active plan with unclear identity,
+    an existing plan/payment claim, invalid installments or a foreign link blocks.
+    """
+    invoice_rows = await db.invoices.find(
+        {"id": invoice_id, "company_id": company_id, "tenant_id": tenant_id},
+        {"_id": 1, "id": 1, "company_id": 1, "tenant_id": 1, "amount": 1,
+         "amount_due": 1, "paid_amount": 1, "currency": 1},
+    ).limit(2).to_list(2)
+    if len(invoice_rows) != 1:
+        raise HTTPException(409, "De borgfactuur is niet uniek of sluit niet aan bij dit dossier.")
+
+    plans = await db.payment_plans.find(
+        {"invoice_ids": invoice_id, "company_id": company_id, "tenant_id": tenant_id,
+         "status": {"$nin": ["completed", "cancelled"]}},
+        {"_id": 1, "id": 1, "company_id": 1, "tenant_id": 1, "currency": 1,
+         "status": 1, "invoice_ids": 1, "payment_claim_id": 1,
+         "payment_claim_state": 1, "total_amount": 1},
+    ).limit(101).to_list(101)
+    if len(plans) > 100:
+        raise HTTPException(409, "Te veel gekoppelde regelingen vereisen handmatige controle.")
+
+    safe = []
+    for plan in plans:
+        plan_id = plan.get("id")
+        if plan.get("status") != "active" or not isinstance(plan_id, str) or not plan_id:
+            raise HTTPException(409, "Een gekoppelde betalingsregeling heeft een onzekere status.")
+        if plan.get("payment_claim_id") or plan.get("payment_claim_state"):
+            raise HTTPException(409, "Een gekoppelde betalingsregeling wordt verwerkt.")
+        plan_rows = await db.payment_plans.find(
+            {"id": plan_id, "company_id": company_id, "tenant_id": tenant_id},
+            {"_id": 1},
+        ).limit(2).to_list(2)
+        if len(plan_rows) != 1:
+            raise HTTPException(409, "Een gekoppelde betalingsregeling is niet uniek.")
+        linked_ids = plan.get("invoice_ids")
+        if not isinstance(linked_ids, list) or invoice_id not in linked_ids:
+            raise HTTPException(409, "De koppeling van een betalingsregeling vereist controle.")
+        linked_invoices = await db.invoices.find(
+            {"id": {"$in": [value for value in linked_ids if isinstance(value, str)]}},
+            {"_id": 1, "id": 1, "company_id": 1, "tenant_id": 1},
+        ).to_list(101)
+        if len(linked_invoices) != len(set(linked_ids)):
+            raise HTTPException(409, "De gekoppelde facturen zijn niet uniek.")
+        if any(row.get("company_id") != company_id or row.get("tenant_id") != tenant_id
+               for row in linked_invoices):
+            raise HTTPException(409, "De gekoppelde facturen horen niet bij dit bedrijf en deze huurder.")
+        installments = await db.payment_plan_installments.find(
+            {"plan_id": plan_id, "company_id": company_id},
+            {"_id": 1, "id": 1, "plan_id": 1, "company_id": 1, "sequence": 1,
+             "amount": 1, "status": 1, "original_amount": 1},
+        ).sort("sequence", 1).to_list(501)
+        if not installments or len(installments) > 500:
+            raise HTTPException(409, "De termijnen van een betalingsregeling vereisen controle.")
+        sequences = [row.get("sequence") for row in installments]
+        if (len(sequences) != len(set(sequences))
+                or any(type(sequence) is not int or sequence < 1 for sequence in sequences)):
+            raise HTTPException(409, "De termijnen van een betalingsregeling zijn niet uniek.")
+        if any(row.get("status") not in {"pending", "paid", "cancelled", "pending_payment"}
+               or row.get("company_id") != company_id
+               for row in installments):
+            raise HTTPException(409, "Een termijn heeft een onzekere status.")
+        if any(row.get("status") == "pending_payment" for row in installments):
+            raise HTTPException(409, "Een termijn wordt momenteel betaald.")
+        safe.append(plan)
+    return safe
+
+
+async def _sync_deposit_credit_plan_installments(
+    invoice_id: str, company_id: str, tenant_id: str,
+) -> None:
+    plans = await _deposit_credit_plan_preflight(invoice_id, company_id, tenant_id)
+    for plan in plans:
+        plan_id = plan["id"]
+        linked_ids = [value for value in (plan.get("invoice_ids") or []) if isinstance(value, str)]
+        open_amount = 0.0
+        async for invoice in db.invoices.find(
+            {"id": {"$in": linked_ids}, "company_id": company_id, "tenant_id": tenant_id},
+            {"_id": 0, "amount": 1, "amount_due": 1, "paid_amount": 1},
+        ):
+            amount = invoice.get("amount_due")
+            if amount is None:
+                amount = invoice.get("amount") or 0
+            open_amount += max(
+                0.0,
+                float(amount or 0) - float(invoice.get("paid_amount") or 0),
+            )
+        open_amount = round(open_amount + 1e-9, 2)
+
+        pending = await db.payment_plan_installments.find(
+            {"plan_id": plan_id, "company_id": company_id, "status": "pending"},
+            {"_id": 1, "id": 1, "amount": 1, "original_amount": 1},
+        ).sort("sequence", 1).to_list(500)
+        pending_total = sum(float(row.get("amount") or 0) for row in pending)
+        covered = max(0.0, round(pending_total - open_amount + 1e-9, 2))
+        for row in pending:
+            amount = round(float(row.get("amount") or 0) + 1e-9, 2)
+            if amount <= covered + 0.01:
+                await db.payment_plan_installments.update_one(
+                    {"_id": row["_id"], "plan_id": plan_id, "company_id": company_id,
+                     "status": "pending", "amount": row.get("amount")},
+                    {"$set": {"status": "paid", "paid_at": iso(now_utc()),
+                              "paid_from_deposit_credit": True}},
+                )
+                covered = round(covered - amount + 1e-9, 2)
+
+        remaining = await db.payment_plan_installments.find(
+            {"plan_id": plan_id, "company_id": company_id, "status": "pending"},
+            {"_id": 1, "id": 1, "amount": 1, "original_amount": 1},
+        ).sort("sequence", 1).to_list(500)
+        if open_amount <= 0.01:
+            if remaining:
+                await db.payment_plan_installments.update_many(
+                    {"_id": {"$in": [row["_id"] for row in remaining]},
+                     "plan_id": plan_id, "company_id": company_id, "status": "pending"},
+                    {"$set": {"status": "cancelled", "cancelled_at": iso(now_utc()),
+                              "cancelled_reason": "invoice_fully_paid"}},
+                )
+            await db.payment_plans.update_one(
+                {"_id": plan["_id"], "id": plan_id, "company_id": company_id,
+                 "tenant_id": tenant_id, "status": "active"},
+                {"$set": {"status": "completed", "completed_at": iso(now_utc())}},
+            )
+            continue
+
+        count = len(remaining)
+        if count:
+            per = round(open_amount / count + 1e-9, 2)
+            running = 0.0
+            for index, row in enumerate(remaining):
+                if index < count - 1:
+                    new_amount = per
+                    running = round(running + per, 2)
+                else:
+                    new_amount = round(open_amount - running + 1e-9, 2)
+                current = round(float(row.get("amount") or 0) + 1e-9, 2)
+                if abs(new_amount - current) < 0.01:
+                    continue
+                update = {"amount": new_amount, "redistributed_at": iso(now_utc())}
+                if row.get("original_amount") is None:
+                    update["original_amount"] = current
+                await db.payment_plan_installments.update_one(
+                    {"_id": row["_id"], "plan_id": plan_id, "company_id": company_id,
+                     "status": "pending", "amount": row.get("amount")},
+                    {"$set": update},
+                )
+
+
 async def _apply_payment_to_invoice(invoice_id: str, amount: float,
                                     payment_id: Optional[str] = None,
                                     paid_at: Optional[str] = None,
                                     method: Optional[str] = None,
                                     receipt_number: Optional[str] = None,
-                                    reservation_id: Optional[str] = None) -> dict:
+                                    reservation_id: Optional[str] = None,
+                                    invoice_guard: Optional[dict] = None,
+                                    payment_guard: Optional[dict] = None) -> dict:
     """Past `amount` toe op factuur:
        • paid_amount += amount (cumulatief — meerdere partial-payments mogelijk)
        • status → 'paid' wanneer paid_amount >= 100% van het factuurbedrag
@@ -11700,18 +12590,28 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
     kon een 7750 payment op 2 verschillende facturen elk 7750 optellen
     → totaal 15500 gecrediteerd — nu onmogelijk.
     """
-    inv = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
+    invoice_query = {"id": invoice_id, **(invoice_guard or {})}
+    inv = await db.invoices.find_one(invoice_query, {"_id": 0})
     if not inv:
+        if invoice_guard is not None:
+            raise HTTPException(status_code=409, detail="Factuur is gewijzigd; de betaling vereist controle.")
         return {}
     if inv.get("rent_checkout_reservation") and inv["rent_checkout_reservation"] != reservation_id:
         raise HTTPException(status_code=409, detail="Voor deze factuur loopt al een online betaling. Betaal niet opnieuw.")
     reservation_filter = [{"rent_checkout_reservation": {"$exists": False}}]
     if reservation_id:
         reservation_filter.append({"rent_checkout_reservation": reservation_id})
+    payment_query = {"id": payment_id, **(payment_guard or {})}
+    if payment_guard is not None and not await db.payments.find_one(payment_query, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="Tegoed is gewijzigd; de betaling vereist controle.")
+    if invoice_guard is not None:
+        await _ensure_deposit_invoice_has_no_unsettled_plan(
+            invoice_id, inv.get("company_id"), inv.get("tenant_id"),
+        )
     # Idempotency guard: is deze payment_id + invoice_id combinatie al toegepast?
     if payment_id:
         existing_pay = await db.payments.find_one(
-            {"id": payment_id, "allocations.invoice_id": invoice_id},
+            {**payment_query, "allocations.invoice_id": invoice_id},
             {"_id": 0, "id": 1, "allocations": 1},
         )
         if existing_pay:
@@ -11721,6 +12621,8 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
                 None,
             )
             if already:
+                if payment_guard is not None:
+                    raise HTTPException(status_code=409, detail="De factuurtoewijzing vereist controle.")
                 print(
                     f"[apply] SKIP dubbele allocatie payment={payment_id[:8]} "
                     f"→ invoice={invoice_id[:8]} (al toegepast met "
@@ -11736,7 +12638,7 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
         else:
             base = max(0.0, await _invoice_currently_paid(invoice_id) - float(amount or 0))
         migrated = await db.invoices.update_one(
-            {"id": invoice_id, "paid_amount": None, "$or": reservation_filter},
+            {**invoice_query, "paid_amount": None, "$or": reservation_filter},
             {"$set": {"paid_amount": round(base, 2)}},
         )
         if not migrated.modified_count:
@@ -11759,7 +12661,7 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
         # naar "paid" zodra cumulatief ≥ 100% van het factuurbedrag binnen is.
         update["status"] = "partial"
     changed = await db.invoices.update_one(
-        {"id": invoice_id, "paid_amount": inv["paid_amount"], "amount": inv.get("amount"),
+        {**invoice_query, "paid_amount": inv["paid_amount"], "amount": inv.get("amount"),
          "amount_due": inv.get("amount_due"), "status": inv.get("status"),
          "archived": inv.get("archived"), "$or": reservation_filter}, {"$set": update},
     )
@@ -11772,7 +12674,7 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
     # niet bestaat, wat we al hebben gecontroleerd).
     if payment_id:
         try:
-            payment_before = await db.payments.find_one({"id": payment_id}, {"_id": 0})
+            payment_before = await db.payments.find_one(payment_query, {"_id": 0})
             if not payment_before:
                 raise RuntimeError("Betalingsdocument voor allocatie ontbreekt")
             allocation = {
@@ -11791,7 +12693,7 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
                 changes={"allocations": [*(payment_before.get("allocations") or []), allocation]},
             )
             tracking_query = {
-                "id": payment_id,
+                **payment_query,
                 "allocations.invoice_id": {"$ne": invoice_id},
             }
             if payment_before.get("company_id"):
@@ -11812,10 +12714,15 @@ async def _apply_payment_to_invoice(invoice_id: str, amount: float,
     # Sync eventueel gekoppelde betalingsregelingen (FIFO installments) met
     # de nieuwe paid_amount. Idempotent — kan meerdere keren aangeroepen worden
     # zonder installments dubbel te markeren.
-    try:
-        await _sync_plan_installments_with_invoice(invoice_id)
-    except Exception as e:  # noqa: BLE001
-        print(f"[invoice.apply] plan-sync failed for {invoice_id}: {e}")
+    if invoice_guard is not None:
+        await _ensure_deposit_invoice_has_no_unsettled_plan(
+            invoice_id, inv.get("company_id"), inv.get("tenant_id"),
+        )
+    else:
+        try:
+            await _sync_plan_installments_with_invoice(invoice_id)
+        except Exception as e:  # noqa: BLE001
+            print(f"[invoice.apply] plan-sync failed for {invoice_id}: {e}")
     return inv
 
 
@@ -12047,6 +12954,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     #  • Bij pending_approval: koppelen we NIET automatisch — pas bij goedkeuring.
     matched_invoice = None
     auto_invoice_created = False
+    credit_for_settled_period = False
     explicit_invoice_ids = list(body.invoice_ids or [])
     if body.category in ("huur", "vooruitbetaling") and status == "approved":
         inv_q = {"tenant_id": body.tenant_id, "status": {"$nin": ["paid", "archived"]}}
@@ -12098,6 +13006,9 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
             _now = now_utc()
             period_m = body.period_month or _now.month
             period_y = body.period_year or _now.year
+            if (tenant.get("billing_start_period")
+                    and f"{period_y:04d}-{period_m:02d}" < tenant["billing_start_period"]):
+                raise HTTPException(400, "Voor deze maand is geen overgezette factuur geregistreerd. Controleer eerst de oude achterstand.")
             # Voorkom race: check nog een keer of de factuur intussen is
             # aangemaakt (bijv. door dubbele kiosk-tap).
             existing_period = await db.invoices.find_one(
@@ -12128,13 +13039,31 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                             "created_at": iso(now_utc()),
                             "auto_created_from_payment": True,
                         }
-                        await db.invoices.insert_one(new_inv)
-                        new_inv.pop("_id", None)
-                        matched_invoice = new_inv
-                        auto_invoice_created = True
+                        matched_invoice, auto_invoice_created = await _insert_invoice_safely(
+                            new_inv, duplicate_query={
+                                "tenant_id": body.tenant_id, "period_month": period_m, "period_year": period_y,
+                                **({"company_id": company_id} if company_id else {}),
+                            },
+                        )
+                    except InvoiceCreationBlocked:
+                        raise
                     except Exception as _e:  # noqa: BLE001
                         # Best-effort — betaling gaat sowieso door. Log alleen.
                         print(f"[auto-invoice on payment] create failed: {_e}")
+                    else:
+                        if not auto_invoice_created:
+                            invoice_amount = float(
+                                matched_invoice.get("amount_due")
+                                if matched_invoice.get("amount_due") is not None
+                                else matched_invoice.get("amount") or 0
+                            )
+                            paid = matched_invoice.get("paid_amount")
+                            if (matched_invoice.get("archived")
+                                    or matched_invoice.get("status") in {"archived", "cancelled", "void"}
+                                    or (matched_invoice.get("status") == "paid"
+                                        and (paid is None or float(paid) >= invoice_amount - 0.005))):
+                                matched_invoice = None
+                                credit_for_settled_period = True
     reservation_id = (bank_statement_metadata or {}).get("rent_checkout_id")
     if explicit_invoice_ids:
         selected = await db.invoices.find({
@@ -12190,9 +13119,12 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     # logica zet dan zelf `credit_remaining` als er nog iets overblijft.
     # Zijn expliciet geselecteerde huurfacturen intussen voldaan, dan blijft
     # ook die betaling krediet in plaats van een nieuwe factuur te maken.
-    if status == "approved" and not matched_invoice and body.category == "vooruitbetaling" and not explicit_invoice_ids:
+    if (status == "approved" and not matched_invoice and not explicit_invoice_ids
+            and (body.category == "vooruitbetaling" or credit_for_settled_period)):
         doc["credit_remaining"] = float(body.amount or 0)
         doc["credit_applied_at"] = None
+        if credit_for_settled_period:
+            doc["credit_origin"] = "overflow"
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
     doc["created_at"] = iso(now_utc())
@@ -12503,7 +13435,7 @@ async def _claim_invoice_changes(company_id: str, invoice_ids: list, plan_ids: l
                 raise HTTPException(409, "De factuur is gewijzigd of er loopt een betaling. Probeer later opnieuw.")
         yield claim
     except BaseException as error:
-        if claim["started"]:
+        if claim["started"] or claim.get("retain_on_error"):
             retain = True
             for invoice_id in claimed_invoices:
                 try:
@@ -12529,7 +13461,7 @@ async def _claim_invoice_changes(company_id: str, invoice_ids: list, plan_ids: l
                     )
                 except Exception:
                     _logging.exception("Markeren betalingscorrectie voor controle mislukt: %s", payment_id)
-            if isinstance(error, Exception):
+            if claim["started"] and isinstance(error, Exception):
                 raise HTTPException(502, "De wijziging is mogelijk gedeeltelijk uitgevoerd en vereist controle. Probeer niet opnieuw.") from error
         raise
     finally:
@@ -12566,6 +13498,57 @@ async def _claim_invoice_changes(company_id: str, invoice_ids: list, plan_ids: l
                 cleanup_errors.append(error)
         if cleanup_errors:
             raise HTTPException(502, "De wijziging of reservering vereist controle. Probeer niet opnieuw.") from cleanup_errors[0]
+
+
+@asynccontextmanager
+async def _claim_deposit_invoice_plan_links(company_id: str, tenant_id: str, invoice_ids: list):
+    rows = await db.invoices.find(
+        {"id": {"$in": list(set(invoice_ids))}},
+        {"id": 1, "company_id": 1, "tenant_id": 1, "deposit_checkout_id": 1},
+    ).to_list(None)
+    deposit_rows = [row for row in rows if row.get("deposit_checkout_id") is not None]
+    if not deposit_rows:
+        yield {"started": False, "deposit_invoice_ids": []}
+        return
+    deposit_ids = {row["id"] for row in deposit_rows}
+    if (any(row.get("company_id") != company_id or row.get("tenant_id") != tenant_id for row in deposit_rows)
+            or sum(row.get("id") in deposit_ids for row in rows) != len(deposit_ids)):
+        raise HTTPException(409, "De borgfactuurkoppeling is onduidelijk en vereist controle.")
+    async with _claim_invoice_changes(
+        company_id, list(deposit_ids), operation="betalingsregeling aanmaken",
+    ) as claim:
+        claim["deposit_invoice_ids"] = list(deposit_ids)
+        for row in deposit_rows:
+            current = await db.invoices.find_one({
+                "_id": row["_id"], "id": row["id"], "company_id": company_id, "tenant_id": tenant_id,
+                "deposit_checkout_id": row["deposit_checkout_id"], "rent_checkout_reservation": claim["id"],
+            }, {"_id": 1})
+            if not current:
+                raise HTTPException(409, "De borgfactuur is gewijzigd en vereist controle.")
+        yield claim
+
+
+async def _create_payment_plan_with_deposit_guard(plan: dict, installments: list) -> None:
+    async with _claim_deposit_invoice_plan_links(
+        plan["company_id"], plan["tenant_id"], plan["invoice_ids"],
+    ) as claim:
+        if claim["deposit_invoice_ids"]:
+            from deposit_checkout import transactions_available
+
+            if not await transactions_available(db):
+                raise HTTPException(503, "De betalingsregeling kan nu niet veilig worden aangemaakt.")
+            async with await db.client.start_session() as session:
+                async def write(transaction):
+                    await db.payment_plans.insert_one({**plan}, session=transaction)
+                    for installment in installments:
+                        await db.payment_plan_installments.insert_one({**installment}, session=transaction)
+
+                claim["started"] = True
+                await session.with_transaction(write)
+        else:
+            await db.payment_plans.insert_one({**plan})
+            for installment in installments:
+                await db.payment_plan_installments.insert_one({**installment})
 
 
 @api.delete("/payments/{payment_id}")
@@ -12810,13 +13793,14 @@ async def _auto_approve_pending_kiosk_payments():
     kiosk-betalingen eenmalig (idempotent) direct verwerken."""
     try:
         docs = await db.payments.find(
-            {"status": "pending_approval", "kiosk_employee_id": {"$nin": [None, ""]}},
+            {"status": "pending_approval", "kiosk_employee_id": {"$nin": [None, ""]},
+             "method": {"$ne": "pin"}},
             {"_id": 0, "id": 1, "company_id": 1, "kiosk_employee_name": 1},
         ).sort("paid_at", 1).to_list(5000)
         for d in docs:
             try:
                 await _approve_payment_core({"id": d["id"], "company_id": d["company_id"]}, None, "system",
-                                            d.get("kiosk_employee_name") or "Kiosk")
+                                            d.get("kiosk_employee_name") or "Kiosk", via="automatic")
             except Exception as e:  # noqa: BLE001
                 print(f"[auto-approve] {d['id']} failed: {e}")
         if docs:
@@ -12827,11 +13811,17 @@ async def _auto_approve_pending_kiosk_payments():
 
 async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname: str, via: str | None = None):
     """Goedkeuren + openstaande factuur koppelen. Atomair geclaimd → nooit dubbel geboekt."""
+    claim_query = {**q, "status": "pending_approval"}
+    if via in ("notification", "automatic"):
+        claim_query["method"] = {"$ne": "pin"}
     p = await db.payments.find_one_and_update(
-        {**q, "status": "pending_approval"}, {"$set": {"status": "approving"}}, projection={"_id": 0},
+        claim_query, {"$set": {"status": "approving"}}, projection={"_id": 0},
     )
     if not p:
-        if await db.payments.find_one(q, {"_id": 1}):
+        existing = await db.payments.find_one(q, {"_id": 1, "method": 1, "status": 1})
+        if existing:
+            if via in ("notification", "automatic") and existing.get("method") == "pin" and existing.get("status") == "pending_approval":
+                raise HTTPException(status_code=409, detail="Open de app en controleer de PIN-melding vóór goedkeuring.")
             raise HTTPException(status_code=400, detail="Deze betaling is geen pending betaling")
         raise HTTPException(status_code=404, detail="Betaling niet gevonden")
     try:
@@ -13416,6 +14406,31 @@ async def _calc_balance(tenant: dict) -> dict:
         }
     rent = apt.get("rent_amount", 0)
     currency = apt.get("currency", "SRD")
+    if tenant.get("billing_start_period"):
+        invoices = await db.invoices.find(
+            {"company_id": tenant["company_id"], "tenant_id": tenant["id"], "status": {"$ne": "archived"}},
+            {"_id": 0, "amount": 1, "amount_due": 1, "paid_amount": 1, "period_month": 1, "period_year": 1, "status": 1},
+        ).to_list(None)
+        total_due = sum(float(i.get("amount_due") or i.get("amount") or 0) for i in invoices)
+        total_paid = sum(float(i.get("paid_amount") or 0) for i in invoices)
+        open_months = sorted(
+            (i["period_year"], i["period_month"]) for i in invoices
+            if i.get("period_year") and i.get("period_month") and i.get("status") != "paid"
+            and float(i.get("amount_due") or i.get("amount") or 0) > float(i.get("paid_amount") or 0)
+        )
+        if open_months:
+            year, month = open_months[0]
+        else:
+            year, month = map(int, tenant["billing_start_period"].split("-"))
+            periods = {(i.get("period_year"), i.get("period_month")) for i in invoices}
+            while (year, month) in periods:
+                year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        return {
+            "rent_amount": rent, "currency": currency, "months_due": len(invoices),
+            "total_due": round(total_due, 2), "total_paid": round(total_paid, 2),
+            "balance": round(max(total_due - total_paid, 0), 2),
+            "next_period": {"year": year, "month": month},
+        }
     created = tenant.get("created_at") or iso(now_utc())
     try:
         start = datetime.fromisoformat(created.replace("Z", "+00:00"))
@@ -13729,52 +14744,81 @@ class KioskLinkTenantIn(BaseModel):
 
 @api.post("/kiosk/apartments/{apartment_id}/link-tenant")
 async def kiosk_link_tenant(apartment_id: str, body: KioskLinkTenantIn, _session=Depends(get_kiosk_session)):
+    from mongo_transactions import transactions_available
+
     cid = _session["company_id"]
-    apt = await db.apartments.find_one({"id": apartment_id, "company_id": cid}, {"_id": 0})
-    if not apt:
-        raise HTTPException(status_code=404, detail="Appartement niet gevonden")
-    t = None
     if body.new_tenant:
         if not body.new_tenant.name.strip():
             raise HTTPException(status_code=400, detail="Naam is verplicht")
         await _enforce_count_limit(cid, "tenants", "max_tenants", "huurders")
         tid = new_id()
     elif body.tenant_id:
-        t = await db.tenants.find_one({"id": body.tenant_id, "company_id": cid, "status": {"$ne": "archived"}}, {"_id": 0})
-        if not t:
-            raise HTTPException(status_code=404, detail="Huurder niet gevonden")
-        if t.get("apartment_id"):
-            raise HTTPException(status_code=409, detail="Huurder heeft al een appartement")
-        tid = t["id"]
+        tid = body.tenant_id
     else:
         raise HTTPException(status_code=400, detail="Kies een huurder of maak een nieuwe aan")
-    claim = await db.apartments.update_one(
-        {"id": apartment_id, "company_id": cid, "$or": [{"tenant_id": None}, {"tenant_id": {"$exists": False}}, {"tenant_id": ""}]},
-        {"$set": {"tenant_id": tid, "status": "occupied"}})
-    if not claim.modified_count:
-        raise HTTPException(status_code=409, detail="Appartement is al bezet")
-    if t is None:
-        nt = body.new_tenant
-        await db.tenants.insert_one({
-            "id": tid, "company_id": cid, "name": nt.name.strip(), "phone": (nt.phone or "").strip(),
-            "phone_digits": "".join(ch for ch in (nt.phone or "") if ch.isdigit()),
-            "email": (nt.email or "").strip().lower(), "id_number": (nt.id_number or "").strip(),
-            "birth_date": (nt.birth_date or "").strip(),
-            "apartment_id": apartment_id, "created_at": iso(now_utc()),
-            "deposit_required": True, "deposit_status": "pending",
-        })
+
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        apt = await db.apartments.find_one({"id": apartment_id, "company_id": cid}, {"_id": 0}, **opts)
+        if not apt:
+            raise HTTPException(status_code=404, detail="Appartement niet gevonden")
+        tenant = None
+        if not body.new_tenant:
+            tenant = await db.tenants.find_one(
+                {"id": tid, "company_id": cid, "status": {"$nin": ["archived", "archiving", "deleting"]}},
+                {"_id": 0}, **opts,
+            )
+            if not tenant:
+                raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+            if tenant.get("apartment_id") or not _apartment_change_allowed(tenant):
+                raise HTTPException(409, "Huurder heeft al een appartement of de online borgverwerking loopt nog.")
+        claimed = await db.apartments.update_one(
+            {"id": apartment_id, "company_id": cid, "$or": [{"tenant_id": None}, {"tenant_id": ""}]},
+            {"$set": {"tenant_id": tid, "status": "occupied"}}, **opts,
+        )
+        if not claimed.modified_count:
+            raise HTTPException(status_code=409, detail="Appartement is al bezet")
+        if body.new_tenant:
+            nt = body.new_tenant
+            tenant = {
+                "id": tid, "company_id": cid, "name": nt.name.strip(), "phone": (nt.phone or "").strip(),
+                "phone_digits": "".join(ch for ch in (nt.phone or "") if ch.isdigit()),
+                "email": (nt.email or "").strip().lower(), "id_number": (nt.id_number or "").strip(),
+                "birth_date": (nt.birth_date or "").strip(), "apartment_id": apartment_id,
+                "created_at": iso(now_utc()), "deposit_required": True, "deposit_status": "pending",
+            }
+            await db.tenants.insert_one(dict(tenant), **opts)
+        else:
+            upd = {"apartment_id": apartment_id}
+            if tenant.get("deposit_status") != "paid":
+                upd.update({"deposit_required": True, "deposit_status": "pending"})
+            updated = await db.tenants.update_one(
+                {"id": tid, "company_id": cid, "status": {"$nin": ["archived", "archiving", "deleting"]},
+                 "$and": [{"$or": [{"apartment_id": None}, {"apartment_id": ""}]}, _apartment_deposit_guard()]},
+                {"$set": upd}, **opts,
+            )
+            if not updated.modified_count:
+                if session is None:
+                    await db.apartments.update_one(
+                        {"id": apartment_id, "company_id": cid, "tenant_id": tid},
+                        {"$set": {"tenant_id": None, "status": "vacant"}},
+                    )
+                raise HTTPException(409, "Huurder is gewijzigd of de online borgverwerking loopt nog.")
+        return apt, tenant
+
+    if await transactions_available(db):
+        async with await db.client.start_session() as session:
+            apt, tenant = await session.with_transaction(write)
     else:
-        upd = {"apartment_id": apartment_id}
-        if t.get("deposit_status") != "paid":
-            upd.update({"deposit_required": True, "deposit_status": "pending"})
-        res = await db.tenants.update_one(
-            {"id": tid, "$or": [{"apartment_id": None}, {"apartment_id": ""}, {"apartment_id": {"$exists": False}}]},
-            {"$set": upd})
-        if not res.modified_count:
-            await db.apartments.update_one({"id": apartment_id, "tenant_id": tid}, {"$set": {"tenant_id": None, "status": "vacant"}})
-            raise HTTPException(status_code=409, detail="Huurder heeft al een appartement")
+        try:
+            apt, tenant = await write()
+        except HTTPException:
+            raise
+        except Exception as error:
+            _logging.exception("Kiosk-huurderkoppeling niet bevestigd: %s", tid)
+            raise HTTPException(502, "De koppeling is niet bevestigd. Controleer het dossier voordat u opnieuw probeert.") from error
     await _link_tenant_apartment(cid, tid, apartment_id)
-    return {"ok": True, "tenant_id": tid, "tenant_name": nt.name.strip() if t is None else t.get("name"),
+    return {"ok": True, "tenant_id": tid, "tenant_name": tenant.get("name"),
             "apartment_id": apartment_id, "apartment_number": apt.get("number"),
             "rent_amount": float(apt.get("rent_amount") or 0), "currency": apt.get("currency") or "SRD"}
 
@@ -14581,6 +15625,813 @@ class PrinterRegisterIn(BaseModel):
 
 class LinkKioskIdIn(BaseModel):
     kiosk_id: str = Field(min_length=3, max_length=64)
+
+
+class PosConnectorCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+
+class PosConnectorSimulationResultIn(BaseModel):
+    status: Literal["simulated_success", "review"]
+
+
+class PosConnectorSimulationReviewIn(BaseModel):
+    confirmation: Literal["simulation_only"]
+
+
+class PosLiveConnectorRevokeIn(BaseModel):
+    confirmation: Literal["revoke_live_connector"]
+
+
+class PosLiveConnectorReleaseIn(BaseModel):
+    confirmation: Literal["release_live_connector"]
+
+
+class PosLiveProbeAckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    probe_id: str = Field(min_length=36, max_length=36, strict=True)
+
+
+class PosLiveInvoiceSnapshotIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(min_length=1, max_length=128, strict=True)
+    invoice_id: str = Field(min_length=1, max_length=128, strict=True)
+
+
+class PosLiveInvoiceReservationIn(PosLiveInvoiceSnapshotIn):
+    confirmation: Literal["prepare_without_payment"]
+    expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
+    expected_currency: Literal["SRD", "USD", "EUR"]
+
+
+class PosLiveInvoiceAuthorizationIn(PosLiveInvoiceSnapshotIn):
+    confirmation: Literal["authorize_terminal_payment"]
+    authorization_id: str = Field(strict=True, pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
+    expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
+    expected_currency: Literal["SRD", "USD", "EUR"]
+
+
+class PosLiveInvoiceAuthorizationStatusIn(PosLiveInvoiceSnapshotIn):
+    transaction_id: str = Field(min_length=1, max_length=128, strict=True)
+
+
+class PosLiveInvoiceAuthorizationRecoverIn(PosLiveInvoiceSnapshotIn):
+    authorization_id: str = Field(strict=True, pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+
+class PosLiveInvoiceReservationCancelIn(PosLiveInvoiceSnapshotIn):
+    confirmation: Literal["cancel_unissued_reservation"]
+    connector_id: str = Field(min_length=1, max_length=128, strict=True)
+    transaction_id: str = Field(min_length=1, max_length=128, strict=True)
+
+
+class PosLiveOperationInspectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    obligation_kind: str = Field(min_length=1, max_length=32, strict=True)
+    obligation_id: str = Field(min_length=1, max_length=128, strict=True)
+    transaction_id: str = Field(min_length=1, max_length=128, strict=True)
+
+
+class PosLiveOperationReportIn(PosLiveOperationInspectIn):
+    report: Literal["unverified_terminal_pending", "unverified_terminal_success", "review"]
+
+
+class PosLiveOperationDispatchIn(PosLiveOperationInspectIn):
+    expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
+    expected_currency: Literal["SRD", "USD", "EUR"]
+
+
+def _pos_connector_company(user: dict) -> str:
+    cid = company_id_of(user)
+    if not cid or user.get("staff") or user.get("original_user_id"):
+        raise HTTPException(403, "Selecteer een bedrijf met beheerdersrechten.")
+    return cid
+
+
+def _pos_connector_require_enabled(cid: str) -> None:
+    allowed = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    if os.environ.get("ENABLE_POS_CONNECTOR") != "1" or not allowed or cid != allowed:
+        raise HTTPException(503, "De pinautomaatconnector is voor dit bedrijf niet beschikbaar.")
+
+
+def _pos_connector_bearer(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(401, "Ongeldige connectorregistratie.")
+    token = auth[7:]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        raise HTTPException(401, "Ongeldige connectorregistratie.")
+    return token
+
+
+def _pos_live_require_https(request: Request) -> None:
+    if request.url.scheme != "https":
+        raise HTTPException(400, "De productieconnector vereist een beveiligde HTTPS-verbinding.")
+
+
+def _pos_live_require_same_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "Ongeldige oorsprong voor de productieconnector.")
+    if request.method != "GET" and not origin and (
+        request.cookies.get("access_token") or request.cookies.get("session_token")
+    ):
+        raise HTTPException(403, "De oorsprong van de beheersessie ontbreekt.")
+
+
+def _pos_live_require_kiosk_origin(request: Request) -> None:
+    _pos_live_require_same_origin(request)
+    if request.cookies.get("kiosk_token") and not request.headers.get("origin"):
+        raise HTTPException(403, "De oorsprong van de kiosksessie ontbreekt.")
+
+
+def _pos_live_is_enabled(cid: str) -> bool:
+    allowed = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    return os.environ.get("ENABLE_POS_LIVE_CONNECTOR") == "1" and bool(allowed) and cid == allowed
+
+
+def _pos_live_require_enabled(cid: str) -> None:
+    if not _pos_live_is_enabled(cid):
+        raise HTTPException(503, "De productieconnector is voor dit bedrijf niet beschikbaar.")
+
+
+@api.get("/settings/pos-live-connectors/availability")
+async def pos_live_connector_availability(
+    request: Request, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_same_origin(request)
+    enabled = _pos_live_is_enabled(cid)
+    has_connectors = bool(await db.pos_live_connectors.find_one(
+        {"company_id": cid, "mode": "live"}, {"_id": 1},
+    ))
+    if enabled or has_connectors:
+        _pos_live_require_https(request)
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": enabled, "has_connectors": has_connectors}
+
+
+@api.post("/settings/pos-live-connectors")
+async def pos_live_connector_create(
+    body: PosConnectorCreateIn, request: Request, response: Response,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.create(db, company_id=cid, name=body.name, created_by=user.get("id"))
+    response.headers["Cache-Control"] = "no-store"
+    return {"mode": "live", **result}
+
+
+@api.get("/settings/pos-live-connectors")
+async def pos_live_connector_list(request: Request, response: Response, user=Depends(require_role("admin", "owner"))):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    docs = await db.pos_live_connectors.find(
+        {"company_id": cid, "mode": "live"},
+        {"_id": 1, "name": 1, "status": 1, "created_at": 1, "enrolled_at": 1, "revoked_at": 1, "last_seen": 1},
+    ).sort("created_at", -1).to_list(100)
+    response.headers["Cache-Control"] = "no-store"
+    return [{"id": row["_id"], "name": row["name"], "status": row["status"],
+             "created_at": row["created_at"], "enrolled_at": row.get("enrolled_at"),
+             "revoked_at": row.get("revoked_at"), "last_seen": row.get("last_seen"),
+             "online": _pos_live_is_enabled(cid) and row["status"] == "active"
+                       and _is_online(row.get("last_seen"), threshold_seconds=30)} for row in docs]
+
+
+@api.get("/settings/pos-live-connectors/{connector_id}/operations")
+async def pos_live_connector_operations(
+    connector_id: str, request: Request, response: Response, after: str | None = None,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_payment_dispatch.admin_operation_snapshot(
+        db, company_id=cid, connector_id=connector_id, after=after,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/settings/pos-live-connectors/{connector_id}/connection-probe")
+async def pos_live_create_connection_probe(
+    connector_id: str, request: Request, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.create_connection_probe(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.get("/settings/pos-live-connectors/{connector_id}/connection-probe")
+async def pos_live_connection_probe_status(
+    connector_id: str, request: Request, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.connection_probe_status(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/kiosk/pos-live-connectors/{connector_id}/connection-probe")
+async def kiosk_pos_live_create_connection_probe(
+    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_kiosk_origin(request)
+    result = await pos_connector_registry.create_connection_probe(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.get("/kiosk/pos-live-connectors/{connector_id}/connection-probe")
+async def kiosk_pos_live_connection_probe_status(
+    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.connection_probe_status(db, company_id=cid, connector_id=connector_id)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-snapshot")
+async def kiosk_pos_live_invoice_snapshot(
+    connector_id: str, body: PosLiveInvoiceSnapshotIn, request: Request, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_kiosk_origin(request)
+    result = await pos_payment_dispatch.kiosk_invoice_snapshot(
+        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        **result,
+        "reservation_available": os.environ.get("ENABLE_POS_LIVE_KIOSK_RESERVATION") == "1",
+        "authorization_available": all(os.environ.get(name) == "1" for name in (
+            "ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
+            "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
+        )),
+    }
+
+
+@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-reservation")
+async def kiosk_pos_live_invoice_reservation(
+    connector_id: str, body: PosLiveInvoiceReservationIn, request: Request, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    if os.environ.get("ENABLE_POS_LIVE_KIOSK_RESERVATION") != "1":
+        raise HTTPException(503, "De voorbereiding van kioskpinbetalingen is niet beschikbaar.")
+    _pos_live_require_https(request)
+    _pos_live_require_kiosk_origin(request)
+    result = await pos_payment_dispatch.reserve_coordinated_invoice(
+        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
+        expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "invoice_id": body.invoice_id, "connector_id": connector_id,
+        "amount_cents": result["amount_cents"], "currency": result["currency"],
+        "state": result["state"], "dispatch_allowed": False,
+    }
+
+
+@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-authorization")
+async def kiosk_pos_live_invoice_authorization(
+    connector_id: str, body: PosLiveInvoiceAuthorizationIn, request: Request, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    if any(os.environ.get(name) != "1" for name in (
+        "ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
+        "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
+    )):
+        raise HTTPException(503, "Het autoriseren van kioskpinbetalingen is niet beschikbaar.")
+    _pos_live_require_https(request)
+    _pos_live_require_kiosk_origin(request)
+    result = await pos_payment_dispatch.reserve_coordinated_invoice(
+        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
+        expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
+        authorization_id=body.authorization_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "invoice_id": body.invoice_id, "connector_id": connector_id, "transaction_id": result["transaction_id"],
+        "amount_cents": result["amount_cents"], "currency": result["currency"], "state": result["state"],
+        "authorization_expires_at": result["authorization_expires_at"],
+    }
+
+
+@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-authorization-status")
+async def kiosk_pos_live_invoice_authorization_status(
+    connector_id: str, body: PosLiveInvoiceAuthorizationStatusIn, request: Request, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    _pos_live_require_https(request)
+    _pos_live_require_kiosk_origin(request)
+    result = await pos_payment_dispatch.kiosk_authorization_status(
+        db, company_id=session["company_id"], tenant_id=body.tenant_id, invoice_id=body.invoice_id,
+        connector_id=connector_id, transaction_id=body.transaction_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-authorization-recover")
+async def kiosk_pos_live_invoice_authorization_recover(
+    connector_id: str, body: PosLiveInvoiceAuthorizationRecoverIn, request: Request, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    _pos_live_require_https(request)
+    _pos_live_require_kiosk_origin(request)
+    result = await pos_payment_dispatch.kiosk_authorization_status(
+        db, company_id=session["company_id"], tenant_id=body.tenant_id, invoice_id=body.invoice_id,
+        connector_id=connector_id, authorization_id=body.authorization_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/settings/pos-live-invoice-reservations/cancel")
+async def pos_live_invoice_reservation_cancel(
+    body: PosLiveInvoiceReservationCancelIn, request: Request, response: Response,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_payment_dispatch.cancel_coordinated_invoice(
+        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, actor_id=user.get("id"),
+        expected_connector_id=body.connector_id, expected_transaction_id=body.transaction_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/settings/pos-live-connectors/{connector_id}/revoke")
+async def pos_live_connector_revoke(
+    connector_id: str, body: PosLiveConnectorRevokeIn, request: Request, response: Response,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.revoke(db, company_id=cid, connector_id=connector_id, revoked_by=user.get("id"))
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/enroll")
+async def pos_live_connector_enroll(connector_id: str, request: Request, response: Response):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    token = _pos_connector_bearer(request)
+    result = await pos_connector_registry.enroll(db, company_id=cid, connector_id=connector_id, enrollment_token=token)
+    response.headers["Cache-Control"] = "no-store"
+    return {"mode": "live", **result}
+
+
+@api.post("/pos-live-connectors/{connector_id}/heartbeat")
+async def pos_live_connector_heartbeat(connector_id: str, request: Request, response: Response):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    result = await pos_connector_registry.heartbeat(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/connection-probe/ack")
+async def pos_live_acknowledge_connection_probe(
+    connector_id: str, body: PosLiveProbeAckIn, request: Request, response: Response,
+):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    result = await pos_connector_registry.acknowledge_connection_probe(
+        db, company_id=cid, connector_id=connector_id,
+        device_token=_pos_connector_bearer(request), probe_id=body.probe_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/inspect")
+async def pos_live_operation_inspect(
+    connector_id: str, body: PosLiveOperationInspectIn, request: Request, response: Response,
+):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if os.environ.get("ENABLE_POS_LIVE_OPERATION_INSPECTION") != "1":
+        raise HTTPException(503, "De POS-statuscontrole is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_inspect(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/dispatch")
+async def pos_live_operation_dispatch(
+    connector_id: str, body: PosLiveOperationDispatchIn, request: Request, response: Response,
+):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if (os.environ.get("ENABLE_POS_LIVE_OPERATION_DISPATCH") != "1"
+            or os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1"):
+        raise HTTPException(503, "De uitgifte van POS-opdrachten is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_dispatch(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
+        expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/next-authorization")
+async def pos_live_next_authorization(connector_id: str, request: Request, response: Response):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if (os.environ.get("ENABLE_POS_LIVE_OPERATION_QUEUE") != "1"
+            or os.environ.get("ENABLE_POS_LIVE_OPERATION_DISPATCH") != "1"
+            or os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1"):
+        raise HTTPException(503, "De POS-opdrachtwachtrij is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_next_authorization(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/recovery-candidates")
+async def pos_live_recovery_candidates(connector_id: str, request: Request, response: Response):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if (os.environ.get("ENABLE_POS_LIVE_OPERATION_INSPECTION") != "1"
+            or os.environ.get("ENABLE_POS_LIVE_RECOVERY_CANDIDATES") != "1"):
+        raise HTTPException(503, "De POS-herstelcontrole is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_recovery_candidates(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/prepared-invoices")
+async def pos_live_prepared_invoices(connector_id: str, request: Request, response: Response, after: str = None):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if os.environ.get("ENABLE_POS_LIVE_PREPARED_INVOICES") != "1":
+        raise HTTPException(503, "De POS-voorbereidingen zijn niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_prepared_invoices(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request), after=after,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/operations/report")
+async def pos_live_operation_report(
+    connector_id: str, body: PosLiveOperationReportIn, request: Request, response: Response,
+):
+    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_live_require_enabled(cid)
+    if os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1":
+        raise HTTPException(503, "De POS-statusmelding is niet beschikbaar.")
+    _pos_live_require_https(request)
+    result = await pos_payment_dispatch.authenticated_report_unverified(
+        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
+        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id,
+        transaction_id=body.transaction_id, report=body.report,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/settings/pos-live-connectors/{connector_id}/local-release-code")
+async def pos_live_connector_local_release_code(
+    connector_id: str, body: PosLiveConnectorReleaseIn, request: Request, response: Response,
+    user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    result = await pos_connector_registry.issue_local_release(
+        db, company_id=cid, connector_id=connector_id, issued_by=user.get("id"),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.post("/pos-live-connectors/{connector_id}/release-local")
+async def pos_live_connector_release_local(connector_id: str, request: Request, response: Response):
+    _pos_live_require_https(request)
+    token = _pos_connector_bearer(request)
+    result = await pos_connector_registry.consume_local_release(db, connector_id=connector_id, release_token=token)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@api.get("/settings/pos-connectors/availability")
+async def pos_connector_availability(response: Response, user=Depends(require_role("admin", "owner"))):
+    cid = _pos_connector_company(user)
+    allowed = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": os.environ.get("ENABLE_POS_CONNECTOR") == "1" and bool(allowed) and cid == allowed}
+
+
+@api.post("/settings/pos-connectors")
+async def pos_connector_create(
+    body: PosConnectorCreateIn, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Geef de connector een naam.")
+    token = secrets.token_urlsafe(32)
+    connector_id = str(uuid.uuid4())
+    created = now_utc()
+    expires = created + timedelta(minutes=10)
+    await db.pos_connectors.insert_one({
+        "_id": connector_id, "company_id": cid, "name": name, "status": "pending",
+        "enrollment_hash": _hash_device_token(token), "enrollment_expires": expires,
+        "created_at": iso(created), "created_by": user.get("id"), "last_seen": None,
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": connector_id, "name": name, "enrollment_token": token, "expires_at": iso(expires)}
+
+
+@api.get("/settings/pos-connectors")
+async def pos_connector_list(response: Response, user=Depends(require_role("admin", "owner"))):
+    cid = _pos_connector_company(user)
+    docs = await db.pos_connectors.find(
+        {"company_id": cid}, {"_id": 1, "name": 1, "status": 1, "created_at": 1, "last_seen": 1,
+                              "simulation_job.id": 1, "simulation_job.mode": 1, "simulation_job.state": 1},
+    ).sort("created_at", -1).to_list(100)
+    response.headers["Cache-Control"] = "no-store"
+    return [{"id": row["_id"], "name": row["name"], "status": row["status"],
+             "created_at": row["created_at"], "last_seen": row.get("last_seen"),
+             "online": row["status"] == "active" and _is_online(row.get("last_seen"), threshold_seconds=30),
+             "simulation_job": row.get("simulation_job")} for row in docs]
+
+
+@api.post("/pos-connectors/{connector_id}/enroll")
+async def pos_connector_enroll(connector_id: str, request: Request, response: Response):
+    from pymongo import ReturnDocument
+
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    device_token = secrets.token_urlsafe(32)
+    doc = await db.pos_connectors.find_one_and_update(
+        {"_id": connector_id, "company_id": cid, "status": "pending",
+         "enrollment_hash": _hash_device_token(token), "enrollment_expires": {"$gt": now_utc()}},
+        {"$set": {"status": "active", "device_hash": _hash_device_token(device_token),
+                  "enrolled_at": iso(now_utc())},
+         "$unset": {"enrollment_hash": "", "enrollment_expires": ""}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        raise HTTPException(401, "De koppelcode is ongeldig, verlopen of al gebruikt.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": connector_id, "device_token": device_token}
+
+
+@api.post("/pos-connectors/{connector_id}/heartbeat")
+async def pos_connector_heartbeat(connector_id: str, request: Request, response: Response):
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid, "status": "active",
+         "device_hash": _hash_device_token(token)},
+        {"$set": {"last_seen": iso(now_utc())}},
+    )
+    if not result.matched_count:
+        raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "connected"}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/simulation-jobs")
+async def pos_connector_create_simulation_job(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    from pymongo import ReturnDocument
+
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    job = {"id": str(uuid.uuid4()), "state": "queued", "mode": "simulation",
+           "amount_cents": 1000, "currency": "SRD", "created_at": iso(now_utc())}
+    doc = await db.pos_connectors.find_one_and_update(
+        {"_id": connector_id, "company_id": cid, "status": "active",
+         "$or": [{"simulation_job": {"$exists": False}},
+                 {"simulation_job.mode": "simulation",
+                  "simulation_job.state": {"$in": ["simulated_success", "review_resolved"]}}]},
+        {"$set": {"simulation_job": job}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        raise HTTPException(409, "De connector is niet beschikbaar of de eerdere proefopdracht vereist controle.")
+    response.headers["Cache-Control"] = "no-store"
+    return job
+
+
+@api.get("/settings/pos-connectors/{connector_id}/simulation-job")
+async def pos_connector_get_simulation_job(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    doc = await db.pos_connectors.find_one(
+        {"_id": connector_id, "company_id": cid}, {"_id": 0, "simulation_job": 1},
+    )
+    if not doc:
+        raise HTTPException(404, "Connector niet gevonden.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"job": doc.get("simulation_job")}
+
+
+@api.get("/settings/pos-connectors/{connector_id}/simulation-review-history")
+async def pos_connector_simulation_review_history(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    doc = await db.pos_connectors.find_one(
+        {"_id": connector_id, "company_id": cid}, {"_id": 0, "simulation_review_history": {"$slice": -100}},
+    )
+    if doc is None:
+        raise HTTPException(404, "Connector niet gevonden.")
+    history = doc.get("simulation_review_history", [])
+    entries = [{key: entry[key] for key in ("job_id", "resolved_at", "resolved_by", "outcome")}
+               for entry in reversed(history)]
+    response.headers["Cache-Control"] = "no-store"
+    return {"connector_id": connector_id, "entries": entries}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/simulation-jobs/{job_id}/resolve-review")
+async def pos_connector_resolve_simulation_review(
+    connector_id: str, job_id: str, body: PosConnectorSimulationReviewIn,
+    response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    identity = {"_id": connector_id, "company_id": cid, "status": "active",
+                "simulation_job.id": job_id, "simulation_job.mode": "simulation"}
+    resolved_at = iso(now_utc())
+    result = await db.pos_connectors.update_one(
+        {**identity, "simulation_job.state": "review"},
+        {"$set": {"simulation_job.state": "review_resolved",
+                  "simulation_job.resolved_at": resolved_at, "simulation_job.resolved_by": user.get("id")},
+         "$push": {"simulation_review_history": {"$each": [{
+             "job_id": job_id, "resolved_at": resolved_at, "resolved_by": user.get("id"),
+             "outcome": "closed_without_payment",
+         }], "$slice": -100}}},
+    )
+    if not result.matched_count:
+        existing = await db.pos_connectors.find_one({**identity, "simulation_job.state": "review_resolved"}, {"_id": 1})
+        if not existing:
+            raise HTTPException(409, "De proefopdracht is gewijzigd of kan niet worden afgesloten.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "review_resolved"}
+
+
+@api.post("/pos-connectors/{connector_id}/simulation-jobs/claim")
+async def pos_connector_claim_simulation_job(connector_id: str, request: Request, response: Response):
+    from pymongo import ReturnDocument
+
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    identity = {"_id": connector_id, "company_id": cid, "status": "active",
+                "device_hash": _hash_device_token(token)}
+    doc = await db.pos_connectors.find_one_and_update(
+        {**identity, "simulation_job.state": "queued", "simulation_job.mode": "simulation"},
+        {"$set": {"simulation_job.state": "dispatched", "simulation_job.dispatched_at": iso(now_utc())}},
+        projection={"simulation_job": 1}, return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        current = await db.pos_connectors.find_one(identity, {"simulation_job.state": 1, "simulation_job.mode": 1})
+        if not current:
+            raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
+        previous_job = current.get("simulation_job")
+        blocked = previous_job is not None and (
+            previous_job.get("mode") != "simulation"
+            or previous_job.get("state") not in ("simulated_success", "review_resolved")
+        )
+    else:
+        blocked = False
+    response.headers["Cache-Control"] = "no-store"
+    return {"job": doc.get("simulation_job") if doc else None, "blocked": blocked}
+
+
+@api.post("/pos-connectors/{connector_id}/simulation-jobs/{job_id}/result")
+async def pos_connector_report_simulation_job(
+    connector_id: str, job_id: str, body: PosConnectorSimulationResultIn,
+    request: Request, response: Response,
+):
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    identity = {"_id": connector_id, "company_id": cid, "status": "active",
+                "device_hash": _hash_device_token(token)}
+    result = await db.pos_connectors.update_one(
+        {**identity, "simulation_job.id": job_id, "simulation_job.mode": "simulation",
+         "simulation_job.state": "dispatched"},
+        {"$set": {"simulation_job.state": body.status, "simulation_job.reported_at": iso(now_utc())}},
+    )
+    if not result.matched_count:
+        doc = await db.pos_connectors.find_one(identity, {"simulation_job": 1})
+        if not doc:
+            raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
+        job = doc.get("simulation_job") or {}
+        if job.get("id") != job_id or job.get("mode") != "simulation" or job.get("state") != body.status:
+            raise HTTPException(409, "De proefopdracht is gewijzigd of vereist controle.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": body.status}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/revoke")
+async def pos_connector_revoke(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid},
+        {"$set": {"status": "revoked", "revoked_at": iso(now_utc()), "revoked_by": user.get("id")},
+         "$unset": {"enrollment_hash": "", "enrollment_expires": "", "device_hash": "",
+                    "local_release_hash": "", "local_release_expires": ""}},
+    )
+    if not result.matched_count:
+        raise HTTPException(404, "Connector niet gevonden.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "revoked"}
+
+
+@api.post("/settings/pos-connectors/{connector_id}/local-release-code")
+async def pos_connector_local_release_code(
+    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
+):
+    cid = _pos_connector_company(user)
+    _pos_connector_require_enabled(cid)
+    token = secrets.token_urlsafe(32)
+    expires = now_utc() + timedelta(minutes=10)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid, "status": "revoked"},
+        {"$set": {"local_release_hash": _hash_device_token(token), "local_release_expires": expires,
+                  "local_release_issued_by": user.get("id")}},
+    )
+    if not result.matched_count:
+        raise HTTPException(409, "Trek de proefconnector eerst in.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": connector_id, "release_token": token, "expires_at": iso(expires)}
+
+
+@api.post("/pos-connectors/{connector_id}/release-local")
+async def pos_connector_release_local(connector_id: str, request: Request, response: Response):
+    token = _pos_connector_bearer(request)
+    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
+    _pos_connector_require_enabled(cid)
+    result = await db.pos_connectors.update_one(
+        {"_id": connector_id, "company_id": cid, "status": "revoked",
+         "local_release_hash": _hash_device_token(token), "local_release_expires": {"$gt": now_utc()}},
+        {"$set": {"local_release_used_at": iso(now_utc())},
+         "$unset": {"local_release_hash": "", "local_release_expires": ""}},
+    )
+    if not result.matched_count:
+        raise HTTPException(401, "De ontkoppelcode is ongeldig, verlopen of al gebruikt.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "release_approved"}
 
 
 @api.get("/settings/kiosk-unbound-devices")
@@ -15640,11 +17491,20 @@ async def kiosk_tenant_payments(tenant_id: str, _session=Depends(get_kiosk_sessi
         return []
 
 
+def _require_pin_receipt_approved(payment: dict):
+    if payment.get("method") == "pin" and payment.get("status") != "approved":
+        raise HTTPException(
+            status_code=409,
+            detail="Deze PIN-melding is nog geen goedgekeurde betaling; een kwitantie is niet beschikbaar.",
+        )
+
+
 @api.get("/kiosk/receipts/{payment_id}")
 async def kiosk_receipt(payment_id: str):
     p = await db.payments.find_one({"id": payment_id}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="Kwitantie niet gevonden")
+    _require_pin_receipt_approved(p)
     return await _enrich_payment(p)
 
 
@@ -15662,6 +17522,7 @@ async def kiosk_email_receipt(payment_id: str, _session=Depends(get_kiosk_sessio
     if not p:
         # Niet bestaan = bewust 200/no-op om client side niet te blokkeren.
         return {"sent": False, "reason": "not_found"}
+    _require_pin_receipt_approved(p)
     cid = _session.get("company_id")
     if not cid:
         return {"sent": False, "reason": "no_company"}
@@ -15735,6 +17596,7 @@ async def kiosk_whatsapp_receipt(payment_id: str, _session=Depends(get_kiosk_ses
     p = await db.payments.find_one({"id": payment_id, **sc}, {"_id": 0})
     if not p:
         return {"sent": False, "reason": "not_found"}
+    _require_pin_receipt_approved(p)
     cid = _session.get("company_id")
     if not cid:
         return {"sent": False, "reason": "no_company"}
@@ -16567,6 +18429,7 @@ async def kiosk_payment_print_data(payment_id: str, force_ktp: bool = False, _se
 
 
 async def _receipt_print_data(p: dict, force_ktp: bool = False) -> dict:
+    _require_pin_receipt_approved(p)
     p = await _enrich_payment(p)
     cs = await db.company_settings.find_one({"company_id": p.get("company_id")}, {"_id": 0, "receipts": 1})
     font_size, _fs, text_zoom = _receipt_fonts((cs or {}).get("receipts") or {})
@@ -16872,6 +18735,7 @@ async def payment_print_html(
     p = await db.payments.find_one({"id": payment_id}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="Kwitantie niet gevonden")
+    _require_pin_receipt_approved(p)
     p = await _enrich_payment(p)
 
     cs = await db.company_settings.find_one({"company_id": p.get("company_id")}, {"_id": 0, "receipts": 1})
@@ -17434,8 +19298,9 @@ class ContractTemplateUpdate(BaseModel):
     content: Optional[str] = Field(default=None, min_length=1, max_length=100000)
 
 
-async def _company_contract_template(cid: str) -> dict:
-    doc = await db.contract_templates.find_one({"company_id": cid}, {"_id": 0})
+async def _company_contract_template(cid: str, *, session=None) -> dict:
+    opts = {"session": session} if session is not None else {}
+    doc = await db.contract_templates.find_one({"company_id": cid}, {"_id": 0}, **opts)
     if not doc:
         return {"version": "standaard", "articles": default_contract_articles()}
     if doc.get("content") is not None:
@@ -17520,6 +19385,8 @@ class ContractOut(BaseModel):
     signed_at: Optional[str] = None
     signed_by: Optional[str] = None
     signed_ip: Optional[str] = None
+    imported_document: bool = False
+    document_missing: bool = False
     delivery: Optional[dict] = None
     created_at: str
 
@@ -17536,10 +19403,11 @@ def _contract_payment_day(invoicing: dict | None) -> Optional[int]:
         return None
 
 
-async def _next_seq(key: str) -> int:
+async def _next_seq(key: str, *, session=None) -> int:
     from pymongo import ReturnDocument
+    opts = {"session": session} if session is not None else {}
     c = await db.counters.find_one_and_update(
-        {"_id": key}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER
+        {"_id": key}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER, **opts,
     )
     return c.get("seq", 1)
 
@@ -17665,6 +19533,7 @@ async def delete_contract(contract_id: str, user=Depends(get_current_user)):
     res = await db.contracts.delete_one({"id": contract_id, **scope(user)})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contract niet gevonden")
+    await db.imported_contract_documents.delete_one({"id": contract_id, **scope(user)})
     return {"ok": True}
 
 
@@ -17726,8 +19595,73 @@ async def contract_pdf_admin(contract_id: str):
     c = await db.contracts.find_one({"id": contract_id}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Contract niet gevonden")
+    if c.get("imported_document"):
+        raise HTTPException(status_code=403, detail="Dit overgezette contract is alleen ingelogd beschikbaar.")
     pdf = await _contract_pdf_bytes(c)
     return _pdf_response(pdf, f"contract-{c.get('contract_number') or contract_id}.pdf")
+
+
+@api.get("/contracts/{contract_id}/imported-pdf")
+async def imported_contract_pdf(contract_id: str, user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid or user.get("role") == "boekhouder":
+        raise HTTPException(status_code=403, detail="Geen toegang tot dit contract.")
+    contract = await db.contracts.find_one(
+        {"id": contract_id, "company_id": cid, "imported_document": True}, {"_id": 0, "id": 1},
+    )
+    document = await db.imported_contract_documents.find_one(
+        {"id": contract_id, "company_id": cid}, {"pdf_base64": 1},
+    ) if contract else None
+    if not document:
+        raise HTTPException(status_code=404, detail="Contract niet gevonden.")
+    response = _pdf_response(base64.b64decode(document["pdf_base64"], validate=True), "bestaand-contract.pdf")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+class ImportedContractDocumentIn(BaseModel):
+    contract_pdf_base64: str = Field(max_length=7_000_000)
+
+
+@api.post("/contracts/{contract_id}/imported-pdf")
+async def upload_imported_contract_pdf(contract_id: str, body: ImportedContractDocumentIn,
+                                       user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid or user.get("staff") or user.get("role") not in ("admin", "superadmin"):
+        raise HTTPException(403, "Alleen een beheerder kan een contract uploaden.")
+    pdf = await asyncio.to_thread(_transfer_contract_pdf, body.contract_pdf_base64)
+    encoded = base64.b64encode(pdf).decode("ascii")
+
+    async def write(session):
+        contract = await db.contracts.find_one(
+            {"id": contract_id, "company_id": cid, "imported_document": True}, session=session,
+        )
+        if not contract:
+            raise HTTPException(404, "Contract niet gevonden.")
+        if not contract.get("document_missing"):
+            document = await db.imported_contract_documents.find_one(
+                {"id": contract_id, "company_id": cid}, session=session,
+            )
+            if document and document.get("pdf_base64") == encoded:
+                return
+            raise HTTPException(409, "Voor dit contract is al een document vastgelegd.")
+        updated = await db.contracts.update_one(
+            {"id": contract_id, "company_id": cid, "imported_document": True, "document_missing": True},
+            {"$set": {"document_missing": False, "document_uploaded_at": iso(now_utc()),
+                      "document_uploaded_by": user.get("id") or user.get("sub")}},
+            session=session,
+        )
+        if not updated.matched_count:
+            raise HTTPException(409, "Het contract is intussen gewijzigd. Vernieuw het overzicht.")
+        await db.imported_contract_documents.insert_one(
+            {"_id": contract_id, "id": contract_id, "company_id": cid, "pdf_base64": encoded},
+            session=session,
+        )
+
+    async with await client.start_session() as session:
+        await session.with_transaction(write)
+    return {"ok": True}
 
 
 async def _load_tenant_id_photo_bytes(tenant: dict) -> bytes | None:
@@ -17771,6 +19705,13 @@ async def _load_tenant_evidence_bundle(tenant: dict, company_id: Optional[str] =
 
 async def _contract_pdf_bytes(contract: dict, tenant: dict | None = None,
                               apartment: dict | None = None) -> bytes:
+    if contract.get("imported_document"):
+        document = await db.imported_contract_documents.find_one(
+            {"id": contract["id"], "company_id": contract["company_id"]}, {"pdf_base64": 1},
+        )
+        if not document:
+            raise HTTPException(status_code=404, detail="Het overgezette contractbestand ontbreekt.")
+        return base64.b64decode(document["pdf_base64"], validate=True)
     if contract.get("signed_pdf_b64"):
         return base64.b64decode(contract["signed_pdf_b64"], validate=True)
     tenant = tenant if tenant is not None else await db.tenants.find_one(
@@ -18068,6 +20009,7 @@ async def kiosk_contract_to_sign(tenant_id: str, _session=Depends(get_kiosk_sess
     if not t:
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
     q = {"company_id": cid, "tenant_id": tenant_id, "status": {"$ne": "ended"},
+         "imported_document": {"$ne": True},
          "$or": [{"signed_at": None}, {"signed_at": {"$exists": False}}]}
     if t.get("apartment_id"):
         q["apartment_id"] = t["apartment_id"]
@@ -18361,6 +20303,125 @@ async def list_invoices_grouped(
     }
 
 
+class InvoiceCreationBlocked(HTTPException):
+    pass
+
+
+async def _insert_invoice_safely(invoice: dict, *, duplicate_query: Optional[dict] = None) -> tuple[dict, bool]:
+    from mongo_transactions import transactions_available
+    from pymongo.write_concern import WriteConcern
+
+    async def insert(session=None, invoices=None):
+        invoices = invoices if invoices is not None else db.invoices
+        opts = {"session": session} if session is not None else {}
+        if session is not None:
+            tenant = await db.tenants.update_one(
+                {"id": invoice["tenant_id"], "company_id": invoice.get("company_id"),
+                 "invoice_creation_claim": {"$exists": False},
+                 "status": {"$nin": (["archived", "archiving", "deleting"] if duplicate_query is not None
+                                     else ["archiving", "deleting"])}},
+                {"$inc": {"invoice_write_version": 1}}, **opts,
+            )
+            if not tenant.matched_count:
+                raise InvoiceCreationBlocked(409, "De huurder is gewijzigd of een factuuraanmaak vereist controle.")
+        if duplicate_query is not None:
+            existing = await invoices.find_one(duplicate_query, {"_id": 0}, **opts)
+            if existing:
+                return existing, False
+        await invoices.insert_one(dict(invoice), **opts)
+        return invoice, True
+
+    try:
+        transactional = await transactions_available(db)
+    except Exception as error:
+        _logging.exception("Controle op transacties voor factuuraanmaak mislukt: %s", invoice["id"])
+        raise InvoiceCreationBlocked(503, "De factuuraanmaak is niet gestart. Controleer de database voordat u opnieuw probeert.") from error
+    if not transactional:
+        durable = WriteConcern(w="majority", j=True)
+        claim_id = f"invoice-create:{uuid.uuid4()}"
+        tenant_identity = {"id": invoice["tenant_id"], "company_id": invoice.get("company_id")}
+        identity = {**tenant_identity, "invoice_creation_claim": claim_id}
+        try:
+            tenants = db.tenants.with_options(write_concern=durable)
+            invoices = db.invoices.with_options(write_concern=durable)
+            claimed = await tenants.update_one(
+                {**tenant_identity, "invoice_creation_claim": {"$exists": False},
+                 "status": {"$nin": (["archived", "archiving", "deleting"] if duplicate_query is not None
+                                     else ["archiving", "deleting"])}},
+                {"$set": {"invoice_creation_claim": claim_id, "invoice_creation_state": "processing",
+                          "invoice_creation_started_at": iso(now_utc()), "invoice_creation_invoice_id": invoice["id"],
+                          "invoice_creation_period": {"month": invoice.get("period_month"), "year": invoice.get("period_year")}}},
+            )
+        except Exception as error:
+            _logging.exception("Reserveren factuuraanmaak niet bevestigd: %s", invoice["id"])
+            raise InvoiceCreationBlocked(503, "De factuuraanmaak is niet bevestigd. Controleer het dossier voordat u opnieuw probeert.") from error
+        if not claimed.matched_count:
+            raise InvoiceCreationBlocked(409, "De huurder is gewijzigd of een factuuraanmaak loopt of vereist controle.")
+        try:
+            result = await insert(invoices=invoices)
+            released = await tenants.update_one(identity, {"$unset": {
+                "invoice_creation_claim": "", "invoice_creation_state": "",
+                "invoice_creation_started_at": "", "invoice_creation_invoice_id": "", "invoice_creation_period": "",
+            }})
+            if released.matched_count != 1:
+                raise RuntimeError("Reservering voor factuuraanmaak verdwenen")
+            return result
+        except BaseException as error:
+            try:
+                await tenants.update_one(identity, {"$set": {"invoice_creation_state": "review"}})
+            except Exception:
+                _logging.exception("Markeren factuuraanmaak voor controle mislukt: %s", invoice["id"])
+            if not isinstance(error, Exception):
+                raise
+            _logging.exception("Factuuraanmaak vereist controle: %s", invoice["id"])
+            raise InvoiceCreationBlocked(502, "De factuur is mogelijk aangemaakt. Controleer het dossier en maak de factuur niet opnieuw aan.") from error
+    try:
+        async with await db.client.start_session() as session:
+            return await session.with_transaction(insert)
+    except InvoiceCreationBlocked:
+        raise
+    except Exception as error:
+        _logging.exception("Factuurtransactie niet bevestigd: %s", invoice["id"])
+        raise InvoiceCreationBlocked(502, "De factuur is mogelijk aangemaakt. Controleer het dossier en maak de factuur niet opnieuw aan.") from error
+
+
+async def _insert_invoice_with_credit(invoice: dict, *, duplicate_query: Optional[dict] = None):
+    claim_id = f"invoice-change:{uuid.uuid4()}"
+    reserved = {
+        **invoice, "rent_checkout_reservation": claim_id, "rent_invoice_change_state": "reserved",
+        "rent_invoice_change_started_at": iso(now_utc()), "rent_invoice_change_type": "automatische tegoedverrekening",
+    }
+    existing, created = await _insert_invoice_safely(reserved, duplicate_query=duplicate_query)
+    if not created:
+        return existing, False, 0.0
+    identity = {"id": invoice["id"], "company_id": invoice["company_id"], "tenant_id": invoice["tenant_id"],
+                "rent_checkout_reservation": claim_id}
+    try:
+        applied = await _apply_tenant_credit_to_invoice(
+            invoice["tenant_id"], invoice["id"], invoice["company_id"], reservation_id=claim_id,
+        )
+    except BaseException as error:
+        _logging.exception("Automatische tegoedverrekening voor factuur %s onderbroken", invoice["id"])
+        try:
+            await db.invoices.update_one(identity, {"$set": {"rent_invoice_change_state": "review"}})
+        except Exception:
+            _logging.exception("Markeren automatische tegoedverrekening voor controle mislukt: %s", invoice["id"])
+        if not isinstance(error, Exception):
+            raise
+        raise HTTPException(502, "De factuur is aangemaakt maar de tegoedverrekening vereist controle. Maak de factuur niet opnieuw aan.") from error
+    try:
+        released = await db.invoices.update_one(identity, {"$unset": {
+            "rent_checkout_reservation": "", "rent_invoice_change_state": "",
+            "rent_invoice_change_started_at": "", "rent_invoice_change_type": "",
+        }})
+        if released.matched_count != 1:
+            raise RuntimeError("Factuurreservering verdwenen")
+    except Exception as error:
+        _logging.exception("Vrijgeven reservering voor factuur %s mislukt", invoice["id"])
+        raise HTTPException(502, "De factuur is aangemaakt maar de reservering vereist controle. Maak de factuur niet opnieuw aan.") from error
+    return invoice, True, applied
+
+
 @api.post("/invoices", response_model=InvoiceOut)
 async def create_invoice(body: InvoiceCreate, user=Depends(get_current_user)):
     cid = company_id_of(user)
@@ -18407,7 +20468,12 @@ async def create_invoice(body: InvoiceCreate, user=Depends(get_current_user)):
         "paid_amount": 0.0,
         "created_at": iso(now_utc()),
     }
-    await db.invoices.insert_one(doc)
+    _, created = await _insert_invoice_safely(doc, duplicate_query={
+        "company_id": cid, "tenant_id": body.tenant_id,
+        "period_month": body.period_month, "period_year": body.period_year,
+    })
+    if not created:
+        raise HTTPException(status_code=400, detail="Factuur voor deze periode bestaat al")
     doc.pop("_id", None)
     await _reconcile_power_after_payment(cid)
     return await _enrich_invoice(doc)
@@ -18467,16 +20533,12 @@ async def create_historical_invoice(body: HistoricalInvoiceCreate, user=Depends(
         "is_historical": True,
         "description": body.description.strip(),
     }
-    await db.invoices.insert_one(doc)
     # Verreken automatisch eventueel openstaand krediet (overflow van een
     # eerdere betaling die groter was dan de toen-openstaande factuur, of
     # een expliciete vooruitbetaling). Zonder deze stap zou een historische
     # factuur die NA een grote betaling wordt aangemaakt "open" blijven
     # terwijl er tegoed staat — precies wat er misging bij de klant.
-    try:
-        await _apply_tenant_credit_to_invoice(body.tenant_id, doc["id"], cid)
-    except Exception as e:  # noqa: BLE001
-        print(f"[historical-invoice] credit apply failed: {e}")
+    await _insert_invoice_with_credit(doc)
     doc = await db.invoices.find_one({"id": doc["id"]}, {"_id": 0}) or doc
     doc.pop("_id", None)
     await _reconcile_power_after_payment(cid)
@@ -18978,6 +21040,7 @@ def _next_month(year: int, month: int) -> tuple[int, int]:
 
 async def _apply_tenant_credit_to_invoice(
     tenant_id: str, invoice_id: str, company_id: str, reservation_id: Optional[str] = None,
+    invoice_guard: Optional[dict] = None,
 ) -> float:
     """Verrekent eventueel positief saldo van een huurder met de nieuw
     aangemaakte factuur (FIFO op datum). Returns het toegepaste bedrag.
@@ -18988,10 +21051,15 @@ async def _apply_tenant_credit_to_invoice(
     wanneer geen volgende factuur bestond).
     """
     inv = await db.invoices.find_one(
-        {"id": invoice_id}, {"_id": 0, "amount": 1, "paid_amount": 1, "currency": 1}
+        {"id": invoice_id, **(invoice_guard or {})},
+        {"_id": 0, "amount": 1, "amount_due": 1, "paid_amount": 1, "currency": 1, "status": 1, "archived": 1},
     )
     if not inv:
+        if invoice_guard is not None:
+            raise HTTPException(409, "De factuur is gewijzigd en vereist controle.")
         return 0.0
+    if invoice_guard is not None and inv.get("paid_amount") is None:
+        raise HTTPException(409, "Het factuursaldo ontbreekt en vereist controle.")
     open_amt = float(inv.get("amount") or 0) - float(inv.get("paid_amount") or 0)
     if open_amt <= 0:
         return 0.0
@@ -19007,7 +21075,7 @@ async def _apply_tenant_credit_to_invoice(
         {"tenant_id": tenant_id, "company_id": company_id, "currency": cur,
          "credit_remaining": {"$gt": 0},
          "status": "approved"},
-        {"_id": 0},
+        None if invoice_guard is not None else {"_id": 0},
     ).sort("paid_at", 1):
         if open_amt <= 0:
             break
@@ -19017,8 +21085,14 @@ async def _apply_tenant_credit_to_invoice(
             continue
         if credit.get("credit_application_claim"):
             raise HTTPException(409, "Tegoed wordt verwerkt of vereist controle. Probeer niet opnieuw.")
+        if invoice_guard is not None:
+            matches = await db.payments.find({"id": credit["id"]}, {"_id": 1}).limit(2).to_list(2)
+            if len(matches) != 1 or matches[0]["_id"] != credit["_id"]:
+                raise HTTPException(409, "Het tegoedrecord is niet uniek en vereist controle.")
         if any(item.get("invoice_id") == invoice_id for item in credit.get("allocations") or []):
             continue
+        if invoice_guard is not None:
+            await _ensure_deposit_invoice_has_no_unsettled_plan(invoice_id, company_id, tenant_id)
         claim_id = f"credit-application:{uuid.uuid4()}"
         started_at = iso(now_utc())
         started_event = payment_audit.status_event(
@@ -19031,31 +21105,72 @@ async def _apply_tenant_credit_to_invoice(
                 "credit_application_invoice_id": invoice_id,
             },
         )
+        credit_query = {
+            "id": credit["id"], "company_id": company_id, "tenant_id": tenant_id,
+            "status": "approved", "credit_remaining": credit["credit_remaining"],
+        }
+        allocation_guard = None
+        if invoice_guard is not None:
+            credit_query.update({
+                "_id": credit["_id"], "currency": cur,
+                "method": credit.get("method"), "receipt_number": credit.get("receipt_number"),
+            })
+            allocation_guard = {"allocations": credit["allocations"] if "allocations" in credit
+                                else {"$exists": False}}
         claimed = await db.payments.find_one_and_update(
-            {"id": credit["id"], "company_id": company_id, "tenant_id": tenant_id,
-             "status": "approved", "credit_remaining": credit["credit_remaining"],
-             "credit_application_claim": {"$exists": False}},
+            {**credit_query, **(allocation_guard or {}), "credit_application_claim": {"$exists": False}},
             {"$set": {"credit_application_claim": claim_id, "credit_application_state": "processing",
                       "credit_application_started_at": started_at, "credit_application_invoice_id": invoice_id},
              "$push": {"payment_audit": started_event}},
         )
         if not claimed:
             raise HTTPException(409, "Tegoed wordt verwerkt of is gewijzigd. Probeer niet opnieuw zonder controle.")
+        review_query = {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id}
+        payment_guard = None
+        if invoice_guard is not None:
+            claimed_query = {**credit_query, "credit_application_claim": claim_id,
+                "credit_application_state": "processing", "credit_application_invoice_id": invoice_id,
+            }
+            payment_guard = {**claimed_query, **allocation_guard}
+            review_query = {"_id": credit["_id"], "credit_application_claim": claim_id}
+        else:
+            claimed_query = review_query
         try:
-            await _apply_payment_to_invoice(
+            current_invoice_guard = None
+            if invoice_guard is not None:
+                current_invoice_guard = {**invoice_guard, **{
+                    key: inv.get(key) for key in ("amount", "amount_due", "paid_amount", "currency", "status", "archived")
+                }}
+            applied_invoice = await _apply_payment_to_invoice(
                 invoice_id, chunk,
                 payment_id=credit["id"], paid_at=iso(now_utc()),
                 method=credit.get("method"), receipt_number=credit.get("receipt_number"),
                 reservation_id=reservation_id,
+                **({"invoice_guard": current_invoice_guard} if current_invoice_guard is not None else {}),
+                **({"payment_guard": payment_guard} if payment_guard is not None else {}),
             )
+            if invoice_guard is not None:
+                inv = applied_invoice
+                invoice_guard = {**invoice_guard, "paid_amount": inv.get("paid_amount"), "status": inv.get("status")}
             new_remaining = round(avail - chunk, 2)
             applied_at = iso(now_utc())
             payment_before = await db.payments.find_one(
-                {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id},
+                claimed_query,
                 {"_id": 0},
             )
             if not payment_before:
                 raise HTTPException(409, "Tegoed is tijdens de verwerking gewijzigd.")
+            if payment_guard is not None:
+                matches = await db.payments.find({"id": credit["id"]}, {"_id": 1}).limit(2).to_list(2)
+                if len(matches) != 1 or matches[0]["_id"] != credit["_id"]:
+                    raise HTTPException(409, "Het tegoedrecord is niet uniek en vereist controle.")
+                allocations = payment_before.get("allocations")
+                previous = credit.get("allocations") or []
+                if (not isinstance(allocations, list) or len(allocations) != len(previous) + 1
+                        or allocations[:-1] != previous or allocations[-1].get("invoice_id") != invoice_id
+                        or allocations[-1].get("amount") != round(float(chunk), 2)
+                        or not allocations[-1].get("applied_at")):
+                    raise HTTPException(409, "De factuurtoewijzing is gewijzigd en vereist controle.")
             changes = {"credit_remaining": new_remaining}
             if new_remaining == 0:
                 changes["credit_applied_at"] = applied_at
@@ -19073,8 +21188,8 @@ async def _apply_tenant_credit_to_invoice(
                 changes=changes,
             )
             updated = await db.payments.update_one(
-                {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id,
-                 "status": "approved", "credit_remaining": credit["credit_remaining"]},
+                {**claimed_query, "status": "approved", "credit_remaining": credit["credit_remaining"],
+                 **({"allocations": allocations} if payment_guard is not None else {})},
                 {"$set": changes,
                  "$unset": {"credit_application_claim": "", "credit_application_state": "",
                             "credit_application_started_at": "", "credit_application_invoice_id": ""},
@@ -19082,10 +21197,10 @@ async def _apply_tenant_credit_to_invoice(
             )
             if not updated.matched_count:
                 raise HTTPException(409, "Tegoed is tijdens de verwerking gewijzigd.")
-        except Exception as error:
+        except BaseException as error:
             try:
                 payment_before = await db.payments.find_one(
-                    {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id},
+                    review_query,
                     {"_id": 0},
                 )
                 if payment_before:
@@ -19096,15 +21211,19 @@ async def _apply_tenant_credit_to_invoice(
                         changes={"credit_application_state": "review"},
                     )
                     await db.payments.update_one(
-                        {"id": credit["id"], "company_id": company_id, "credit_application_claim": claim_id},
+                        review_query,
                         {"$set": {"credit_application_state": "review"},
                          "$push": {"payment_audit": review_event}},
                     )
             except Exception:
                 _logging.exception("Markeren tegoedverrekening voor controle mislukt: %s", credit["id"])
+            if not isinstance(error, Exception):
+                raise
             raise HTTPException(502, "De tegoedverrekening vereist controle. Probeer niet opnieuw.") from error
         total_applied += chunk
         open_amt -= chunk
+    if invoice_guard is not None and total_applied > 0:
+        await _sync_deposit_credit_plan_installments(invoice_id, company_id, tenant_id)
     return round(total_applied, 2)
 
 
@@ -19145,6 +21264,9 @@ async def _generate_month_invoices_for_company(
         if t.get("deposit_required") and t.get("deposit_status") != "paid":
             skipped += 1
             continue
+        if t.get("billing_start_period") and f"{period_year:04d}-{period_month:02d}" < t["billing_start_period"]:
+            skipped += 1
+            continue
         dup = await db.invoices.find_one({
             "company_id": company_id, "tenant_id": t["id"],
             "period_month": period_month, "period_year": period_year,
@@ -19166,9 +21288,13 @@ async def _generate_month_invoices_for_company(
             "due_date": due_date_iso,
             "status": "open", "created_at": iso(now_utc()),
         }
-        await db.invoices.insert_one(invoice)
-        # Verreken positief saldo van deze huurder met de nieuwe factuur
-        applied = await _apply_tenant_credit_to_invoice(t["id"], inv_id, company_id)
+        _, inserted, applied = await _insert_invoice_with_credit(invoice, duplicate_query={
+            "company_id": company_id, "tenant_id": t["id"],
+            "period_month": period_month, "period_year": period_year,
+        })
+        if not inserted:
+            skipped += 1
+            continue
         credit_applied_total += applied
         created += 1
         if notify_sms:
@@ -19275,7 +21401,9 @@ async def apply_credit_to_invoice(invoice_id: str, user=Depends(get_current_user
     if not tenant_id:
         raise HTTPException(status_code=400, detail="Factuur heeft geen huurder")
 
-    applied = await _apply_tenant_credit_to_invoice(tenant_id, invoice_id, cid)
+    async with _claim_invoice_changes(cid, [invoice_id], operation="tegoed verrekenen") as claim:
+        claim["started"] = True
+        applied = await _apply_tenant_credit_to_invoice(tenant_id, invoice_id, cid, reservation_id=claim["id"])
 
     # Haal bijgewerkte factuur op voor de response
     updated = await db.invoices.find_one(
@@ -21217,28 +23345,64 @@ async def update_deposit_cash_status(did: str, body: DepositCashStatusIn, user=D
 
 @api.post("/deposits", response_model=DepositOut)
 async def create_deposit(body: DepositIn, user=Depends(get_current_user)):
+    from deposit_checkout import transactions_available
+
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
-    t = await db.tenants.find_one({"id": body.tenant_id, **scope(user)}, {"_id": 0})
-    if not t:
-        raise HTTPException(status_code=404, detail="Huurder niet gevonden")
-    doc = {
-        "id": new_id(),
-        "company_id": cid,
-        "tenant_id": body.tenant_id,
-        "apartment_id": t.get("apartment_id"),
-        "amount": body.amount, "currency": body.currency,
-        "status": "held", "deduction": 0, "refund_amount": 0,
-        "refund_note": "", "note": body.note or "",
-        "created_at": iso(now_utc()), "refunded_at": None,
-    }
-    deposit_audit.record_creation(doc, user.get("id") or user.get("sub"),
-                                  user.get("name") or user.get("email") or "Beheerder")
-    await db.deposits.insert_one(doc)
+    deposit_id = new_id()
+    created_at = iso(now_utc())
+
+    def make_deposit(tenant):
+        doc = {
+            "id": deposit_id, "company_id": cid, "tenant_id": body.tenant_id,
+            "apartment_id": tenant.get("apartment_id"), "amount": body.amount, "currency": body.currency,
+            "status": "held", "deduction": 0, "refund_amount": 0,
+            "refund_note": "", "note": body.note or "", "created_at": created_at, "refunded_at": None,
+        }
+        deposit_audit.record_creation(doc, user.get("id") or user.get("sub"),
+                                      user.get("name") or user.get("email") or "Beheerder")
+        return doc
+
+    async def write(session):
+        tenant = await db.tenants.find_one({"id": body.tenant_id, **scope(user)}, {"_id": 0}, session=session)
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+        activate = bool(tenant.get("deposit_required") and tenant.get("deposit_status") != "paid")
+        update = {"$inc": {"deposit_write_version": 1}}
+        if activate:
+            update["$set"] = {"deposit_status": "paid", "deposit_id": deposit_id}
+        claimed = await db.tenants.update_one(
+            {"id": body.tenant_id, **scope(user),
+             "$or": [{"deposit_checkout": {"$exists": False}}, {"deposit_checkout.status": "paid"}]},
+            update, session=session,
+        )
+        if not claimed.matched_count:
+            raise HTTPException(status_code=409, detail="Er loopt een online borgbetaling. Controleer eerst de betaalstatus.")
+        doc = make_deposit(tenant)
+        await db.deposits.insert_one(doc, session=session)
+        if activate:
+            await db.contracts.update_many(
+                {"tenant_id": body.tenant_id, "company_id": cid}, {"$set": {"active": True}}, session=session,
+            )
+        return tenant, doc, activate
+
+    if await transactions_available(db):
+        async with await db.client.start_session() as session:
+            t, doc, activate = await session.with_transaction(write)
+        if activate:
+            await _generate_after_deposit(cid, body.tenant_id)
+    else:
+        t = await db.tenants.find_one({"id": body.tenant_id, **scope(user)}, {"_id": 0})
+        if not t:
+            raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+        if "deposit_checkout" in t and (t.get("deposit_checkout") or {}).get("status") != "paid":
+            raise HTTPException(status_code=409, detail="Er loopt een online borgbetaling. Controleer eerst de betaalstatus.")
+        doc = make_deposit(t)
+        await db.deposits.insert_one(doc)
+        if t.get("deposit_required") and t.get("deposit_status") != "paid":
+            await _activate_after_deposit(cid, body.tenant_id, doc)
     doc.pop("_id", None)
-    if t.get("deposit_required") and t.get("deposit_status") != "paid":
-        await _activate_after_deposit(cid, body.tenant_id, doc)
     asyncio.create_task(_notify_deposit(cid, t, doc, "paid"))
     return await _enrich_deposit(doc)
 
@@ -21359,7 +23523,9 @@ async def tenant_move_out_preview(tenant_id: str, move_out_date: str, user=Depen
 
 @api.post("/tenants/{tenant_id}/move-out")
 async def tenant_move_out(tenant_id: str, body: MoveOutIn, user=Depends(require_role("admin", "superadmin", "boekhouder"))):
-    tenant = await db.tenants.find_one({"id": tenant_id, **scope(user)}, {"_id": 0, "company_id": 1})
+    tenant = await db.tenants.find_one(
+        {"id": tenant_id, **scope(user)}, {"_id": 0, "company_id": 1, "invoice_write_version": 1},
+    )
     if not tenant:
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
     cid = tenant["company_id"]
@@ -21371,6 +23537,7 @@ async def tenant_move_out(tenant_id: str, body: MoveOutIn, user=Depends(require_
     ).to_list(None)
     async with _claim_invoice_changes(cid, [row["id"] for row in invoices], [row["id"] for row in plans],
                                       operation="vertrek verwerken") as claim:
+        claim["invoice_write_version"] = tenant.get("invoice_write_version")
         result = await _tenant_move_out_claimed(tenant_id, body, user, claim)
         for invoice in invoices:
             await _sync_plan_installments_with_invoice(invoice["id"], payment_claim_id=claim["id"])
@@ -21385,11 +23552,22 @@ async def _tenant_move_out_claimed(tenant_id: str, body: MoveOutIn, user: dict, 
         raise HTTPException(status_code=400, detail="Huurder is al gearchiveerd")
     cid = t["company_id"]
     ctx = await _move_out_context(cid, t, body.move_out_date)
-    claim["started"] = True
-    tenant_claim = await db.tenants.update_one({"id": tenant_id, "status": {"$nin": ["archived", "archiving"]}},
-                                               {"$set": {"status": "archiving"}})
+    try:
+        tenant_claim = await db.tenants.update_one({
+            "id": tenant_id, "company_id": cid, "status": {"$nin": ["archived", "archiving", "deleting"]},
+            "apartment_id": t.get("apartment_id"), "deposit_id": t.get("deposit_id"),
+            "deposit_status": t.get("deposit_status"), "deposit_write_version": t.get("deposit_write_version"),
+            "invoice_write_version": claim.get("invoice_write_version"),
+            "$or": [{"deposit_checkout": {"$exists": False}},
+                    {"deposit_checkout.status": "paid", "deposit_checkout.followup.invoice.state": "complete",
+                     "deposit_checkout.followup.invoice.sms_state": {"$ne": "sending"}}],
+        }, {"$set": {"status": "archiving"}})
+    except BaseException:
+        claim["started"] = True
+        raise
     if not tenant_claim.modified_count:
-        raise HTTPException(status_code=400, detail="Huurder is al gearchiveerd")
+        raise HTTPException(status_code=409, detail="De huurder is gewijzigd of er loopt een online borgbetaling. Controleer het dossier.")
+    claim["started"] = True
     cur, dep = ctx["currency"], ctx["deposit"]
     if ctx["future_ids"]:
         await db.invoices.delete_many({"id": {"$in": ctx["future_ids"]}, "company_id": cid})
@@ -21808,16 +23986,29 @@ async def tenant_reactivate(tenant_id: str, body: ReactivateIn, user=Depends(req
 async def delete_deposit(did: str, user=Depends(get_current_user)):
     current = await db.deposits.find_one({"id": did, **scope(user)}, {"_id": 0})
     if current:
+        if current.get("deposit_checkout_id") is not None:
+            raise HTTPException(409, "Een online betaalde borg kan niet worden verwijderd. Controleer de betaling en verwerk zo nodig de terugbetaling.")
         claim_id = new_id()
         await deposit_audit.start_deletion(db, claim_id, current, user)
-        deleted = await db.deposits.delete_one({"id": did, "company_id": current["company_id"]})
+        deleted = await db.deposits.delete_one({
+            "id": did, "company_id": current["company_id"], "deposit_checkout_id": None,
+        })
         if deleted.deleted_count:
             await deposit_audit.complete_deletion(db, claim_id, current["company_id"])
         else:
             await deposit_audit.cancel_deletion(db, claim_id, current["company_id"])
+            raise HTTPException(409, "De borgregistratie is gewijzigd. Controleer het dossier.")
     # Borg verwijderd → huurder weer "wacht op borg" (alleen nieuwe-huurder-flow).
-    await db.tenants.update_one({"deposit_id": did, "deposit_required": True, **scope(user)},
-                                {"$set": {"deposit_status": "pending"}, "$unset": {"deposit_id": ""}})
+    await db.tenants.update_one({
+        "deposit_id": did, "deposit_required": True, **scope(user),
+        "deposit_checkout.id": {"$ne": did}, "deposit_checkout.deposit_id": {"$ne": did},
+    }, {"$set": {"deposit_status": "pending"}, "$unset": {"deposit_id": ""}})
+    if not current:
+        online = await db.tenants.find_one({
+            **scope(user), "$or": [{"deposit_checkout.id": did}, {"deposit_checkout.deposit_id": did}],
+        }, {"_id": 0, "id": 1})
+        if online:
+            raise HTTPException(409, "De online borgbetaling vereist controle. Registreer niet opnieuw.")
     return {"ok": True}
 
 
@@ -22694,6 +24885,8 @@ async def kiosk_list_cash(_session=Depends(get_kiosk_session)):
 async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = False, opts: Optional[dict] = None) -> dict:
     """Kasgeld-mutatie als 58mm bon-regels (zelfde vorm als _receipt_print_data)."""
     cid = session.get("company_id")
+    if not cid:
+        raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
     e = await db.kasgeld.find_one({"id": entry_id, **kiosk_scope(session), **utility_cash.VISIBLE_CASH}, {"_id": 0})
     if not e:
         raise HTTPException(status_code=404, detail="Mutatie niet gevonden")
@@ -22708,6 +24901,8 @@ async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = 
     # Zelfde opmaak als de KT-V520 kasbon; 21 tekens (Groot) zodat niets (ook geen streepjes) afbreekt.
     W = 34 if paper == 80 else 21
     cur = e.get("currency") or "SRD"
+    lay = _pick_layout(((cs or {}).get("receipts") or {}).get("layouts", {}).get("kasbon"), (opts or {}).get("_layout"))
+    balance = (await _cash_balance_snapshot_values(kiosk_scope(session))).get(cur, 0) if cfgo["show_balance"] or lay else None
 
     def money(v):
         return f"{cur} " + f"{float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
@@ -22746,8 +24941,8 @@ async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = 
              L(f"NR. {nr}"), L(f"DATUM {datum}"), L(dash),
              L("Kasstorting" if is_in else "Kasopname")]
     lines += pair("Ontvangen:" if is_in else "Uitbetaald:", money(e.get("amount")), bold=True)
-    if cfgo["show_balance"] and e.get("balance_after") is not None:
-        lines += pair("Kassaldo:", money(e["balance_after"]))
+    if cfgo["show_balance"]:
+        lines += pair("Actueel kassaldo:", money(balance))
     lines.append(L(dash))
     if cfgo["show_employee"]:
         lines += pair("Medewerker:", e.get("created_by_name") or "-")
@@ -22760,13 +24955,12 @@ async def _kasgeld_receipt_data(entry_id: str, session: dict, force_ktp: bool = 
     lines[2:2] = _custom_bon_lines(cfgo.get("extra_lines"), "top", W)
     lines += _custom_bon_lines(cfgo.get("extra_lines"), "bottom", W)
     lines += _bottom_pad(cfgo, 2)
-    lay = _pick_layout(((cs or {}).get("receipts") or {}).get("layouts", {}).get("kasbon"), (opts or {}).get("_layout"))
     if lay:
         lines = _render_layout(lay["blocks"], {
             "bedrijfsnaam": company.get("name") or "SuriRent", "titel": "KASBON", "nummer": nr, "datum": datum,
             "soort": "Kasstorting" if is_in else "Kasopname", "label": "Ontvangen:" if is_in else "Uitbetaald:",
             "bedrag": money(e.get("amount")),
-            "kassaldo": money(e["balance_after"]) if e.get("balance_after") is not None else "",
+            "kassaldo": money(balance),
             "medewerker": e.get("created_by_name") or "", "opmerking": e.get("description") or "",
         }, W, "kas", bool((opts or {}).get("_marks")))
     return {
@@ -22786,16 +24980,704 @@ class KioskDepositPayIn(BaseModel):
     note: Optional[str] = ""
 
 
+class KioskOnlineDepositStartIn(BaseModel):
+    checkout_id: uuid.UUID
+    amount: Decimal = Field(gt=0, allow_inf_nan=False)
+    currency: Literal["SRD", "USD", "EUR"]
+    method: Literal["creditcard", "ideal", "mope", "uni5pay_qr", "uni5pay_link"]
+
+
+class KioskOnlineDepositBookIn(BaseModel):
+    checkout_id: uuid.UUID
+
+
 async def _activate_after_deposit(cid: str, tenant_id: str, deposit: dict) -> int:
     """Borg ontvangen → contract actief + facturen huidige maand starten."""
     await db.tenants.update_one({"id": tenant_id, "company_id": cid},
                                 {"$set": {"deposit_status": "paid", "deposit_id": deposit["id"]}})
     await db.contracts.update_many({"tenant_id": tenant_id, "company_id": cid}, {"$set": {"active": True}})
+    return await _generate_after_deposit(cid, tenant_id)
+
+
+async def _generate_after_deposit(cid: str, tenant_id: str) -> int:
     n = now_utc()
     gen = await _generate_month_invoices_for_company(
         cid, n.month, n.year, only_tenant_id=tenant_id, notify_sms=True,
     )
     return gen.get("created", 0)
+
+
+async def _prepare_online_deposit_invoice(cid: str, tenant_id: str, checkout_id: str, *, admin_actor=None) -> dict:
+    from deposit_checkout import transactions_available
+    from pymongo import ReturnDocument
+
+    if not await transactions_available(db):
+        raise HTTPException(503, "De factuurverwerking is niet beschikbaar voor deze database. Neem contact op met de beheerder.")
+    invoice_id = new_id()
+    created_at = iso(now_utc())
+
+    async def write(session):
+        tenant = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, session=session)
+        checkout = (tenant or {}).get("deposit_checkout") or {}
+        followup = (checkout.get("followup") or {}).get("invoice") or {}
+        if not tenant or checkout.get("id") != checkout_id or checkout.get("status") != "paid":
+            raise HTTPException(409, "De borgbetaling vereist controle.")
+        if followup.get("state") != "pending":
+            return followup
+
+        updated = await db.tenants.update_one(
+            {"id": tenant_id, "company_id": cid, "deposit_checkout.id": checkout_id,
+             "deposit_checkout.status": "paid", "deposit_checkout.followup.invoice.state": "pending"},
+            {"$inc": {"invoice_write_version": 1}}, session=session,
+        )
+        if not updated.matched_count:
+            raise HTTPException(409, "De factuurverwerking is gewijzigd. Controleer het dossier.")
+
+        async def record(state, **fields):
+            entry = {**followup, "state": state, **fields}
+            if admin_actor:
+                entry["admin_preparation"] = {**admin_actor, "at": created_at}
+            result = await db.tenants.update_one(
+                {"id": tenant_id, "company_id": cid, "deposit_checkout.id": checkout_id,
+                 "deposit_checkout.followup.invoice.state": "pending"},
+                {"$set": {"deposit_checkout.followup.invoice": entry}}, session=session,
+            )
+            if not result.matched_count:
+                raise HTTPException(409, "De factuurverwerking is gewijzigd. Controleer het dossier.")
+            return entry
+
+        year, month = followup.get("period_year"), followup.get("period_month")
+        apt_id = checkout.get("apartment_id")
+        if (type(year) is not int or type(month) is not int or not 2000 <= year <= 9999
+                or not 1 <= month <= 12 or not apt_id or tenant.get("apartment_id") != apt_id
+                or tenant.get("deposit_required") is not True or tenant.get("deposit_status") != "paid"
+                or tenant.get("deposit_id") != checkout_id
+                or tenant.get("status") in {"archived", "archiving", "deleting"}):
+            return await record("review", reason="tenant_or_period_changed")
+        deposit = await db.deposits.find_one({
+            "id": checkout_id, "company_id": cid, "tenant_id": tenant_id,
+            "deposit_checkout_id": checkout_id, "status": "held",
+        }, session=session)
+        apt = await db.apartments.find_one({
+            "id": apt_id, "company_id": cid, "tenant_id": tenant_id, "status": "occupied",
+        }, session=session)
+        if not deposit or not apt or apt.get("rent_amount") is None:
+            return await record("review", reason="deposit_or_apartment_changed")
+        # A transaction must write the apartment to conflict with concurrent edits;
+        # reading it alone would allow an invoice based on an outdated snapshot.
+        apartment_write = await db.apartments.update_one(
+            {"id": apt_id, "company_id": cid, "tenant_id": tenant_id, "status": "occupied"},
+            {"$inc": {"deposit_invoice_write_version": 1}}, session=session,
+        )
+        if not apartment_write.matched_count:
+            return await record("review", reason="deposit_or_apartment_changed")
+        billing_start = tenant.get("billing_start_period")
+        if billing_start:
+            if not isinstance(billing_start, str):
+                return await record("review", reason="billing_start_invalid")
+            if f"{year:04d}-{month:02d}" < billing_start:
+                return await record("complete", outcome="not_due", sms_state="not_needed")
+        existing = await db.invoices.find(
+            {"company_id": cid, "tenant_id": tenant_id, "period_year": year, "period_month": month},
+            {"_id": 0, "id": 1}, session=session,
+        ).limit(2).to_list(2)
+        if len(existing) > 1:
+            return await record("review", reason="multiple_period_invoices")
+        if existing:
+            return await record("complete", outcome="existing", invoice_id=existing[0]["id"], sms_state="not_needed")
+        settings = await db.company_settings.find_one({"company_id": cid}, session=session) or {}
+        invoice_date, due_date = _compute_invoice_dates(month, year, settings.get("invoicing") or {})
+        counter = await db.counters.find_one_and_update(
+            {"_id": f"invoice_{year}"}, {"$inc": {"seq": 1}}, upsert=True,
+            return_document=ReturnDocument.AFTER, session=session,
+        )
+        await db.invoices.insert_one({
+            "id": invoice_id, "company_id": cid, "invoice_number": f"F{year}-{counter['seq']:05d}",
+            "tenant_id": tenant_id, "apartment_id": apt_id, "amount": apt["rent_amount"],
+            "currency": apt.get("currency", "SRD"), "paid_amount": 0.0,
+            "period_month": month, "period_year": year, "invoice_date": invoice_date, "due_date": due_date,
+            "status": "open", "created_at": created_at, "deposit_checkout_id": checkout_id,
+        }, session=session)
+        return await record("credit_pending", outcome="created", invoice_id=invoice_id, sms_state="pending")
+
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(write)
+
+
+class _DepositInvoicePlanBlocked(Exception):
+    pass
+
+
+async def _process_online_deposit_invoice(cid: str, tenant_id: str, checkout_id: str) -> dict:
+    followup = await _prepare_online_deposit_invoice(cid, tenant_id, checkout_id)
+    if followup.get("state") == "complete":
+        return followup
+    if followup.get("state") != "credit_pending" or not followup.get("invoice_id"):
+        raise HTTPException(409, "De factuurverwerking loopt of vereist controle. Probeer niet opnieuw.")
+    claim_id = new_id()
+    query = {
+        "id": tenant_id, "company_id": cid, "deposit_checkout.id": checkout_id,
+        "deposit_checkout.status": "paid", "deposit_checkout.followup.invoice.invoice_id": followup["invoice_id"],
+    }
+    claimed = await db.tenants.update_one(
+        {**query, "deposit_checkout.followup.invoice.state": "credit_pending"},
+        {"$set": {"deposit_checkout.followup.invoice.state": "credit_processing",
+                  "deposit_checkout.followup.invoice.credit_claim_id": claim_id}},
+    )
+    if not claimed.modified_count:
+        raise HTTPException(409, "De factuurverwerking loopt of vereist controle. Probeer niet opnieuw.")
+    claim_query = {**query, "deposit_checkout.followup.invoice.state": "credit_processing",
+                   "deposit_checkout.followup.invoice.credit_claim_id": claim_id}
+    try:
+        async with _claim_invoice_changes(cid, [followup["invoice_id"]], operation="borgfactuur verwerken") as claim:
+            tenant = await db.tenants.find_one({
+                **claim_query, "deposit_status": "paid", "deposit_id": checkout_id, "deposit_required": True,
+                "status": {"$nin": ["archived", "archiving", "deleting"]},
+            }, {"_id": 0, "apartment_id": 1, "deposit_checkout": 1})
+            checkout = (tenant or {}).get("deposit_checkout") or {}
+            step = (checkout.get("followup") or {}).get("invoice") or {}
+            year, month = step.get("period_year"), step.get("period_month")
+            apt_id = checkout.get("apartment_id")
+            invoices = await db.invoices.find(
+                {"id": followup["invoice_id"]}, {"company_id": 1, "tenant_id": 1,
+                 "deposit_checkout_id": 1, "apartment_id": 1, "period_year": 1, "period_month": 1,
+                 "status": 1, "archived": 1, "rent_checkout_reservation": 1, "amount": 1, "amount_due": 1,
+                 "paid_amount": 1, "currency": 1},
+            ).limit(2).to_list(2)
+            deposit = await db.deposits.find_one({
+                "id": checkout_id, "company_id": cid, "tenant_id": tenant_id,
+                "deposit_checkout_id": checkout_id, "status": "held",
+            }, {"_id": 0, "id": 1})
+            if (not tenant or not apt_id or tenant.get("apartment_id") != apt_id
+                    or step.get("outcome") != "created" or type(year) is not int or type(month) is not int
+                    or not 2000 <= year <= 9999 or not 1 <= month <= 12 or not deposit
+                    or len(invoices) != 1):
+                raise HTTPException(409, "De factuur of borgkoppeling is gewijzigd en vereist controle.")
+            invoice = invoices[0]
+            if (invoice.get("company_id") != cid or invoice.get("tenant_id") != tenant_id
+                    or invoice.get("deposit_checkout_id") != checkout_id or invoice.get("apartment_id") != apt_id
+                    or invoice.get("period_year") != year or invoice.get("period_month") != month
+                    or invoice.get("status") not in {"open", "partial", "paid"} or invoice.get("archived") is True
+                    or invoice.get("rent_checkout_reservation") != claim["id"]):
+                raise HTTPException(409, "De factuur of borgkoppeling is gewijzigd en vereist controle.")
+            if (invoice.get("paid_amount") is not None
+                    and float(invoice.get("amount") or 0) > float(invoice["paid_amount"])
+                    and await db.payments.find_one({
+                        "company_id": cid, "tenant_id": tenant_id, "status": "approved",
+                        "currency": invoice.get("currency") or "SRD", "credit_remaining": {"$gt": 0},
+                        "allocations.invoice_id": {"$ne": followup["invoice_id"]},
+                    }, {"_id": 1})):
+                try:
+                    await _deposit_credit_plan_preflight(followup["invoice_id"], cid, tenant_id)
+                except HTTPException:
+                    claim["retain_on_error"] = True
+                    raise _DepositInvoicePlanBlocked()
+            claim["started"] = True
+            applied = await _apply_tenant_credit_to_invoice(
+                tenant_id, followup["invoice_id"], cid, reservation_id=claim["id"],
+                invoice_guard={
+                    "_id": invoice["_id"], "company_id": cid, "tenant_id": tenant_id,
+                    "deposit_checkout_id": checkout_id, "apartment_id": apt_id,
+                    "period_year": year, "period_month": month, "rent_checkout_reservation": claim["id"],
+                    **{key: invoice.get(key) for key in
+                       ("amount", "amount_due", "paid_amount", "currency", "status", "archived")},
+                },
+            )
+    except Exception as error:
+        reason = "linked_plan_before_credit" if isinstance(error, _DepositInvoicePlanBlocked) else "credit_unconfirmed"
+        recorded = await db.tenants.update_one(
+            claim_query, {"$set": {"deposit_checkout.followup.invoice.state": "review",
+                                   "deposit_checkout.followup.invoice.reason": reason}},
+        )
+        if not recorded.matched_count:
+            _logging.error("Borgfactuurcontrole kon niet worden vastgelegd voor huurder %s", tenant_id)
+        raise HTTPException(502, "De factuur of tegoedverrekening vereist controle. Probeer niet opnieuw.") from error
+    completed = await db.tenants.update_one(
+        claim_query, {"$set": {"deposit_checkout.followup.invoice.state": "complete",
+                              "deposit_checkout.followup.invoice.credit_applied": applied}},
+    )
+    if not completed.modified_count:
+        raise HTTPException(502, "De factuurverwerking vereist controle. Probeer niet opnieuw.")
+    return {**followup, "state": "complete", "credit_applied": applied}
+
+
+async def _process_online_deposit_invoice_notification(cid: str, tenant_id: str, checkout_id: str) -> str:
+    tenant = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, {"_id": 0})
+    checkout = (tenant or {}).get("deposit_checkout")
+    if not isinstance(checkout, dict) or checkout.get("id") != checkout_id or checkout.get("status") != "paid":
+        raise HTTPException(409, "De borgbetaling vereist controle.")
+    if tenant.get("status") in {"archived", "archiving", "deleting"}:
+        raise HTTPException(409, "De huurder is niet actief. Controleer de factuurmelding.")
+    followup = checkout.get("followup")
+    followup = followup if isinstance(followup, dict) else {}
+    step = followup.get("invoice")
+    step = step if isinstance(step, dict) else {}
+    if step.get("state") != "complete":
+        raise HTTPException(409, "De borgfactuur is nog niet verwerkt.")
+    state = step.get("sms_state")
+    if state in {"accepted", "not_needed"}:
+        return state
+    invoice_id = step.get("invoice_id")
+    if state != "pending" or step.get("outcome") != "created" or not isinstance(invoice_id, str) or not invoice_id:
+        raise HTTPException(409, "De factuurmelding loopt of vereist controle. Verstuur niet opnieuw.")
+    async with _claim_invoice_changes(cid, [invoice_id], operation="borgfactuurmelding"):
+        invoice = await db.invoices.find_one({
+            "id": invoice_id, "company_id": cid, "tenant_id": tenant_id, "deposit_checkout_id": checkout_id,
+            "archived": {"$ne": True}, "status": {"$in": ["open", "partial", "paid"]},
+        }, {"_id": 0})
+        if not invoice:
+            raise HTTPException(409, "De borgfactuur ontbreekt of is gewijzigd. Controleer het dossier.")
+        return await _send_online_deposit_invoice_notification(cid, tenant_id, checkout_id, tenant, invoice)
+
+
+async def _send_online_deposit_invoice_notification(
+    cid: str, tenant_id: str, checkout_id: str, tenant: dict, invoice: dict,
+) -> str:
+    invoice_id = invoice["id"]
+    claim_id = new_id()
+    query = {
+        "id": tenant_id, "company_id": cid, "deposit_checkout.id": checkout_id,
+        "deposit_checkout.status": "paid", "deposit_checkout.followup.invoice.state": "complete",
+        "deposit_checkout.followup.invoice.outcome": "created",
+        "deposit_checkout.followup.invoice.invoice_id": invoice_id,
+        "status": tenant.get("status"), "apartment_id": tenant.get("apartment_id"),
+        "name": tenant.get("name"), "phone": tenant.get("phone"),
+    }
+    claimed = await db.tenants.update_one(
+        {**query, "deposit_checkout.followup.invoice.sms_state": "pending"},
+        {"$set": {"deposit_checkout.followup.invoice.sms_state": "sending",
+                  "deposit_checkout.followup.invoice.sms_claim_id": claim_id}},
+    )
+    if not claimed.modified_count:
+        raise HTTPException(409, "De factuurmelding loopt of vereist controle. Verstuur niet opnieuw.")
+    claim_query = {**query, "deposit_checkout.followup.invoice.sms_state": "sending",
+                   "deposit_checkout.followup.invoice.sms_claim_id": claim_id}
+    try:
+        result = await _notify_auto_invoice_sms(invoice, tenant, strict=True, record_id=claim_id)
+        if result not in {"accepted", "not_needed"}:
+            raise RuntimeError("De status van de factuurmelding is niet bevestigd.")
+    except Exception as error:
+        await db.tenants.update_one(
+            claim_query, {"$set": {"deposit_checkout.followup.invoice.sms_state": "review",
+                                   "deposit_checkout.followup.invoice.sms_reason": "delivery_unconfirmed"}},
+        )
+        raise HTTPException(502, "De factuurmelding is niet bevestigd. Controleer de SMS-geschiedenis en verstuur niet opnieuw.") from error
+    completed = await db.tenants.update_one(
+        claim_query, {"$set": {"deposit_checkout.followup.invoice.sms_state": result}},
+    )
+    if not completed.modified_count:
+        raise HTTPException(502, "De factuurmelding is aangeboden, maar de status vereist controle. Verstuur niet opnieuw.")
+    return result
+
+
+async def _record_online_deposit_admin_history(cid: str, tenant_id: str, checkout_id: str) -> str:
+    from deposit_checkout import transactions_available
+
+    if not await transactions_available(db):
+        raise HTTPException(503, "De meldingsgeschiedenis is niet beschikbaar. Controleer het dossier.")
+
+    async def write(session):
+        tenant = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, session=session)
+        checkout = (tenant or {}).get("deposit_checkout") or {}
+        notification = (checkout.get("followup") or {}).get("notification") or {}
+        if checkout.get("id") != checkout_id or checkout.get("status") != "paid":
+            raise HTTPException(409, "De borgbetaling vereist controle.")
+        state = notification.get("history_state")
+        if state in {"complete", "not_needed"}:
+            return state
+        if state is not None or notification.get("state") != "pending":
+            raise HTTPException(409, "De borgmelding vereist controle.")
+        deposit = await db.deposits.find_one({
+            "id": checkout_id, "company_id": cid, "tenant_id": tenant_id,
+            "deposit_checkout_id": checkout_id,
+        }, session=session)
+        if not deposit:
+            raise HTTPException(409, "De borgregistratie ontbreekt. Controleer het dossier.")
+
+        updated = await db.tenants.update_one(
+            {"id": tenant_id, "company_id": cid, "deposit_checkout.id": checkout_id,
+             "deposit_checkout.status": "paid", "deposit_checkout.followup.notification.state": "pending",
+             "deposit_checkout.followup.notification.history_state": {"$exists": False}},
+            {"$set": {"deposit_checkout.followup.notification.history_state": "processing"}},
+            session=session,
+        )
+        if not updated.modified_count:
+            raise HTTPException(409, "De borgmelding is gewijzigd. Controleer het dossier.")
+
+        data = {"kind": "deposit", "url": "/admin/deposits"}
+        category = _push_category(data)
+        users = db.users.find(
+            {"company_id": cid, "role": {"$in": ["admin", "owner", "boekhouder"]},
+             "disabled": {"$ne": True}},
+            {"_id": 0, "id": 1, "push_prefs": 1}, session=session,
+        )
+        user_ids = [
+            user["id"] async for user in users
+            if not category or (user.get("push_prefs") or {}).get(category) is not False
+        ]
+        title = "Borg betaald"
+        body = f"{tenant.get('name') or 'Huurder'} · {_nl_money(deposit.get('currency') or 'SRD', float(deposit.get('amount') or 0))}"
+        if user_ids:
+            await _record_admin_notification(cid, user_ids, title, body, data, session=session, strict=True)
+        state = "complete" if user_ids else "not_needed"
+        completed = await db.tenants.update_one(
+            {"id": tenant_id, "company_id": cid, "deposit_checkout.id": checkout_id,
+             "deposit_checkout.followup.notification.history_state": "processing"},
+            {"$set": {"deposit_checkout.followup.notification.history_state": state}},
+            session=session,
+        )
+        if not completed.modified_count:
+            raise HTTPException(409, "De borgmelding is gewijzigd. Controleer het dossier.")
+        return state
+
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(write)
+
+
+@api.get("/online-deposits/review-queue")
+async def list_online_deposit_review_queue(
+    response: Response, offset: int = Query(0, ge=0, le=1000000),
+    user=Depends(require_role("admin", "superadmin", "boekhouder")),
+):
+    """List online deposit attempts that are ongoing or have incomplete follow-up."""
+    cid = company_id_of(user)
+    if not cid or user.get("staff"):
+        raise HTTPException(403, "Selecteer een bedrijf met beheerdersrechten.")
+    response.headers["Cache-Control"] = "no-store"
+    query = {
+        "company_id": cid, "deposit_checkout": {"$type": "object"},
+        "$or": [
+            {"deposit_checkout.status": {"$ne": "paid"}},
+            {"deposit_checkout.status": "paid", "$or": [
+                {"deposit_checkout.followup.invoice.state": {"$ne": "complete"}},
+                {"deposit_checkout.followup.invoice.sms_state": {"$nin": ["accepted", "not_needed"]}},
+                {"deposit_checkout.followup.notification.history_state": {"$nin": ["complete", "not_needed"]}},
+            ]},
+        ],
+    }
+    rows = await db.tenants.find(
+        query, {"_id": 0, "id": 1, "name": 1, "deposit_checkout.id": 1,
+                "deposit_checkout.status": 1, "deposit_checkout.method": 1,
+                "deposit_checkout.created_at": 1},
+    ).sort([("deposit_checkout.created_at", 1), ("id", 1)]).skip(offset).limit(26).to_list(26)
+    return {
+        "items": [
+            {"tenant_id": row.get("id"), "tenant_name": row.get("name"),
+             "checkout": row.get("deposit_checkout")}
+            for row in rows[:25]
+        ],
+        "offset": offset, "has_more": len(rows) > 25,
+    }
+
+
+@api.post("/tenants/{tenant_id}/online-deposit/prepare-invoice")
+async def prepare_online_deposit_invoice_as_admin(
+    tenant_id: str, body: KioskOnlineDepositBookIn, response: Response,
+    user=Depends(require_role("admin", "superadmin", "boekhouder")),
+):
+    """Prepare a pending deposit invoice without applying credit or sending messages."""
+    cid = company_id_of(user)
+    actor_id = user.get("id") or user.get("sub")
+    if not cid or user.get("staff") or not actor_id:
+        raise HTTPException(403, "Selecteer een bedrijf met beheerdersrechten.")
+    checkout_id = str(body.checkout_id)
+    tenant = await db.tenants.find_one(
+        {"id": tenant_id, "company_id": cid},
+        {"_id": 0, "deposit_checkout.id": 1, "deposit_checkout.status": 1,
+         "deposit_checkout.followup.invoice.state": 1},
+    )
+    if not tenant:
+        raise HTTPException(404, "Huurder niet gevonden.")
+    checkout = tenant.get("deposit_checkout")
+    checkout = checkout if isinstance(checkout, dict) else {}
+    followup = checkout.get("followup")
+    followup = followup if isinstance(followup, dict) else {}
+    invoice = followup.get("invoice")
+    invoice = invoice if isinstance(invoice, dict) else {}
+    if (checkout.get("id") != checkout_id or checkout.get("status") != "paid"
+            or invoice.get("state") != "pending"):
+        raise HTTPException(409, "Deze factuurvoorbereiding kan niet worden hervat. Ververs en controleer het dossier.")
+    result = await _prepare_online_deposit_invoice(
+        cid, tenant_id, checkout_id,
+        admin_actor={"id": str(actor_id), "name": user.get("name") or user.get("email") or "Onbekend"},
+    )
+    if result.get("state") not in {"credit_pending", "complete"}:
+        raise HTTPException(409, "De factuur vereist controle. Ververs en controleer het dossier.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"state": result["state"]}
+
+
+@api.get("/tenants/{tenant_id}/online-deposit/review")
+async def review_online_deposit(
+    tenant_id: str, response: Response,
+    user=Depends(require_role("admin", "superadmin", "boekhouder")),
+):
+    """Read-only evidence for an online deposit that may require manual review."""
+    cid = company_id_of(user)
+    if not cid or user.get("staff"):
+        raise HTTPException(403, "Selecteer een bedrijf met beheerdersrechten.")
+    response.headers["Cache-Control"] = "no-store"
+    tenant = await db.tenants.find_one(
+        {"id": tenant_id, "company_id": cid},
+        {"_id": 0, "deposit_status": 1, "deposit_checkout": 1},
+    )
+    if not tenant:
+        raise HTTPException(404, "Huurder niet gevonden.")
+    checkout = tenant.get("deposit_checkout")
+    if not isinstance(checkout, dict):
+        raise HTTPException(404, "Geen online borgbetaling gevonden.")
+    followup = checkout.get("followup")
+    followup = followup if isinstance(followup, dict) else {}
+    invoice_step = followup.get("invoice")
+    invoice_step = invoice_step if isinstance(invoice_step, dict) else {}
+    notification = followup.get("notification")
+    notification = notification if isinstance(notification, dict) else {}
+    preparation = invoice_step.get("admin_preparation")
+    preparation = ({key: preparation.get(key) for key in ("id", "name", "at")}
+                   if isinstance(preparation, dict) else None)
+    provider_specs = {
+        "creditcard": ("stripe", db.kiosk_stripe_payments, "payment_intent_id"),
+        "ideal": ("stripe", db.kiosk_stripe_payments, "payment_intent_id"),
+        "mope": ("mope", db.kiosk_mope_payments, "payment_request_id"),
+        "uni5pay_qr": ("uni5pay", db.kiosk_uni5pay_payments, "payment_link_id"),
+        "uni5pay_link": ("uni5pay", db.kiosk_uni5pay_payments, "payment_link_id"),
+    }
+    method = checkout.get("method")
+    spec = provider_specs.get(method) if isinstance(method, str) else None
+    checkout_id = checkout.get("id")
+    provider_records = []
+    provider_truncated = False
+    lookup_supported = bool(spec and isinstance(checkout_id, str) and checkout_id)
+    if lookup_supported:
+        _, collection, reference_field = spec
+        records = await collection.find(
+            {"company_id": cid, "tenant_id": tenant_id, "deposit_checkout_id": checkout_id},
+            {"_id": 0, reference_field: 1, "status": 1, "mode": 1, "created_at": 1, "updated_at": 1},
+        ).limit(3).to_list(3)
+        provider_truncated = len(records) > 2
+        for record in records[:2]:
+            provider_records.append({
+                "reference": record.get(reference_field), "recorded_status": record.get("status"),
+                "mode": record.get("mode"), "created_at": record.get("created_at"),
+                "updated_at": record.get("updated_at"),
+            })
+    invoice_id = invoice_step.get("invoice_id")
+    sms_record_id = invoice_step.get("sms_claim_id")
+    sms_record = None
+    if isinstance(sms_record_id, str) and sms_record_id:
+        sms_record = await db.sms_history.find_one(
+            {"_id": sms_record_id, "company_id": cid},
+            {"_id": 0, "status": 1, "status_at": 1, "created_at": 1, "provider": 1},
+        )
+    invoice = None
+    invoice_lookup = "not_linked"
+    payments = []
+    truncated = False
+    plans = []
+    plans_truncated = False
+    credit_records = []
+    credits_truncated = False
+    if isinstance(invoice_id, str) and invoice_id:
+        invoice_rows = await db.invoices.find(
+            {"id": invoice_id, "company_id": cid, "tenant_id": tenant_id},
+            {"_id": 0, "id": 1, "invoice_number": 1, "amount": 1, "paid_amount": 1,
+             "currency": 1, "status": 1, "rent_invoice_change_state": 1,
+             "rent_checkout_reservation": 1, "payment_id": 1},
+        ).limit(2).to_list(2)
+        if not invoice_rows:
+            invoice_lookup = "missing"
+        elif len(invoice_rows) > 1:
+            invoice_lookup = "ambiguous"
+        else:
+            invoice_lookup = "single"
+            invoice = invoice_rows[0]
+            invoice["reserved"] = "rent_checkout_reservation" in invoice
+            invoice.pop("rent_checkout_reservation", None)
+        rows = await db.payments.find(
+            {"company_id": cid, "tenant_id": tenant_id,
+             "$or": [{"allocations.invoice_id": invoice_id}, {"credit_application_invoice_id": invoice_id}]},
+            {"_id": 0, "id": 1, "status": 1, "amount": 1, "currency": 1, "credit_remaining": 1,
+             "credit_application_state": 1, "credit_application_invoice_id": 1, "allocations": 1},
+        ).sort("id", 1).limit(101).to_list(101)
+        truncated = len(rows) > 100
+        for row in rows[:100]:
+            allocations = row.pop("allocations", [])
+            row["allocations"] = [
+                {key: allocation.get(key) for key in ("invoice_id", "amount", "applied_at")}
+                for allocation in allocations if isinstance(allocation, dict) and allocation.get("invoice_id") == invoice_id
+            ] if isinstance(allocations, list) else []
+            payments.append(row)
+        plan_rows = await db.payment_plans.find(
+            {"company_id": cid, "tenant_id": tenant_id, "invoice_ids": invoice_id},
+            {"_id": 0, "id": 1, "status": 1, "currency": 1, "payment_claim_state": 1, "created_at": 1},
+        ).sort("id", 1).limit(21).to_list(21)
+        plans_truncated = len(plan_rows) > 20
+        plans = plan_rows[:20]
+        plan_ids = {plan["id"] for plan in plans if isinstance(plan.get("id"), str) and plan["id"]}
+        plan_counts = {}
+        if plan_ids:
+            counts = await db.payment_plans.aggregate([
+                {"$match": {"company_id": cid, "id": {"$in": list(plan_ids)}}},
+                {"$group": {"_id": "$id", "count": {"$sum": 1}}},
+            ]).to_list(len(plan_ids))
+            plan_counts = {row["_id"]: row["count"] for row in counts}
+
+        async def review_installments(plan):
+            plan_id = plan.get("id")
+            if not isinstance(plan_id, str) or not plan_id or plan_counts.get(plan_id) != 1:
+                return {"status": "ambiguous", "records": [], "truncated": False}
+            rows = await db.payment_plan_installments.find(
+                {"company_id": cid, "plan_id": plan_id},
+                {"_id": 0, "sequence": 1, "due_date": 1, "amount": 1, "status": 1, "paid_at": 1},
+            ).sort([("sequence", 1), ("_id", 1)]).limit(21).to_list(21)
+            return {"status": "snapshot", "records": rows[:20], "truncated": len(rows) > 20}
+
+        installments = await asyncio.gather(*(review_installments(plan) for plan in plans))
+        for plan, snapshot in zip(plans, installments):
+            plan["installments_snapshot"] = snapshot
+        credit_rows = await db.payments.find(
+            {"company_id": cid, "tenant_id": tenant_id, "status": "approved",
+             "credit_remaining": {"$gt": 0}},
+            {"_id": 0, "id": 1, "currency": 1, "credit_remaining": 1, "paid_at": 1,
+             "credit_application_state": 1, "credit_application_claim": 1},
+        ).sort([("paid_at", 1), ("_id", 1)]).limit(21).to_list(21)
+        credits_truncated = len(credit_rows) > 20
+        for row in credit_rows[:20]:
+            row["credit_claim_present"] = "credit_application_claim" in row
+            row.pop("credit_application_claim", None)
+            credit_records.append(row)
+    return {
+        "snapshot_warning": "Gegevens kunnen tijdens het lezen wijzigen. Controleer deze voordat u handmatig ingrijpt.",
+        "checkout": {key: checkout.get(key) for key in ("id", "status", "method", "amount_cents", "currency", "created_at")},
+        "provider_evidence": {
+            "provider": spec[0] if spec else None, "lookup_supported": lookup_supported,
+            "order_reference": checkout.get("provider_order_no"),
+            "records": provider_records, "truncated": provider_truncated,
+        },
+        "deposit_status": tenant.get("deposit_status"),
+        "invoice_followup": {key: invoice_step.get(key) for key in
+                             ("state", "reason", "outcome", "invoice_id", "credit_applied", "sms_state", "sms_reason")},
+        "invoice_admin_preparation": preparation,
+        "notification_state": notification.get("state"),
+        "notification_history_state": notification.get("history_state"),
+        "invoice_sms": sms_record,
+        "invoice": invoice,
+        "invoice_lookup": invoice_lookup,
+        "payments": payments,
+        "payments_truncated": truncated,
+        "linked_plans": plans,
+        "linked_plans_truncated": plans_truncated,
+        "positive_credit_records": credit_records,
+        "positive_credit_records_truncated": credits_truncated,
+    }
+
+
+@api.get("/kiosk/online-deposit/config")
+async def kiosk_online_deposit_config(response: Response, session=Depends(get_kiosk_session)):
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": os.environ.get("ENABLE_KIOSK_ONLINE_DEPOSIT") == "1"}
+
+
+@api.post("/kiosk/tenants/{tenant_id}/online-deposit/start")
+async def kiosk_start_online_deposit(
+    tenant_id: str, body: KioskOnlineDepositStartIn, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    if os.environ.get("ENABLE_KIOSK_ONLINE_DEPOSIT") != "1":
+        raise HTTPException(503, "Online borgbetaling is nog niet beschikbaar.")
+    from deposit_checkout import start
+
+    response.headers["Cache-Control"] = "no-store"
+    return await start(
+        db, company_id=session["company_id"], tenant_id=tenant_id, checkout_id=str(body.checkout_id),
+        method=body.method, amount=body.amount, currency=body.currency, created_at=iso(now_utc()),
+    )
+
+
+@api.post("/kiosk/tenants/{tenant_id}/online-deposit/resume")
+async def kiosk_resume_online_deposit(
+    tenant_id: str, response: Response, session=Depends(get_kiosk_session),
+):
+    from deposit_checkout import status
+
+    response.headers["Cache-Control"] = "no-store"
+    cid = session["company_id"]
+    result = await status(db, company_id=cid, tenant_id=tenant_id)
+    if result.get("status") != "paid":
+        return result
+    tenant = await db.tenants.find_one(
+        {"id": tenant_id, "company_id": cid},
+        {"_id": 0, "deposit_checkout": 1},
+    )
+    checkout = (tenant or {}).get("deposit_checkout") or {}
+    followup = checkout.get("followup") or {}
+    invoice = followup.get("invoice") or {}
+    checkout_id = result.get("id")
+    if not isinstance(checkout_id, str) or not checkout_id:
+        return result
+
+    if invoice.get("state") == "credit_pending":
+        try:
+            await _process_online_deposit_invoice(cid, tenant_id, checkout_id)
+        except HTTPException:
+            return await status(db, company_id=cid, tenant_id=tenant_id)
+        except Exception:
+            return await status(db, company_id=cid, tenant_id=tenant_id)
+        tenant = await db.tenants.find_one(
+            {"id": tenant_id, "company_id": cid},
+            {"_id": 0, "deposit_checkout": 1},
+        )
+        checkout = (tenant or {}).get("deposit_checkout") or {}
+        followup = checkout.get("followup") or {}
+        invoice = followup.get("invoice") or {}
+
+    if invoice.get("state") == "complete" and invoice.get("sms_state") == "pending":
+        try:
+            await _process_online_deposit_invoice_notification(cid, tenant_id, checkout_id)
+        except HTTPException:
+            pass
+        except Exception:
+            pass
+
+    notification = followup.get("notification") or {}
+    if notification.get("state") == "pending":
+        try:
+            await _record_online_deposit_admin_history(cid, tenant_id, checkout_id)
+        except HTTPException:
+            pass
+        except Exception:
+            pass
+
+    return await status(db, company_id=cid, tenant_id=tenant_id)
+
+
+@api.post("/kiosk/tenants/{tenant_id}/online-deposit/book")
+async def kiosk_book_online_deposit(
+    tenant_id: str, body: KioskOnlineDepositBookIn, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    from deposit_checkout import book, status
+
+    cid, checkout_id = session["company_id"], str(body.checkout_id)
+    now = now_utc()
+    deposit = await book(
+        db, db.client, company_id=cid, tenant_id=tenant_id, checkout_id=checkout_id,
+        created_at=iso(now), year=now.year, actor_id=session.get("account_id"),
+    )
+    try:
+        invoice = await _process_online_deposit_invoice(cid, tenant_id, checkout_id)
+        await _process_online_deposit_invoice_notification(cid, tenant_id, checkout_id)
+        await _record_online_deposit_admin_history(cid, tenant_id, checkout_id)
+    except Exception as error:
+        _logging.getLogger("uvicorn.error").exception(
+            "Vervolgverwerking online borgbetaling mislukt voor huurder %s", tenant_id,
+        )
+        raise HTTPException(
+            502, "De borg is geregistreerd, maar de factuur of melding loopt nog of vereist controle. Betaal niet opnieuw.",
+        ) from error
+    response.headers["Cache-Control"] = "no-store"
+    return {"deposit": deposit, "invoices_created": int(invoice.get("outcome") == "created"),
+            "checkout": await status(db, company_id=cid, tenant_id=tenant_id)}
 
 
 @api.post("/kiosk/tenants/{tenant_id}/deposit-payment")
@@ -22808,9 +25690,15 @@ async def kiosk_deposit_payment(tenant_id: str, body: KioskDepositPayIn, _sessio
     if body.amount <= 0:
         raise HTTPException(status_code=400, detail="Bedrag moet groter dan 0 zijn")
     # Atomair: voorkomt dubbele borg bij dubbel tikken.
-    lock = await db.tenants.update_one({"id": tenant_id, "company_id": cid, "deposit_status": {"$ne": "paid"}},
-                                       {"$set": {"deposit_status": "paid"}})
+    lock = await db.tenants.update_one(
+        {"id": tenant_id, "company_id": cid, "deposit_status": {"$ne": "paid"},
+         "$or": [{"deposit_checkout": {"$exists": False}}, {"deposit_checkout.status": "paid"}]},
+        {"$set": {"deposit_status": "paid"}},
+    )
     if not lock.modified_count:
+        current = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, {"_id": 0, "deposit_checkout": 1})
+        if current and "deposit_checkout" in current and (current.get("deposit_checkout") or {}).get("status") != "paid":
+            raise HTTPException(status_code=409, detail="Er loopt een online borgbetaling. Controleer eerst de betaalstatus.")
         raise HTTPException(status_code=400, detail="Borg is al betaald")
     seq = await _next_seq(f"deposit_{now_utc().year}")
     doc = {
@@ -23042,6 +25930,8 @@ async def verify_pdf_token(token: str):
         p = await db.payments.find_one({"id": payload.get("id")}, {"_id": 0})
         if not p:
             return {"valid": False, "reason": "Kwitantie niet gevonden in database"}
+        if p.get("method") == "pin" and p.get("status") != "approved":
+            return {"valid": False, "reason": "PIN-melding is geen goedgekeurde betaling"}
         if p["receipt_number"] != payload.get("rn") or float(p["amount"]) != float(payload.get("amt", 0)):
             return {"valid": False, "reason": "Gegevens komen niet overeen met origineel"}
         return {
@@ -23113,7 +26003,8 @@ def _push_category(data: dict | None) -> str | None:
     return _PUSH_KIND_CATEGORY.get(d.get("kind"))
 
 
-async def _record_admin_notification(company_id: str, user_ids: list, title: str, body: str, data: dict | None = None):
+async def _record_admin_notification(company_id: str, user_ids: list, title: str, body: str, data: dict | None = None,
+                                     *, session=None, strict: bool = False):
     if not company_id or not user_ids:
         return
     category = _push_category(data)
@@ -23124,9 +26015,11 @@ async def _record_admin_notification(company_id: str, user_ids: list, title: str
         "title": title, "body": body, "created_at": created_at,
     } for user_id in set(user_ids)]
     try:
-        await db.notifications.insert_many(records)
+        await db.notifications.insert_many(records, session=session)
     except Exception:
         _logging.exception("Failed to store admin notification history for company %s", company_id)
+        if strict:
+            raise
 
 
 @api.get("/push/history")
@@ -23691,6 +26584,9 @@ def _with_action_token(data: dict, uid: str | None, cid: str) -> dict:
     data = data or {}
     if data.get("kind") not in _APPROVAL_KINDS or not data.get("payment_id") or not uid:
         return data
+    if data.get("review_in_app") is True:
+        return {**{key: value for key, value in data.items()
+                   if key not in ("action_token", "action_url", "actions")}, "require_approval": True}
     tok = make_verify_token({"t": "pa", "pid": data["payment_id"], "uid": uid, "cid": cid,
                              "exp": int(now_utc().timestamp()) + _ACTION_TTL_S})
     base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
@@ -24361,7 +27257,11 @@ async def receipts_preview(font_size: str = "groot", base: Optional[int] = None,
     """Live bonvoorbeeld (58mm) met de gekozen lettergrootte, ook op het scherm."""
     cid = company_id_of(user)
     brand = await _company_brand_info(cid)
-    p = await db.payments.find_one({"company_id": cid, "receipt_number": {"$nin": [None, ""]}}, {"_id": 0}, sort=[("created_at", -1)])
+    p = await db.payments.find_one(
+        {"company_id": cid, "receipt_number": {"$nin": [None, ""]},
+         "$nor": [{"method": "pin", "status": {"$ne": "approved"}}]},
+        {"_id": 0}, sort=[("created_at", -1)],
+    )
     if p:
         p = await _enrich_payment(p)
     else:
@@ -24403,7 +27303,11 @@ async def receipts_preview_lines(body: dict, user=Depends(get_current_user)):
             d = await _deposit_receipt_data(e["id"], sess, force_ktp=True, opts={**((body or {}).get("borgbon") or {}), "_marks": bool((body or {}).get("marks")), "_layout": ((body or {}).get("layouts") or {}).get("borgbon") or {}})
         return {"lines": d["lines"], "cols": d.get("cols", 21)}
     brand = await _company_brand_info(cid)
-    p = await db.payments.find_one({"company_id": cid, "receipt_number": {"$nin": [None, ""]}}, {"_id": 0}, sort=[("created_at", -1)])
+    p = await db.payments.find_one(
+        {"company_id": cid, "receipt_number": {"$nin": [None, ""]},
+         "$nor": [{"method": "pin", "status": {"$ne": "approved"}}]},
+        {"_id": 0}, sort=[("created_at", -1)],
+    )
     if p:
         d = await _receipt_print_data(p)
     else:
@@ -25200,6 +28104,7 @@ async def email_payment_receipt(payment_id: str, body: EmailSendIn, user=Depends
     p = await db.payments.find_one({"id": payment_id, **scope(user)}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="Kwitantie niet gevonden")
+    _require_pin_receipt_approved(p)
     p = await _enrich_payment(p, include_logo=True)
     tenant = await db.tenants.find_one({"id": p.get("tenant_id"), **scope(user)}, {"_id": 0}) or {}
     to = (body.to or tenant.get("email") or "").strip()
@@ -25439,14 +28344,19 @@ async def _receipt_sms(company_id: str, payment_id: str, currency: str, amount: 
     )
 
 
-async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
+async def _notify_auto_invoice_sms(invoice: dict, tenant: dict, *, strict: bool = False,
+                                   record_id: str | None = None):
     company_id = invoice.get("company_id")
     phone = (tenant.get("phone") or "").strip()
     try:
         if not company_id or not phone:
+            if strict and company_id and not phone:
+                return "not_needed"
             raise ValueError("Bedrijf of telefoonnummer ontbreekt")
         cfg = await get_company_section(company_id, "messente")
         if not cfg.get("enabled"):
+            if strict:
+                return "not_needed"
             raise ValueError("SMS is niet ingeschakeld")
         from routes.rent_checkout import send_automatic_invoice_checkout
 
@@ -25462,9 +28372,10 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
             invoice, tenant, purpose="Nieuwe factuur",
             focus_label=f"Nieuwe factuur {invoice['invoice_number']} open",
             whatsapp_fallback=fallback,
+            **({"record_id": record_id} if record_id else {}),
         )
         if result is not None:
-            return
+            return "accepted" if strict else None
         tenant_label = await _tenant_sms_identity(tenant, company_id)
         text = (
             f"Factuur {invoice['invoice_number']}: {tenant_label}, "
@@ -25475,11 +28386,16 @@ async def _notify_auto_invoice_sms(invoice: dict, tenant: dict) -> None:
                       "huurder": tenant_label, "bedrag": f"{invoice['currency']} {float(invoice['amount']):.2f}"})
         msg = await _sms_document_message(company_id, "invoice", invoice["id"], text, max_segments=2)
         await _send_company_sms(company_id, cfg, phone, msg, "Nieuwe factuur", max_segments=2, tenant_id=invoice.get("tenant_id"),
-                                whatsapp_fallback={**fallback, "body": msg})
+                                whatsapp_fallback={**fallback, "body": msg},
+                                **({"record_id": record_id} if record_id else {}))
+        if strict:
+            return "accepted"
     except Exception as exc:
         _logging.getLogger("uvicorn.error").warning(
             "Automatische factuur-SMS niet verzonden voor factuur %s: %s", invoice.get("id"), exc,
         )
+        if strict:
+            raise
 
 
 async def _send_company_sms(company_id: Optional[str], cfg: dict, to: str, body: str, purpose: str,
@@ -25745,6 +28661,7 @@ async def message_payment_receipt(payment_id: str, body: MessageSendIn, user=Dep
     p = await db.payments.find_one({"id": payment_id, **scope(user)}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="Kwitantie niet gevonden")
+    _require_pin_receipt_approved(p)
     p = await _enrich_payment(p, include_logo=True)
     tenant = await db.tenants.find_one({"id": p.get("tenant_id"), **scope(user)}, {"_id": 0}) or {}
     to = (body.to or tenant.get("phone") or "").strip()
@@ -26024,10 +28941,12 @@ async def tenant_payment_reminder(
 
 @api.post("/message/contract/{contract_id}")
 async def message_contract(contract_id: str, body: MessageSendIn, user=Depends(get_current_user)):
-    cfg = await _messente_or_400(user)
     c = await db.contracts.find_one({"id": contract_id, **scope(user)}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Contract niet gevonden")
+    if c.get("imported_document"):
+        raise HTTPException(status_code=400, detail="Een overgezet contract kan niet via een openbare sms-link worden verstuurd.")
+    cfg = await _messente_or_400(user)
     c = await _enrich_contract(c)
     tenant = await db.tenants.find_one({"id": c["tenant_id"], **scope(user)}, {"_id": 0}) or {}
     to = (body.to or tenant.get("phone") or "").strip()
@@ -26659,6 +29578,7 @@ _pp_helpers = {
     "allocate_to_invoices": _allocate_payment_to_invoices,
     "notify_tenant_paid": _notify_tenant_installment_paid,
     "sync_plan_invoice": _sync_plan_installments_with_invoice,
+    "create_payment_plan_with_deposit_guard": _create_payment_plan_with_deposit_guard,
 }
 _payment_plans_router = _make_payment_plans_router(db, _pp_helpers)
 # We voegen de router toe aan de hoofd `app` via /api prefix omdat
@@ -27046,12 +29966,25 @@ async def tenant_portal_pay_installment(
         raise
     # Notify admins (zelfde flow als bij /tenant-portal/payments)
     try:
-        await _notify_company_admins(
-            tenant.get("company_id"),
-            f"Termijnbetaling regeling — {plan.get('currency', '')} {float(body.amount or 0):,.2f}",
-            f"{tenant.get('name')} betaalde termijn {seq} via Huurder Kiosk",
-            {"kind": "payment", "url": "/admin/payment_plans", "badge_inc": 1, "plan_id": plan_id},
-        )
+        if body.method == "pin":
+            installment = next((item for item in out.get("installments", [])
+                                if item.get("sequence") == seq), {})
+            await _notify_company_admins(
+                tenant.get("company_id"),
+                "PIN-melding termijn ter controle",
+                f"{tenant.get('name')} via Huurder Kiosk — geen betaalbevestiging. "
+                "Controleer de ontvangst vóór goedkeuring.",
+                {"kind": "payment_pending", "url": "/admin/payments",
+                 "payment_id": installment.get("payment_id"), "plan_id": plan_id,
+                 "badge_inc": 1, "review_in_app": True},
+            )
+        else:
+            await _notify_company_admins(
+                tenant.get("company_id"),
+                f"Termijnbetaling regeling — {plan.get('currency', '')} {float(body.amount or 0):,.2f}",
+                f"{tenant.get('name')} betaalde termijn {seq} via Huurder Kiosk",
+                {"kind": "payment", "url": "/admin/payment_plans", "badge_inc": 1, "plan_id": plan_id},
+            )
     except Exception as e:  # noqa: BLE001
         print(f"[push] tenant pay-installment notify failed: {e}")
     return out
@@ -27291,9 +30224,7 @@ async def kiosk_quick_payment_plan(body: KioskQuickPlanIn, request: Request):
         "created_by": "kiosk",
         "created_at": now_iso,
     }
-    await db.payment_plans.insert_one(plan_doc)
-    for inst in installments_docs:
-        await db.payment_plan_installments.insert_one(inst)
+    await _create_payment_plan_with_deposit_guard(plan_doc, installments_docs)
 
     # Stuur admins een notificatie zodat ze weten dat er een regeling is.
     try:

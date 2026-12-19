@@ -23,6 +23,17 @@ The API starts with one worker because background jobs and PIN throttling are pr
 
 Optional third-party integrations (AI, Stripe, push notifications, SMTP) are disabled or unused until configured. Their corresponding variables are present as empty placeholders in `.env.example`; configure only the integrations you use.
 
+For a controlled POS connector registration and connection test, set
+`ENABLE_POS_LIVE_CONNECTOR=1` and `POS_LIVE_CONNECTOR_COMPANY_ID` to the exact
+ID of the single permitted company in the intended environment. For the
+documented Coolify proxy chain, also set `POS_TRUSTED_COOLIFY_PROXY=1` and
+`APP_PUBLIC_URL` to the exact public HTTPS origin before redeploying. This
+setting trusts only requests passing through the Compose `web` service and the
+`coolify-proxy` container, and only for that origin; DNS failures fail closed.
+It requires the Coolify edge proxy to discard client-supplied forwarding
+headers. The connector is disabled by default; enabling it does not enable
+kiosk payment dispatch. Use an installer configured for the same environment.
+
 For Firebase notifications on Android and Windows, set `FCM_PROJECT_ID` to the
 Firebase project ID and `FCM_SERVICE_ACCOUNT_B64` to the base64-encoded
 service-account JSON in the Coolify resource's environment settings. The

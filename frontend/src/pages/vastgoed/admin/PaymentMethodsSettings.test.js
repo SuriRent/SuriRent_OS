@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { PaymentMethodsSettings } from './InstellingenHub';
+import { PaymentMethodsSettings, RENDER } from './InstellingenHub';
 import { api } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
 
@@ -23,6 +23,7 @@ beforeEach(async () => {
     '/company/uni5pay-config': { mode: 'test', enabled: false, test_api_key_set: false, live_api_key_set: false },
     '/company/stripe-config': { mode: 'test', enabled: false, card: true, ideal: true, test: { publishable_key: '' }, live: { publishable_key: '' } },
     '/company/mope-config': { enabled: false, token_set: false },
+    '/settings/pos-live-connectors/availability': { enabled: false, has_connectors: false },
   };
   useAuth.mockReturnValue({ activeCompany: { limits: { allow_uni5pay: true, allow_stripe: true, allow_mope: true } } });
   api.get.mockImplementation(async (path) => ({ data: configs[path] }));
@@ -115,4 +116,96 @@ test('gewone administratie behoudt aparte opslaanknoppen', async () => {
   expect(host.querySelector('[data-testid="company-uni5pay-save"]')).not.toBeNull();
   expect(host.querySelector('[data-testid="company-stripe-save-btn"]')).not.toBeNull();
   expect(host.querySelector('[data-testid="company-mope-save"]')).not.toBeNull();
+});
+
+test('proefconnector is uitsluitend zichtbaar voor een toegelaten beheerder', async () => {
+  configs['/settings/pos-connectors/availability'] = { enabled: true };
+  configs['/settings/pos-connectors'] = [];
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'boekhouder' }, activeCompany: { id: 'company', limits: {} } });
+  await act(async () => root.render(<PaymentMethodsSettings />));
+  expect(api.get).not.toHaveBeenCalledWith('/settings/pos-connectors/availability');
+  expect(api.get).not.toHaveBeenCalledWith('/settings/pos-live-connectors/availability', expect.anything());
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin' }, activeCompany: { id: 'company', limits: {} } });
+  await act(async () => root.render(<PaymentMethodsSettings />));
+  expect(host.querySelector('[data-testid="pos-connector-settings"]')).not.toBeNull();
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin', staff: true }, activeCompany: { id: 'company', limits: {} } });
+  await act(async () => root.render(<PaymentMethodsSettings />));
+  expect(host.querySelector('[data-testid="pos-connector-settings"]')).toBeNull();
+});
+
+test('beheer toont de uitgeschakelde productieconnector zonder een koppeling mogelijk te maken', async () => {
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin' }, activeCompany: { id: 'company', limits: {} } });
+  configs['/settings/pos-connectors/availability'] = { enabled: false };
+  await act(async () => root.render(<PaymentMethodsSettings kiosk />));
+  const section = host.querySelector('[data-testid="pos-live-settings"]');
+  expect(section.textContent).toContain('niet ingeschakeld');
+  expect(section.textContent).toContain('betalingen zijn niet beschikbaar');
+  expect(section.textContent).not.toContain('Connector voorbereiden');
+  expect(api.post).not.toHaveBeenCalled();
+
+  await act(async () => root.render(<PaymentMethodsSettings />));
+  expect(host.querySelector('[data-testid="pos-live-settings"]').textContent).toContain('niet ingeschakeld');
+  expect(api.get.mock.calls.map(([url]) => url)).not.toContain('/company/uni5pay-config');
+  expect(api.get.mock.calls.map(([url]) => url)).not.toContain('/company/stripe-config');
+  expect(api.get.mock.calls.map(([url]) => url)).not.toContain('/company/mope-config');
+
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin', staff: true }, activeCompany: { id: 'company', limits: {} } });
+  await act(async () => root.render(<PaymentMethodsSettings kiosk />));
+  expect(host.querySelector('[data-testid="pos-live-settings"]')).toBeNull();
+});
+
+test('kioskbeheer toont de eenmalige connectorgegevens als productiebeheer beschikbaar is', async () => {
+  const id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+  const code = 'a'.repeat(43);
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin' }, activeCompany: { id: 'company', limits: {} } });
+  configs['/settings/pos-connectors/availability'] = { enabled: false };
+  configs['/settings/pos-live-connectors/availability'] = { enabled: true, has_connectors: false };
+  configs['/settings/pos-live-connectors'] = [];
+  api.post.mockImplementation(async () => {
+    configs['/settings/pos-live-connectors/availability'].has_connectors = true;
+    configs['/settings/pos-live-connectors'] = [{ id, name: 'Kassa', status: 'pending', online: false }];
+    return { data: { id, mode: 'live', enrollment_token: code, expires_at: '2099-01-01T00:00:00Z' } };
+  });
+  await act(async () => root.render(<PaymentMethodsSettings kiosk />));
+  const name = host.querySelector('#pos-live-name');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(name, 'Kassa');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const prepare = [...host.querySelectorAll('button')].find(item => item.textContent === 'Connector voorbereiden');
+  await act(async () => prepare.click());
+  expect(api.post).toHaveBeenCalledWith('/settings/pos-live-connectors', { name: 'Kassa' });
+  const enrollment = host.querySelector('[data-testid="pos-live-enrollment"]');
+  expect(enrollment.textContent).toContain(id);
+  expect(enrollment.textContent).toContain(code);
+});
+
+test('kioskbeheer bewaart een connectorvoorkeur onder het actieve bedrijf', async () => {
+  const id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin' }, activeCompany: { id: 'company', limits: {} } });
+  configs['/settings/pos-connectors/availability'] = { enabled: false };
+  configs['/settings/pos-live-connectors/availability'] = { enabled: true, has_connectors: true };
+  configs['/settings/pos-live-connectors'] = [{ id, name: 'Kassa', status: 'active', online: true }];
+  window.localStorage.removeItem('surirent.pos.connectorPreference:company');
+  await act(async () => root.render(<PaymentMethodsSettings kiosk />));
+  const preference = host.querySelector('[data-testid="kiosk-connector-preference"]');
+  const select = preference.querySelector('select');
+  await act(async () => {
+    select.value = id;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const save = [...preference.querySelectorAll('button')].find(item => item.textContent === 'Voorkeur opslaan');
+  await act(async () => save.click());
+  expect(window.localStorage.getItem('surirent.pos.connectorPreference:company')).toBe(id);
+  expect(preference.textContent).toContain('Opgeslagen voorkeur: Kassa.');
+  window.localStorage.removeItem('surirent.pos.connectorPreference:company');
+});
+
+test('compacte kioskbeheerinstellingen tonen ook de uitgeschakelde productieconnector', async () => {
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin' }, activeCompany: { id: 'company', limits: {} } });
+  configs['/settings/pos-connectors/availability'] = { enabled: false };
+  await act(async () => root.render(RENDER.betaalmethoden(true, { embedded: true })));
+  expect(host.querySelector('[data-testid="pos-live-settings"]').textContent).toContain('niet ingeschakeld');
+  expect(host.querySelector('[data-testid="payment-methods-save"]')).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
 });
