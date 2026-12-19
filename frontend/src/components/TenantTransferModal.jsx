@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { FileText, Loader2, Plus, Trash2 } from 'lucide-react';
+import { Check, FileText, Loader2, Plus, Trash2 } from 'lucide-react';
 import { api, formatError } from '../lib/api';
 import { newCashRequestId } from '../lib/cash-payment';
 import { readContractPdf } from '../lib/read-contract-pdf';
 
-const fieldClass = 'w-full min-h-12 rounded-xl border-2 border-slate-200 bg-white px-3 text-base';
+const fieldClass = 'mt-1 w-full min-w-0 h-12 rounded-xl border-2 border-slate-200 bg-white px-3 text-base font-normal normal-case tracking-normal text-slate-900 outline-none focus:border-[#FF5C00]';
+const labelClass = 'block text-xs font-bold uppercase tracking-widest text-slate-500';
 
 export default function TenantTransferModal({ Shell, apartment, apartments = [], tenant, onClose, onSaved }) {
   const [name, setName] = useState(tenant?.name || '');
@@ -59,42 +60,43 @@ export default function TenantTransferModal({ Shell, apartment, apartments = [],
     } finally { setBusy(false); }
   };
 
-  const footer = <div className="grid grid-cols-2 gap-2">
-    <button type="button" onClick={onClose} disabled={busy} className="min-h-12 rounded-xl bg-slate-100 font-bold">Sluiten</button>
+  const footer = <div className="flex gap-3">
+    <button type="button" onClick={onClose} disabled={busy}
+      className="min-w-0 flex-1 min-h-12 rounded-xl bg-slate-100 text-slate-700 font-bold hover:bg-slate-200 disabled:opacity-50">Sluiten</button>
     <button type="button" onClick={save} disabled={busy} data-testid="transfer-tenant-save"
-      className="min-h-12 rounded-xl bg-[#FF5C00] px-3 font-bold text-white disabled:opacity-50">
-      {busy ? <Loader2 className="mx-auto h-5 w-5 animate-spin" /> : pending ? 'Dezelfde aanvraag opnieuw proberen' : 'Huurder overzetten'}
+      className="inline-flex min-w-0 flex-1 min-h-12 items-center justify-center gap-2 rounded-xl bg-[#FF5C00] px-3 font-bold text-white hover:bg-[#E05200] disabled:opacity-50">
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4 shrink-0" />}
+      {busy ? 'Bezig…' : pending ? 'Dezelfde aanvraag opnieuw proberen' : 'Huurder overzetten'}
     </button>
   </div>;
-  return <Shell title="Bestaande huurder overzetten" Icon={FileText} testId="transfer-tenant" onClose={onClose} footer={footer} wide>
+  return <Shell title="Bestaande huurder overzetten" Icon={FileText} testId="transfer-tenant" onClose={onClose} footer={footer} wide
+    surfaceClassName="kiosk-management-popup kiosk-management-narrow kiosk-workspace-compact">
     <fieldset disabled={busy || !!pending} className="space-y-3">
-      <p className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">Oude borg wordt niet als nieuwe ontvangst geboekt. Er wordt geen bericht naar de huurder gestuurd.</p>
-      <label className="block text-sm font-bold">Naam *
+      <label className={labelClass}>Naam *
         <input className={fieldClass} value={name} onChange={(e) => setName(e.target.value)} disabled={!!tenant} data-testid="transfer-name" />
       </label>
-      {!tenant && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <label className="block text-sm font-bold">Telefoon<input className={fieldClass} value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
-        <label className="block text-sm font-bold">E-mail<input className={fieldClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+      {!tenant && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className={labelClass}>Telefoon<input className={fieldClass} value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+        <label className={labelClass}>E-mail<input className={fieldClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
       </div>}
-      <label className="block text-sm font-bold">Appartement *
+      <label className={labelClass}>Appartement *
         <select className={fieldClass} value={apartmentId} disabled={!!apartment} onChange={(e) => setApartmentId(e.target.value)} data-testid="transfer-apartment">
           <option value="">Kies een appartement</option>
           {(apartment ? [apartment] : apartments).map((a) => <option key={a.id} value={a.id}>{a.number}</option>)}
         </select>
       </label>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <label className="block text-sm font-bold">Contractstart *
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className={labelClass}>Contractstart *
           <input className={fieldClass} type="date" value={contractStart} onChange={(e) => setContractStart(e.target.value)} data-testid="transfer-contract-start" />
         </label>
-        <label className="block text-sm font-bold">Contracteinde (optioneel)
+        <label className={labelClass}>Contracteinde (optioneel)
           <input className={fieldClass} type="date" value={contractEnd} onChange={(e) => setContractEnd(e.target.value)} />
         </label>
       </div>
-      <label className="block text-sm font-bold">Eerste nieuwe factuurmaand *
+      <label className={labelClass}>Eerste nieuwe factuurmaand *
         <input className={fieldClass} type="month" value={billingStart} onChange={(e) => setBillingStart(e.target.value)} data-testid="transfer-billing-start" />
-        <span className="block text-xs font-normal text-slate-600">Kies de huidige maand of later. Eerdere openstaande maanden vult u hieronder in.</span>
       </label>
-      <label className="block text-sm font-bold">Borg *
+      <label className={labelClass}>Borg *
         <select className={fieldClass} value={depositStatus} onChange={(e) => setDepositStatus(e.target.value)} data-testid="transfer-deposit-status">
           <option value="">Kies de borgsituatie</option>
           <option value="paid">Borg eerder ontvangen</option>
@@ -102,16 +104,16 @@ export default function TenantTransferModal({ Shell, apartment, apartments = [],
           <option value="pending">Borg nog te ontvangen</option>
         </select>
       </label>
-      {depositStatus && depositStatus !== 'none' && <label className="block text-sm font-bold">Borgbedrag ({selected?.currency || 'SRD'}) {depositStatus === 'paid' ? '*' : ''}
+      {depositStatus && depositStatus !== 'none' && <label className={labelClass}>Borgbedrag ({selected?.currency || 'SRD'}) {depositStatus === 'paid' ? '*' : ''}
         <input className={fieldClass} type="number" min="0" step="0.01" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} data-testid="transfer-deposit-amount" />
       </label>}
       <div className="space-y-2">
-        <p className="text-sm font-bold">Oude openstaande huur per maand</p>
-        <p className="text-xs text-slate-600">Vul alleen het bedrag in dat nog openstaat. Laat leeg als er geen achterstand is.</p>
+        <p className={labelClass}>Oude openstaande huur per maand</p>
         {arrears.map((row, index) => <div key={index} className="flex items-center gap-2">
           <input className={`${fieldClass} min-w-0 flex-1`} aria-label={`Maand ${index + 1}`} type="month" value={row.period} onChange={(e) => updateArrear(index, 'period', e.target.value)} />
           <input className={`${fieldClass} min-w-0 flex-1`} aria-label={`Openstaand bedrag ${index + 1}`} type="number" min="0.01" step="0.01" value={row.amount} onChange={(e) => updateArrear(index, 'amount', e.target.value)} />
-          <button type="button" aria-label={`Maand ${index + 1} verwijderen`} onClick={() => setArrears((rows) => rows.filter((_, i) => i !== index))}><Trash2 className="h-5 w-5" /></button>
+          <button type="button" aria-label={`Maand ${index + 1} verwijderen`} onClick={() => setArrears((rows) => rows.filter((_, i) => i !== index))}
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200"><Trash2 className="h-5 w-5" /></button>
         </div>)}
         <button type="button" onClick={() => setArrears((rows) => [...rows, { period: '', amount: '' }])}
           className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-slate-100 px-3 text-sm font-bold"><Plus className="h-4 w-4" /> Maand toevoegen</button>
@@ -123,8 +125,8 @@ export default function TenantTransferModal({ Shell, apartment, apartments = [],
       </label>
       {contractMissing ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
         Het contract wordt als ontbrekend gemarkeerd. Upload het later of maak samen met de huurder een nieuw contract.
-      </p> : <label className="block text-sm font-bold">Bestaand contract als PDF * (maximaal 5 MB)
-        <input className={fieldClass} type="file" accept=".pdf,application/pdf" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="transfer-contract-file" />
+      </p> : <label className={labelClass}>Bestaand contract als PDF * (maximaal 5 MB)
+        <input className={`${fieldClass} normal-case tracking-normal`} type="file" accept=".pdf,application/pdf" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="transfer-contract-file" />
       </label>}
       <label className="flex items-start gap-2 text-sm font-semibold">
         <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} data-testid="transfer-confirmed" />
