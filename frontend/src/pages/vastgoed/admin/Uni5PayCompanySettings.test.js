@@ -56,9 +56,11 @@ test('configuration failures are visible instead of leaving a loading spinner', 
   } finally { await cleanup(); }
 });
 
-test('Uni5Pay entitlement exposes payment settings without granting Stripe or Mope', () => {
+test('payment settings remain available without an online provider entitlement', () => {
   const limits = { allow_uni5pay: true, allow_stripe: false, allow_mope: false };
   expect(availableInstellingenSections(limits).some((section) => section.id === 'betaalmethoden')).toBe(true);
   expect(activeInstellingenSection('#uni5pay', limits)).toBe('betaalmethoden');
-  expect(activeInstellingenSection('#uni5pay', {})).toBe('bedrijf');
+  expect(availableInstellingenSections({}).some((section) => section.id === 'betaalmethoden')).toBe(true);
+  expect(activeInstellingenSection('#betaalmethoden', {})).toBe('betaalmethoden');
+  expect(activeInstellingenSection('#uni5pay', {})).toBe('betaalmethoden');
 });
