@@ -12,6 +12,8 @@ import SettingsPage from './Settings';
 import StripeCompanySettings from './StripeCompanySettings';
 import MopeCompanySettings from './MopeCompanySettings';
 import Uni5PayCompanySettings from './Uni5PayCompanySettings';
+import PosConnectorSettings from './PosConnectorSettings';
+import PosLiveConnectorSettings from './PosLiveConnectorSettings';
 import PowerSettings from './PowerSettings';
 import KioskDevices from './KioskDevices';
 import BonPrinter from './BonPrinter';
@@ -34,8 +36,8 @@ function WebsiteSettings() {
   );
 }
 
-export function PaymentMethodsSettings({ kiosk = false }) {
-  const { activeCompany } = useAuth();
+export function PaymentMethodsSettings({ kiosk = false, showPosWhenUnavailable = kiosk }) {
+  const { activeCompany, activeCompanyId, user } = useAuth();
   const limits = activeCompany?.limits || {};
   const uni5payRef = useRef(null);
   const stripeRef = useRef(null);
@@ -95,6 +97,14 @@ export function PaymentMethodsSettings({ kiosk = false }) {
           <MopeCompanySettings ref={mopeRef} kiosk={kiosk} />
         </section>
       )}
+      {['admin', 'owner'].includes(user?.role) && !user?.staff && !user?.original_user_id && (
+        <>
+          <PosConnectorSettings key={`simulation-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`} />
+          <PosLiveConnectorSettings key={`live-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`}
+            showWhenUnavailable={showPosWhenUnavailable} kiosk={kiosk}
+            companyId={activeCompanyId && activeCompanyId !== activeCompany?.id ? null : activeCompany?.id} />
+        </>
+      )}
     </>
   );
   if (kiosk) return (
@@ -134,7 +144,7 @@ export const RENDER = {
   messente: () => <SettingsPage initialSection="messente" hideSubNav />,
   invoicing: () => <SettingsPage initialSection="invoicing" hideSubNav />,
   deposit: () => <SettingsPage initialSection="deposit" hideSubNav />,
-  betaalmethoden: (_visible, options) => <PaymentMethodsSettings kiosk={options?.kiosk} />,
+  betaalmethoden: (_visible, options) => <PaymentMethodsSettings kiosk={options?.kiosk} showPosWhenUnavailable={options?.kiosk || options?.embedded} />,
   stroom: (_visible, options) => <PowerSettings kiosk={options?.kiosk} />,
   bon: () => <SettingsPage initialSection="receipts" hideSubNav />,
   'bon-printer': () => <BonPrinter />,
@@ -201,7 +211,7 @@ export default function InstellingenHub({ embedded = false, section = null, visi
         </div>
       </div>
       <div className="min-w-0 w-full" data-testid={`instellingen-content-${current.id}`} key={current.id}>
-        {RENDER[current.id](visible)}
+        {RENDER[current.id](visible, { embedded })}
       </div>
     </div>
   );

@@ -106,3 +106,48 @@ Publiceren kan via **Superadmin → Instellingen → Klantenscherm voor Windows 
 Upload de installer met versie `1.0.0`; na verwerking verschijnt hij in het
 aparte **Klantenscherm**-blok op de marketingdownloadpagina `/app/download`.
 De beheer- en huurdersdownloads blijven apart en de footer bevat geen downloads.
+
+Na activering en koppeling kan een beheerder bij een actieve connector een
+verbindingstest starten in Betaalmethoden. De Windows-app ontvangt deze bij de
+volgende cloudcontrole en bevestigt de test afzonderlijk via HTTPS. De test
+verloopt na twee minuten en bevat geen betaalgegevens; een bevestiging zegt
+niets over de pinautomaat en start of boekt geen betaling. Bij een onbekende
+uitkomst kan de beheerder de teststatus afzonderlijk controleren.
+In de kioskweergave van Betaalmethoden kan een beheerder een actieve
+Windows-connector als voorkeur kiezen en **Test vanaf deze kiosk** starten.
+De voorkeur staat alleen in de browseropslag, per bedrijf; andere browsers
+en apparaten delen haar niet. Een ingetrokken of niet meer gevonden connector
+wordt als onbeschikbaar getoond. De test gebruikt de bedrijfsgebonden
+kiosksessie en vereist HTTPS en de ingeschakelde productieconnector. De voorkeur
+identificeert geen kioskapparaat, is geen betaalautorisatie en wordt nog niet
+voor betaalopdrachten gebruikt. Een gevonden test zonder bekende eigen test-ID
+kan niet aan de eerdere poging worden toegeschreven.
+
+In Betaalmethoden kan een beheerder per productieconnector handmatig
+POS-opdrachten bekijken, ook na intrekking of uitschakeling van de connector.
+Elke pagina bevat maximaal 50 opdrachten en is een momentopname; gegevens
+kunnen tijdens het bladeren veranderen. Dit overzicht geeft geen opdrachten
+uit en bewijst niet dat een betaling is uitgevoerd of veilig opnieuw kan worden
+gestart.
+
+De Windows-module `pos-connector-registration.js` kan ook een afzonderlijke
+productieregistratie voorbereiden. Die vereist HTTPS, accepteert alleen een
+productiebevestiging en bewaart de registratie versleuteld met een
+productiemarkering, zodat proef- en productiegegevens niet uitwisselbaar zijn.
+De module is nog niet opgenomen in de gewone Windows-app of installer. Voor lokaal
+ontkoppelen moet een beheerder eerst de productieconnector intrekken en een
+eenmalige code aanvragen. Het lokale bestand blijft staan bij een onbevestigd
+antwoord of gewijzigde registratie. Transactiejournalen worden hierbij niet
+verwijderd en onzekerheden over betalingen moeten afzonderlijk worden opgelost.
+De voorbereidende verbindingscontrole kan met een actieve productieregistratie
+de server bereiken. `online` betekent alleen dat die connector recent contact
+had met SuriRent; het zegt niets over de bereikbaarheid van de pinautomaat.
+De controle start niet automatisch en staat uit als de productieschakelaar uitstaat.
+De interface onderscheidt een aanwezige, leesbare registratie van een
+niet-afgeronde of onleesbare registratie. Bij onduidelijkheid mag niet opnieuw
+worden gekoppeld zonder de oude registratie eerst in SuriRent in te trekken.
+
+Voor de afzonderlijke registratie-interface bestaat `npm run start:pos-instellen`.
+Deze interface heeft ook een eigen installer, start geen betaalopdracht en controleert
+de SuriRent-verbinding alleen op verzoek. Ze gebruikt een eigen Windows-profiel;
+de productieregistratie op de server blijft standaard uitgeschakeld.
