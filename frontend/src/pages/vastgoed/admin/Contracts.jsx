@@ -2,13 +2,14 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { FxRow, FxEmpty, FxIconBtn } from '../../../components/KioskFx';
 import { useEmbedConfirm } from '../../../components/EmbedConfirm';
 import { Plus, Pencil, Trash2, X, Check, Loader2, FileText, ExternalLink, Copy,  Mail, ArrowLeft, UserRound, Home, BadgeCheck, Search } from 'lucide-react';
-import { api, formatError, fmtMoney } from '../../../lib/api';
+import { api, formatError, fmtMoney, openAuthedPdf } from '../../../lib/api';
 import { EmailDialog, SendDialog } from '../../../components/EmailDialog';
 import { ListSkeleton } from '../../../components/ListSkeleton';
 import KeyboardSafeModal from '../../../components/KeyboardSafeModal';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { useApiSWR } from '../../../lib/swr';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
+import { readContractPdf } from '../../../lib/read-contract-pdf';
 
 function deliveryLabel(delivery) {
   if (!delivery) return '';
@@ -18,6 +19,47 @@ function deliveryLabel(delivery) {
   if (delivery.status === 'unavailable') return 'Geen contactgegevens';
   if (delivery.status === 'failed') return 'Verzending mislukt';
   return '';
+}
+
+function openContractPdf(contract, apiBase) {
+  if (!contract.imported_document) {
+    window.open(`${apiBase}/contracts/${contract.id}/pdf`, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  openAuthedPdf(`/contracts/${encodeURIComponent(contract.id)}/imported-pdf`)
+    .catch((error) => alert(formatError(error, 'Het contract kon niet worden geopend.')));
+}
+
+function contractStatus(contract) {
+  if (contract.status === 'ended') return 'Beëindigd';
+  if (contract.document_missing) return 'Contract ontbreekt';
+  if (contract.imported_document) return 'Bestaand contract';
+  return contract.signed_at ? 'Ondertekend' : 'Concept';
+}
+
+function MissingContractUpload({ contract, onUploaded, compact = false }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const upload = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusy(true); setError('');
+    try {
+      const contract_pdf_base64 = await readContractPdf(file);
+      await api.post(`/contracts/${encodeURIComponent(contract.id)}/imported-pdf`, { contract_pdf_base64 });
+      await onUploaded();
+    } catch (e) { setError(formatError(e, 'Het contract kon niet worden opgeslagen.')); }
+    finally { setBusy(false); }
+  };
+  return <div className="flex flex-col items-start gap-1" onClick={(event) => event.stopPropagation()}>
+    <label className="inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg bg-amber-100 px-3 text-xs font-bold text-amber-900">
+      {busy ? 'Uploaden…' : compact ? 'Upload PDF' : 'Ontbrekend contract uploaden'}
+      <input type="file" accept=".pdf,application/pdf" disabled={busy} onChange={upload}
+        data-testid={`contract-upload-${contract.id}`} className="sr-only" />
+    </label>
+    {error && <span role="alert" className="text-xs text-red-700">{error}</span>}
+  </div>;
 }
 
 function ContractForm({ tenants, apartments, onCancel, onSaved, popup = false }) {
@@ -398,27 +440,33 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
     if (filter === 'ended') return c.status === 'ended';
     if (c.status === 'ended') return false;
     if (filter === 'signed') return !!c.signed_at;
-    if (filter === 'draft') return !c.signed_at;
+    if (filter === 'existing') return !!c.imported_document && !c.document_missing;
+    if (filter === 'missing') return !!c.document_missing;
+    if (filter === 'draft') return !c.signed_at && !c.imported_document;
     return true;
   });
   const current = items.filter((c) => c.status !== 'ended');
   const counts = {
     all: current.length,
     signed: current.filter((c) => !!c.signed_at).length,
-    draft: current.filter((c) => !c.signed_at).length,
+    existing: current.filter((c) => c.imported_document && !c.document_missing).length,
+    missing: current.filter((c) => c.document_missing).length,
+    draft: current.filter((c) => !c.signed_at && !c.imported_document).length,
     ended: items.length - current.length,
   };
   const renderContract = (c) => {
-    const signed = !!c.signed_at;
+    const signed = !!c.signed_at || c.imported_document;
     return <FxRow key={c.id} testId={`contract-row-${c.id}`} tenantId={c.tenant_id} tenantName={c.tenant_name}
       tenantPhotoUrl={tenants.find((tenant) => tenant.id === c.tenant_id)?.avatar_url || ''}
       title={c.apartment_number || 'Geen appartement'}
       sub={[c.tenant_name || 'Onbekende huurder', c.contract_number].filter(Boolean).join(' · ')}
       meta={<span title={c.deposit_warning || c.delivery?.reason || undefined}>{[c.start_date ? `${c.start_date}${c.end_date ? ` → ${c.end_date}` : ''}` : '', deliveryLabel(c.delivery), c.deposit_warning].filter(Boolean).join(' · ')}</span>}
-      status={c.status === 'ended' ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'} tone={c.status === 'ended' ? 'slate' : signed ? 'green' : 'amber'}
+      status={contractStatus(c)} tone={c.status === 'ended' ? 'slate' : signed && !c.document_missing ? 'green' : 'amber'}
       actions={<>
-        <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
-        <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>
+        {c.document_missing ? <MissingContractUpload contract={c} onUploaded={load} compact /> : c.imported_document
+          ? <FxIconBtn onClick={() => openContractPdf(c, apiBase)} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
+          : <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>}
+        {!c.document_missing && <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>}
         {c.status === 'draft' && !signed && <FxIconBtn onClick={() => setEditingPaymentDay(c)} title="Betaaldag en borg aanpassen" testId={`contract-edit-day-${c.id}`}><Pencil className="w-4 h-4" /></FxIconBtn>}
         {!signed && c.status !== 'ended' && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
         <FxIconBtn onClick={() => del(c.id)} danger title="Verwijderen" testId={`contract-delete-${c.id}`}><Trash2 className="w-4 h-4" /></FxIconBtn>
@@ -439,7 +487,8 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
           <div className="flex-1 min-h-0 overflow-y-auto py-3">
             <div className="mx-auto flex min-h-full max-w-7xl flex-col gap-3">
               <ContractDetail contract={selected} tenant={tenant} apartment={apartment}
-                apiBase={apiBase} signed={!!selected.signed_at}
+                apiBase={apiBase} signed={!!selected.signed_at || selected.imported_document}
+                onUploaded={load}
                 onBack={() => setDetailId(null)}
                 onEmail={() => setEmailing(selected)}
                 onEditDay={() => setEditingPaymentDay(selected)}
@@ -498,6 +547,8 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
               {[
                 { value: 'all', label: 'Alle contracten', count: counts.all },
                 { value: 'signed', label: 'Ondertekend', count: counts.signed },
+                { value: 'existing', label: 'Bestaand', count: counts.existing },
+                { value: 'missing', label: 'Ontbreekt', count: counts.missing },
                 { value: 'draft', label: 'Concept', count: counts.draft },
                 { value: 'ended', label: 'Archief', count: counts.ended },
               ].map((item) => (
@@ -527,7 +578,8 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
               ) : rows.map((contract) => (
                 <KioskContractRow key={contract.id} contract={contract}
                   onOpen={() => setDetailId(contract.id)}
-                  onPdf={() => window.open(`${apiBase}/contracts/${contract.id}/pdf`, '_blank', 'noopener,noreferrer')}
+                  onUploaded={load}
+                  onPdf={() => openContractPdf(contract, apiBase)}
                   onEmail={() => setEmailing(contract)}
                   onCopyLink={() => copyLink(contract.sign_token)}
                   onDelete={() => del(contract.id)} />
@@ -603,7 +655,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
           </button>
         </div>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter contracten" data-testid="contract-filter-bar">
-          {[['all', 'Alles', counts.all], ['signed', 'Ondertekend', counts.signed], ['draft', 'Concept', counts.draft], ['ended', 'Archief', counts.ended]].map(([value, label, count]) => (
+          {[['all', 'Alles', counts.all], ['signed', 'Ondertekend', counts.signed], ['existing', 'Bestaand', counts.existing], ['missing', 'Ontbreekt', counts.missing], ['draft', 'Concept', counts.draft], ['ended', 'Archief', counts.ended]].map(([value, label, count]) => (
             <button key={value} type="button" onClick={() => { setFilter(value); setTablePage(1); }}
               data-testid={`contract-filter-${value}`} aria-pressed={filter === value}
               className={`min-h-12 rounded-xl px-4 text-sm font-bold transition ${filter === value ? 'bg-[#FF5C00] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
@@ -676,6 +728,8 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
             {[
               ['all', 'Alles', counts.all],
               ['signed', 'Ondertekend', counts.signed],
+              ['existing', 'Bestaand', counts.existing],
+              ['missing', 'Ontbreekt', counts.missing],
               ['draft', 'Concept', counts.draft],
               ['ended', 'Archief', counts.ended],
             ].map(([value, label, count]) => (
@@ -753,6 +807,8 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
         {[
           { v: 'all', l: 'Alles', c: counts.all },
           { v: 'signed', l: 'Ondertekend', c: counts.signed },
+          { v: 'existing', l: 'Bestaand', c: counts.existing },
+          { v: 'missing', l: 'Ontbreekt', c: counts.missing },
           { v: 'draft', l: 'Concept', c: counts.draft },
           { v: 'ended', l: 'Archief', c: counts.ended },
         ].map((f) => (
@@ -782,6 +838,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
         <div className="space-y-2">
           {filtered.map((c) => (
             <ContractRow key={c.id} c={c} apiBase={apiBase}
+              onUploaded={load}
               onEmail={() => setEmailing(c)}
               onEditDay={() => setEditingPaymentDay(c)}
               onCopyLink={() => copyLink(c.sign_token)}
@@ -812,9 +869,9 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
 // ContractRow — klikbare card in de stijl van PlanRow (Betalingsregelingen).
 // Icoon-avatar links, contract-nummer + huurder + status, actie-iconen rechts.
 // =====================================================================
-function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
+function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete, onUploaded }) {
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
-  const isSigned = !!c.signed_at;
+  const isSigned = !!c.signed_at || c.imported_document;
   const ended = c.status === 'ended';
   return (
     <div data-testid={`contract-row-${c.id}`}
@@ -828,9 +885,9 @@ function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
         <div className="flex items-center gap-2 flex-wrap">
           <p className="font-black text-slate-900 truncate">{c.apartment_number || 'Geen appartement'}</p>
           <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-            ended ? 'bg-slate-100 text-slate-700' : isSigned ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+            ended ? 'bg-slate-100 text-slate-700' : isSigned && !c.document_missing ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
           }`}>
-            {ended ? 'Beëindigd' : isSigned ? 'Ondertekend' : 'Concept'}
+            {contractStatus(c)}
           </span>
         </div>
         <p className="text-xs text-slate-500 mt-0.5 font-mono truncate">
@@ -841,16 +898,17 @@ function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete }) {
         {c.deposit_warning && <p role="alert" className="mt-1 text-xs font-bold text-amber-800">{c.deposit_warning}</p>}
       </div>
       <div className="shrink-0 flex items-center gap-1">
-        <a href={`${apiBase}/contracts/${c.id}/pdf`} target="_blank" rel="noreferrer"
-          onClick={(e) => e.stopPropagation()}
+        {c.document_missing ? <MissingContractUpload contract={c} onUploaded={onUploaded} compact /> : <>
+        <button type="button" onClick={stop(() => openContractPdf(c, apiBase))}
           data-testid={`contract-pdf-${c.id}`}
           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600" title="PDF openen">
           <FileText className="w-3.5 h-3.5" />
-        </a>
+        </button>
         <button onClick={stop(onEmail)} data-testid={`contract-email-${c.id}`}
           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700" title="Verstuur via e-mail">
           <Mail className="w-3.5 h-3.5" />
         </button>
+        </>}
         {c.status === 'draft' && !isSigned && <button onClick={stop(onEditDay)} data-testid={`contract-edit-day-${c.id}`}
           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 text-slate-700" title="Betaaldag aanpassen">
           <Pencil className="w-3.5 h-3.5" />
@@ -882,8 +940,8 @@ function ContractSendDialog({ contract, tenants, onClose }) {
   );
 }
 
-function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDelete }) {
-  const signed = !!contract.signed_at;
+function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDelete, onUploaded }) {
+  const signed = !!contract.signed_at || contract.imported_document;
   const ended = contract.status === 'ended';
   const stop = (handler) => (event) => {
     event.stopPropagation();
@@ -903,8 +961,8 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
           <span className="flex flex-wrap items-center gap-2">
             <span className="truncate font-black text-slate-900">{contract.contract_number || 'Contract'}</span>
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-              ended ? 'bg-slate-100 text-slate-700' : signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-            }`}>{ended ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'}</span>
+              ended ? 'bg-slate-100 text-slate-700' : signed && !contract.document_missing ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+            }`}>{contractStatus(contract)}</span>
           </span>
           <span className="mt-0.5 block truncate text-xs font-semibold text-slate-600">
             {contract.tenant_name || 'Onbekende huurder'} · {contract.apartment_number || 'Geen appartement'}
@@ -916,6 +974,7 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-1">
+        {contract.document_missing ? <MissingContractUpload contract={contract} onUploaded={onUploaded} compact /> : <>
         <button type="button" onClick={stop(onPdf)} data-testid={`contract-pdf-${contract.id}`}
           aria-label="PDF openen" title="PDF openen"
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 sm:h-10 sm:w-10 sm:rounded-xl">
@@ -926,6 +985,7 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 sm:h-10 sm:w-10 sm:rounded-xl">
           <Mail className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
         </button>
+        </>}
         {!signed && !ended && (
           <button type="button" onClick={stop(onCopyLink)} data-testid={`contract-link-${contract.id}`}
             aria-label="Ondertekenlink kopiëren" title="Ondertekenlink kopiëren"
@@ -943,7 +1003,7 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
   );
 }
 
-function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, onEmail, onEditDay, onCopyLink, onDelete }) {
+function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, onEmail, onEditDay, onCopyLink, onDelete, onUploaded }) {
   const [detailTab, setDetailTab] = useState('overzicht');
   const photoUrl = tenant?.avatar_url || apartment?.photo_url || '';
   const ended = contract.status === 'ended';
@@ -972,23 +1032,25 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             </p>
           </div>
           <span className={`hidden shrink-0 rounded-full px-3 py-1 text-xs font-black sm:inline-flex ${
-            ended ? 'bg-slate-100 text-slate-700' : signed ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-          }`}>{ended ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'}</span>
+            ended ? 'bg-slate-100 text-slate-700' : signed && !contract.document_missing ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+          }`}>{contractStatus(contract)}</span>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button type="button" onClick={onBack} data-testid="contract-detail-back"
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
             <ArrowLeft className="h-4 w-4" /> Terug
           </button>
-          <a href={`${apiBase}/contracts/${contract.id}/pdf`} target="_blank" rel="noreferrer"
+          {contract.document_missing ? <MissingContractUpload contract={contract} onUploaded={onUploaded} /> : <>
+          <button type="button" onClick={() => openContractPdf(contract, apiBase)}
             data-testid={`contract-pdf-${contract.id}`}
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700 hover:bg-slate-200">
             <FileText className="h-4 w-4" /> PDF
-          </a>
+          </button>
           <button type="button" onClick={onEmail} data-testid={`contract-email-${contract.id}`}
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-50 px-3 text-sm font-bold text-blue-700 hover:bg-blue-100">
             <Mail className="h-4 w-4" /> E-mail
           </button>
+          </>}
           {contract.status === 'draft' && !signed && <button type="button" onClick={onEditDay} data-testid={`contract-edit-day-${contract.id}`}
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">
             <Pencil className="h-4 w-4" /> Betaaldag en borg aanpassen
@@ -1031,7 +1093,7 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <ContractInfo label="Contractnummer" value={contract.contract_number || '—'} />
-              <ContractInfo label="Status" value={ended ? 'Beëindigd' : signed ? 'Ondertekend' : 'Concept'} />
+              <ContractInfo label="Status" value={contractStatus(contract)} />
               {deliveryLabel(contract.delivery) && <ContractInfo label="Bezorging" value={`${deliveryLabel(contract.delivery)}${contract.delivery.reason ? ` — ${contract.delivery.reason}` : ''}`} />}
               <ContractInfo label="Startdatum" value={contract.start_date || '—'} />
               <ContractInfo label="Einddatum" value={contract.end_date || 'Onbepaalde tijd'} />
@@ -1040,7 +1102,10 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             </div>
             {contract.deposit_warning && <p role="alert" data-testid="contract-deposit-warning"
               className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-800">{contract.deposit_warning}</p>}
-            {signed && (
+            {contract.document_missing && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-800">
+              Het bestaande contract ontbreekt. Upload het later of maak samen met de huurder een nieuw contract.
+            </p>}
+            {contract.signed_at && (
               <div className="mt-2 rounded-xl bg-emerald-50 p-3">
                 <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">Ondertekening</p>
                 <p className="mt-1 font-bold text-emerald-900">{contract.signed_by || contract.tenant_name || 'Ondertekend'}</p>
@@ -1082,17 +1147,21 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-black text-slate-900">Contractdocument</h2>
-              <p className="text-sm text-slate-500">{contract.contract_number} · {signed ? 'Ondertekend' : 'Wacht op ondertekening'}</p>
+              <p className="text-sm text-slate-500">{contract.contract_number} · {contractStatus(contract)}</p>
             </div>
-            <a href={`${apiBase}/contracts/${contract.id}/pdf`} target="_blank" rel="noreferrer"
+            {contract.document_missing ? <MissingContractUpload contract={contract} onUploaded={onUploaded} /> : <button type="button" onClick={() => openContractPdf(contract, apiBase)}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#FF5C00] px-4 text-sm font-bold text-white hover:bg-[#E05200]">
               <ExternalLink className="h-4 w-4" /> Contract PDF openen
-            </a>
+            </button>}
           </div>
           {contract.terms ? (
             <div className="rounded-xl bg-slate-50 p-4" data-testid="contract-detail-terms">
               <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Voorwaarden</p>
               <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{contract.terms}</p>
+            </div>
+          ) : contract.document_missing ? (
+            <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900" data-testid="contract-detail-terms">
+              Er is nog geen contractdocument beschikbaar.
             </div>
           ) : (
             <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600" data-testid="contract-detail-terms">

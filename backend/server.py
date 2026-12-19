@@ -550,6 +550,7 @@ BACKUP_EXTRA_COLLECTIONS = {
     "kiosk_print_log": "id", "kiosk_uni5pay_payments": "id",
     "bank_statements": "id", "landing_assets": "id", "audit_log": "id", "payment_audit": "id",
     "deposit_audit": "id",
+    "imported_contract_documents": "id", "tenant_transfers": "id",
     "cash_balance_snapshots": "snapshot_date",
     "notifications": "id", "fcm_tokens": "id", "sent_invoice_reminders": "invoice_id",
     "kiosk_devices_seen": "key",
@@ -10189,6 +10190,57 @@ async def remove_tenant(apt_id: str, user=Depends(get_current_user)):
     return {"ok": True}
 
 
+def _apartment_deposit_guard() -> dict:
+    return {"$or": [{"deposit_checkout": {"$exists": False}},
+                    {"deposit_checkout.status": "paid", "deposit_checkout.followup.invoice.state": "complete",
+                     "deposit_checkout.followup.invoice.sms_state": {"$ne": "sending"}}]}
+
+
+def _apartment_change_allowed(tenant: dict) -> bool:
+    if "deposit_checkout" not in tenant:
+        return True
+    checkout = tenant["deposit_checkout"]
+    if not isinstance(checkout, dict) or checkout.get("status") != "paid":
+        return False
+    followup = checkout.get("followup")
+    invoice = followup.get("invoice") if isinstance(followup, dict) else None
+    return isinstance(invoice, dict) and invoice.get("state") == "complete" and invoice.get("sms_state") != "sending"
+
+
+async def _release_apartment(apt_id: str, user: dict, *, delete: bool = False) -> dict:
+    from mongo_transactions import transactions_available
+
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        apt = await db.apartments.find_one({"id": apt_id, **scope(user)}, {"_id": 0}, **opts)
+        if not apt:
+            raise HTTPException(status_code=404, detail="Appartement niet gevonden")
+        cid, tenant_id = apt.get("company_id"), apt.get("tenant_id")
+        if tenant_id:
+            result = await db.tenants.update_one(
+                {"id": tenant_id, "company_id": cid, "apartment_id": apt_id,
+                 **_apartment_deposit_guard()},
+                {"$set": {"apartment_id": None}}, **opts,
+            )
+            if not result.matched_count:
+                raise HTTPException(409, "De koppeling is gewijzigd of de online borgverwerking is nog niet afgerond. Controleer het dossier.")
+        query = {"id": apt_id, "company_id": cid, "tenant_id": tenant_id}
+        if delete:
+            changed = await db.apartments.delete_one(query, **opts)
+            matched = changed.deleted_count
+        else:
+            changed = await db.apartments.update_one(query, {"$set": {"tenant_id": None, "status": "vacant"}}, **opts)
+            matched = changed.matched_count
+        if not matched:
+            raise HTTPException(409, "Het appartement is gewijzigd. Vernieuw het overzicht.")
+        return apt
+
+    if not await transactions_available(db):
+        return await write()
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(write)
+
+
 @api.get("/tenant-portal/lookup-apartment/{apt_id}")
 async def tenant_portal_lookup_apartment(apt_id: str):
     """Publiek (zonder auth): wordt aangeroepen door de Huurder Kiosk wanneer
@@ -10627,39 +10679,84 @@ async def get_tenant_credit_sources(tenant_id: str, user=Depends(get_current_use
 
 
 async def _link_tenant_apartment(cid: str, tenant_id: str, apartment_id: str) -> None:
-    await db.apartments.update_one({"id": apartment_id, "company_id": cid},
-                                   {"$set": {"tenant_id": tenant_id, "status": "occupied"}})
-    # Concept-contract automatisch aanmaken (idempotent per huurder+appartement).
+    from mongo_transactions import transactions_available
+
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        tenant = await db.tenants.find_one(
+            {"id": tenant_id, "company_id": cid, "apartment_id": apartment_id}, {"_id": 0}, **opts,
+        )
+        apt = await db.apartments.find_one(
+            {"id": apartment_id, "company_id": cid, "tenant_id": tenant_id}, {"_id": 0}, **opts,
+        )
+        if not tenant or not apt:
+            raise HTTPException(409, "De appartementkoppeling is gewijzigd. Controleer het dossier.")
+        if session is not None:
+            tenant_write = await db.tenants.update_one(
+                {"id": tenant_id, "company_id": cid, "apartment_id": apartment_id},
+                {"$inc": {"contract_write_version": 1}}, **opts,
+            )
+            apartment_write = await db.apartments.update_one(
+                {"id": apartment_id, "company_id": cid, "tenant_id": tenant_id},
+                {"$inc": {"contract_write_version": 1}}, **opts,
+            )
+            if not tenant_write.matched_count or not apartment_write.matched_count:
+                raise HTTPException(409, "De appartementkoppeling is gewijzigd. Controleer het dossier.")
+        checkout = tenant.get("deposit_checkout")
+        online_paid = (isinstance(checkout, dict) and checkout.get("status") == "paid"
+                       and checkout.get("apartment_id") == apartment_id)
+        if online_paid:
+            checkout_id = checkout.get("id")
+            deposit = await db.deposits.find_one({
+                "id": checkout_id, "company_id": cid, "tenant_id": tenant_id, "apartment_id": apartment_id,
+                "deposit_checkout_id": checkout_id, "status": "held",
+            }, {"_id": 0, "id": 1}, **opts)
+            if (not isinstance(checkout_id, str) or not checkout_id or checkout.get("deposit_id") != checkout_id
+                    or tenant.get("deposit_status") != "paid" or tenant.get("deposit_id") != checkout_id or not deposit):
+                raise HTTPException(409, "De online borgregistratie vereist controle.")
+        existing = await db.contracts.find_one(
+            {"tenant_id": tenant_id, "apartment_id": apartment_id, "company_id": cid}, {"_id": 0, "id": 1}, **opts,
+        )
+        if existing:
+            return
+        year = now_utc().year
+        seq = await _next_seq(f"contract_{year}", **opts)
+        company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1}, **opts)
+        settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "invoicing": 1}, **opts)
+        template = await _company_contract_template(cid, **opts)
+        await db.contracts.insert_one({
+            "id": new_id(), "company_id": cid, "contract_number": f"HC{year}-{seq:04d}",
+            "tenant_id": tenant_id, "apartment_id": apartment_id,
+            "start_date": iso(now_utc())[:10], "end_date": "",
+            "payment_day": _contract_payment_day((settings or {}).get("invoicing")),
+            "deposit_amount": float(apt.get("rent_amount") or 0),
+            "landlord": (company or {}).get("name") or "", "terms": "",
+            "status": "draft", "active": online_paid, "sign_token": secrets.token_urlsafe(24),
+            "signed_at": None, "signed_by": None, "signed_ip": None,
+            "created_at": iso(now_utc()), "auto_created_from_tenant": True,
+            **({("template_content" if template.get("content") is not None else "template_articles"):
+                (template["content"] if template.get("content") is not None else template["articles"]),
+                "template_version": template["version"]}
+               if template["version"] != "standaard" else {}),
+        }, **opts)
+
     try:
-        apt = await db.apartments.find_one({"id": apartment_id, "company_id": cid}, {"_id": 0})
-        existing = await db.contracts.find_one({"tenant_id": tenant_id, "apartment_id": apartment_id, "company_id": cid}, {"_id": 0, "id": 1})
-        if not existing and apt:
-            year = now_utc().year
-            seq = await _next_seq(f"contract_{year}")
-            company = await db.companies.find_one({"id": cid}, {"_id": 0, "name": 1})
-            settings = await db.company_settings.find_one({"company_id": cid}, {"_id": 0, "invoicing": 1})
-            template = await _company_contract_template(cid)
-            await db.contracts.insert_one({
-                "id": new_id(), "company_id": cid, "contract_number": f"HC{year}-{seq:04d}",
-                "tenant_id": tenant_id, "apartment_id": apartment_id,
-                "start_date": iso(now_utc())[:10], "end_date": "",
-                "payment_day": _contract_payment_day((settings or {}).get("invoicing")),
-                "deposit_amount": float(apt.get("rent_amount") or 0),
-                "landlord": (company or {}).get("name") or "", "terms": "",
-                "status": "draft", "active": False, "sign_token": secrets.token_urlsafe(24),
-                "signed_at": None, "signed_by": None, "signed_ip": None,
-                "created_at": iso(now_utc()), "auto_created_from_tenant": True,
-                **({("template_content" if template.get("content") is not None else "template_articles"):
-                    (template["content"] if template.get("content") is not None else template["articles"]),
-                    "template_version": template["version"]}
-                   if template["version"] != "standaard" else {}),
-            })
-    except Exception as _e:  # noqa: BLE001
-        print(f"[auto-contract on tenant] create failed: {_e}")
+        if await transactions_available(db):
+            async with await db.client.start_session() as session:
+                await session.with_transaction(write)
+        else:
+            await write()
+    except HTTPException:
+        raise
+    except Exception as error:
+        _logging.exception("Conceptcontract niet bevestigd voor huurder %s", tenant_id)
+        raise HTTPException(502, "De huurder is gekoppeld, maar het contract is niet bevestigd. Controleer het dossier voordat u opnieuw probeert.") from error
 
 
 @api.post("/tenants", response_model=TenantOut)
 async def create_tenant(body: TenantIn, user=Depends(get_current_user)):
+    from mongo_transactions import transactions_available
+
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(status_code=400, detail="Geen actief bedrijf geselecteerd")
@@ -10672,11 +10769,283 @@ async def create_tenant(body: TenantIn, user=Depends(get_current_user)):
     doc = {"id": new_id(), "company_id": cid, **payload, "created_at": iso(now_utc()),
            # Nieuwe huurder: eerst borg betalen, pas dan contract actief + facturen.
            "deposit_required": True, "deposit_status": "pending"}
-    await db.tenants.insert_one(doc)
-    doc.pop("_id", None)
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        if doc.get("apartment_id"):
+            claimed = await db.apartments.update_one(
+                {"id": doc["apartment_id"], "company_id": cid,
+                 "$or": [{"tenant_id": None}, {"tenant_id": ""}]},
+                {"$set": {"tenant_id": doc["id"], "status": "occupied"}}, **opts,
+            )
+            if not claimed.modified_count:
+                exists = await db.apartments.find_one({"id": doc["apartment_id"], "company_id": cid}, {"_id": 0, "id": 1}, **opts)
+                if not exists:
+                    raise HTTPException(404, "Appartement niet gevonden")
+                raise HTTPException(409, "Appartement is al bezet")
+        await db.tenants.insert_one(dict(doc), **opts)
+
+    if doc.get("apartment_id") and await transactions_available(db):
+        async with await db.client.start_session() as session:
+            await session.with_transaction(write)
+    else:
+        try:
+            await write()
+        except HTTPException:
+            raise
+        except Exception as error:
+            _logging.exception("Aanmaak huurder niet bevestigd: %s", doc["id"])
+            raise HTTPException(502, "De aanmaak van de huurder is niet bevestigd. Controleer het dossier voordat u opnieuw probeert.") from error
     if doc.get("apartment_id"):
         await _link_tenant_apartment(cid, doc["id"], doc["apartment_id"])
     return await _enrich_tenant(doc)
+
+
+class TransferredArrear(BaseModel):
+    period: str
+    amount: Decimal
+
+
+class TransferTenantIn(BaseModel):
+    request_id: uuid.UUID
+    tenant_id: Optional[str] = None
+    name: str = ""
+    phone: str = ""
+    email: str = ""
+    apartment_id: str
+    contract_start: str
+    contract_end: str = ""
+    billing_start: str
+    deposit_status: Literal["paid", "none", "pending"]
+    deposit_amount: Decimal = Decimal("0")
+    arrears: List[TransferredArrear] = Field(default_factory=list, max_length=120)
+    contract_missing: bool = False
+    contract_pdf_base64: Optional[str] = Field(default=None, max_length=7_000_000)
+
+
+def _transfer_month(value: str) -> str:
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value) or int(value[:4]) < 2000:
+        raise HTTPException(400, "Kies een geldige maand vanaf 2000.")
+    return value
+
+
+def _transfer_date(value: str, label: str) -> str:
+    try:
+        result = datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(400, f"Kies een geldige {label}.") from None
+    if result.isoformat() != value:
+        raise HTTPException(400, f"Kies een geldige {label}.")
+    return value
+
+
+def _transfer_amount(value: Decimal, *, positive: bool = False) -> float:
+    if not value.is_finite() or value < 0 or value > Decimal("999999999.99") or value != value.quantize(Decimal("0.01")):
+        raise HTTPException(400, "Vul een geldig bedrag met maximaal twee decimalen in.")
+    if positive and value <= 0:
+        raise HTTPException(400, "Een openstaande maand moet een bedrag groter dan nul hebben.")
+    return float(value)
+
+
+def _transfer_contract_pdf(encoded: str) -> bytes:
+    from binascii import Error as Base64Error
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+    try:
+        content = base64.b64decode(encoded, validate=True)
+        if not content.startswith(b"%PDF-") or len(content) > 5_000_000:
+            raise ValueError("invalid size or signature")
+        pdf = PdfReader(io.BytesIO(content), strict=True)
+        if pdf.is_encrypted or not pdf.pages:
+            raise ValueError("encrypted or empty")
+    except (ValueError, TypeError, Base64Error, PdfReadError, EOFError) as error:
+        raise HTTPException(400, "Upload een geldig, niet-beveiligd PDF-contract van maximaal 5 MB.") from error
+    return content
+
+
+@api.post("/tenants/transfer-existing")
+async def transfer_existing_tenant(body: TransferTenantIn, user=Depends(get_current_user)):
+    """Registreer een bestaande huur zonder eerdere betalingen opnieuw te boeken."""
+    cid = company_id_of(user)
+    if not cid or user.get("staff") or user.get("role") not in ("admin", "superadmin"):
+        raise HTTPException(403, "Alleen een beheerder kan huurders overzetten.")
+    request_hash = hashlib.sha256(body.model_dump_json().encode("utf-8")).hexdigest()
+    key = f"{cid}:{body.request_id}"
+    existing = await db.tenant_transfers.find_one({"id": key, "company_id": cid}, {"_id": 0})
+    if existing:
+        if existing["request_hash"] != request_hash:
+            raise HTTPException(409, "Deze overzetaanvraag bevat andere gegevens. Controleer de registratie.")
+        return existing["result"]
+    if not body.tenant_id and not body.name.strip():
+        raise HTTPException(400, "Vul de naam van de huurder in.")
+    start = _transfer_date(body.contract_start, "contractstartdatum")
+    end = _transfer_date(body.contract_end, "contracteinddatum") if body.contract_end else ""
+    if end and end < start:
+        raise HTTPException(400, "De contracteinddatum ligt vóór de startdatum.")
+    today = now_utc().date().isoformat()
+    if start > today:
+        raise HTTPException(400, "De contractstart mag niet in de toekomst liggen.")
+    billing_start = _transfer_month(body.billing_start)
+    if billing_start < start[:7]:
+        raise HTTPException(400, "De eerste factuurmaand ligt vóór de contractstart.")
+    if billing_start < today[:7]:
+        raise HTTPException(400, "Kies de huidige maand of een latere eerste factuurmaand. Vul eerdere openstaande maanden apart in.")
+    if end and billing_start > end[:7]:
+        raise HTTPException(400, "De eerste factuurmaand ligt na het contracteinde.")
+    deposit_amount = _transfer_amount(body.deposit_amount)
+    if body.deposit_status == "paid" and deposit_amount <= 0:
+        raise HTTPException(400, "Vul het eerder ontvangen borgbedrag in.")
+    if body.deposit_status == "none" and deposit_amount != 0:
+        raise HTTPException(400, "Bij geen borg moet het borgbedrag nul zijn.")
+    months = []
+    for row in body.arrears:
+        period = _transfer_month(row.period)
+        if period >= billing_start:
+            raise HTTPException(400, "Een oude achterstand moet vóór de eerste nieuwe factuurmaand liggen.")
+        if period < start[:7] or period > today[:7] or (end and period > end[:7]):
+            raise HTTPException(400, "Een openstaande maand moet binnen de bestaande contractperiode liggen en mag niet in de toekomst liggen.")
+        if period in months:
+            raise HTTPException(400, "Een maand mag maar één keer worden ingevoerd.")
+        _transfer_amount(row.amount, positive=True)
+        months.append(period)
+    if body.contract_missing == bool(body.contract_pdf_base64):
+        raise HTTPException(400, "Upload het bestaande contract of geef aan dat het niet beschikbaar is.")
+    pdf = await asyncio.to_thread(_transfer_contract_pdf, body.contract_pdf_base64) if body.contract_pdf_base64 else None
+    if not body.tenant_id:
+        await _enforce_count_limit(cid, "tenants", "max_tenants", "huurders")
+    tenant_id = body.tenant_id or new_id()
+    contract_id = new_id()
+    deposit_id = new_id() if body.deposit_status == "paid" else None
+    now = iso(now_utc())
+    actor = user.get("id") or user.get("sub")
+    actor_name = user.get("name") or user.get("email") or "Beheerder"
+    result = {"tenant_id": tenant_id, "contract_id": contract_id, "apartment_id": body.apartment_id}
+
+    async def write(session):
+        prior = await db.tenant_transfers.find_one({"id": key, "company_id": cid}, session=session)
+        if prior:
+            if prior["request_hash"] != request_hash:
+                raise HTTPException(409, "Deze overzetaanvraag bevat andere gegevens.")
+            return prior["result"]
+        apt = await db.apartments.find_one({"id": body.apartment_id, "company_id": cid}, session=session)
+        if not apt:
+            raise HTTPException(404, "Appartement niet gevonden.")
+        if body.tenant_id:
+            tenant = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, session=session)
+            if not tenant or tenant.get("apartment_id") != body.apartment_id or tenant.get("deposit_status") != "pending":
+                raise HTTPException(409, "Alleen een gekoppelde huurder met een nog niet geregistreerde borg kan worden overgezet.")
+            if "deposit_checkout" in tenant and (tenant.get("deposit_checkout") or {}).get("status") != "paid":
+                raise HTTPException(409, "Voor deze huurder loopt een online borgbetaling. Controleer eerst de betaalstatus.")
+            if apt.get("tenant_id") != tenant_id:
+                raise HTTPException(409, "De koppeling met het appartement is gewijzigd.")
+            if await db.deposits.find_one({"company_id": cid, "tenant_id": tenant_id}, session=session):
+                raise HTTPException(409, "Deze huurder heeft al een borgregistratie. Controleer het dossier.")
+            if await db.invoices.find_one({"company_id": cid, "tenant_id": tenant_id}, session=session):
+                raise HTTPException(409, "Deze huurder heeft al facturen. Controleer het dossier voordat u overzet.")
+            if await db.payments.find_one({"company_id": cid, "tenant_id": tenant_id}, session=session):
+                raise HTTPException(409, "Deze huurder heeft al betalingen of tegoed. Controleer het dossier voordat u overzet.")
+            contracts = await db.contracts.find({"company_id": cid, "tenant_id": tenant_id}, session=session).to_list(2)
+            if any(c.get("status") != "draft" or c.get("signed_at") or not c.get("auto_created_from_tenant") for c in contracts) or len(contracts) > 1:
+                raise HTTPException(409, "Deze huurder heeft al een contract. Controleer het dossier.")
+            if contracts:
+                await db.contracts.delete_one({"_id": contracts[0]["_id"]}, session=session)
+        else:
+            claim = await db.apartments.update_one(
+                {"_id": apt["_id"], "company_id": cid,
+                 "$or": [{"tenant_id": None}, {"tenant_id": ""}, {"tenant_id": {"$exists": False}}]},
+                {"$set": {"tenant_id": tenant_id, "status": "occupied"}}, session=session,
+            )
+            if claim.modified_count != 1:
+                raise HTTPException(409, "Dit appartement is al bezet.")
+            tenant = {
+                "id": tenant_id, "company_id": cid, "name": body.name.strip(),
+                "phone": body.phone.strip(), "phone_digits": "".join(c for c in body.phone if c.isdigit()),
+                "email": body.email.strip().lower(), "apartment_id": body.apartment_id, "created_at": now,
+            }
+            await db.tenants.insert_one(tenant, session=session)
+        fields = {
+            "deposit_required": body.deposit_status != "none",
+            "deposit_status": "paid" if body.deposit_status == "paid" else "pending" if body.deposit_status == "pending" else None,
+            "billing_start_period": billing_start,
+            "transferred_at": now,
+        }
+        if deposit_id:
+            fields["deposit_id"] = deposit_id
+        tenant_update = await db.tenants.update_one(
+            {"id": tenant_id, "company_id": cid,
+             "$or": [{"deposit_checkout": {"$exists": False}}, {"deposit_checkout.status": "paid"}],
+             **({"deposit_status": "pending", "apartment_id": body.apartment_id} if body.tenant_id else {})},
+            {"$set": fields, "$inc": {"invoice_write_version": 1}}, session=session,
+        )
+        if not tenant_update.matched_count:
+            raise HTTPException(409, "De huurder is gewijzigd of er loopt een online borgbetaling. Controleer het dossier.")
+        currency = apt.get("currency") or "SRD"
+        if deposit_id:
+            deposit = {
+                "id": deposit_id, "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+                "amount": deposit_amount, "currency": currency, "method": "overgezet", "status": "held",
+                "cash_excluded": True, "created_at": now, "created_by": actor, "created_by_name": actor_name,
+                "note": "Borg ontvangen vóór overstap naar SuriRent.",
+                "cash_status_history": [{"excluded": True, "before_excluded": True, "changed_at": now,
+                                         "changed_by": actor, "changed_by_name": actor_name,
+                                         "amount": deposit_amount, "currency": currency}],
+            }
+            deposit_audit.record_creation(deposit, actor, actor_name)
+            await db.deposits.insert_one(deposit, session=session)
+        contract = {
+            "id": contract_id, "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+            "contract_number": f"OVER-{body.request_id}", "start_date": start, "end_date": end,
+            "deposit_amount": deposit_amount, "status": "active", "active": body.deposit_status != "pending", "sign_token": None,
+            "signed_at": None, "created_at": now, "imported_document": True, "document_missing": pdf is None,
+        }
+        await db.contracts.insert_one(contract, session=session)
+        if pdf is not None:
+            await db.imported_contract_documents.insert_one(
+                {"_id": contract_id, "id": contract_id, "company_id": cid,
+                 "pdf_base64": base64.b64encode(pdf).decode("ascii")}, session=session,
+            )
+        for index, row in enumerate(body.arrears):
+            year, month = map(int, row.period.split("-"))
+            date = f"{row.period}-01"
+            await db.invoices.insert_one({
+                "id": new_id(), "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+                "invoice_number": f"OVER-{body.request_id}-{index + 1}",
+                "amount": _transfer_amount(row.amount, positive=True), "currency": currency,
+                "period_month": month, "period_year": year, "invoice_date": date, "due_date": date,
+                "status": "open", "paid_amount": 0.0, "created_at": now,
+                "is_historical": True, "description": "Openstaand bij overstap",
+            }, session=session)
+        if billing_start == today[:7] and body.deposit_status != "pending":
+            from pymongo import ReturnDocument
+            year, month = map(int, billing_start.split("-"))
+            settings = await db.company_settings.find_one({"company_id": cid}, session=session) or {}
+            invoice_date, due_date = _compute_invoice_dates(month, year, settings.get("invoicing") or {})
+            counter = await db.counters.find_one_and_update(
+                {"_id": f"invoice_{year}"}, {"$inc": {"seq": 1}}, upsert=True,
+                return_document=ReturnDocument.AFTER, session=session,
+            )
+            await db.invoices.insert_one({
+                "id": new_id(), "company_id": cid, "tenant_id": tenant_id, "apartment_id": body.apartment_id,
+                "invoice_number": f"F{year}-{counter['seq']:05d}",
+                "amount": apt.get("rent_amount", 0), "currency": currency, "paid_amount": 0.0,
+                "period_month": month, "period_year": year, "invoice_date": invoice_date,
+                "due_date": due_date, "status": "open", "created_at": now,
+            }, session=session)
+        await db.tenant_transfers.insert_one(
+            {"_id": key, "id": key, "company_id": cid, "request_hash": request_hash, "result": result,
+             "created_at": now, "created_by": actor}, session=session,
+        )
+        return result
+
+    try:
+        async with await client.start_session() as session:
+            outcome = await session.with_transaction(write)
+    except DuplicateKeyError:
+        existing = await db.tenant_transfers.find_one({"id": key, "company_id": cid}, {"_id": 0})
+        if not existing or existing["request_hash"] != request_hash:
+            raise HTTPException(409, "De overzetting is gewijzigd. Controleer het dossier.") from None
+        outcome = existing["result"]
+    await _kiosk_overview_invalidate(cid, tenant_id)
+    return outcome
 
 
 @api.put("/tenants/{tenant_id}", response_model=TenantOut)
@@ -12047,6 +12416,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     #  • Bij pending_approval: koppelen we NIET automatisch — pas bij goedkeuring.
     matched_invoice = None
     auto_invoice_created = False
+    credit_for_settled_period = False
     explicit_invoice_ids = list(body.invoice_ids or [])
     if body.category in ("huur", "vooruitbetaling") and status == "approved":
         inv_q = {"tenant_id": body.tenant_id, "status": {"$nin": ["paid", "archived"]}}
@@ -12098,6 +12468,9 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
             _now = now_utc()
             period_m = body.period_month or _now.month
             period_y = body.period_year or _now.year
+            if (tenant.get("billing_start_period")
+                    and f"{period_y:04d}-{period_m:02d}" < tenant["billing_start_period"]):
+                raise HTTPException(400, "Voor deze maand is geen overgezette factuur geregistreerd. Controleer eerst de oude achterstand.")
             # Voorkom race: check nog een keer of de factuur intussen is
             # aangemaakt (bijv. door dubbele kiosk-tap).
             existing_period = await db.invoices.find_one(
@@ -12128,13 +12501,29 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                             "created_at": iso(now_utc()),
                             "auto_created_from_payment": True,
                         }
-                        await db.invoices.insert_one(new_inv)
-                        new_inv.pop("_id", None)
-                        matched_invoice = new_inv
-                        auto_invoice_created = True
+                        matched_invoice, auto_invoice_created = await _insert_invoice_safely(
+                            new_inv, duplicate_query={
+                                "tenant_id": body.tenant_id, "period_month": period_m, "period_year": period_y,
+                                **({"company_id": company_id} if company_id else {}),
+                            },
+                        )
                     except Exception as _e:  # noqa: BLE001
                         # Best-effort — betaling gaat sowieso door. Log alleen.
                         print(f"[auto-invoice on payment] create failed: {_e}")
+                    else:
+                        if not auto_invoice_created:
+                            invoice_amount = float(
+                                matched_invoice.get("amount_due")
+                                if matched_invoice.get("amount_due") is not None
+                                else matched_invoice.get("amount") or 0
+                            )
+                            paid = matched_invoice.get("paid_amount")
+                            if (matched_invoice.get("archived")
+                                    or matched_invoice.get("status") in {"archived", "cancelled", "void"}
+                                    or (matched_invoice.get("status") == "paid"
+                                        and (paid is None or float(paid) >= invoice_amount - 0.005))):
+                                matched_invoice = None
+                                credit_for_settled_period = True
     reservation_id = (bank_statement_metadata or {}).get("rent_checkout_id")
     if explicit_invoice_ids:
         selected = await db.invoices.find({
@@ -12190,9 +12579,12 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     # logica zet dan zelf `credit_remaining` als er nog iets overblijft.
     # Zijn expliciet geselecteerde huurfacturen intussen voldaan, dan blijft
     # ook die betaling krediet in plaats van een nieuwe factuur te maken.
-    if status == "approved" and not matched_invoice and body.category == "vooruitbetaling" and not explicit_invoice_ids:
+    if (status == "approved" and not matched_invoice and not explicit_invoice_ids
+            and (body.category == "vooruitbetaling" or credit_for_settled_period)):
         doc["credit_remaining"] = float(body.amount or 0)
         doc["credit_applied_at"] = None
+        if credit_for_settled_period:
+            doc["credit_origin"] = "overflow"
     if bank_statement_metadata:
         doc.update(bank_statement_metadata)
     doc["created_at"] = iso(now_utc())
@@ -13416,6 +13808,31 @@ async def _calc_balance(tenant: dict) -> dict:
         }
     rent = apt.get("rent_amount", 0)
     currency = apt.get("currency", "SRD")
+    if tenant.get("billing_start_period"):
+        invoices = await db.invoices.find(
+            {"company_id": tenant["company_id"], "tenant_id": tenant["id"], "status": {"$ne": "archived"}},
+            {"_id": 0, "amount": 1, "amount_due": 1, "paid_amount": 1, "period_month": 1, "period_year": 1, "status": 1},
+        ).to_list(None)
+        total_due = sum(float(i.get("amount_due") or i.get("amount") or 0) for i in invoices)
+        total_paid = sum(float(i.get("paid_amount") or 0) for i in invoices)
+        open_months = sorted(
+            (i["period_year"], i["period_month"]) for i in invoices
+            if i.get("period_year") and i.get("period_month") and i.get("status") != "paid"
+            and float(i.get("amount_due") or i.get("amount") or 0) > float(i.get("paid_amount") or 0)
+        )
+        if open_months:
+            year, month = open_months[0]
+        else:
+            year, month = map(int, tenant["billing_start_period"].split("-"))
+            periods = {(i.get("period_year"), i.get("period_month")) for i in invoices}
+            while (year, month) in periods:
+                year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        return {
+            "rent_amount": rent, "currency": currency, "months_due": len(invoices),
+            "total_due": round(total_due, 2), "total_paid": round(total_paid, 2),
+            "balance": round(max(total_due - total_paid, 0), 2),
+            "next_period": {"year": year, "month": month},
+        }
     created = tenant.get("created_at") or iso(now_utc())
     try:
         start = datetime.fromisoformat(created.replace("Z", "+00:00"))
@@ -13729,52 +14146,81 @@ class KioskLinkTenantIn(BaseModel):
 
 @api.post("/kiosk/apartments/{apartment_id}/link-tenant")
 async def kiosk_link_tenant(apartment_id: str, body: KioskLinkTenantIn, _session=Depends(get_kiosk_session)):
+    from mongo_transactions import transactions_available
+
     cid = _session["company_id"]
-    apt = await db.apartments.find_one({"id": apartment_id, "company_id": cid}, {"_id": 0})
-    if not apt:
-        raise HTTPException(status_code=404, detail="Appartement niet gevonden")
-    t = None
     if body.new_tenant:
         if not body.new_tenant.name.strip():
             raise HTTPException(status_code=400, detail="Naam is verplicht")
         await _enforce_count_limit(cid, "tenants", "max_tenants", "huurders")
         tid = new_id()
     elif body.tenant_id:
-        t = await db.tenants.find_one({"id": body.tenant_id, "company_id": cid, "status": {"$ne": "archived"}}, {"_id": 0})
-        if not t:
-            raise HTTPException(status_code=404, detail="Huurder niet gevonden")
-        if t.get("apartment_id"):
-            raise HTTPException(status_code=409, detail="Huurder heeft al een appartement")
-        tid = t["id"]
+        tid = body.tenant_id
     else:
         raise HTTPException(status_code=400, detail="Kies een huurder of maak een nieuwe aan")
-    claim = await db.apartments.update_one(
-        {"id": apartment_id, "company_id": cid, "$or": [{"tenant_id": None}, {"tenant_id": {"$exists": False}}, {"tenant_id": ""}]},
-        {"$set": {"tenant_id": tid, "status": "occupied"}})
-    if not claim.modified_count:
-        raise HTTPException(status_code=409, detail="Appartement is al bezet")
-    if t is None:
-        nt = body.new_tenant
-        await db.tenants.insert_one({
-            "id": tid, "company_id": cid, "name": nt.name.strip(), "phone": (nt.phone or "").strip(),
-            "phone_digits": "".join(ch for ch in (nt.phone or "") if ch.isdigit()),
-            "email": (nt.email or "").strip().lower(), "id_number": (nt.id_number or "").strip(),
-            "birth_date": (nt.birth_date or "").strip(),
-            "apartment_id": apartment_id, "created_at": iso(now_utc()),
-            "deposit_required": True, "deposit_status": "pending",
-        })
+
+    async def write(session=None):
+        opts = {"session": session} if session is not None else {}
+        apt = await db.apartments.find_one({"id": apartment_id, "company_id": cid}, {"_id": 0}, **opts)
+        if not apt:
+            raise HTTPException(status_code=404, detail="Appartement niet gevonden")
+        tenant = None
+        if not body.new_tenant:
+            tenant = await db.tenants.find_one(
+                {"id": tid, "company_id": cid, "status": {"$nin": ["archived", "archiving", "deleting"]}},
+                {"_id": 0}, **opts,
+            )
+            if not tenant:
+                raise HTTPException(status_code=404, detail="Huurder niet gevonden")
+            if tenant.get("apartment_id") or not _apartment_change_allowed(tenant):
+                raise HTTPException(409, "Huurder heeft al een appartement of de online borgverwerking loopt nog.")
+        claimed = await db.apartments.update_one(
+            {"id": apartment_id, "company_id": cid, "$or": [{"tenant_id": None}, {"tenant_id": ""}]},
+            {"$set": {"tenant_id": tid, "status": "occupied"}}, **opts,
+        )
+        if not claimed.modified_count:
+            raise HTTPException(status_code=409, detail="Appartement is al bezet")
+        if body.new_tenant:
+            nt = body.new_tenant
+            tenant = {
+                "id": tid, "company_id": cid, "name": nt.name.strip(), "phone": (nt.phone or "").strip(),
+                "phone_digits": "".join(ch for ch in (nt.phone or "") if ch.isdigit()),
+                "email": (nt.email or "").strip().lower(), "id_number": (nt.id_number or "").strip(),
+                "birth_date": (nt.birth_date or "").strip(), "apartment_id": apartment_id,
+                "created_at": iso(now_utc()), "deposit_required": True, "deposit_status": "pending",
+            }
+            await db.tenants.insert_one(dict(tenant), **opts)
+        else:
+            upd = {"apartment_id": apartment_id}
+            if tenant.get("deposit_status") != "paid":
+                upd.update({"deposit_required": True, "deposit_status": "pending"})
+            updated = await db.tenants.update_one(
+                {"id": tid, "company_id": cid, "status": {"$nin": ["archived", "archiving", "deleting"]},
+                 "$and": [{"$or": [{"apartment_id": None}, {"apartment_id": ""}]}, _apartment_deposit_guard()]},
+                {"$set": upd}, **opts,
+            )
+            if not updated.modified_count:
+                if session is None:
+                    await db.apartments.update_one(
+                        {"id": apartment_id, "company_id": cid, "tenant_id": tid},
+                        {"$set": {"tenant_id": None, "status": "vacant"}},
+                    )
+                raise HTTPException(409, "Huurder is gewijzigd of de online borgverwerking loopt nog.")
+        return apt, tenant
+
+    if await transactions_available(db):
+        async with await db.client.start_session() as session:
+            apt, tenant = await session.with_transaction(write)
     else:
-        upd = {"apartment_id": apartment_id}
-        if t.get("deposit_status") != "paid":
-            upd.update({"deposit_required": True, "deposit_status": "pending"})
-        res = await db.tenants.update_one(
-            {"id": tid, "$or": [{"apartment_id": None}, {"apartment_id": ""}, {"apartment_id": {"$exists": False}}]},
-            {"$set": upd})
-        if not res.modified_count:
-            await db.apartments.update_one({"id": apartment_id, "tenant_id": tid}, {"$set": {"tenant_id": None, "status": "vacant"}})
-            raise HTTPException(status_code=409, detail="Huurder heeft al een appartement")
+        try:
+            apt, tenant = await write()
+        except HTTPException:
+            raise
+        except Exception as error:
+            _logging.exception("Kiosk-huurderkoppeling niet bevestigd: %s", tid)
+            raise HTTPException(502, "De koppeling is niet bevestigd. Controleer het dossier voordat u opnieuw probeert.") from error
     await _link_tenant_apartment(cid, tid, apartment_id)
-    return {"ok": True, "tenant_id": tid, "tenant_name": nt.name.strip() if t is None else t.get("name"),
+    return {"ok": True, "tenant_id": tid, "tenant_name": tenant.get("name"),
             "apartment_id": apartment_id, "apartment_number": apt.get("number"),
             "rent_amount": float(apt.get("rent_amount") or 0), "currency": apt.get("currency") or "SRD"}
 
@@ -17434,8 +17880,9 @@ class ContractTemplateUpdate(BaseModel):
     content: Optional[str] = Field(default=None, min_length=1, max_length=100000)
 
 
-async def _company_contract_template(cid: str) -> dict:
-    doc = await db.contract_templates.find_one({"company_id": cid}, {"_id": 0})
+async def _company_contract_template(cid: str, *, session=None) -> dict:
+    opts = {"session": session} if session is not None else {}
+    doc = await db.contract_templates.find_one({"company_id": cid}, {"_id": 0}, **opts)
     if not doc:
         return {"version": "standaard", "articles": default_contract_articles()}
     if doc.get("content") is not None:
@@ -17520,6 +17967,8 @@ class ContractOut(BaseModel):
     signed_at: Optional[str] = None
     signed_by: Optional[str] = None
     signed_ip: Optional[str] = None
+    imported_document: bool = False
+    document_missing: bool = False
     delivery: Optional[dict] = None
     created_at: str
 
@@ -17536,10 +17985,11 @@ def _contract_payment_day(invoicing: dict | None) -> Optional[int]:
         return None
 
 
-async def _next_seq(key: str) -> int:
+async def _next_seq(key: str, *, session=None) -> int:
     from pymongo import ReturnDocument
+    opts = {"session": session} if session is not None else {}
     c = await db.counters.find_one_and_update(
-        {"_id": key}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER
+        {"_id": key}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER, **opts,
     )
     return c.get("seq", 1)
 
@@ -17665,6 +18115,7 @@ async def delete_contract(contract_id: str, user=Depends(get_current_user)):
     res = await db.contracts.delete_one({"id": contract_id, **scope(user)})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contract niet gevonden")
+    await db.imported_contract_documents.delete_one({"id": contract_id, **scope(user)})
     return {"ok": True}
 
 
@@ -17726,8 +18177,73 @@ async def contract_pdf_admin(contract_id: str):
     c = await db.contracts.find_one({"id": contract_id}, {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="Contract niet gevonden")
+    if c.get("imported_document"):
+        raise HTTPException(status_code=403, detail="Dit overgezette contract is alleen ingelogd beschikbaar.")
     pdf = await _contract_pdf_bytes(c)
     return _pdf_response(pdf, f"contract-{c.get('contract_number') or contract_id}.pdf")
+
+
+@api.get("/contracts/{contract_id}/imported-pdf")
+async def imported_contract_pdf(contract_id: str, user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid or user.get("role") == "boekhouder":
+        raise HTTPException(status_code=403, detail="Geen toegang tot dit contract.")
+    contract = await db.contracts.find_one(
+        {"id": contract_id, "company_id": cid, "imported_document": True}, {"_id": 0, "id": 1},
+    )
+    document = await db.imported_contract_documents.find_one(
+        {"id": contract_id, "company_id": cid}, {"pdf_base64": 1},
+    ) if contract else None
+    if not document:
+        raise HTTPException(status_code=404, detail="Contract niet gevonden.")
+    response = _pdf_response(base64.b64decode(document["pdf_base64"], validate=True), "bestaand-contract.pdf")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+class ImportedContractDocumentIn(BaseModel):
+    contract_pdf_base64: str = Field(max_length=7_000_000)
+
+
+@api.post("/contracts/{contract_id}/imported-pdf")
+async def upload_imported_contract_pdf(contract_id: str, body: ImportedContractDocumentIn,
+                                       user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid or user.get("staff") or user.get("role") not in ("admin", "superadmin"):
+        raise HTTPException(403, "Alleen een beheerder kan een contract uploaden.")
+    pdf = await asyncio.to_thread(_transfer_contract_pdf, body.contract_pdf_base64)
+    encoded = base64.b64encode(pdf).decode("ascii")
+
+    async def write(session):
+        contract = await db.contracts.find_one(
+            {"id": contract_id, "company_id": cid, "imported_document": True}, session=session,
+        )
+        if not contract:
+            raise HTTPException(404, "Contract niet gevonden.")
+        if not contract.get("document_missing"):
+            document = await db.imported_contract_documents.find_one(
+                {"id": contract_id, "company_id": cid}, session=session,
+            )
+            if document and document.get("pdf_base64") == encoded:
+                return
+            raise HTTPException(409, "Voor dit contract is al een document vastgelegd.")
+        updated = await db.contracts.update_one(
+            {"id": contract_id, "company_id": cid, "imported_document": True, "document_missing": True},
+            {"$set": {"document_missing": False, "document_uploaded_at": iso(now_utc()),
+                      "document_uploaded_by": user.get("id") or user.get("sub")}},
+            session=session,
+        )
+        if not updated.matched_count:
+            raise HTTPException(409, "Het contract is intussen gewijzigd. Vernieuw het overzicht.")
+        await db.imported_contract_documents.insert_one(
+            {"_id": contract_id, "id": contract_id, "company_id": cid, "pdf_base64": encoded},
+            session=session,
+        )
+
+    async with await client.start_session() as session:
+        await session.with_transaction(write)
+    return {"ok": True}
 
 
 async def _load_tenant_id_photo_bytes(tenant: dict) -> bytes | None:
@@ -17771,6 +18287,13 @@ async def _load_tenant_evidence_bundle(tenant: dict, company_id: Optional[str] =
 
 async def _contract_pdf_bytes(contract: dict, tenant: dict | None = None,
                               apartment: dict | None = None) -> bytes:
+    if contract.get("imported_document"):
+        document = await db.imported_contract_documents.find_one(
+            {"id": contract["id"], "company_id": contract["company_id"]}, {"pdf_base64": 1},
+        )
+        if not document:
+            raise HTTPException(status_code=404, detail="Het overgezette contractbestand ontbreekt.")
+        return base64.b64decode(document["pdf_base64"], validate=True)
     if contract.get("signed_pdf_b64"):
         return base64.b64decode(contract["signed_pdf_b64"], validate=True)
     tenant = tenant if tenant is not None else await db.tenants.find_one(
@@ -18068,6 +18591,7 @@ async def kiosk_contract_to_sign(tenant_id: str, _session=Depends(get_kiosk_sess
     if not t:
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
     q = {"company_id": cid, "tenant_id": tenant_id, "status": {"$ne": "ended"},
+         "imported_document": {"$ne": True},
          "$or": [{"signed_at": None}, {"signed_at": {"$exists": False}}]}
     if t.get("apartment_id"):
         q["apartment_id"] = t["apartment_id"]
@@ -18361,6 +18885,33 @@ async def list_invoices_grouped(
     }
 
 
+async def _insert_invoice_safely(invoice: dict, *, duplicate_query: Optional[dict] = None) -> tuple[dict, bool]:
+    from mongo_transactions import transactions_available
+
+    async def insert(session=None):
+        opts = {"session": session} if session is not None else {}
+        if session is not None:
+            tenant = await db.tenants.update_one(
+                {"id": invoice["tenant_id"], "company_id": invoice.get("company_id"),
+                 "status": {"$nin": (["archived", "archiving", "deleting"] if duplicate_query is not None
+                                     else ["archiving", "deleting"])}},
+                {"$inc": {"invoice_write_version": 1}}, **opts,
+            )
+            if not tenant.matched_count:
+                raise HTTPException(409, "De huurder is gewijzigd. Controleer het dossier.")
+        if duplicate_query is not None:
+            existing = await db.invoices.find_one(duplicate_query, {"_id": 0}, **opts)
+            if existing:
+                return existing, False
+        await db.invoices.insert_one(dict(invoice), **opts)
+        return invoice, True
+
+    if not await transactions_available(db):
+        return await insert()
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(insert)
+
+
 @api.post("/invoices", response_model=InvoiceOut)
 async def create_invoice(body: InvoiceCreate, user=Depends(get_current_user)):
     cid = company_id_of(user)
@@ -18407,7 +18958,12 @@ async def create_invoice(body: InvoiceCreate, user=Depends(get_current_user)):
         "paid_amount": 0.0,
         "created_at": iso(now_utc()),
     }
-    await db.invoices.insert_one(doc)
+    _, created = await _insert_invoice_safely(doc, duplicate_query={
+        "company_id": cid, "tenant_id": body.tenant_id,
+        "period_month": body.period_month, "period_year": body.period_year,
+    })
+    if not created:
+        raise HTTPException(status_code=400, detail="Factuur voor deze periode bestaat al")
     doc.pop("_id", None)
     await _reconcile_power_after_payment(cid)
     return await _enrich_invoice(doc)
@@ -18467,7 +19023,7 @@ async def create_historical_invoice(body: HistoricalInvoiceCreate, user=Depends(
         "is_historical": True,
         "description": body.description.strip(),
     }
-    await db.invoices.insert_one(doc)
+    await _insert_invoice_safely(doc)
     # Verreken automatisch eventueel openstaand krediet (overflow van een
     # eerdere betaling die groter was dan de toen-openstaande factuur, of
     # een expliciete vooruitbetaling). Zonder deze stap zou een historische
@@ -19145,6 +19701,9 @@ async def _generate_month_invoices_for_company(
         if t.get("deposit_required") and t.get("deposit_status") != "paid":
             skipped += 1
             continue
+        if t.get("billing_start_period") and f"{period_year:04d}-{period_month:02d}" < t["billing_start_period"]:
+            skipped += 1
+            continue
         dup = await db.invoices.find_one({
             "company_id": company_id, "tenant_id": t["id"],
             "period_month": period_month, "period_year": period_year,
@@ -19166,7 +19725,13 @@ async def _generate_month_invoices_for_company(
             "due_date": due_date_iso,
             "status": "open", "created_at": iso(now_utc()),
         }
-        await db.invoices.insert_one(invoice)
+        _, inserted = await _insert_invoice_safely(invoice, duplicate_query={
+            "company_id": company_id, "tenant_id": t["id"],
+            "period_month": period_month, "period_year": period_year,
+        })
+        if not inserted:
+            skipped += 1
+            continue
         # Verreken positief saldo van deze huurder met de nieuwe factuur
         applied = await _apply_tenant_credit_to_invoice(t["id"], inv_id, company_id)
         credit_applied_total += applied

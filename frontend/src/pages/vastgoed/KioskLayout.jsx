@@ -81,6 +81,7 @@ import KioskUtilityOrders, { requestId as utilityRequestId } from '../../compone
 import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
 import KioskActionGroups from '../../components/KioskActionGroups';
 import KioskTenantDossier from '../../components/KioskTenantDossier';
+import TenantTransferModal from '../../components/TenantTransferModal';
 import ImpersonationBanner from '../../components/ImpersonationBanner';
 import { emitNfc, subscribeNfc } from '../../lib/nfc-bus';
 import { buildNfcPayment } from '../../lib/kiosk-nfc-payment';
@@ -1072,7 +1073,7 @@ export function ApartmentSelect({
   const linkModal = linkApt && <LinkTenantModal apartment={linkApt} onClose={() => setLinkApt(null)}
     onLinked={(d) => {
       setLinkApt(null); reloadSelect();
-      window.dispatchEvent(new CustomEvent('kiosk-deposit-open', { detail: {
+      if (!d.transferred || d.deposit_status === 'pending') window.dispatchEvent(new CustomEvent('kiosk-deposit-open', { detail: {
         id: d.tenant_id, name: d.tenant_name, apartment_id: d.apartment_id,
         apartment_number: d.apartment_number, rent_amount: d.rent_amount, currency: d.currency } }));
     }} />;
@@ -1334,6 +1335,7 @@ export function ApartmentSelect({
 const linkScanHandler = { current: null };
 
 export function LinkTenantModal({ apartment, onClose, onLinked }) {
+  const transferRole = useAdminRole(true);
   const [f, setF] = useState({ name: '', phone: '', email: '', id_number: '', birth_date: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -1341,6 +1343,7 @@ export function LinkTenantModal({ apartment, onClose, onLinked }) {
   const [scanning, setScanning] = useState(false);
   const scanRef = useRef(null);
   const [phoneScanned, setPhoneScanned] = useState(false);
+  const [transferring, setTransferring] = useState(false);
   useEffect(() => {
     linkScanHandler.current = (msg) => {
       const sc = msg.scan || {};
@@ -1382,9 +1385,20 @@ export function LinkTenantModal({ apartment, onClose, onLinked }) {
       </button>
     </div>
   );
+  if (transferring) return <TenantTransferModal Shell={KioskModalShell} apartment={apartment}
+    onClose={() => setTransferring(false)}
+    onSaved={(result, details) => onLinked({
+      tenant_id: result.tenant_id, tenant_name: details.name, apartment_id: apartment.id,
+      apartment_number: apartment.number, rent_amount: apartment.rent_amount, currency: apartment.currency,
+      transferred: true, deposit_status: details.depositStatus,
+    })} />;
   return (
     <KioskModalShell title={`Huurder koppelen — ${apartment.number}`} Icon={UserPlus} testId="link-tenant" onClose={onClose} footer={footer}>
       <div className="space-y-2">
+          {['admin', 'superadmin'].includes(transferRole) && <button type="button" onClick={() => setTransferring(true)} data-testid="link-tenant-transfer"
+            className="w-full min-h-12 rounded-xl border-2 border-orange-300 bg-orange-50 px-3 text-sm font-bold text-orange-800">
+            Bestaande huurder overzetten
+          </button>}
           <input ref={scanRef} type="file" accept="image/*" capture="environment" className="hidden" data-testid="link-tenant-scan-input"
             onChange={(e) => onScanFile(e.target.files?.[0])} />
           <button type="button" onClick={() => scanRef.current?.click()} disabled={scanning} data-testid="link-tenant-scan"
@@ -1742,6 +1756,7 @@ export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayO
   const [err, setErr] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [showDossier, setShowDossier] = useState(false);
+  const [showTransfer, setShowTransfer] = useState(false);
   const [dueReminder, setDueReminder] = useState(null);
   useEffect(() => { onDisplayOverview?.(data ? buildPaymentOverview(data) : null); }, [data, onDisplayOverview]);
   useEffect(() => {
@@ -1964,6 +1979,11 @@ export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayO
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-black text-slate-900">Borg nog niet betaald</p>
                 <p className="text-xs text-slate-600">Contract en maandfacturen starten na de borgbetaling.</p>
+                {isAdmin && ['admin', 'superadmin'].includes(role) && <button type="button"
+                  onClick={() => setShowTransfer(true)} data-testid="overview-transfer-tenant"
+                  className="mt-1 min-h-11 text-left text-sm font-bold text-[#C2410C] underline">
+                  Bestaande huurder overzetten
+                </button>}
               </div>
               <button type="button" data-testid="overview-deposit-pay"
                 onClick={() => window.dispatchEvent(new CustomEvent('kiosk-deposit-open', { detail: { ...tenant, apartment_number: apt.number, rent_amount: apt.rent_amount, currency: apt.currency } }))}
@@ -2112,6 +2132,10 @@ export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayO
       </div>
 
       {showHistory && <PaymentHistoryModal tenant={tenant} apartment={apt} onClose={() => setShowHistory(false)} />}
+      {showTransfer && <TenantTransferModal Shell={KioskModalShell} tenant={tenant} apartment={apt}
+        onClose={() => setShowTransfer(false)} onSaved={() => {
+          setShowTransfer(false); invalidateKioskSelect(); reload(true);
+        }} />}
       {showDossier && isAdmin && roleState.status === 'ready' && role && (
         <KioskTenantDossier Shell={KioskModalShell} tenant={tenant}
           canViewContracts={role !== 'boekhouder'} onClose={() => setShowDossier(false)} />
@@ -5795,6 +5819,7 @@ function IdScanCameraModal({ onClose, onCaptured }) {
 // keyboard-open. `apartments` wordt ge-fetched bij mount.
 // =====================================================================
 export function AddTenantModal({ onClose, onSaved, prefill = null }) {
+  const transferRole = useAdminRole(true);
   const [name, setName] = useState(prefill?.scan?.name || '');
   const [phone, setPhone] = useState('');
   const [aptId, setAptId] = useState('');
@@ -5803,6 +5828,7 @@ export function AddTenantModal({ onClose, onSaved, prefill = null }) {
   const [apartments, setApartments] = useState([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [transferring, setTransferring] = useState(false);
   // ID-scan (live camera) state
   const [showScanner, setShowScanner] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -5896,6 +5922,12 @@ export function AddTenantModal({ onClose, onSaved, prefill = null }) {
     finally { setSaving(false); }
   };
 
+  if (transferring) return <TenantTransferModal Shell={KioskModalShell} apartments={apartments}
+    onClose={() => setTransferring(false)}
+    onSaved={(result, details) => onSaved?.({
+      id: result.tenant_id, apartment_id: result.apartment_id, name: details.name,
+      deposit_status: details.depositStatus === 'pending' ? 'pending' : 'paid',
+    })} />;
   return (
     <KioskModalShell title="Nieuwe huurder" Icon={UserPlus} wide
       testId="add-tenant" onClose={onClose}
@@ -5909,6 +5941,10 @@ export function AddTenantModal({ onClose, onSaved, prefill = null }) {
       )}>
       {({ accent }) => (
         <>
+          {['admin', 'superadmin'].includes(transferRole) && <button type="button" onClick={() => setTransferring(true)} data-testid="add-tenant-transfer"
+            className="w-full min-h-12 rounded-xl border-2 border-orange-300 bg-orange-50 px-3 text-sm font-bold text-orange-800">
+            Bestaande huurder overzetten
+          </button>}
           {/* Live ID-scan camera — auto-invullen NAW velden */}
           <button type="button" onClick={() => setShowScanner(true)}
             disabled={scanning}
