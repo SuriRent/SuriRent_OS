@@ -24,7 +24,7 @@ def test_concurrent_credit_applications_cannot_spend_the_same_balance(monkeypatc
     async def scenario():
         import server
 
-        client = AsyncIOMotorClient(url)
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
         name = f"surirent_credit_test_{uuid.uuid4().hex}"
         db = client[name]
         monkeypatch.setattr(server, "db", db)
@@ -87,7 +87,7 @@ def test_interrupted_credit_application_remains_locked_and_visible(monkeypatch):
     async def scenario():
         import server
 
-        client = AsyncIOMotorClient(url)
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
         name = f"surirent_credit_test_{uuid.uuid4().hex}"
         db = client[name]
         monkeypatch.setattr(server, "db", db)
@@ -132,13 +132,81 @@ def test_interrupted_credit_application_remains_locked_and_visible(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_cancelled_new_invoice_credit_remains_locked_and_immediately_visible(monkeypatch):
+    url = _test_url()
+
+    async def scenario():
+        import server
+
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"surirent_credit_test_{uuid.uuid4().hex}"
+        db = client[name]
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "_sync_plan_installments_with_invoice", AsyncMock())
+        original_apply = server._apply_payment_to_invoice
+        applied = asyncio.Event()
+
+        async def hold_after_allocation(*args, **kwargs):
+            await original_apply(*args, **kwargs)
+            applied.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(server, "_apply_payment_to_invoice", hold_after_allocation)
+        task = None
+        try:
+            await db.tenants.insert_one({"id": "tenant", "company_id": "company"})
+            await db.payments.insert_one({
+                "id": "credit", "tenant_id": "tenant", "company_id": "company", "currency": "SRD",
+                "status": "approved", "credit_remaining": 100.0,
+            })
+            invoice = {
+                "id": "invoice", "tenant_id": "tenant", "company_id": "company", "currency": "SRD",
+                "amount": 100.0, "paid_amount": 0.0, "status": "open",
+            }
+            task = asyncio.create_task(server._insert_invoice_with_credit(invoice))
+            await asyncio.wait_for(applied.wait(), timeout=10)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+            stored_invoice = await db.invoices.find_one({"id": "invoice"})
+            payment = await db.payments.find_one({"id": "credit"})
+            assert stored_invoice["paid_amount"] == 100
+            assert stored_invoice["rent_invoice_change_state"] == "review"
+            assert stored_invoice["rent_checkout_reservation"]
+            assert payment["credit_remaining"] == 100
+            assert payment["credit_application_state"] == "review"
+            assert payment["credit_application_claim"]
+            assert [event["action"] for event in payment["payment_audit"]] == [
+                "payment_credit_application_started", "payment_allocated", "payment_credit_application_review",
+            ]
+            review = await server.payment_review_needed(Response(), {"active_company_id": "company"})
+            assert {item["id"] for item in review["items"]} >= {"credit", "invoice"}
+            with pytest.raises(HTTPException):
+                async with server._claim_invoice_changes("company", ["invoice"]):
+                    pytest.fail("invoice must remain locked")
+            await db.invoices.insert_one({**invoice, "id": "other-invoice"})
+            with pytest.raises(HTTPException, match="Tegoed wordt verwerkt"):
+                await server._apply_tenant_credit_to_invoice("tenant", "other-invoice", "company")
+            assert (await db.invoices.find_one({"id": "other-invoice"}))["paid_amount"] == 0
+        finally:
+            if task and not task.done():
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
 def test_payment_correction_blocks_credit_application_until_complete(monkeypatch):
     url = _test_url()
 
     async def scenario():
         import server
 
-        client = AsyncIOMotorClient(url)
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
         name = f"surirent_credit_test_{uuid.uuid4().hex}"
         db = client[name]
         monkeypatch.setattr(server, "db", db)

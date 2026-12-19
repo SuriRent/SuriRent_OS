@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Literal, Optional
+from typing import Callable, Literal, Optional
 from urllib.parse import quote, urlparse
 from uuid import uuid4
 
@@ -164,6 +164,9 @@ async def _create_request(
     source: str,
     *,
     return_url: Optional[str] = None,
+    deposit_checkout_id: Optional[str] = None,
+    order_no: Optional[str] = None,
+    before_provider_request: Optional[Callable[[], None]] = None,
 ) -> dict:
     await _deps.require_plan_feature(company_id, "allow_mope", "Mopé-betalingen")
     config = await _config(company_id)
@@ -175,17 +178,19 @@ async def _create_request(
     if not tenant:
         raise HTTPException(404, "Huurder niet gevonden")
     amount_cents = _amount_to_cents(amount)
-    local_id = _deps.new_id()
+    local_id = order_no if order_no is not None else _deps.new_id()
     redirect_url = return_url or _deps.public_url("/")
     if not redirect_url.startswith(("https://", "http://")):
         raise HTTPException(503, "De publieke app-URL is niet ingesteld voor Mopé-betalingen")
     payload = {
         "amount": amount_cents,
-        "description": f"SuriRent huurbetaling - {tenant.get('name') or 'huurder'}"[:120],
+        "description": f"SuriRent {'borgbetaling' if deposit_checkout_id else 'huurbetaling'} - {tenant.get('name') or 'huurder'}"[:120],
         "order_id": local_id[:120],
         "currency": currency,
         "redirect_url": redirect_url,
     }
+    if before_provider_request is not None:
+        before_provider_request()
     response = await _request_api("POST", "shop/payment_request", config["api_token"], payload)
     if not response.is_success:
         raise _provider_error(response)
@@ -219,6 +224,7 @@ async def _create_request(
         "currency": currency,
         "payment_url": payment_url,
         "status": "open",
+        **({"deposit_checkout_id": deposit_checkout_id} if deposit_checkout_id else {}),
         "booked_amount_cents": 0,
         "created_at": now,
         "updated_at": now,
@@ -294,6 +300,8 @@ async def consume_mope_payment(
     before_consume=None,
 ) -> dict:
     tx = await _get_payment(payment_id, company_id=company_id, tenant_id=tenant_id)
+    if tx.get("deposit_checkout_id"):
+        raise HTTPException(409, "Deze betaling is bestemd voor een borg.")
     if tx["status"] != "paid":
         raise HTTPException(400, "Mopé-betaling is nog niet voltooid")
     if currency != tx["currency"]:
@@ -330,8 +338,13 @@ async def kiosk_mope_config(session: dict = Depends(_deps.get_kiosk_session)):
 async def kiosk_mope_request(body: MopeRequestIn, session: dict = Depends(_deps.get_kiosk_session)):
     if not body.tenant_id:
         raise HTTPException(400, "Huurder ontbreekt")
-    return await _create_request(
-        session["company_id"], body.tenant_id, body.amount, body.currency, "kiosk",
+    from .rent_checkout import _start_direct_provider
+    return await _start_direct_provider(
+        session["company_id"], body.tenant_id, "mope",
+        lambda mark: _create_request(
+            session["company_id"], body.tenant_id, body.amount, body.currency, "kiosk",
+            before_provider_request=mark,
+        ),
     )
 
 
@@ -343,8 +356,13 @@ async def kiosk_mope_status(payment_id: str, session: dict = Depends(_deps.get_k
 
 @router.post("/tenant-portal/mope/request")
 async def tenant_mope_request(body: MopeRequestIn, tenant: dict = Depends(_deps.get_tenant_session)):
-    return await _create_request(
-        tenant["company_id"], tenant["id"], body.amount, body.currency, "tenant_portal",
+    from .rent_checkout import _start_direct_provider
+    return await _start_direct_provider(
+        tenant["company_id"], tenant["id"], "mope",
+        lambda mark: _create_request(
+            tenant["company_id"], tenant["id"], body.amount, body.currency, "tenant_portal",
+            before_provider_request=mark,
+        ),
     )
 
 
