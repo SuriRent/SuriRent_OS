@@ -72,7 +72,7 @@ def test_snapshot_matches_live_balances_and_remains_unchanged(monkeypatch, local
     asyncio.run(scenario())
 
 
-def test_kasgeld_receipt_matches_current_kiosk_balance(monkeypatch, local_mongo_url):
+def test_kasgeld_receipt_matches_registered_kiosk_total(monkeypatch, local_mongo_url):
     async def scenario():
         import server
         from unittest.mock import AsyncMock
@@ -90,25 +90,30 @@ def test_kasgeld_receipt_matches_current_kiosk_balance(monkeypatch, local_mongo_
                  "currency": "SRD", "balance_after": 100, "created_at": "2026-01-01T00:00:00+00:00"},
                 {"id": "other", "company_id": "b", "type": "in", "amount": 900, "currency": "SRD"},
             ])
-            await db.payments.insert_one({
-                "company_id": "a", "status": "approved", "amount": 20, "currency": "SRD",
-            })
-            await db.deposits.insert_one({"company_id": "a", "amount": 30, "currency": "SRD"})
+            await db.payments.insert_many([
+                {"company_id": "a", "status": "approved", "amount": 20, "currency": "SRD", "method": "bank"},
+                {"company_id": "a", "status": "approved", "amount": 50, "currency": "SRD", "method": "unknown"},
+            ])
+            await db.deposits.insert_one({"company_id": "a", "amount": 30, "currency": "SRD", "method": "cash"})
             await db.salary_periods.insert_one({
                 "company_id": "a", "currency": "SRD",
                 "payouts": [{"cash_enabled": True, "reversed": False, "amount_cents": 500}],
             })
+            await db.cash_reconciliations.insert_one({
+                "company_id": "a", "status": "approved", "cash_basis_version": 2,
+                "differences": {"SRD": -15, "USD": 0, "EUR": 0},
+            })
 
             session = {"company_id": "a"}
-            assert (await server.kiosk_cash_balance(session))["SRD"] == 145
+            assert (await server.kiosk_cash_method_summary(session))["registered_total"]["SRD"] == 130
             data = await server.kiosk_kasgeld_print_data("entry", session)
-            assert "SRD 145,00" in "\n".join(line["text"] for line in data["lines"])
+            assert "SRD 130,00" in "\n".join(line["text"] for line in data["lines"])
             await db.kasgeld.insert_one({
                 "company_id": "a", "type": "out", "amount": 10, "currency": "SRD",
             })
-            assert (await server.kiosk_cash_balance(session))["SRD"] == 135
+            assert (await server.kiosk_cash_method_summary(session))["registered_total"]["SRD"] == 120
             data = await server.kiosk_kasgeld_print_data("entry", session)
-            assert "SRD 135,00" in "\n".join(line["text"] for line in data["lines"])
+            assert "SRD 120,00" in "\n".join(line["text"] for line in data["lines"])
             assert (await db.kasgeld.find_one({"id": "entry"}))["balance_after"] == 100
         finally:
             await client.drop_database(name)
