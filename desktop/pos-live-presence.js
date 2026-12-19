@@ -1,10 +1,11 @@
 'use strict';
 
-function createLivePresence({ registration, intervalMs = 20000, setTimer = setTimeout, clearTimer = clearTimeout }) {
+function createLivePresence({ registration, intervalMs = 20000, setTimer = setTimeout, clearTimer = clearTimeout,
+                              now = Date.now }) {
   if (!registration || typeof registration.localIdentity !== 'function'
       || typeof registration.heartbeat !== 'function'
       || !Number.isInteger(intervalMs) || intervalMs < 1000 || intervalMs > 20000
-      || typeof setTimer !== 'function' || typeof clearTimer !== 'function') {
+      || typeof setTimer !== 'function' || typeof clearTimer !== 'function' || typeof now !== 'function') {
     throw new Error('De connectorverbinding is niet beschikbaar.');
   }
   let phase = 'stopped';
@@ -12,6 +13,7 @@ function createLivePresence({ registration, intervalMs = 20000, setTimer = setTi
   let timer;
   let inFlight;
   let connectorId;
+  let lastConfirmed;
 
   function schedule(current) {
     if (generation !== current || phase !== 'connected') return;
@@ -37,12 +39,14 @@ function createLivePresence({ registration, intervalMs = 20000, setTimer = setTi
       if (!result || result.status !== 'connected' || result.id !== connectorId) {
         throw new Error('De cloudverbinding is niet bevestigd.');
       }
+      lastConfirmed = now();
       phase = 'connected';
       schedule(current);
     } catch (error) {
       if (current === generation) {
         phase = 'error';
         connectorId = undefined;
+        lastConfirmed = undefined;
       }
       throw error;
     }
@@ -80,6 +84,7 @@ function createLivePresence({ registration, intervalMs = 20000, setTimer = setTi
     timer = undefined;
     phase = 'stopped';
     connectorId = undefined;
+    lastConfirmed = undefined;
     if (inFlight) {
       try { await inFlight; }
       catch (error) { console.error('De lopende cloudcontrole is niet bevestigd:', error.message); }
@@ -88,6 +93,11 @@ function createLivePresence({ registration, intervalMs = 20000, setTimer = setTi
 
   return {
     start, stop, status: () => ({ phase }),
+    isFresh: () => {
+      if (phase !== 'connected' || lastConfirmed === undefined) return false;
+      const age = now() - lastConfirmed;
+      return age >= 0 && age <= intervalMs + 10000;
+    },
     matchesIdentity: id => connectorId === id,
   };
 }

@@ -15,12 +15,47 @@ function makeElements() {
     'terminal-check', 'terminal-check-status',
     'terminal-summary', 'ip-preview', 'name-preview', 'cloud-summary', 'cloud-info', 'side-status',
     'pairing-local-check', 'pairing-local-status']) {
-    elements[id] = { disabled: false, hidden: true, textContent: '', value: '', children: [],
+    elements[id] = { disabled: false, hidden: true, textContent: '', value: '', children: [], dataset: {},
       replaceChildren(...children) { this.children = children; },
       addEventListener(type, callback) { this[type] = callback; } };
   }
   return elements;
 }
+
+test('cloud indicators require a fresh connection rather than only a registration', async () => {
+  const elements = makeElements();
+  let state = { registered: true, registrationState: 'ready', presencePhase: 'stopped',
+    presenceFresh: false, connectionChecked: true };
+  let refresh;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id] },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: state }),
+      terminalLoad: async () => ({ ok: true, value: null }),
+    } },
+    setInterval(callback) { refresh = callback; },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const check = (text, color) => {
+    for (const id of ['cloud-summary', 'cloud-info', 'side-status']) {
+      assert.equal(elements[id].textContent, text);
+      assert.equal(elements[id].dataset.state, color);
+    }
+  };
+  check('Niet verbonden', 'disconnected');
+  state = { ...state, presencePhase: 'connected', presenceFresh: true };
+  await refresh();
+  check('Verbonden', 'connected');
+  state = { ...state, presenceFresh: false };
+  await refresh();
+  check('Storing', 'warning');
+  state = { ...state, presencePhase: 'error' };
+  await refresh();
+  check('Storing', 'warning');
+  state = null;
+  await refresh();
+  check('Status onbekend', 'warning');
+});
 
 test('only checks local terminal registration on request and clears stale status on settings changes', async () => {
   const elements = makeElements();
@@ -235,7 +270,7 @@ test('starts and stops cloud presence only on request without suggesting payment
     document: { getElementById: id => elements[id] },
     window: { posLiveSetup: {
       status: async () => ({ ok: true, value: {
-        registered: true, registrationState: 'ready', busy: false, presencePhase: phase,
+        registered: true, registrationState: 'ready', busy: false, presencePhase: phase, presenceFresh: phase === 'connected',
       } }),
       terminalLoad: async () => ({ ok: true, value: null }),
       startPresence: async () => { calls.push('start'); phase = 'connected'; return { ok: true, value: { phase } }; },

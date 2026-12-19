@@ -97,7 +97,7 @@ function KioskLiveStatusInner({ isAdmin }) {
 export const KioskLiveStatus = memo(KioskLiveStatusInner);
 
 // Desktop-bovenbalk: [KT-V520 koppelen] [printerlampje] [status-bolletje → Bonnen huurperiode].
-export function KioskHeaderLiveButtons({ isAdmin }) {
+export function KioskHeaderLiveButtons({ isAdmin, connectorIndicator }) {
   const s = useSyncExternalStore(subscribeKioskLive, getKioskLiveState);
   const count = useReceiptCount(`${s.printsVersion}-${s.overlayOpen}`);
   const open = () => setKioskOverlayOpen(true);
@@ -105,6 +105,7 @@ export function KioskHeaderLiveButtons({ isAdmin }) {
     <div className="flex items-center gap-0.5 h-10 px-1 rounded-full bg-white/15" data-testid="kiosk-toolbar">
       {isAdmin && <KtpPairPill />}
       <PrinterLamp />
+      {connectorIndicator}
       <span className="hidden md:contents">{isAdmin
         ? <StatusDot on={s.active} onClick={open} testid="kiosk-presence-dot" count={count ?? undefined}
             label={`${count ?? 0} bonnen in huurperiode · ${s.active ? `${s.count} kiosk-medewerker${s.count === 1 ? '' : 's'} actief` : 'Geen kiosk-medewerker actief'}`} />

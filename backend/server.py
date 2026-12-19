@@ -15868,6 +15868,40 @@ async def kiosk_pos_live_connection_probe_status(
     return result
 
 
+@api.get("/kiosk/pos-live-connectors/{connector_id}/status")
+async def kiosk_pos_live_connector_status(
+    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
+):
+    cid = session["company_id"]
+    _pos_live_require_enabled(cid)
+    _pos_live_require_https(request)
+    _pos_live_require_same_origin(request)
+    row = await db.pos_live_connectors.find_one(
+        {"_id": connector_id, "company_id": cid, "mode": "live"},
+        {"status": 1, "last_seen": 1},
+    )
+    if row is None:
+        raise HTTPException(404, "Productieconnector niet gevonden.")
+    if row.get("status") not in ("pending", "active", "revoked"):
+        raise HTTPException(409, "De connectorstatus kan niet worden vastgesteld.")
+    remaining_ms = 0
+    last_seen_value = row.get("last_seen")
+    if row.get("status") == "active" and last_seen_value is not None:
+        try:
+            if not isinstance(last_seen_value, str):
+                raise ValueError("Ongeldig tijdstip")
+            last_seen = datetime.fromisoformat(last_seen_value.replace("Z", "+00:00"))
+            age = (now_utc() - last_seen).total_seconds()
+            if age < 0:
+                raise ValueError("Tijdstip ligt in de toekomst")
+            if age < 30:
+                remaining_ms = int((30 - age) * 1000)
+        except (ValueError, TypeError, OverflowError):
+            raise HTTPException(409, "De connectorstatus kan niet worden vastgesteld.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"online": remaining_ms > 0, "fresh_for_ms": remaining_ms}
+
+
 @api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-snapshot")
 async def kiosk_pos_live_invoice_snapshot(
     connector_id: str, body: PosLiveInvoiceSnapshotIn, request: Request, response: Response,

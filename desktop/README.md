@@ -123,6 +123,16 @@ identificeert geen kioskapparaat, is geen betaalautorisatie en wordt nog niet
 voor betaalopdrachten gebruikt. Een gevonden test zonder bekende eigen test-ID
 kan niet aan de eerdere poging worden toegeschreven.
 
+Bij een opgeslagen connectorvoorkeur toont de kiosk naast het printericoon
+groen als het kiosk-livekanaal verbonden is en de gekozen connector recent
+contact met de cloud had. Rood betekent dat een van beide bekend offline is;
+oranje betekent dat de connectorstatus onbekend is. Dit is geen controle van
+de pinautomaat of bewijs van betaling.
+
+De POS Connector toont zijn recente cloudstatus en blijft na sluiten van het
+venster in het systeemvak actief. Via het systeemvakmenu kan de app volledig
+worden afgesloten. Automatisch starten na Windows-aanmelding is niet ingesteld.
+
 In Betaalmethoden kan een beheerder per productieconnector handmatig
 POS-opdrachten bekijken, ook na intrekking of uitschakeling van de connector.
 Elke pagina bevat maximaal 50 opdrachten en is een momentopname; gegevens

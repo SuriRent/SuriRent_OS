@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
-import { posConnectorIdPattern as uuid, posConnectorPreferenceKey } from '../../../lib/pos-connector-preference';
+import { posConnectorIdPattern as uuid, posConnectorPreferenceChanged, posConnectorPreferenceKey } from '../../../lib/pos-connector-preference';
 
 const base = '/settings/pos-live-connectors';
 const buttonClass = 'rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-50';
@@ -151,6 +151,7 @@ function KioskConnectorPreference({ companyId, connectors, available, disabled }
     if (!key || disabled || !available || !connectors.some(item => item.id === selected && item.status === 'active')) return;
     try {
       window.localStorage.setItem(key, selected);
+      window.dispatchEvent(new CustomEvent(posConnectorPreferenceChanged, { detail: { key } }));
       setSaved(selected);
       setError('');
     } catch {
@@ -162,6 +163,7 @@ function KioskConnectorPreference({ companyId, connectors, available, disabled }
     if (!key) return;
     try {
       window.localStorage.removeItem(key);
+      window.dispatchEvent(new CustomEvent(posConnectorPreferenceChanged, { detail: { key } }));
       setSaved(null);
       setSelected('');
       setError('');
