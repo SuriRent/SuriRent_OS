@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, Tray, Menu, nativeImage } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -14,14 +14,17 @@ const {
   createLiveRecoveryInspector, createLiveRecoveryReporter, createLiveFollowUpReporter, createLivePendingStatusChecker,
 } = require('./pos-live-recovery-inspector');
 const { checkConfiguredTerminal } = require('./pos-terminal-http');
+const { createBackgroundTray, installSafeQuit } = require('./pos-live-background');
 
 app.setName('SuriRent POS instellen');
+if (process.platform === 'win32') app.setAppUserModelId('sr.surirent.poslive');
 app.setPath('userData', path.join(app.getPath('appData'), 'SuriRent-POS-productie'));
 const page = path.join(__dirname, 'pos-live-setup.html');
 let window;
 let controller;
 let terminalSettings;
 let terminalPairing;
+let background;
 let quitting = false;
 let terminalCheckActive = false;
 
@@ -29,7 +32,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (window) { if (window.isMinimized()) window.restore(); window.focus(); }
+    if (background) background.show();
   });
   app.whenReady().then(async () => {
     await fs.mkdir(app.getPath('userData'), { recursive: true, mode: 0o700 });
@@ -122,12 +125,19 @@ if (!app.requestSingleInstanceLock()) {
         catch (error) { if (error.code === 'ENOENT') return false; throw error; }
       },
     });
+    const iconPath = app.isPackaged
+      ? path.join(process.resourcesPath, 'pos-connector.ico')
+      : path.join(__dirname, 'assets', 'pos-connector.ico');
     window = new BrowserWindow({
       width: 1280, height: 850, minWidth: 480, minHeight: 600, title: 'SuriRent POS Connector',
+      icon: iconPath,
       webPreferences: {
         preload: path.join(__dirname, 'pos-live-setup-preload.js'),
         contextIsolation: true, sandbox: true, nodeIntegration: false,
       },
+    });
+    background = createBackgroundTray({
+      app, window, Tray, Menu, nativeImage, iconPath, isQuitting: () => quitting,
     });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
@@ -138,17 +148,20 @@ if (!app.requestSingleInstanceLock()) {
     await window.loadFile(page);
   }).catch(error => {
     console.error('POS instellen kon niet starten:', error.message);
+    dialog.showErrorBox('SuriRent POS Connector', `De connector kon niet starten: ${error.message}`);
     app.quit();
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', event => {
-    if (quitting || !controller) return;
-    event.preventDefault();
-    quitting = true;
-    Promise.all([controller.close(), terminalSettings.close(), terminalPairing.close()]).then(() => app.quit(), error => {
+  installSafeQuit({
+    app,
+    shouldWait: () => Boolean(controller),
+    close: () => controller.close().then(() => Promise.all([terminalSettings.close(), terminalPairing.close()])),
+    onQuitting: value => { quitting = value; },
+    onFailure: error => {
       console.error('POS instellen kon niet veilig afsluiten:', error.message);
-      quitting = false;
-    });
+      if (background) background.show();
+      dialog.showErrorBox('Afsluiten niet bevestigd', 'De connector kon niet veilig worden afgesloten. Controleer eventuele lopende betalingen handmatig; start geen nieuwe betaling.');
+    },
   });
 }
 

@@ -21,7 +21,7 @@
       <button type="button" class="nav" data-page="payments"><span class="sym">▤</span>Transacties</button>
       <button type="button" class="nav" data-page="settings"><span class="sym">⚙</span>Instellingen</button>
     </nav>
-    <div class="sidebottom"><strong>Lokale Connector</strong><span class="dot"></span><span id="side-status">Status ophalen…</span><div class="side-version">SuriRent POS Connector</div></div>
+    <div class="sidebottom"><strong>Lokale Connector</strong><span id="side-status" class="cloud-indicator" data-state="warning">Status ophalen…</span><div class="side-version">SuriRent POS Connector</div></div>
   </aside>
   <main class="main">
     <header class="topbar"><small>SURIRENT / <span id="breadcrumb">OVERZICHT</span></small><div class="right"><span class="env">● PRODUCTIE</span><span class="avatar">SR</span></div></header>
@@ -35,7 +35,7 @@
 
       <section data-view="dashboard">
         <div class="cards">
-          <article class="card"><div class="cardrow"><span class="icon">☁</span><span class="status" id="cloud-summary">Status ophalen…</span></div><h2>SuriRent Cloud</h2><p>Verbind deze computer veilig met jouw SuriRent-omgeving.</p><button type="button" class="btn" data-go="cloud">Cloud instellen →</button></article>
+          <article class="card"><div class="cardrow"><span class="icon">☁</span><span class="status cloud-indicator" id="cloud-summary" data-state="warning" role="status">Status ophalen…</span></div><h2>SuriRent Cloud</h2><p>Verbind deze computer veilig met jouw SuriRent-omgeving.</p><button type="button" class="btn" data-go="cloud">Cloud instellen →</button></article>
           <article class="card"><div class="cardrow"><span class="icon orangebg">▣</span><span class="status" id="terminal-summary">Status ophalen…</span></div><h2>PAX-betaalterminal</h2><p>Bewaar het lokale IP-adres en de poort van de pinautomaat.</p><button type="button" class="btn" data-go="terminal">Terminal instellen →</button></article>
           <article class="card"><div class="cardrow"><span class="icon">▤</span><span class="status">Niet beschikbaar</span></div><h2>Betalingen</h2><p>PIN-betalingen zijn nog niet aangesloten.</p><button type="button" class="btn" data-go="payments">Transacties bekijken →</button></article>
         </div>
@@ -47,7 +47,7 @@
             <button type="button" class="btn primary" data-go="cloud">Begin met instellen →</button>
           </article>
           <article class="panel"><div class="panelhead"><div><h2>Connectorinformatie</h2><p>Huidige configuratiestatus</p></div></div>
-            <div class="listitem"><div><strong>Cloudstatus</strong><small>Productieomgeving</small></div><span class="pill" id="cloud-info">Status ophalen…</span></div>
+            <div class="listitem"><div><strong>Cloudstatus</strong><small>Productieomgeving</small></div><span class="pill cloud-indicator" id="cloud-info" data-state="warning">Status ophalen…</span></div>
             <div class="listitem"><div><strong>Terminal-IP</strong><small>Lokaal opgeslagen</small></div><span class="pill" id="ip-preview">Status ophalen…</span></div>
             <div class="listitem"><div><strong>Terminalnaam</strong><small>Lokale herkenning</small></div><span class="pill" id="name-preview">Status ophalen…</span></div>
             <div class="listitem"><div><strong>Terminalverbinding</strong><small>Lokaal netwerk</small></div><span class="pill">Niet beschikbaar</span></div>
@@ -92,7 +92,7 @@
           <article class="panel"><h2>Verbindingsstatus</h2><p id="status" role="status">Status ophalen…</p>
             <div class="actions"><button type="button" class="btn primary" id="presence-start" disabled>Cloudverbinding starten</button><button type="button" class="btn" id="presence-stop" disabled>Cloudverbinding stoppen</button></div>
             <p id="presence-status" class="hint" role="status">Cloudverbinding ophalen…</p>
-            <p class="hint">Dit houdt alleen contact met SuriRent. Er worden nog geen betaalopdrachten opgehaald of betalingen gestart. Laat dit venster open.</p>
+            <p class="hint">Dit houdt alleen contact met SuriRent. Er worden nog geen betaalopdrachten opgehaald of betalingen gestart. Na het sluiten blijft de connector actief in het systeemvak.</p>
           </article>
         </div>
       </section>

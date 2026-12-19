@@ -56,3 +56,23 @@ def test_customer_display_icon_keeps_monitor_visible_at_every_windows_size():
         ]
         assert max(min(r, g, b) for r, g, b, _ in stroke) > 100
         assert all(alpha == 255 for _, _, _, alpha in stroke)
+
+
+def test_pos_connector_icon_retains_kiosk_colors_with_a_distinct_terminal():
+    source = installer_art.transparent_logo(Image.open(HERE / "surirent-logo.png"))
+    logo = installer_art.pos_connector_logo(source)
+    assert logo.getchannel("A").tobytes() == source.getchannel("A").tobytes()
+    assert logo.getpixel((256, 150))[:3] == (255, 255, 255)
+    assert logo.getpixel((195, 271))[:3] == (255, 255, 255)
+    r, g, b, alpha = logo.getpixel((256, 225))
+    assert r > g > b and alpha == 255
+
+    icon = Image.open(HERE / "pos-connector.ico")
+    assert icon.info["sizes"] == {(size, size) for size in (16, 24, 32, 48, 64, 128, 256)}
+    for width, height in icon.info["sizes"]:
+        icon.size = (width, height)
+        frame = icon.convert("RGBA")
+        assert frame.getpixel((0, 0))[3] == 0
+        assert frame.getpixel((width - 1, height - 1))[3] == 0
+        assert max(min(*frame.getpixel((width // 2, y))[:3])
+                   for y in range(round(height * 0.19), round(height * 0.27) + 1)) > 100

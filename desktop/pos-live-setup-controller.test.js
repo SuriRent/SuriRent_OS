@@ -16,7 +16,7 @@ test('only enrolls, checks and releases when explicitly requested', async () => 
       releaseLocal: async (id, token) => { calls.push(['release', id, token]); registered = false; return { status: 'released' }; },
     },
   });
-  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped' });
+  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped', presenceFresh: false });
   assert.deepEqual(calls, []);
   await controller.enroll('id', 'enrollment-code');
   assert.equal((await controller.status()).connectionChecked, false);
@@ -24,7 +24,7 @@ test('only enrolls, checks and releases when explicitly requested', async () => 
   assert.equal((await controller.status()).connectionChecked, true);
   assert.deepEqual(await controller.identity(), { id: 'id', incomplete: false });
   await controller.release('id', 'release-code');
-  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped' });
+  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped', presenceFresh: false });
   assert.deepEqual(calls, [['enroll', 'id', 'enrollment-code'], ['heartbeat'], ['release', 'id', 'release-code']]);
 });
 

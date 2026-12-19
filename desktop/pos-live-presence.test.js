@@ -86,3 +86,29 @@ test('stopping an in-flight connection prevents another heartbeat', async () => 
   assert.deepEqual(service.status(), { phase: 'stopped' });
   assert.equal(calls, 1);
 });
+
+test('a connection is fresh only for a limited time after a confirmed heartbeat', async () => {
+  let time = 100000;
+  let tick;
+  const service = createLivePresence({
+    registration: {
+      localIdentity: async () => ({ id: 'connector', incomplete: false }),
+      heartbeat: async () => ({ id: 'connector', status: 'connected' }),
+    },
+    now: () => time,
+    setTimer: callback => { tick = callback; return 1; },
+    clearTimer: () => {},
+  });
+  assert.equal(service.isFresh(), false);
+  await service.start();
+  assert.equal(service.isFresh(), true);
+  time += 30001;
+  assert.equal(service.isFresh(), false);
+  tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.isFresh(), true);
+  time -= 1;
+  assert.equal(service.isFresh(), false);
+  await service.stop();
+  assert.equal(service.isFresh(), false);
+});

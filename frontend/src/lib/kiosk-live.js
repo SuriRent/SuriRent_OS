@@ -186,7 +186,10 @@ export function stopKioskLive() {
   clearTimeout(retryTimer); clearInterval(pingTimer);
   clearTimeout(presenceTimer); clearTimeout(printTimer); clearTimeout(emptyTimer); clearTimeout(changeTimer); emptyTimer = null; changePaths.clear();
   if (ws) { ws.onclose = null; try { ws.close(); } catch { /* noop */ } ws = null; }
-  state = INITIAL;
+  if (state !== INITIAL) {
+    state = INITIAL;
+    listeners.forEach((l) => l());
+  }
 }
 
 export const setKioskOverlayOpen = (open) => emit({ overlayOpen: open });

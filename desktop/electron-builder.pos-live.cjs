@@ -12,6 +12,7 @@ module.exports = {
     'pos-live-setup.js',
     'pos-live-setup-preload.js',
     'pos-live-setup-controller.js',
+    'pos-live-background.js',
     'pos-live-presence.js',
     'pos-live-setup-ui.js',
     'pos-live-setup-navigation.js',
@@ -32,10 +33,10 @@ module.exports = {
     'package.json',
   ],
   extraResources: [
-    { from: 'assets/surirent.ico', to: 'surirent.ico' },
+    { from: 'assets/pos-connector.ico', to: 'pos-connector.ico' },
   ],
   win: {
-    icon: 'assets/surirent.ico',
+    icon: 'assets/pos-connector.ico',
     target: 'nsis',
   },
   nsis: {

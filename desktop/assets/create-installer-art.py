@@ -115,13 +115,49 @@ def customer_display_logo(logo):
     return result
 
 
+def pos_connector_logo(logo):
+    result = orange_logo_background(logo)
+    draw = ImageDraw.Draw(result)
+    size = result.width
+
+    def box(values):
+        return tuple(round(value * size) for value in values)
+
+    draw.rounded_rectangle(box((0.27, 0.21, 0.73, 0.85)),
+                           radius=round(size * 0.065), outline="white", width=round(size * 0.045))
+    draw.rounded_rectangle(box((0.34, 0.29, 0.66, 0.43)),
+                           radius=round(size * 0.02), outline="white", width=round(size * 0.03))
+    for y in (0.53, 0.64):
+        for x in (0.38, 0.50, 0.62):
+            draw.ellipse(box((x - 0.035, y - 0.035, x + 0.035, y + 0.035)), fill="white")
+    draw.rounded_rectangle(box((0.39, 0.75, 0.61, 0.79)),
+                           radius=round(size * 0.02), fill="white")
+    return result
+
+
+def save_icon(logo, name):
+    sizes = [16, 24, 32, 48, 64, 128, 256]
+    frames = []
+    for size in sizes:
+        frame = logo.resize((size, size), Image.Resampling.LANCZOS)
+        frame.putalpha(frame.getchannel("A").point(lambda alpha: 0 if alpha <= 4 else alpha))
+        frames.append(frame)
+    logo.save(HERE / name, sizes=[(size, size) for size in sizes], append_images=frames)
+
+
 def main():
     parser = argparse.ArgumentParser()
     variants = parser.add_mutually_exclusive_group()
     variants.add_argument("--tenant", action="store_true")
     variants.add_argument("--customer-display", action="store_true")
+    variants.add_argument("--pos-connector", action="store_true")
     args = parser.parse_args()
     logo = transparent_logo(Image.open(HERE / "surirent-logo.png"))
+    if args.pos_connector:
+        logo = pos_connector_logo(logo)
+        logo.save(HERE / "pos-connector-logo.png")
+        save_icon(logo, "pos-connector.ico")
+        return
     if args.tenant:
         logo = tenant_logo(logo)
         logo.save(HERE / "tenant-logo.png")
@@ -152,14 +188,8 @@ def main():
     draw.text((50 * SCALE, 36 * SCALE), label, font=font(7, True), fill=(104, 119, 138))
     header.resize((150, 57), Image.Resampling.LANCZOS).save(HERE / f"{prefix}installer-header.bmp")
 
-    sizes = [16, 24, 32, 48, 64, 128, 256]
-    frames = []
-    for size in sizes:
-        frame = logo.resize((size, size), Image.Resampling.LANCZOS)
-        frame.putalpha(frame.getchannel("A").point(lambda alpha: 0 if alpha <= 4 else alpha))
-        frames.append(frame)
     icon_name = "customer-display.ico" if args.customer_display else "tenant.ico" if args.tenant else "surirent.ico"
-    logo.save(HERE / icon_name, sizes=[(size, size) for size in sizes], append_images=frames)
+    save_icon(logo, icon_name)
 
 
 if __name__ == "__main__":

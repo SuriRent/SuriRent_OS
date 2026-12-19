@@ -36,7 +36,7 @@ function createLiveSetupController({ registration, credentialExists, recoveryIns
       await presence.stop();
     }
     return { registered, registrationState, busy: Boolean(operation), error: lastError, connectionChecked,
-      presencePhase: presence?.status().phase || 'stopped' };
+      presencePhase: presence?.status().phase || 'stopped', presenceFresh: presence?.isFresh?.() === true };
   }
 
   function exclusive(action, failure) {
