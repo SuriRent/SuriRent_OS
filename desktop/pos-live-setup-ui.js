@@ -155,6 +155,13 @@ function clearRecovery() {
   $('recovery-list').replaceChildren();
 }
 
+function showCloudStatus(label, indicator) {
+  for (const id of ['cloud-summary', 'cloud-info', 'side-status']) {
+    $(id).textContent = label;
+    $(id).dataset.state = indicator;
+  }
+}
+
 async function refresh() {
   const request = ++statusRequest;
   try {
@@ -171,7 +178,8 @@ async function refresh() {
     const canRelease = ready || state.registrationState === 'incomplete';
     const presence = state.presencePhase;
     const presenceKnown = ['stopped', 'starting', 'connected', 'error'].includes(presence);
-    $('presence-status').textContent = presence === 'connected' ? 'Cloudverbinding actief; geen betaalopdrachten beschikbaar.'
+    $('presence-status').textContent = presence === 'connected'
+      ? state.presenceFresh === true ? 'Cloudverbinding actief; geen betaalopdrachten beschikbaar.' : 'Cloudverbinding niet recent bevestigd; wacht op de controle.'
       : presence === 'starting' ? 'Cloudverbinding starten…'
         : presence === 'stopped' ? 'Cloudverbinding gestopt.'
           : presence === 'error' ? 'Cloudverbinding gestopt na een fout. Controleer de registratie en start zo nodig opnieuw.'
@@ -185,12 +193,14 @@ async function refresh() {
           : state.registrationState === 'unreadable' ? 'Lokale registratie niet leesbaar. Controleer deze en koppel niet opnieuw zonder intrekking.'
             : state.connectionChecked ? 'Laatste controle bevestigd; huidige verbinding kan gewijzigd zijn'
               : 'Lokale registratie aanwezig; cloudverbinding niet gecontroleerd';
-    const cloudStatus = state.registrationState === 'ready' ? 'Registratie aanwezig'
-      : state.registrationState === 'absent' ? 'Niet gekoppeld'
-        : state.registrationState === 'incomplete' ? 'Niet afgerond' : 'Controle nodig';
-    $('cloud-summary').textContent = cloudStatus;
-    $('cloud-info').textContent = cloudStatus;
-    $('side-status').textContent = cloudStatus;
+    if (ready && presence === 'connected' && state.presenceFresh === true) showCloudStatus('Verbonden', 'connected');
+    else if (ready && presence === 'connected') showCloudStatus('Storing', 'warning');
+    else if (presence === 'starting' && ready) showCloudStatus('Verbinden…', 'warning');
+    else if (state.registrationState === 'absent' || (ready && presence === 'stopped')) {
+      showCloudStatus('Niet verbonden', 'disconnected');
+    } else if (presence === 'error' || ['incomplete', 'unreadable'].includes(state.registrationState)) {
+      showCloudStatus('Storing', 'warning');
+    } else showCloudStatus('Status onbekend', 'warning');
     $('enroll').disabled = busy || state.busy || state.registered;
     for (const id of ['check', 'recovery-candidates']) $(id).disabled = busy || state.busy || !ready;
     for (const id of ['release', 'show-identity']) $(id).disabled = busy || state.busy || !canRelease;
@@ -200,9 +210,7 @@ async function refresh() {
   } catch {
     if (request !== statusRequest) return false;
     $('status').textContent = 'Status niet beschikbaar';
-    $('cloud-summary').textContent = 'Onbekend';
-    $('cloud-info').textContent = 'Onbekend';
-    $('side-status').textContent = 'Status onbekend';
+    showCloudStatus('Status onbekend', 'warning');
     $('error').textContent = 'Controleer de lokale connector.';
     for (const id of ['enroll', 'check', 'release', 'show-identity', 'recovery-candidates',
       'presence-start', 'presence-stop']) $(id).disabled = true;

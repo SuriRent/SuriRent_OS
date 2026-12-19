@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
+import PosConnectorStatus, { usePosConnectorPreference } from './PosConnectorStatus';
 import { useApiSWR } from '../../lib/swr';
 import { resolveLogoUrl } from '../../lib/branding';
 import { idOcrProviderLabel, postIdOcr } from '../../lib/idOcr';
@@ -333,9 +334,10 @@ function KioskSettingsMenu() {
   );
 }
 
-function HeaderLive() {
+function HeaderLive({ connectorId }) {
   const { isAdmin } = useContext(KioskThemeCtx);
-  return <KioskHeaderLiveButtons isAdmin={isAdmin} />;
+  return <KioskHeaderLiveButtons isAdmin={isAdmin} connectorIndicator={connectorId
+    ? <PosConnectorStatus key={connectorId} connectorId={connectorId} /> : null} />;
 }
 
 const STEP_TITLES = {
@@ -391,6 +393,14 @@ function DesktopKioskHeader({
   try { company = JSON.parse(localStorage.getItem('kiosk_company') || 'null'); } catch { /* ignore */ }
   const logoUrl = compactBranding ? resolveLogoUrl(company?.branding?.logo_url || company?.logo_url) : '';
   const { isUi } = useContext(KioskThemeCtx);
+  const { activeCompany } = useAuth();
+  const connectorId = usePosConnectorPreference(activeCompany?.id || company?.id);
+  const [mobileViewport, setMobileViewport] = useState(() => window.innerWidth < 768);
+  useEffect(() => {
+    const update = () => setMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
   const loc = currentLocation ? [currentLocation.name, currentLocation.address].filter(Boolean).join(', ') : '';
   const locLabel = currentStep === 'stroom' || currentStep === 'kasgeld'
     ? title
@@ -462,11 +472,13 @@ function DesktopKioskHeader({
             </span>
           </button>
         )}
-        <HeaderLive />
+        <HeaderLive connectorId={isUi && mobileViewport ? null : connectorId} />
         <span className="hidden md:block w-px h-8 bg-white/40" />
         <KioskBell />
         <KioskEmployeePush />
         {isUi && <PrinterLamp className="md:!hidden !w-10 !h-10 !bg-white !text-[#1B2A5C] shadow-md" />}
+        {isUi && mobileViewport && connectorId && <PosConnectorStatus key={connectorId} connectorId={connectorId}
+          className="!w-10 !h-10 !bg-white !text-[#1B2A5C] shadow-md" />}
         <KioskSettingsMenu />
       </div>
     </div>
