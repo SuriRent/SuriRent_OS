@@ -24,7 +24,9 @@ def receipt():
         companies=SimpleNamespace(find_one=AsyncMock(return_value={"name": "Bedrijf"})),
         company_settings=SimpleNamespace(find_one=AsyncMock(return_value={})),
     )
-    balances = AsyncMock(return_value={"SRD": 999, "USD": 0, "EUR": 25})
+    summary = AsyncMock(return_value={
+        "registered_total": {"SRD": 999, "USD": 0, "EUR": 25}, "cash_error": None,
+    })
     namespace = {
         "db": db, "Optional": Optional, "HTTPException": HTTPException,
         "datetime": datetime, "timedelta": timedelta, "timezone": timezone,
@@ -32,19 +34,19 @@ def receipt():
         "utility_cash": SimpleNamespace(VISIBLE_CASH={"visible": True}),
         "_receipt_fonts": lambda _: ("groot", (1, 1, 1), 1),
         "_kiosk_device_config": AsyncMock(return_value={"printer": "kt-v520", "paper_width": 58}),
-        "_cash_balance_snapshot_values": balances,
+        "cash_reconciliation": SimpleNamespace(method_summary=summary),
         "_custom_bon_lines": lambda *args: [], "_bottom_pad": lambda *args: [],
         "_pick_layout": lambda *args: None,
     }
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
-    return namespace, db, balances
+    return namespace, db, summary
 
 
 def test_reprint_uses_current_company_currency_balance_instead_of_saved_snapshot(receipt):
     namespace, db, balances = receipt
     render = namespace["_kasgeld_receipt_data"]
     first = asyncio.run(render("entry", {"company_id": "a"}))
-    balances.return_value["EUR"] = 42.5
+    balances.return_value["registered_total"]["EUR"] = 42.5
     second = asyncio.run(render("entry", {"company_id": "a"}, force_ktp=True))
     first_text = "\n".join(line["text"] for line in first["lines"])
     second_text = "\n".join(line["text"] for line in second["lines"])
@@ -54,7 +56,7 @@ def test_reprint_uses_current_company_currency_balance_instead_of_saved_snapshot
     assert "EUR 15,00" not in second_text
     assert all(len(line["text"]) <= second["cols"] for line in second["lines"]
                if "kassaldo" in line["text"].lower() or "EUR 42,50" in line["text"])
-    balances.assert_awaited_with({"company_id": "a"})
+    balances.assert_awaited_with(db, "a")
     assert db.kasgeld.find_one.await_args.args[0]["company_id"] == "a"
 
 
@@ -74,6 +76,19 @@ def test_hidden_balance_does_not_fetch_or_print_it(receipt):
     ))
     assert not any("kassaldo" in line["text"].lower() for line in data["lines"])
     balances.assert_not_awaited()
+
+
+def test_unavailable_or_unknown_balance_does_not_print_zero(receipt):
+    namespace, _, summary = receipt
+    summary.return_value = {"registered_total": None, "cash_error": "Controleer eerdere kluistellingen."}
+    with pytest.raises(HTTPException) as unavailable:
+        asyncio.run(namespace["_kasgeld_receipt_data"]("entry", {"company_id": "a"}))
+    assert unavailable.value.status_code == 409
+    assert unavailable.value.detail == "Controleer eerdere kluistellingen."
+    summary.return_value = {"registered_total": {"SRD": 10}, "cash_error": None}
+    with pytest.raises(HTTPException) as unknown:
+        asyncio.run(namespace["_kasgeld_receipt_data"]("entry", {"company_id": "a"}))
+    assert unknown.value.status_code == 409
 
 
 def test_receipt_requires_company_and_existing_entry(receipt):
