@@ -7,6 +7,7 @@ import { KioskBulkApproveSheet } from './KioskBulkApproveSheet';
 import { KtpPrintButton } from './KtpPrintButton';
 import { BtPrintButton } from './BtPrintButton';
 import { isKtpDevice } from '../lib/ktp-printer';
+import { printerMode } from '../lib/bt-printer';
 import KioskReceiptArchive from './KioskReceiptArchive';
 
 const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('nl-NL', {
@@ -80,10 +81,10 @@ function ReceiptRow({ log, onPrint, onApprove, onRemove, onRemotePrinted, busy, 
         <div className="flex-1 sm:flex-none sm:w-36 empty:hidden" data-testid={`kiosk-print-log-bt-${log.id}`}>
           <BtPrintButton paymentId={log.payment_id} />
         </div>
-        {isKtpDevice() && (
+        {(isKtpDevice() || printerMode() === 'wifi') && (
           <button onClick={() => onPrint(log)} disabled={busy} data-testid={`kiosk-print-log-print-${log.id}`}
             className={`flex-1 sm:flex-none whitespace-nowrap h-10 px-3 sm:px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors ${done ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50' : 'bg-[#FF5C00] hover:bg-[#E05200] text-white'}`}>
-            {busy ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <Printer className="w-4 h-4 shrink-0" />} {done ? 'Opnieuw' : 'Ingebouwd'}
+            {busy ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <Printer className="w-4 h-4 shrink-0" />} {printerMode() === 'wifi' ? 'Wifi-printer' : done ? 'Opnieuw' : 'Ingebouwd'}
           </button>
         )}
       </div>
@@ -96,6 +97,7 @@ export function KioskPrintsOverlay({ employees: active, printsVersion, onClose, 
   const [periodEmps, setPeriodEmps] = useState([]);
   const [logs, setLogs] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [printMessage, setPrintMessage] = useState('');
   const [approving, setApproving] = useState(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [archive, setArchive] = useState(false);
@@ -136,11 +138,22 @@ export function KioskPrintsOverlay({ employees: active, printsVersion, onClose, 
 
   const onPrint = async (log) => {
     setBusyId(log.id);
+    setPrintMessage('');
     try {
-      await printReceipt({ paymentId: log.payment_id, apiGet: api.get, relay: false });
+      const printed = await printReceipt({ paymentId: log.payment_id, apiGet: api.get, relay: false });
+      if (!printed) {
+        setPrintMessage('Afdruk niet bevestigd. Controleer of de bon al is afgedrukt voordat je opnieuw probeert.');
+        return;
+      }
+      if (printerMode() === 'wifi') {
+        setPrintMessage('Bon naar Windows verstuurd. Controleer de printer voor de fysieke afdruk.');
+        return;
+      }
       await api.post(`/kiosk/print-log/by-payment/${log.payment_id}/printed`);
       setLogs((ls) => ls.map((l) => (l.id === log.id ? { ...l, admin_printed_at: new Date().toISOString() } : l)));
-    } catch { /* print-dialoog geannuleerd of netwerkfout */ }
+    } catch (error) {
+      setPrintMessage(error?.message || 'Afdruk niet bevestigd. Controleer of de bon al is afgedrukt.');
+    }
     finally { setBusyId(null); }
   };
 
@@ -183,6 +196,7 @@ export function KioskPrintsOverlay({ employees: active, printsVersion, onClose, 
           <X className="w-5 h-5" />
         </button>
       </div>
+      {printMessage && <p role="status" className="mx-4 rounded-lg bg-white p-3 text-sm text-slate-800">{printMessage}</p>}
       <div className="flex-1 overflow-y-auto px-3 sm:px-5 pb-6 space-y-3 md:space-y-0">
         {archive ? <KioskReceiptArchive employeeMode={employeeMode} /> : <>
         {!emp && employees.length === 0 && <p className="text-white/60 text-center mt-20" data-testid="kiosk-prints-empty">Deze huurperiode nog geen bonnen van kiosk-medewerkers.</p>}

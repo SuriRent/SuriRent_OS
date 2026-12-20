@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Bluetooth, CheckCircle2, Loader2, Printer, Wifi } from 'lucide-react';
 import { api, fmtMoney } from '../lib/api';
 import { apkBridge, apkPrintMessage } from '../lib/kiosk-print';
-import { printLinesBluetooth } from '../lib/bt-printer';
+import { paperWidth, printLinesBluetooth } from '../lib/bt-printer';
+import { printWifiLines } from '../lib/wifi-printer';
 import { usePrintOptions } from './PrintChoiceMenu';
 import { trackKtpJob } from './KtpPrintToast';
 
@@ -10,15 +11,22 @@ const base = () => process.env.REACT_APP_BACKEND_URL || window.location.origin;
 
 // Print-acties voor een kasgeld-bon: automatisch één keer naar alle actieve printers, plus handmatig opnieuw.
 function useKasgeldPrint(entryId, kind = 'kasgeld') {
-  const { builtIn, others, bt } = usePrintOptions(true);
+  const { builtIn, others, bt, wifi, remoteWifi = [] } = usePrintOptions(true);
   const [status, setStatus] = useState({});
   const set = (k, v) => setStatus((s) => ({ ...s, [k]: v }));
   const ktpJobs = useRef(new Set());
+  const remoteJobs = useRef(new Map());
 
   // KT-V520 knopstatus volgt de bevestiging van de printer, niet alleen het verzenden.
   useEffect(() => {
     const onDone = (e) => {
       const d = e.detail || {};
+      if (remoteJobs.current.has(d.job_id)) {
+        const key = remoteJobs.current.get(d.job_id);
+        remoteJobs.current.delete(d.job_id);
+        setStatus((s) => ({ ...s, [key]: d.ok ? 'done' : 'error' }));
+        return;
+      }
       if (!ktpJobs.current.has(d.job_id)) return;
       ktpJobs.current.delete(d.job_id);
       setStatus((s) => ({ ...s, ktp: d.ok ? 'done' : 'error' }));
@@ -47,6 +55,32 @@ function useKasgeldPrint(entryId, kind = 'kasgeld') {
       set('bt', 'done');
     } catch { set('bt', 'error'); }
   };
+  const printWifi = async () => {
+    if (!wifi) return;
+    set('wifi', 'sending');
+    try {
+      const { data } = await api.get(`/kiosk/${kind}/${entryId}/print-data`);
+      if (!Array.isArray(data?.lines) || !data.lines.length) throw new Error('Bongegevens zijn niet beschikbaar.');
+      await printWifiLines(data.lines, paperWidth());
+      set('wifi', 'done');
+    } catch (error) {
+      console.warn('[kiosk-print] Wifi-bon niet bevestigd:', error);
+      set('wifi', 'error');
+    }
+  };
+  const printRemoteWifi = async (printer) => {
+    const key = `remote-${printer.id}`;
+    set(key, 'sending');
+    try {
+      const { data } = await api.post(`/kiosk/${kind}/${entryId}/remote-print`, { printer_id: printer.id });
+      remoteJobs.current.set(data.job_id, key);
+      trackKtpJob(data.job_id, printer.name);
+      setTimeout(() => setStatus((state) => (state[key] === 'sending' ? { ...state, [key]: 'error' } : state)), 20000);
+    } catch (error) {
+      console.warn('[kiosk-print] Wifi-opdracht niet bevestigd:', error);
+      set(key, 'error');
+    }
+  };
   const printBuiltIn = async () => {
     const bridge = apkBridge();
     if (!builtIn || !bridge) return;
@@ -57,7 +91,7 @@ function useKasgeldPrint(entryId, kind = 'kasgeld') {
       set('builtin', 'done');
     } catch { set('builtin', 'error'); }
   };
-  return { builtIn, others, bt, status, printKtp, printBt, printBuiltIn };
+  return { builtIn, others, bt, wifi, remoteWifi, status, printKtp, printBt, printWifi, printRemoteWifi, printBuiltIn };
 }
 
 function PrintBtn({ testId, icon: Icon, label, state, onClick, className }) {
@@ -84,10 +118,11 @@ export function KasgeldReceiptScreen({ entry, onDone }) {
 
   // Automatisch printen zodra een printer bekend is — per printersoort één keer.
   useEffect(() => {
-    if (p.builtIn && !auto.current.builtin) { auto.current.builtin = true; p.printBuiltIn(); }
-    if (p.others.length && !auto.current.ktp) { auto.current.ktp = true; p.printKtp(); }
-    if (p.bt && !auto.current.bt) { auto.current.bt = true; p.printBt(); }
-  }, [p.builtIn, p.others.length, p.bt]);
+    if (!p.wifi && p.builtIn && !auto.current.builtin) { auto.current.builtin = true; p.printBuiltIn(); }
+    if (!p.wifi && p.others.length && !auto.current.ktp) { auto.current.ktp = true; p.printKtp(); }
+    if (!p.wifi && p.bt && !auto.current.bt) { auto.current.bt = true; p.printBt(); }
+    if (p.wifi && !auto.current.wifi) { auto.current.wifi = true; p.printWifi(); }
+  }, [p.builtIn, p.others.length, p.bt, p.wifi]);
 
   const isIn = entry.type === 'in';
   return (
@@ -110,8 +145,14 @@ export function KasgeldReceiptScreen({ entry, onDone }) {
           onClick={p.printKtp} className="bg-slate-800 hover:bg-slate-900" />}
         {p.bt && <PrintBtn testId="kasgeld-print-bt" icon={Bluetooth} label="Bluetooth" state={p.status.bt}
           onClick={p.printBt} className="bg-blue-600 hover:bg-blue-700" />}
+        {p.wifi && <PrintBtn testId="kasgeld-print-wifi" icon={Printer} label="Wifi-printer" state={p.status.wifi}
+          onClick={p.printWifi} className="bg-blue-600 hover:bg-blue-700" />}
+        {p.remoteWifi.map((printer) => <PrintBtn key={printer.id} testId={`kasgeld-print-remote-wifi-${printer.id}`} icon={Printer}
+          label={printer.name} state={p.status[`remote-${printer.id}`]} onClick={() => p.printRemoteWifi(printer)} className="bg-blue-600 hover:bg-blue-700" />)}
       </div>
-      {!p.builtIn && !p.others.length && !p.bt && (
+      {(p.status.wifi === 'error' || p.remoteWifi.some((printer) => p.status[`remote-${printer.id}`] === 'error')) &&
+        <p role="alert" className="text-xs text-red-600">Afdruk niet bevestigd. Controleer of de bon al is afgedrukt voordat je opnieuw probeert.</p>}
+      {!p.builtIn && !p.others.length && !p.bt && !p.wifi && !p.remoteWifi.length && (
         <p className="text-xs text-slate-500" data-testid="kasgeld-print-none">Geen printer actief</p>
       )}
       <button type="button" onClick={onDone} data-testid="kasgeld-receipt-done"
@@ -135,10 +176,11 @@ export function DepositReceiptScreen({ deposit, invoicesCreated = 0, onDone, aut
   }, [deposit.id]);
   useEffect(() => {
     if (!autoPrint) return;
-    if (p.builtIn && !auto.current.builtin) { auto.current.builtin = true; p.printBuiltIn(); }
-    if (p.others.length && !auto.current.ktp) { auto.current.ktp = true; p.printKtp(); }
-    if (p.bt && !auto.current.bt) { auto.current.bt = true; p.printBt(); }
-  }, [autoPrint, p.builtIn, p.others.length, p.bt]);
+    if (!p.wifi && p.builtIn && !auto.current.builtin) { auto.current.builtin = true; p.printBuiltIn(); }
+    if (!p.wifi && p.others.length && !auto.current.ktp) { auto.current.ktp = true; p.printKtp(); }
+    if (!p.wifi && p.bt && !auto.current.bt) { auto.current.bt = true; p.printBt(); }
+    if (p.wifi && !auto.current.wifi) { auto.current.wifi = true; p.printWifi(); }
+  }, [autoPrint, p.builtIn, p.others.length, p.bt, p.wifi]);
   return (
     <div className="flex flex-col items-center text-center gap-2.5" data-testid="deposit-receipt-screen">
       <CheckCircle2 className={`w-10 h-10 ${deposit.amount_due > 0 ? 'text-red-500' : 'text-emerald-500'}`} />
@@ -165,7 +207,12 @@ export function DepositReceiptScreen({ deposit, invoicesCreated = 0, onDone, aut
         {p.builtIn && <PrintBtn testId="deposit-print-builtin" icon={Printer} label="Ingebouwd" state={p.status.builtin} onClick={p.printBuiltIn} className="bg-[#FF5C00] hover:bg-[#E05200]" />}
         {p.others.length > 0 && <PrintBtn testId="deposit-print-ktp" icon={Wifi} label="KT-V520" state={p.status.ktp} onClick={p.printKtp} className="bg-slate-800 hover:bg-slate-900" />}
         {p.bt && <PrintBtn testId="deposit-print-bt" icon={Bluetooth} label="Bluetooth" state={p.status.bt} onClick={p.printBt} className="bg-blue-600 hover:bg-blue-700" />}
+        {p.wifi && <PrintBtn testId="deposit-print-wifi" icon={Printer} label="Wifi-printer" state={p.status.wifi} onClick={p.printWifi} className="bg-blue-600 hover:bg-blue-700" />}
+        {p.remoteWifi.map((printer) => <PrintBtn key={printer.id} testId={`deposit-print-remote-wifi-${printer.id}`} icon={Printer}
+          label={printer.name} state={p.status[`remote-${printer.id}`]} onClick={() => p.printRemoteWifi(printer)} className="bg-blue-600 hover:bg-blue-700" />)}
       </div>
+      {(p.status.wifi === 'error' || p.remoteWifi.some((printer) => p.status[`remote-${printer.id}`] === 'error')) &&
+        <p role="alert" className="text-xs text-red-600">Afdruk niet bevestigd. Controleer of de bon al is afgedrukt voordat je opnieuw probeert.</p>}
       <button type="button" onClick={onDone} data-testid="deposit-receipt-done"
         className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold active:scale-95 transition-transform">Klaar</button>
     </div>

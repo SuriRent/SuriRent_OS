@@ -22,7 +22,7 @@ export function trackKtpJob(jobId, printerName) {
   const timer = setTimeout(() => {
     if (!jobs.has(jobId)) return;
     jobs.delete(jobId);
-    window.dispatchEvent(new CustomEvent('ktp-toast', { detail: { ok: false, msg: `Geen antwoord van ${printerName || 'de KT-V520'}` } }));
+    window.dispatchEvent(new CustomEvent('ktp-toast', { detail: { ok: false, msg: `Geen antwoord van ${printerName || 'de printer'}. Controleer of de bon al is afgedrukt.` } }));
   }, NO_ACK_MS);
   jobs.set(jobId, { printerName, timer });
 }
@@ -42,7 +42,7 @@ window.addEventListener('ktp-remote-print-done', (e) => {
   const name = d.printer || job.printerName || 'KT-V520';
   window.dispatchEvent(new CustomEvent('ktp-toast', {
     detail: d.ok
-      ? { ok: true, name, msg: `Bon geprint op ${name}` }
+      ? { ok: true, name, msg: d.printer_kind === 'wifi' ? `Bon naar Windows verstuurd voor ${name}` : `Bon geprint op ${name}` }
       : { ok: false, msg: `Printen mislukt op ${name}${d.error ? ` — ${d.error}` : ''}` },
   }));
 });
@@ -55,7 +55,7 @@ export function KtpPrintToast() {
       clearTimeout(t);
       // Meerdere printers tegelijk: namen samenvoegen in één groene balk.
       setToast((prev) => (prev?.ok && e.detail?.ok && e.detail.name && !prev.names.includes(e.detail.name)
-        ? { ...prev, names: [...prev.names, e.detail.name], msg: `Bon geprint op ${[...prev.names, e.detail.name].join(' en ')}` }
+        ? { ...prev, names: [...prev.names, e.detail.name], msg: `Bon verstuurd naar ${[...prev.names, e.detail.name].join(' en ')}` }
         : { ...e.detail, names: e.detail?.name ? [e.detail.name] : [], key: Date.now() }));
       t = setTimeout(() => setToast(null), e.detail?.ok ? 4000 : 6000);
     };

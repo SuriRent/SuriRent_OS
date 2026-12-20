@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { startPrinterMode } from './lib/ktp-printer';
+import { startWifiRemotePrinter, stopWifiRemotePrinter } from './lib/wifi-remote-printer';
 import { AuthProvider, useAuth } from './lib/auth';
 import { useRegisterServiceWorker, useClearBeheerBadgeOnOpen, InstallPrompt } from './lib/pwa';
 import PersonalPinSetup from './components/PersonalPinSetup';
@@ -560,6 +561,7 @@ export default function App() {
   useEffect(() => { installGlobalTapSounds(); }, []);
   // KT-V520: printer-modus ook zonder ingelogde medewerker (APK zet de vlag soms iets later).
   useEffect(() => { startPrinterMode(); const t = setTimeout(startPrinterMode, 3000); return () => clearTimeout(t); }, []);
+  useEffect(() => { startWifiRemotePrinter(); return () => stopWifiRemotePrinter(); }, []);
   const mode = isMarketingHost() ? 'marketing' : (appUrl() ? 'app' : 'hybrid');
   // Tenant custom-domain detectie — als de huidige hostname een geregistreerd
   // custom_domain is van een bedrijf, renderen we DIRECT TenantPublicLanding
