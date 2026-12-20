@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { subscribeKioskLive, getKioskLiveState } from '../lib/kiosk-live';
 import { otherPrinters } from '../lib/ktp-printer';
 import { trackKtpJob } from './KtpPrintToast';
+import { useRemoteWifiPrinters } from './PrintChoiceMenu';
 
 const TIMEOUT_MS = 20000;
 
@@ -22,6 +23,8 @@ export function KtpPrintButton({ log, onPrinted, fetchPrinters = false, autoSend
     return () => clearInterval(id);
   }, [fetchPrinters]);
   const printers = otherPrinters(liveState.printersKnown || live.length ? live : fetched);
+  const wifiPrinters = useRemoteWifiPrinters();
+  const allPrinters = [...printers, ...wifiPrinters];
   const [status, setStatus] = useState(null); // sending | done | error
   const [msg, setMsg] = useState('');
   const [menu, setMenu] = useState(false);
@@ -32,7 +35,7 @@ export function KtpPrintButton({ log, onPrinted, fetchPrinters = false, autoSend
     const onDone = (e) => {
       if (!job.current || e.detail?.job_id !== job.current) return;
       clearTimeout(timer.current); job.current = null;
-      if (e.detail.ok) { setStatus('done'); setMsg(`Geprint op ${e.detail.printer}`); onPrinted(); }
+      if (e.detail.ok) { setStatus('done'); setMsg(e.detail.printer_kind === 'wifi' ? `Bon naar Windows verstuurd voor ${e.detail.printer}` : `Geprint op ${e.detail.printer}`); onPrinted(); }
       else { setStatus('error'); setMsg(e.detail.error || 'Printen mislukt'); }
     };
     window.addEventListener('ktp-remote-print-done', onDone);
@@ -45,7 +48,7 @@ export function KtpPrintButton({ log, onPrinted, fetchPrinters = false, autoSend
       const { data } = await api.post(remotePath || `/kiosk/print-log/by-payment/${log.payment_id}/remote-print`, { printer_id: printer.id });
       job.current = data.job_id;
       trackKtpJob(data.job_id, printer.name);
-      timer.current = setTimeout(() => { job.current = null; setStatus('error'); setMsg(`Geen antwoord van ${printer.name}`); }, TIMEOUT_MS);
+      timer.current = setTimeout(() => { job.current = null; setStatus('error'); setMsg(`Geen antwoord van ${printer.name}. Controleer of de bon al is afgedrukt voordat je opnieuw probeert.`); }, TIMEOUT_MS);
     } catch (e) { setStatus('error'); setMsg(e?.response?.data?.detail || 'Verzenden mislukt'); }
   };
 
@@ -56,22 +59,24 @@ export function KtpPrintButton({ log, onPrinted, fetchPrinters = false, autoSend
     send(printers[0]);
   }, [autoSend, printers]);
 
-  const none = !printers.length;
+  const none = !allPrinters.length;
   // Alleen tonen als er echt een KT-V520 online is.
-  if (none && status !== 'sending') return null;
-  const onClick = () => (printers.length === 1 ? send(printers[0]) : setMenu((m) => !m));
+  if (none && !status) return null;
+  const onClick = () => (allPrinters.length === 1 ? send(allPrinters[0]) : setMenu((m) => !m));
+  const label = allPrinters.length === 1 && allPrinters[0].kind === 'wifi' ? 'Print via wifi-printer'
+    : wifiPrinters.length ? 'Kies printer' : 'Print via KT-V520';
   return (
     <div className="relative flex-1 sm:flex-none">
-      <button onClick={onClick} disabled={none} data-testid={`kiosk-print-log-ktp-${log.id}`}
-        title={none ? 'Geen KT-V520 online' : 'Print via KT-V520'}
+      <button onClick={onClick} disabled={none || status === 'sending'} data-testid={`kiosk-print-log-ktp-${log.id}`}
+        title={none ? 'Geen printer online' : label}
         className="w-full h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors">
         {status === 'sending' ? <Loader2 className="w-4 h-4 animate-spin" /> : status === 'done' ? <Check className="w-4 h-4 text-emerald-400" /> : <Printer className="w-4 h-4" />}
-        <span className="whitespace-nowrap">Print via KT-V520</span>
-        {printers.length > 1 && <ChevronDown className="w-3.5 h-3.5" />}
+        <span className="whitespace-nowrap">{label}</span>
+        {allPrinters.length > 1 && <ChevronDown className="w-3.5 h-3.5" />}
       </button>
       {menu && (
         <div className="absolute right-0 top-11 z-20 min-w-[200px] bg-white rounded-xl shadow-xl border border-slate-100 py-1" data-testid={`kiosk-print-log-ktp-menu-${log.id}`}>
-          {printers.map((p) => (
+          {allPrinters.map((p) => (
             <button key={p.id} onClick={() => send(p)} data-testid={`kiosk-print-log-ktp-pick-${p.id}`}
               className="w-full text-left px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-orange-50 flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />{p.name}

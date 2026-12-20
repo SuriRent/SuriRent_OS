@@ -15460,12 +15460,14 @@ async def _printer_by_token(tok: str) -> Optional[dict]:
     return await db.kiosk_printers.find_one({"token_hash": _hash_device_token(tok), "revoked": {"$ne": True}}, {"_id": 0})
 
 
-async def _online_printers(cid: str) -> list:
+async def _online_printers(cid: str, *, include_wifi: bool = False) -> list:
     docs = await db.kiosk_printers.find(
-        {"company_id": cid, "revoked": {"$ne": True}, "last_seen": {"$gt": time.time() - _PRESENCE_TTL_S}},
-        {"_id": 0, "id": 1, "name": 1, "last_seen": 1, "paper": 1},
+        {"company_id": cid, "revoked": {"$ne": True}, "last_seen": {"$gt": time.time() - _PRESENCE_TTL_S},
+         **({} if include_wifi else {"kind": {"$ne": "wifi"}})},
+        {"_id": 0, "id": 1, "name": 1, "last_seen": 1, "paper": 1, "kind": 1},
     ).sort("last_seen", -1).to_list(50)
-    return [{"id": d["id"], "name": d["name"], "paper": d.get("paper") or "ok"} for d in docs]
+    return [{"id": d["id"], "name": d["name"], "paper": d.get("paper") or "ok",
+             **({"kind": "wifi"} if d.get("kind") == "wifi" else {})} for d in docs]
 
 
 _PAPER_ALIASES = {
@@ -15575,6 +15577,11 @@ async def _kiosk_ws_printer(ws: WebSocket, prn: dict, service: bool = False):
             if service and kind != "ping":
                 _logging.getLogger("uvicorn.error").info("[ktp] service %s -> %s", pid_, json.dumps(msg)[:300])
             if kind == "ping":
+                if prn.get("kind") == "wifi" and not await db.kiosk_printers.find_one(
+                    {"id": pid_, "company_id": cid, "revoked": {"$ne": True}}, {"_id": 1}
+                ):
+                    await ws.close(code=4401)
+                    return
                 if time.time() - last_ping["t"] > 25:
                     last_ping["t"] = time.time()
                     await db.kiosk_printers.update_one({"id": pid_}, {"$set": {"last_seen": last_ping["t"]}})
@@ -15588,13 +15595,14 @@ async def _kiosk_ws_printer(ws: WebSocket, prn: dict, service: bool = False):
             elif kind == "REMOTE_PRINT_DONE" and (msg.get("payment_id") or msg.get("job_id")):
                 pay_id = str(msg.get("payment_id") or "")
                 ok = bool(msg.get("ok"))
-                if ok and pay_id:
+                if ok and pay_id and prn.get("kind") != "wifi":
                     await db.kiosk_print_log.update_one(
                         {"company_id": cid, "payment_id": pay_id},
                         {"$set": {"admin_printed_at": iso(now_utc())}, "$setOnInsert": {"id": str(uuid.uuid4())}},
                         upsert=True)
                 await _kb_publish(channel, {"type": "REMOTE_PRINT_DONE", "job_id": msg.get("job_id"), "payment_id": pay_id,
-                                            "ok": ok, "error": str(msg.get("error") or "")[:200], "printer": prn["name"]})
+                                            "ok": ok, "error": str(msg.get("error") or "")[:200], "printer": prn["name"],
+                                            "printer_kind": prn.get("kind") or "kt-v520"})
 
     try:
         await ws.send_json({"type": "printer_ready", "name": prn["name"]})
@@ -16505,6 +16513,22 @@ async def kiosk_printer_register(body: PrinterRegisterIn, _session=Depends(get_k
     return {"printer_id": doc["id"], "name": doc["name"], "device_token": tok}
 
 
+@api.post("/settings/kiosk-printers/wifi/register")
+async def kiosk_wifi_printer_register(body: PrinterRegisterIn, response: Response, user=Depends(require_role("admin", "superadmin"))):
+    name = (body.name or "").strip()[:40]
+    if not name:
+        raise HTTPException(status_code=400, detail="Naam is verplicht")
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=403, detail="Selecteer eerst een bedrijf.")
+    tok = secrets.token_urlsafe(32)
+    doc = {"id": str(uuid.uuid4()), "company_id": cid, "name": name, "kind": "wifi",
+           "token_hash": _hash_device_token(tok), "created_at": iso(now_utc()), "last_seen": 0, "revoked": False}
+    await db.kiosk_printers.insert_one(doc)
+    response.headers["Cache-Control"] = "no-store"
+    return {"printer_id": doc["id"], "name": doc["name"], "device_token": tok}
+
+
 @api.get("/settings/kiosk-printers")
 async def kiosk_printers_list(user=Depends(require_role("admin", "superadmin"))):
     cid = company_id_of(user)
@@ -16538,15 +16562,15 @@ async def kiosk_printer_remove(printer_id: str, user=Depends(require_role("admin
 
 
 @api.get("/kiosk/printers/online")
-async def kiosk_printers_online(_session=Depends(get_kiosk_session)):
-    return await _online_printers(_session["company_id"])
+async def kiosk_printers_online(include_wifi: bool = False, _session=Depends(get_kiosk_session)):
+    return await _online_printers(_session["company_id"], include_wifi=include_wifi)
 
 
 async def _publish_remote_print(cid: str, printer_id: str, payload: dict, *, strict: bool = False) -> str:
     """Printopdracht strikt binnen het bedrijf: printer moet van dit bedrijf zijn én online."""
     prn = await db.kiosk_printers.find_one({"id": printer_id, "company_id": cid, "revoked": {"$ne": True}}, {"_id": 0, "id": 1})
-    if not prn or printer_id not in {p["id"] for p in await _online_printers(cid)}:
-        raise HTTPException(status_code=409, detail="Deze KT-V520 is niet online")
+    if not prn or printer_id not in {p["id"] for p in await _online_printers(cid, include_wifi=True)}:
+        raise HTTPException(status_code=409, detail="Deze printer is niet online")
     job_id = str(uuid.uuid4())
     event = {**payload, "type": "REMOTE_PRINT", "job_id": job_id, "company_id": cid, "target": printer_id}
     if strict:

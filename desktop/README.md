@@ -45,6 +45,14 @@ de printer werkt; niet ieder printermodel of stuurprogramma wordt ondersteund.
 Een melding dat Windows de bon heeft ontvangen bevestigt niet dat die fysiek
 is afgedrukt.
 
+Voor opdrachten vanaf andere apparaten kiest een beheerder op de
+printercomputer **Beschikbaar maken voor andere apparaten**. Laat de gekoppelde
+browser of Windows-app open en online; een PWA kan op de achtergrond worden
+gepauzeerd. Kies op het andere apparaat de wifi-printer bij de bon. Opdrachten
+op afstand worden niet automatisch verstuurd. Verwijder de koppeling voordat je
+een andere Windows-printer kiest. Bij een ontbrekende bevestiging controleer
+je eerst de printer voordat je opnieuw afdrukt: de bon kan al onderweg zijn.
+
 De app opent beeldvullend met de normale Windows-titelbalk. Bij het openen
 wordt de onzichtbare Windows-vensterrand buiten het scherm
 geplaatst, zodat langs de zijkanten en onderaan geen bureaublad zichtbaar blijft.

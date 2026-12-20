@@ -286,7 +286,7 @@ function SettleDebtModal({ tenant, onClose, onDone, portalToBody = false }) {
             <iframe title="Bon" src={`${process.env.REACT_APP_BACKEND_URL}/api/payments/${paid.payment_id}/print.html?preview=1&format=thermal`}
               sandbox="allow-same-origin" className="w-[260px] h-[380px] bg-white border border-dashed border-slate-200 rounded" data-testid="settle-debt-receipt-preview" />
             <PrintChoiceMenu paymentId={paid.payment_id} showLabel onLocal={() => window.open(printUrl(paid.payment_id), '_blank')}
-              onStatus={(st) => setPrintMsg(typeof st === 'string' ? st : (st?.message || st?.status || ''))} />
+              onStatus={(st) => setPrintMsg(typeof st === 'string' ? st : (st?.msg || st?.message || st?.status || ''))} />
             {printMsg && <p className="text-xs text-slate-500" data-testid="settle-debt-print-status">{printMsg}</p>}
             <a href={printUrl(paid.payment_id)} target="_blank" rel="noreferrer" data-testid="settle-debt-print"
               className="w-full h-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold inline-flex items-center justify-center">Bon printen</a>
