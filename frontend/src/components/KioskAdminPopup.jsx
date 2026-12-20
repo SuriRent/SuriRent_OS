@@ -54,7 +54,7 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
       surfaceClassName={managementPage ? `kiosk-management-popup kiosk-workspace-compact${id === 'notificaties' ? ' kiosk-management-compact' : ''}` : ''}
       wide xwide tall fullscreenMobile>
       <Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}>
-        {inst ? <Page embedded section={inst.id} /> : (
+        {inst ? <Page embedded section={inst.id} kioskContext /> : (
           <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}><Page embedded {...(desktopTable || id === 'bankreconciliatie' ? { desktopPopup: true } : {})} {...(hasDetailNavigation ? { onDetailNavigationChange } : {})} /></div></KioskFxCtx.Provider>
         )}
       </Suspense>
