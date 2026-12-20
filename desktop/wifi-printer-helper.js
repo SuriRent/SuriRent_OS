@@ -6,6 +6,7 @@ const { APP_ORIGIN } = require('./navigation');
 
 const PORT = 39871;
 const MAX_BODY = 128 * 1024;
+const MAX_DOCUMENT_BODY = 32 * 1024 * 1024;
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
@@ -17,6 +18,14 @@ function receiptHtml(lines, width) {
     return `<div style="text-align:${align};font-size:${size}px;font-weight:${line.bold ? 700 : 400}">${escapeHtml(line.text || '\u00a0')}</div>`;
   }).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;padding:0;width:${width}mm;color:#000;font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere} @page{margin:0}</style></head><body>${rows}</body></html>`;
+}
+
+function documentHtml() {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>@page{size:A4;margin:0}html,body{margin:0}img{display:block;width:210mm;height:297mm;object-fit:contain;break-after:page}img:last-child{break-after:auto}</style></head><body></body></html>`;
+}
+
+function documentPagesScript(pages) {
+  return `Promise.all(${JSON.stringify(pages)}.map(src => new Promise((resolve, reject) => { const image = new Image(); image.onload = resolve; image.onerror = reject; image.src = src; document.body.appendChild(image); }))).then(() => true)`;
 }
 
 function loadToken(userData, safeStorage) {
@@ -90,7 +99,8 @@ function createWifiPrinterHelper({ BrowserWindow, dialog, getMainWindow, showMai
         return send(500, { error: 'Windows-printers ophalen mislukt.' });
       }
     }
-    if (req.method !== 'POST' || req.url !== '/print') return send(404, { error: 'Onbekende opdracht.' });
+    const documentPrint = req.url === '/print-document';
+    if (req.method !== 'POST' || (req.url !== '/print' && !documentPrint)) return send(404, { error: 'Onbekende opdracht.' });
     if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
       return send(415, { error: 'Ongeldige afdrukgegevens.' });
     }
@@ -99,16 +109,19 @@ function createWifiPrinterHelper({ BrowserWindow, dialog, getMainWindow, showMai
       const chunks = [];
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > MAX_BODY) return send(413, { error: 'De bon is te groot.' });
+        if (size > (documentPrint ? MAX_DOCUMENT_BODY : MAX_BODY)) return send(413, { error: 'De afdruk is te groot.' });
         chunks.push(chunk);
       }
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { return send(400, { error: 'Ongeldige afdrukgegevens.' }); }
-      if (!body || typeof body !== 'object' || typeof body.printer !== 'string' || !body.printer || ![58, 80].includes(body.width)
-          || !Array.isArray(body.lines) || !body.lines.length || body.lines.length > 500
-          || body.lines.some((line) => !line || typeof line.text !== 'string' || line.text.length > 2000)) {
-        return send(400, { error: 'De bon of geselecteerde printer is ongeldig.' });
+      if (!body || typeof body !== 'object' || typeof body.printer !== 'string' || !body.printer
+          || (documentPrint
+            ? !Array.isArray(body.pages) || !body.pages.length || body.pages.length > 30
+              || body.pages.some((page) => typeof page !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(page))
+            : ![58, 80].includes(body.width) || !Array.isArray(body.lines) || !body.lines.length || body.lines.length > 500
+              || body.lines.some((line) => !line || typeof line.text !== 'string' || line.text.length > 2000))) {
+        return send(400, { error: documentPrint ? 'Het document of de geselecteerde printer is ongeldig.' : 'De bon of geselecteerde printer is ongeldig.' });
       }
       const main = getMainWindow();
       if (!main || main.isDestroyed()) throw new Error('Het SuriRent-venster is niet beschikbaar.');
@@ -118,13 +131,21 @@ function createWifiPrinterHelper({ BrowserWindow, dialog, getMainWindow, showMai
         show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true },
       });
       try {
-        await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(receiptHtml(body.lines, body.width))}`);
-        const height = await window.webContents.executeJavaScript('document.documentElement.scrollHeight');
-        const pageHeight = Math.max(20000, Math.ceil(height * 25400 / 96) + 2000);
+        let pageSize;
+        if (documentPrint) {
+          await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(documentHtml())}`);
+          await window.webContents.executeJavaScript(documentPagesScript(body.pages));
+          pageSize = 'A4';
+        } else {
+          await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(receiptHtml(body.lines, body.width))}`);
+          const height = await window.webContents.executeJavaScript('document.documentElement.scrollHeight');
+          const pageHeight = Math.max(20000, Math.ceil(height * 25400 / 96) + 2000);
+          pageSize = { width: body.width * 1000, height: pageHeight };
+        }
         await new Promise((resolve, reject) => {
           window.webContents.print({
             silent: true, deviceName: body.printer, printBackground: true,
-            margins: { marginType: 'none' }, pageSize: { width: body.width * 1000, height: pageHeight },
+            margins: { marginType: 'none' }, pageSize,
           }, (success, reason) => success ? resolve() : reject(new Error(reason || 'Afdrukken mislukt.')));
         });
       } finally {
@@ -132,11 +153,11 @@ function createWifiPrinterHelper({ BrowserWindow, dialog, getMainWindow, showMai
       }
       return send(200, { accepted: true });
     } catch (error) {
-      console.error('Windows-bon afdrukken mislukt:', error);
-      return send(500, { error: 'De bon kon niet naar de Windows-printer worden gestuurd.' });
+      console.error('Windows-afdrukken mislukt:', error);
+      return send(500, { error: documentPrint ? 'Het document kon niet naar de Windows-printer worden gestuurd.' : 'De bon kon niet naar de Windows-printer worden gestuurd.' });
     }
   });
   return server;
 }
 
-module.exports = { createWifiPrinterHelper, PORT, receiptHtml };
+module.exports = { createWifiPrinterHelper, PORT, receiptHtml, documentHtml, documentPagesScript };

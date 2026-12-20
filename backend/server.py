@@ -958,6 +958,7 @@ async def lifespan(app: FastAPI):
     await db.platform_sms_events.create_index([("created_at", -1)])
     await db.sms_receipt_links.create_index("expires_at", expireAfterSeconds=0)
     await db.tenant_kiosk_pairings.create_index("expires_at", expireAfterSeconds=0)
+    await db.wifi_contract_print_jobs.create_index("expires_at", expireAfterSeconds=0)
     await db.payments.create_index([("tenant_id", 1), ("paid_at", -1)])
     await db.payments.create_index([("company_id", 1), ("status", 1)])
     await db.payments.create_index([("company_id", 1), ("status", 1), ("paid_at", -1)])
@@ -19786,6 +19787,112 @@ async def _contract_pdf_bytes(contract: dict, tenant: dict | None = None,
         evidence["signature_bytes"] = None
     branded = {**contract, **(await _company_brand_info(contract.get("company_id")))}
     return await asyncio.to_thread(contract_pdf, branded, tenant, apartment, **evidence)
+
+
+async def _wifi_contract_pdf(contract_id: str, user: dict) -> bytes:
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=403, detail="Selecteer eerst een bedrijf.")
+    contract = await db.contracts.find_one({"id": contract_id, "company_id": cid}, {"_id": 0})
+    if not contract or contract.get("document_missing"):
+        raise HTTPException(status_code=404, detail="Contract niet gevonden.")
+    if contract.get("imported_document") and user.get("role") == "boekhouder":
+        raise HTTPException(status_code=403, detail="Geen toegang tot dit contract.")
+    pdf = await _contract_pdf_bytes(contract)
+    if len(pdf) > 5_000_000:
+        raise HTTPException(status_code=413, detail="Het contract is te groot om af te drukken.")
+    return pdf
+
+
+@api.get("/contracts/{contract_id}/wifi-print-pdf")
+async def wifi_contract_print_pdf(contract_id: str, user=Depends(get_current_user)):
+    response = _pdf_response(await _wifi_contract_pdf(contract_id, user), "contract.pdf")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@api.get("/settings/kiosk-printers/wifi/online")
+async def wifi_contract_online_printers(user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid:
+        raise HTTPException(status_code=403, detail="Selecteer eerst een bedrijf.")
+    return [p for p in await _online_printers(cid, include_wifi=True) if p.get("kind") == "wifi"]
+
+
+@api.post("/contracts/{contract_id}/wifi-remote-print")
+async def wifi_contract_remote_print(contract_id: str, body: RemotePrintIn, user=Depends(get_current_user)):
+    cid = company_id_of(user)
+    pdf = await _wifi_contract_pdf(contract_id, user)
+    printer = await db.kiosk_printers.find_one(
+        {"id": body.printer_id, "company_id": cid, "kind": "wifi", "revoked": {"$ne": True}}, {"_id": 0, "id": 1})
+    if not printer or body.printer_id not in {p["id"] for p in await _online_printers(cid, include_wifi=True)}:
+        raise HTTPException(status_code=409, detail="Deze wifi-printer is niet online.")
+    job = str(uuid.uuid4())
+    await db.wifi_contract_print_jobs.insert_one({
+        "_id": job, "company_id": cid, "printer_id": body.printer_id, "pdf": pdf,
+        "state": "queued", "expires_at": now_utc() + timedelta(minutes=5),
+    })
+    try:
+        await _kb_publish(_kiosk_admin_channel(cid), {
+            "type": "REMOTE_PRINT", "job_id": job, "target": body.printer_id,
+            "company_id": cid, "data": {"template": "contract_pdf"},
+        }, strict=True)
+    except Exception:
+        await db.wifi_contract_print_jobs.delete_one({"_id": job})
+        raise HTTPException(status_code=503, detail="De opdracht kon niet worden verzonden.")
+    return {"job_id": job}
+
+
+async def _wifi_contract_printer(request: Request) -> dict:
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:] if authorization.startswith("Bearer ") else ""
+    printer = await _printer_by_token(token)
+    if not printer or printer.get("kind") != "wifi":
+        raise HTTPException(status_code=401, detail="Printerkoppeling ongeldig.")
+    return printer
+
+
+@api.get("/kiosk/wifi-contract-jobs/{job_id}/pdf")
+async def wifi_contract_job_pdf(job_id: str, request: Request):
+    printer = await _wifi_contract_printer(request)
+    job = await db.wifi_contract_print_jobs.find_one_and_update(
+        {"_id": job_id, "company_id": printer["company_id"], "printer_id": printer["id"],
+         "state": "queued", "expires_at": {"$gt": now_utc()}},
+        {"$set": {"state": "processing"}, "$unset": {"pdf": ""}},
+    )
+    if not job or not job.get("pdf"):
+        raise HTTPException(status_code=404, detail="Afdrukopdracht niet beschikbaar.")
+    response = _pdf_response(bytes(job["pdf"]), "contract.pdf")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+class WifiContractJobResult(BaseModel):
+    ok: bool
+
+
+@api.post("/kiosk/wifi-contract-jobs/{job_id}/result")
+async def wifi_contract_job_result(job_id: str, body: WifiContractJobResult, request: Request):
+    printer = await _wifi_contract_printer(request)
+    result = await db.wifi_contract_print_jobs.update_one(
+        {"_id": job_id, "company_id": printer["company_id"], "printer_id": printer["id"],
+         "state": "processing", "expires_at": {"$gt": now_utc()}},
+        {"$set": {"state": "accepted" if body.ok else "failed"}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Afdrukopdracht niet beschikbaar.")
+    return {"ok": True}
+
+
+@api.get("/contracts/wifi-print-jobs/{job_id}")
+async def wifi_contract_job_status(job_id: str, user=Depends(get_current_user)):
+    job = await db.wifi_contract_print_jobs.find_one(
+        {"_id": job_id, "company_id": company_id_of(user), "expires_at": {"$gt": now_utc()}},
+        {"state": 1},
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Afdrukopdracht niet beschikbaar.")
+    return {"state": job["state"]}
 
 
 class ContractPreviewIn(BaseModel):
