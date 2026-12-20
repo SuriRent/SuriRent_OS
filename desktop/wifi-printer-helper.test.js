@@ -96,3 +96,18 @@ test('weigert ongeldige invoer en meldt een printerfout', async (t) => {
   assert.equal((await request('POST', '/print', JSON.stringify({ printer: 'Printer', width: 58, lines: [{ text: 'Bon' }] }), auth)).status, 500);
   assert.equal(jobs.length, 1);
 });
+
+test('stuurt alle documentpagina’s naar de gekozen printer op A4', async (t) => {
+  const { request, jobs } = await fixture(t);
+  const pair = await request('POST', '/pair');
+  const auth = { Authorization: `Bearer ${JSON.parse(pair.body).token}`, 'Content-Type': 'application/json' };
+  const body = JSON.stringify({ printer: 'Printer', pages: ['data:image/png;base64,aGVsbG8=', 'data:image/png;base64,d29ybGQ='] });
+  assert.equal((await request('POST', '/print-document', body, auth)).status, 200);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].deviceName, 'Printer');
+  assert.equal(jobs[0].pageSize, 'A4');
+  assert.equal(jobs[0].silent, true);
+  const invalid = JSON.stringify({ printer: 'Printer', pages: ['data:text/html;base64,aGVsbG8='] });
+  assert.equal((await request('POST', '/print-document', invalid, auth)).status, 400);
+  assert.equal(jobs.length, 1);
+});

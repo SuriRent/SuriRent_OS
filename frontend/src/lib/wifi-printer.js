@@ -49,3 +49,13 @@ export async function printWifiLines(lines, width) {
     body: JSON.stringify({ printer, width, lines }),
   });
 }
+
+export async function printWifiDocument(pages, expectedPrinter) {
+  const printer = getWifiPrinter();
+  if (!printer) throw new Error('Kies eerst een Windows-printer op dit toestel.');
+  if (expectedPrinter && printer !== expectedPrinter) throw new Error('De gekozen Windows-printer is gewijzigd. Probeer opnieuw.');
+  await request('/print-document', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ printer, pages }),
+  });
+}

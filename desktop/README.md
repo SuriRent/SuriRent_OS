@@ -53,6 +53,15 @@ op afstand worden niet automatisch verstuurd. Verwijder de koppeling voordat je
 een andere Windows-printer kiest. Bij een ontbrekende bevestiging controleer
 je eerst de printer voordat je opnieuw afdrukt: de bon kan al onderweg zijn.
 
+Contracten kun je in beheer en in de kiosk via **Print** naar een wifi-printer
+sturen. Kies een Windows-printer die A4 ondersteunt; alle pagina's worden als
+één document aangeboden. Contracten mogen maximaal 30 pagina's en 5 MB groot
+zijn; ook voor de gerenderde afdruk geldt een groottelimiet. Hiervoor moeten de website, backend en Windows-app
+zijn bijgewerkt; installeer de nieuwe Windows-app op de printercomputer.
+Voor afdrukken vanaf een ander apparaat moet de printercomputer gekoppeld en
+online blijven zoals hierboven beschreven. Controleer bij twijfel eerst de
+fysieke afdruk voordat je opnieuw print.
+
 De app opent beeldvullend met de normale Windows-titelbalk. Bij het openen
 wordt de onzichtbare Windows-vensterrand buiten het scherm
 geplaatst, zodat langs de zijkanten en onderaan geen bureaublad zichtbaar blijft.
