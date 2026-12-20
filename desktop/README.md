@@ -27,6 +27,24 @@ Bij een tijdelijke netwerkfout of HTTP 502, 503 of 504 op een vertrouwde
 pagina probeert de app deze automatisch opnieuw te openen. Andere verzoeken,
 zoals betalingen en formulierverzendingen, worden niet automatisch herhaald.
 
+Voor een Bluetooth-bonprinter kiest de beheerder in de kiosk de printer in het
+Bluetooth-venster van de Windows-app. Laat de printer aanstaan tijdens het
+zoeken en bevestig zo nodig de koppeling of voer de pincode van de printer in.
+De printer moet Bluetooth Low Energy en een ondersteunde schrijfservice bieden.
+Voor deze functie is een nieuwe Windows-installer nodig.
+
+Voor een wifi- of netwerkbonprinter installeer je de printer eerst met een
+werkend stuurprogramma in Windows. Start de bijgewerkte SuriRent Windows-app
+en laat deze actief, eventueel in het systeemvak. Schakel in kioskbeheer de
+wifi-printer voor deze browser of app in, verbind de printerhulp, bevestig het
+Windows-koppelvenster en kies de printer. Herhaal de koppeling per browser of
+PWA en sta toegang tot dit apparaat of het lokale netwerk toe als de browser
+hierom vraagt. Deze lokale keuze verandert de printerinstelling van andere kiosks niet.
+De website en Windows-app moeten beide zijn bijgewerkt. Een testbon toont of
+de printer werkt; niet ieder printermodel of stuurprogramma wordt ondersteund.
+Een melding dat Windows de bon heeft ontvangen bevestigt niet dat die fysiek
+is afgedrukt.
+
 De app opent beeldvullend met de normale Windows-titelbalk. Bij het openen
 wordt de onzichtbare Windows-vensterrand buiten het scherm
 geplaatst, zodat langs de zijkanten en onderaan geen bureaublad zichtbaar blijft.

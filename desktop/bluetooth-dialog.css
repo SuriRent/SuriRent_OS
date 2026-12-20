@@ -1,0 +1,9 @@
+body { margin: 0; font: 15px "Segoe UI", sans-serif; color: #102847; background: #f5f8fc; }
+main { padding: 24px; }
+h1 { margin: 0 0 12px; font-size: 22px; }
+p { line-height: 1.5; }
+#devices { max-height: 240px; overflow-y: auto; }
+button { cursor: pointer; border: 0; border-radius: 8px; padding: 12px; background: #104981; color: white; font: inherit; }
+#devices button { display: block; width: 100%; margin: 8px 0; text-align: left; }
+#cancel { margin-top: 16px; background: #e4eaf2; color: #102847; }
+input { display: block; margin: 8px 0; padding: 8px; font: inherit; }

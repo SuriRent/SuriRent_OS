@@ -5,6 +5,8 @@ const { APP_URL, isAllowedPopup, isTrustedOrigin, isWebUrl, persistAdminSessionC
 const { coversDisplay } = require('./window-layout');
 const { PushController, createIdentityMonitor } = require('./push-controller');
 const { NavigationRecovery, observeNavigationRequests } = require('./navigation-recovery');
+const { installBluetoothPrinter } = require('./bluetooth-printer');
+const { createWifiPrinterHelper, PORT: PRINTER_HELPER_PORT } = require('./wifi-printer-helper');
 
 if (process.platform === 'win32') app.setAppUserModelId('sr.surirent.desktop');
 
@@ -13,6 +15,7 @@ let tray;
 let quitting = false;
 let push;
 let recovery;
+let printerHelper;
 
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -59,6 +62,10 @@ function createWindow() {
     },
   });
   mainWindow = window;
+  installBluetoothPrinter({
+    contents: window.webContents, BrowserWindow, ipcMain, session: window.webContents.session,
+    webContents: require('electron').webContents,
+  });
   recovery = new NavigationRecovery({
     isTrusted: isTrustedOrigin,
     reload: (url) => {
@@ -190,6 +197,7 @@ app.on('second-instance', () => {
 app.on('before-quit', () => {
   quitting = true;
   if (push) push.stopReceiver();
+  if (printerHelper) printerHelper.close();
 });
 
 if (hasInstanceLock) app.whenReady().then(() => {
@@ -314,6 +322,20 @@ if (hasInstanceLock) app.whenReady().then(() => {
     ] },
   ]));
   createWindow();
+  try {
+    printerHelper = createWifiPrinterHelper({
+      BrowserWindow, dialog, getMainWindow: () => mainWindow, showMainWindow,
+      userData: app.getPath('userData'), safeStorage,
+    });
+    printerHelper.on('error', (error) => {
+      console.error('Printerhulp starten mislukt:', error);
+      dialog.showErrorBox('SuriRent printerhulp', 'De printerhulp kon niet starten. Controleer of een andere app poort 39871 gebruikt.');
+    });
+    printerHelper.listen(PRINTER_HELPER_PORT, '127.0.0.1');
+  } catch (error) {
+    console.error('Printerhulp starten mislukt:', error);
+    dialog.showErrorBox('SuriRent printerhulp', error.message);
+  }
   app.on('activate', () => {
     showMainWindow();
   });
