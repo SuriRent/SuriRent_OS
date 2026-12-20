@@ -58,6 +58,31 @@ async function handleJob(message, connection, registration) {
   if (typeof jobId !== 'string' || !jobId || jobs.has(jobId)) return;
   jobs.set(jobId, true);
   if (jobs.size > 256) jobs.delete(jobs.keys().next().value);
+  if (message.data?.template === 'contract_pdf') {
+    const url = `${process.env.REACT_APP_BACKEND_URL || ''}/api/kiosk/wifi-contract-jobs/${encodeURIComponent(jobId)}`;
+    const headers = { Authorization: `Bearer ${registration.token}` };
+    let ok = false;
+    try {
+      if (registration.printer && getWifiPrinter() !== registration.printer) throw new Error('De gekozen Windows-printer is gewijzigd.');
+      const response = await fetch(`${url}/pdf`, { headers, cache: 'no-store', credentials: 'omit' });
+      if (!response.ok) throw new Error('Contract ophalen mislukt.');
+      const { printWifiContract } = await import('./wifi-contract-print');
+      await printWifiContract(await response.arrayBuffer(), registration.printer);
+      ok = true;
+    } catch (error) {
+      console.warn('[wifi-printer] Contractafdruk niet bevestigd:', error);
+    }
+    try {
+      const response = await fetch(`${url}/result`, {
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ok }), cache: 'no-store', credentials: 'omit',
+      });
+      if (!response.ok) throw new Error('Status niet bevestigd.');
+    } catch (error) {
+      console.warn('[wifi-printer] Contractstatus niet bevestigd:', error);
+    }
+    return;
+  }
   try {
     if (!Array.isArray(message.data?.lines) || !message.data.lines.length) throw new Error('Bongegevens zijn niet beschikbaar.');
     if (registration.printer && getWifiPrinter() !== registration.printer) throw new Error('De gekozen Windows-printer is gewijzigd.');

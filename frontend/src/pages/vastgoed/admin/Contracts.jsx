@@ -10,6 +10,7 @@ import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { useApiSWR } from '../../../lib/swr';
 import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from '../../../components/KioskTablePagination';
 import { readContractPdf } from '../../../lib/read-contract-pdf';
+import ContractWifiPrintButton from '../../../components/ContractWifiPrintButton';
 
 function deliveryLabel(delivery) {
   if (!delivery) return '';
@@ -466,6 +467,7 @@ export default function Contracts({ embedded = false, kioskLayout = false, onBac
         {c.document_missing ? <MissingContractUpload contract={c} onUploaded={load} compact /> : c.imported_document
           ? <FxIconBtn onClick={() => openContractPdf(c, apiBase)} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>
           : <FxIconBtn href={`${apiBase}/contracts/${c.id}/pdf`} title="PDF openen" testId={`contract-pdf-${c.id}`}><FileText className="w-4 h-4" /></FxIconBtn>}
+        {!c.document_missing && <ContractWifiPrintButton contract={c} />}
         {!c.document_missing && <FxIconBtn onClick={() => setEmailing(c)} title="Verstuur via e-mail" testId={`contract-email-${c.id}`}><Mail className="w-4 h-4" /></FxIconBtn>}
         {c.status === 'draft' && !signed && <FxIconBtn onClick={() => setEditingPaymentDay(c)} title="Betaaldag en borg aanpassen" testId={`contract-edit-day-${c.id}`}><Pencil className="w-4 h-4" /></FxIconBtn>}
         {!signed && c.status !== 'ended' && <FxIconBtn onClick={() => copyLink(c.sign_token)} title="Ondertekenlink kopiëren" testId={`contract-link-${c.id}`}><Copy className="w-4 h-4" /></FxIconBtn>}
@@ -904,6 +906,7 @@ function ContractRow({ c, apiBase, onEmail, onEditDay, onCopyLink, onDelete, onU
           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600" title="PDF openen">
           <FileText className="w-3.5 h-3.5" />
         </button>
+        <ContractWifiPrintButton contract={c} />
         <button onClick={stop(onEmail)} data-testid={`contract-email-${c.id}`}
           className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700" title="Verstuur via e-mail">
           <Mail className="w-3.5 h-3.5" />
@@ -980,6 +983,7 @@ function KioskContractRow({ contract, onOpen, onPdf, onEmail, onCopyLink, onDele
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 sm:h-10 sm:w-10 sm:rounded-xl">
           <FileText className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
         </button>
+        <ContractWifiPrintButton contract={contract} />
         <button type="button" onClick={stop(onEmail)} data-testid={`contract-email-${contract.id}`}
           aria-label="Verstuur via e-mail" title="Verstuur via e-mail"
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 sm:h-10 sm:w-10 sm:rounded-xl">
@@ -1046,6 +1050,7 @@ function ContractDetail({ contract, tenant, apartment, apiBase, signed, onBack, 
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700 hover:bg-slate-200">
             <FileText className="h-4 w-4" /> PDF
           </button>
+          <ContractWifiPrintButton contract={contract} />
           <button type="button" onClick={onEmail} data-testid={`contract-email-${contract.id}`}
             className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-50 px-3 text-sm font-bold text-blue-700 hover:bg-blue-100">
             <Mail className="h-4 w-4" /> E-mail

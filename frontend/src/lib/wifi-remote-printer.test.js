@@ -1,8 +1,10 @@
 import { api } from './api';
 import { isWifiHelperPaired, isWifiPrinterEnabled, listWifiPrinters, printWifiLines } from './wifi-printer';
 import { getWifiRemoteRegistration, registerWifiRemotePrinter, startWifiRemotePrinter, stopWifiRemotePrinter } from './wifi-remote-printer';
+import { printWifiContract } from './wifi-contract-print';
 
 jest.mock('./api', () => ({ api: { post: jest.fn(), delete: jest.fn() } }));
+jest.mock('./wifi-contract-print', () => ({ printWifiContract: jest.fn() }));
 jest.mock('./bt-printer', () => ({ paperWidth: () => 58 }));
 jest.mock('./wifi-printer', () => ({
   getWifiPrinter: () => 'Bonprinter',
@@ -13,6 +15,7 @@ jest.mock('./wifi-printer', () => ({
 }));
 
 let originalWebSocket;
+let originalFetch;
 let connections;
 class FakeSocket {
   static OPEN = 1;
@@ -33,6 +36,7 @@ beforeEach(() => {
   localStorage.clear();
   connections = [];
   originalWebSocket = global.WebSocket;
+  originalFetch = global.fetch;
   global.WebSocket = FakeSocket;
   isWifiHelperPaired.mockReturnValue(true);
   isWifiPrinterEnabled.mockReturnValue(true);
@@ -43,6 +47,7 @@ beforeEach(() => {
 afterEach(() => {
   stopWifiRemotePrinter();
   global.WebSocket = originalWebSocket;
+  global.fetch = originalFetch;
   localStorage.clear();
   jest.useRealTimers();
 });
@@ -127,4 +132,45 @@ test('does not send an old job acknowledgement on a new printer connection', asy
   finishPrint();
   await flush();
   expect(current.messages).toEqual([{ type: 'auth', role: 'printer', device_token: 'device-token' }]);
+});
+
+test('claims a contract job with the printer token and reports Windows acceptance', async () => {
+  const pdf = new ArrayBuffer(8);
+  global.fetch = jest.fn().mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf }).mockResolvedValueOnce({ ok: true });
+  printWifiContract.mockResolvedValue();
+  startWifiRemotePrinter();
+  await registerWifiRemotePrinter();
+  await flush();
+  const ws = connections[0];
+  ws.onopen();
+  ws.onmessage({ data: JSON.stringify({ type: 'REMOTE_PRINT', job_id: 'job-contract', data: { template: 'contract_pdf' } }) });
+  for (let i = 0; i < 10; i += 1) await flush();
+  expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/wifi-contract-jobs/job-contract/pdf'),
+    expect.objectContaining({ headers: { Authorization: 'Bearer device-token' }, credentials: 'omit' }));
+  expect(printWifiContract).toHaveBeenCalledWith(pdf, 'Bonprinter');
+  expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining('/wifi-contract-jobs/job-contract/result'),
+    expect.objectContaining({ method: 'POST', body: JSON.stringify({ ok: true }) }));
+});
+
+test('reports contract printing failure without retrying the print', async () => {
+  const pdf = new ArrayBuffer(8);
+  global.fetch = jest.fn().mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf }).mockResolvedValueOnce({ ok: true });
+  printWifiContract.mockRejectedValueOnce(new Error('Printer offline'));
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    startWifiRemotePrinter();
+    await registerWifiRemotePrinter();
+    await flush();
+    const ws = connections[0];
+    ws.onopen();
+    const job = { type: 'REMOTE_PRINT', job_id: 'job-contract-failed', data: { template: 'contract_pdf' } };
+    ws.onmessage({ data: JSON.stringify(job) });
+    ws.onmessage({ data: JSON.stringify(job) });
+    for (let i = 0; i < 10; i += 1) await flush();
+    expect(printWifiContract).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining('/wifi-contract-jobs/job-contract-failed/result'),
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ ok: false }) }));
+  } finally {
+    warning.mockRestore();
+  }
 });
