@@ -361,11 +361,6 @@ export default function RentCheckout() {
                   onChange={(event) => setAcknowledgePreviousPayment(event.target.checked)} />
                 Een eerdere betaalpagina kan nog actief zijn. Ik betaal niet via beide pagina's.
               </label>}
-              {data.has_previous_uni5pay && <p role="status" className="rent-checkout-status rent-checkout-status-warning">
-                Het openstaande saldo is bijgewerkt.
-                {data.previous_uni5pay_pending && <> Een eerder geopende Uni5Pay-pagina kan nog actief zijn; gebruik die niet om dubbel betalen te voorkomen.</>}
-                {' '}Kies hieronder een nieuwe betaling voor het openstaande bedrag.
-              </p>}
               <h2><CreditCard aria-hidden="true" /> {data.has_previous_uni5pay
                 ? 'Nieuwe betaling voor het resterende bedrag' : 'Kies uw betaalmethode'}</h2>
               {selecting && !selectedIds.length && <p role="alert" className="rent-checkout-description">Selecteer minimaal één openstaande factuur.</p>}
@@ -407,10 +402,7 @@ export default function RentCheckout() {
                 Gebruik die link niet. Een eerder geopende Uni5Pay-pagina kan nog actief zijn.
               </p> : data.payment_link_hidden_reason === 'invoice_unavailable' ? <p role="alert" className="rent-checkout-status rent-checkout-status-warning">
                 De actuele factuurstand is niet beschikbaar. Betaal niet opnieuw en neem contact op met uw verhuurder.
-              </p> : data.can_start_new_payment ? <p role="status" className="rent-checkout-status rent-checkout-status-warning">
-                Uw bestaande betaling wordt gecontroleerd. Een nieuwe betaling maakt een nieuwe Uni5Pay-link.
-                Een eerder geopende Uni5Pay-pagina kan nog actief zijn; betaal niet via beide links.
-              </p> : <p role="status">Uw bestaande betaling wordt gecontroleerd. Start geen tweede betaling.</p>}
+              </p> : !data.can_start_new_payment && <p role="status">Uw bestaande betaling wordt gecontroleerd. Start geen tweede betaling.</p>}
               {data.payment?.mode === 'test' && <p className="rent-checkout-test-badge">Testmodus</p>}
               {paymentUrl && <a href={paymentUrl} rel="noreferrer noopener" className="rent-checkout-pay">
                 Verder met bestaande betaling <ArrowRight aria-hidden="true" />
