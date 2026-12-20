@@ -20,7 +20,11 @@ export const hasWebBluetooth = () => typeof navigator !== 'undefined' && !!navig
 // 'apk' | 'web' | 'none'
 export const btSupport = () => (apkBridge() ? 'apk' : hasWebBluetooth() ? 'web' : 'none');
 export const getSavedPrinter = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } };
-export const printerMode = () => localStorage.getItem('kiosk_printer') || 'none';
+export const printerMode = () => (
+  localStorage.getItem('surirent_wifi_printer_enabled') === '1' && !apkBridge()
+    ? 'wifi'
+    : localStorage.getItem('kiosk_printer') || 'none'
+);
 export const paperWidth = () => (localStorage.getItem('kiosk_paper_width') === '80' ? 80 : 58);
 
 function save(p) {

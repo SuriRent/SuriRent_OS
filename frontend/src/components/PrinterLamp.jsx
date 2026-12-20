@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, Bluetooth, Printer, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { getKioskLiveState, subscribeKioskLive } from '../lib/kiosk-live';
-import { getSavedPrinter, useBtReady } from '../lib/bt-printer';
+import { getSavedPrinter, printerMode, useBtReady } from '../lib/bt-printer';
 import { getLocalPaper, isKtpDevice } from '../lib/ktp-printer';
+import { getWifiPrinter, isWifiHelperPaired, listWifiPrinters } from '../lib/wifi-printer';
 
 function useKtpOnline(enabled) {
   const liveState = useSyncExternalStore(subscribeKioskLive, getKioskLiveState);
@@ -58,14 +59,29 @@ function Row({ icon: Icon, label, detail, ok, paper, testid }) {
 // Eén lampje: groen als minstens één ingestelde bonprinter werkt, anders rood.
 export function PrinterLamp({ className = '', testid = 'kiosk-printer-lamp' }) {
   const [open, setOpen] = useState(false);
-  const mode = localStorage.getItem('kiosk_printer') || 'none';
+  const mode = printerMode();
   const bt = getSavedPrinter();
   const self = isKtpDevice();
   const wantKtp = mode === 'kt-v520' || self;
   const ktp = useKtpOnline(wantKtp && !self);
   const btReady = useBtReady();
   const localPaper = useLocalPaper();
-  if (!wantKtp && !bt && mode !== 'bluetooth') return null;
+  const [wifiReady, setWifiReady] = useState(false);
+  useEffect(() => {
+    if (mode !== 'wifi') return undefined;
+    let active = true;
+    const check = () => {
+      if (!isWifiHelperPaired()) { setWifiReady(false); return; }
+      listWifiPrinters()
+      .then((printers) => { if (active) setWifiReady(!!getWifiPrinter() && printers.some((p) => p.name === getWifiPrinter())); })
+      .catch(() => { if (active) setWifiReady(false); });
+    };
+    check();
+    const timer = setInterval(check, 30000);
+    window.addEventListener('wifi-printer-changed', check);
+    return () => { active = false; clearInterval(timer); window.removeEventListener('wifi-printer-changed', check); };
+  }, [mode]);
+  if (!wantKtp && !bt && mode !== 'bluetooth' && mode !== 'wifi') return null;
 
   const ktpOk = self || ktp.length > 0;
   const rows = [];
@@ -73,8 +89,10 @@ export function PrinterLamp({ className = '', testid = 'kiosk-printer-lamp' }) {
     detail: self ? 'Ingebouwde printer van dit toestel' : 'Geen KT-V520 online' });
   else if (wantKtp) [...ktp].sort((a, b) => a.name.localeCompare(b.name)).forEach((p, i) => rows.push({ key: i ? `ktp-${i}` : 'ktp',
     icon: Printer, label: p.name, ok: true, paper: p.paper, detail: 'KT-V520 · online' }));
-  if (bt || mode === 'bluetooth') rows.push({ key: 'bt', icon: Bluetooth, label: 'Bluetooth printer', ok: btReady,
+  if (mode !== 'wifi' && (bt || mode === 'bluetooth')) rows.push({ key: 'bt', icon: Bluetooth, label: 'Bluetooth printer', ok: btReady,
     detail: !bt ? 'Nog geen printer gekoppeld op dit toestel' : btReady ? `${bt.name} verbonden` : `${bt.name} niet bereikbaar` });
+  if (mode === 'wifi') rows.push({ key: 'wifi', icon: Printer, label: 'Wifi- of netwerkprinter', ok: wifiReady,
+    detail: wifiReady ? `${getWifiPrinter()} beschikbaar in Windows; fysieke status onbekend` : 'Printerhulp of gekozen Windows-printer niet bereikbaar' });
   const on = rows.some((r) => r.ok);
   const okRows = rows.filter((r) => r.ok);
   // Rood als geen printer werkt of het papier van de enige werkende printer leeg is; oranje bij bijna op.

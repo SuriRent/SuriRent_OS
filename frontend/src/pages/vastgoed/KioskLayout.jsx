@@ -59,8 +59,9 @@ import InvoiceForm from './admin/invoices/InvoiceForm';
 import { ModalHostContext } from '../../components/KeyboardSafeModal';
 import { kioskLiveBye } from '../../lib/kiosk-live';
 import { isKtpDevice, otherPrinters } from '../../lib/ktp-printer';
-import { btReady, printLinesBluetooth } from '../../lib/bt-printer';
+import { btReady, printLinesBluetooth, printerMode } from '../../lib/bt-printer';
 import { BtPrintButton } from '../../components/BtPrintButton';
+import { WifiPrintAlert, WifiPrintButton } from '../../components/WifiPrintButton';
 import { setIosStatusBar, useWhitePageBehindModal } from '../../lib/ios-status-bar';
 import useKeyboardOpen from '../../lib/use-keyboard-open';
 import useVisualViewportPosition from '../../lib/use-visual-viewport-position';
@@ -4009,6 +4010,7 @@ function ReceiptScreen({ payment, overview, onDone, posLayout = false }) {
     });
     if (!ok) openReceiptImage(payment.id);
   };
+  const wifiPrint = printerMode() === 'wifi' && !apkBridge();
 
   const receiptTenant = paymentOverviewAfter?.tenant || overview?.tenant || {};
   const receiptApartment = paymentOverviewAfter?.apartment || overview?.apartment || {};
@@ -4170,10 +4172,11 @@ function ReceiptScreen({ payment, overview, onDone, posLayout = false }) {
           <div className="flex items-start gap-2">
             {payment.id && (
               <div className="flex-1 min-w-0 empty:hidden" data-testid="receipt-ktp-print">
-                <KtpPrintButton log={{ id: payment.id, payment_id: payment.id }} onPrinted={noop} fetchPrinters autoSend />
+                <KtpPrintButton log={{ id: payment.id, payment_id: payment.id }} onPrinted={noop} fetchPrinters autoSend={!wifiPrint} />
               </div>
             )}
-            {payment.id && <BtPrintButton paymentId={payment.id} autoSend />}
+            {payment.id && !wifiPrint && <BtPrintButton paymentId={payment.id} autoSend />}
+            {payment.id && wifiPrint && <WifiPrintButton paymentId={payment.id} />}
             {isKtpDevice() && (
               <button onClick={manualPrint} type="button" data-testid="receipt-manual-print"
                 className="flex-1 h-10 bg-white hover:bg-slate-50 text-slate-700 text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 border-2 border-slate-200 transition-colors">
@@ -7027,6 +7030,11 @@ export default function KioskLayout() {
         }
       }
       try {
+        if (printerMode() === 'wifi' && !apkBridge()) {
+          const printed = await printTextLines(event.detail.lines, { receipt_type: 'financieel' });
+          if (!printed) console.warn('[kiosk-print] afsluitbon kon niet naar de wifi-printer worden gestuurd');
+          return;
+        }
         if (isKtpDevice()) {
           try { await printTextLines(event.detail.lines, { receipt_type: 'financieel' }); }
           catch (error) { console.warn('[kiosk-print] ingebouwde bonprinter mislukt:', error); }
@@ -7893,6 +7901,7 @@ export default function KioskLayout() {
     <div className="kiosk-fullscreen kiosk-white bg-white kiosk-ui" data-testid="kiosk-root" data-theme="ui"
       data-color-mode={colorMode} style={{ '--kiosk-orange-primary': orangePrimary }}>
       <KioskLiveStatus isAdmin={hasAdminAccess} onHome={step === 'select'} />
+      <WifiPrintAlert />
       {manualOpen && <KioskManual whiteBackground={colorMode === 'white'} onClose={() => setManualOpen(false)} />}
       {/* NFC SCAN TOAST — alleen op het apartement-picker scherm, en alleen
           zichtbaar wanneer er daadwerkelijk een scan-resultaat is (success of

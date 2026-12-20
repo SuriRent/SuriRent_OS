@@ -37,6 +37,12 @@
     },
     "files": [
       "main.js",
+      "wifi-printer-helper.js",
+      "bluetooth-printer.js",
+      "bluetooth-dialog.html",
+      "bluetooth-dialog.css",
+      "bluetooth-dialog.js",
+      "bluetooth-dialog-preload.js",
       "preload.js",
       "push-controller.js",
       "navigation.js",

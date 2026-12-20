@@ -3,6 +3,8 @@ import { Bluetooth, Loader2, Printer, Ban, Check } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { BtPrinterCard } from '../../../components/BtPrinterCard';
+import { WifiPrinterCard } from '../../../components/WifiPrinterCard';
+import { isWifiPrinterEnabled, setWifiPrinterEnabled } from '../../../lib/wifi-printer';
 
 const MODES = [
   { id: 'none', label: 'Geen bonprinter', desc: 'Bonnen alleen tonen; afdrukken via het gewone printvenster.', Icon: Ban },
@@ -26,6 +28,7 @@ export default function BonPrinter() {
   const [cfg, setCfg] = useState(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [wifiEnabled, setWifiEnabled] = useState(isWifiPrinterEnabled);
 
   const load = useCallback(async () => {
     try {
@@ -68,8 +71,16 @@ export default function BonPrinter() {
         ))}
         {err && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2" data-testid="bon-printer-error">{err}</p>}
       </div>
-      {cfg.printer_mode === 'bluetooth' && (
-        <div className="bg-white rounded-2xl border border-orange-100 p-5 space-y-4" data-testid="bon-printer-bluetooth">
+      <div className="bg-white rounded-2xl border border-orange-100 p-5 space-y-3">
+        <p className="font-black text-slate-900">Wifi- of netwerkprinter op deze computer</p>
+        <p className="text-sm text-slate-500">Deze keuze geldt alleen voor deze browser of Windows-app en verandert andere kiosks niet.</p>
+        <Choice active={wifiEnabled} onClick={() => { setWifiPrinterEnabled(!wifiEnabled); setWifiEnabled(!wifiEnabled); }} testid="bon-printer-mode-wifi">
+          <Printer className="w-5 h-5 text-[#FF5C00]" />
+          <span className="text-sm font-bold">{wifiEnabled ? 'Wifi-printer ingeschakeld' : 'Wifi-printer inschakelen'}</span>
+        </Choice>
+      </div>
+      {(cfg.printer_mode === 'bluetooth' || wifiEnabled) && (
+        <div className="bg-white rounded-2xl border border-orange-100 p-5 space-y-4" data-testid={`bon-printer-${wifiEnabled ? 'wifi' : 'bluetooth'}`}>
           <div>
             <p className="font-black text-slate-900">Papierbreedte</p>
             <div className="mt-2 inline-flex rounded-xl bg-slate-100 p-1" data-testid="bon-printer-width">
@@ -81,8 +92,10 @@ export default function BonPrinter() {
           </div>
           <div>
             <p className="font-black text-slate-900">Printer op dit toestel</p>
-            <p className="text-sm text-slate-500 mt-0.5 mb-3">Koppel op elk kiosk-toestel de printer die ernaast staat. Werkt met Bluetooth (BLE) bonprinters in Chrome/Edge op Android en Windows, en in de Android-app.</p>
-            <BtPrinterCard />
+            {!wifiEnabled ? <>
+              <p className="text-sm text-slate-500 mt-0.5 mb-3">Koppel op elk kiosk-toestel de printer die ernaast staat. Werkt met Bluetooth (BLE) bonprinters in Chrome/Edge op Android en Windows, en in de Android-app.</p>
+              <BtPrinterCard />
+            </> : <WifiPrinterCard />}
           </div>
         </div>
       )}

@@ -1,4 +1,5 @@
 import { getSavedPrinter, paperWidth, printLinesBluetooth, printerMode } from './bt-printer';
+import { printWifiLines } from './wifi-printer';
 
 // Kiosk-print helpers — window.print() met de bon in #bon (zie index.css
 // @media print). Fallback openReceiptImage() opent de JPG-versie.
@@ -54,6 +55,19 @@ export function apkPrintMessage(url, data) {
  * systeem-printvenster via PRINT_RECEIPT.
  */
 export async function printReceipt({ paymentId, apiGet, relay = true }) {
+  if (printerMode() === 'wifi' && !apkBridge()) {
+    try {
+      const { data } = await apiGet(`/kiosk/payments/${paymentId}/print-data`);
+      if (!Array.isArray(data?.lines)) throw new Error('Bongegevens zijn onvolledig.');
+      await printWifiLines(data.lines, paperWidth());
+      if (relay) window.dispatchEvent(new CustomEvent('kiosk-receipt-printed', { detail: { paymentId } }));
+      return true;
+    } catch (error) {
+      console.warn('[kiosk-print] Netwerkbonprinter mislukt:', error);
+      window.dispatchEvent(new CustomEvent('wifi-print-error', { detail: { message: error.message } }));
+      return false;
+    }
+  }
   // Meld de print aan het kiosk live-kanaal (beheerder-kiosk drukt mee af).
   if (relay) window.dispatchEvent(new CustomEvent('kiosk-receipt-printed', { detail: { paymentId } }));
   const bridge = apkBridge();
@@ -110,6 +124,15 @@ export async function printReceipt({ paymentId, apiGet, relay = true }) {
 /** Losse tekstbon (bijv. een notitie): APK, Bluetooth of printvenster. */
 export async function printTextLines(lines, extra = {}) {
   const data = { template: 'lines', receipt_type: 'financieel', size_mode: 'normal', paper_width: paperWidth(), ...extra, lines };
+  if (printerMode() === 'wifi' && !apkBridge()) {
+    try {
+      await printWifiLines(lines, data.paper_width);
+      return true;
+    } catch (error) {
+      window.dispatchEvent(new CustomEvent('wifi-print-error', { detail: { message: error.message } }));
+      throw error;
+    }
+  }
   const bridge = apkBridge();
   if (bridge) { bridge(JSON.stringify(apkPrintMessage('', data))); return true; }
   if (printerMode() === 'bluetooth' && getSavedPrinter()?.via === 'web') {
@@ -141,6 +164,18 @@ export async function printTextLines(lines, extra = {}) {
  */
 export async function printFinancialReceipt({ tenantId, apiGet }) {
   const base = process.env.REACT_APP_BACKEND_URL || window.location.origin;
+  if (printerMode() === 'wifi' && !apkBridge()) {
+    try {
+      const { data } = await apiGet(`/kiosk/tenants/${tenantId}/financial-print-data`);
+      if (!Array.isArray(data?.lines)) throw new Error('Bongegevens zijn onvolledig.');
+      await printWifiLines(data.lines, paperWidth());
+      return true;
+    } catch (error) {
+      console.warn('[kiosk-print] Financiële bon afdrukken mislukt:', error);
+      window.dispatchEvent(new CustomEvent('wifi-print-error', { detail: { message: error.message } }));
+      return false;
+    }
+  }
   const bridge = apkBridge();
   if (bridge) {
     let data = { tenant_id: tenantId };
