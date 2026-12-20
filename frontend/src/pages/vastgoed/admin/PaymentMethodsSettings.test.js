@@ -1,8 +1,9 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { PaymentMethodsSettings, RENDER } from './InstellingenHub';
+import InstellingenHub, { PaymentMethodsSettings, RENDER } from './InstellingenHub';
 import { api } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
+import { useLocation } from 'react-router-dom';
 
 jest.mock('react-router-dom', () => ({
   useLocation: jest.fn(), useNavigate: jest.fn(), useSearchParams: jest.fn(), Link: () => null,
@@ -152,6 +153,19 @@ test('beheer toont de uitgeschakelde productieconnector zonder een koppeling mog
   useAuth.mockReturnValue({ user: { id: 'user', role: 'admin', staff: true }, activeCompany: { id: 'company', limits: {} } });
   await act(async () => root.render(<PaymentMethodsSettings kiosk />));
   expect(host.querySelector('[data-testid="pos-live-settings"]')).toBeNull();
+});
+
+test('mobiele kioskinstellingen tonen de connectorvoorkeur zonder de gewone beheerweergave te veranderen', async () => {
+  const id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+  useLocation.mockReturnValue({ pathname: '/kiosk', hash: '' });
+  useAuth.mockReturnValue({ user: { id: 'user', role: 'admin' }, activeCompany: { id: 'company', limits: {} } });
+  configs['/settings/pos-connectors/availability'] = { enabled: false };
+  configs['/settings/pos-live-connectors/availability'] = { enabled: true, has_connectors: true };
+  configs['/settings/pos-live-connectors'] = [{ id, name: 'Kassa', status: 'active', online: false }];
+  await act(async () => root.render(<InstellingenHub embedded section="betaalmethoden" kioskContext />));
+  expect(host.querySelector('[data-testid="kiosk-connector-preference"]')).not.toBeNull();
+  await act(async () => root.render(<InstellingenHub embedded section="betaalmethoden" />));
+  expect(host.querySelector('[data-testid="kiosk-connector-preference"]')).toBeNull();
 });
 
 test('kioskbeheer toont de eenmalige connectorgegevens als productiebeheer beschikbaar is', async () => {

@@ -36,7 +36,7 @@ function WebsiteSettings() {
   );
 }
 
-export function PaymentMethodsSettings({ kiosk = false }) {
+export function PaymentMethodsSettings({ kiosk = false, kioskContext = false }) {
   const { activeCompany, activeCompanyId, user } = useAuth();
   const limits = activeCompany?.limits || {};
   const uni5payRef = useRef(null);
@@ -101,7 +101,7 @@ export function PaymentMethodsSettings({ kiosk = false }) {
         <>
           <PosConnectorSettings key={`simulation-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`} />
           <PosLiveConnectorSettings key={`live-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`}
-            showWhenUnavailable kiosk={kiosk}
+            showWhenUnavailable kiosk={kiosk || kioskContext}
             companyId={activeCompanyId && activeCompanyId !== activeCompany?.id ? null : activeCompany?.id} />
         </>
       )}
@@ -144,7 +144,7 @@ export const RENDER = {
   messente: () => <SettingsPage initialSection="messente" hideSubNav />,
   invoicing: () => <SettingsPage initialSection="invoicing" hideSubNav />,
   deposit: () => <SettingsPage initialSection="deposit" hideSubNav />,
-  betaalmethoden: (_visible, options) => <PaymentMethodsSettings kiosk={options?.kiosk} />,
+  betaalmethoden: (_visible, options) => <PaymentMethodsSettings kiosk={options?.kiosk} kioskContext={options?.kioskContext} />,
   stroom: (_visible, options) => <PowerSettings kiosk={options?.kiosk} />,
   bon: () => <SettingsPage initialSection="receipts" hideSubNav />,
   'bon-printer': () => <BonPrinter />,
@@ -155,7 +155,7 @@ export const RENDER = {
   domein: (_visible, options) => <SettingsPage initialSection="domain" hideSubNav kiosk={options?.kiosk} />,
 };
 
-export default function InstellingenHub({ embedded = false, section = null, visible = true }) {
+export default function InstellingenHub({ embedded = false, section = null, visible = true, kioskContext = false }) {
   const location = useLocation();
   const navigate = useBrandedNavigate();
   const { activeCompany } = useAuth();
@@ -211,7 +211,7 @@ export default function InstellingenHub({ embedded = false, section = null, visi
         </div>
       </div>
       <div className="min-w-0 w-full" data-testid={`instellingen-content-${current.id}`} key={current.id}>
-        {RENDER[current.id](visible, { embedded })}
+        {RENDER[current.id](visible, { embedded, kioskContext })}
       </div>
     </div>
   );
