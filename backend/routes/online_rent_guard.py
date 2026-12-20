@@ -1,0 +1,130 @@
+"""Coordinate direct online rent payments with other payment operations."""
+
+import logging
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from pymongo import ReadPreference
+from pymongo.write_concern import WriteConcern
+
+import pos_payment_dispatch
+from pos_connector_registry import valid_identifier
+from . import _deps
+
+log = logging.getLogger("uvicorn.error")
+_DURABLE = WriteConcern(w="majority", j=True, wtimeout=5000)
+
+
+async def _reject_coordinated_pos_operation(company_id: str, tenant_id: str, invoice_ids=None):
+    query = {
+        "company_id": company_id, "tenant_id": tenant_id,
+        "$or": [
+            {"state": {"$in": ["coordinated_not_dispatchable", "authorized_queued"]}},
+            {"invoice_reservation": {"$regex": "^pos-coordinated:"}},
+        ],
+    }
+    if invoice_ids:
+        query["obligation_id"] = {"$in": invoice_ids}
+    operation = await _deps.db.pos_terminal_operations.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+        query, {"_id": 1},
+    )
+    if operation is not None:
+        raise HTTPException(409, "Een POS-factuuropdracht vereist controle. Registreer of betaal niet opnieuw.")
+
+
+async def _reject_tenant_pos_history(company_id: str, tenant_id: str):
+    invoices = _deps.db.invoices.with_options(read_preference=ReadPreference.PRIMARY).find(
+        {"company_id": company_id, "tenant_id": tenant_id}, {"_id": 0, "id": 1},
+    )
+    invoice_ids = [invoice["id"] async for invoice in invoices if valid_identifier(invoice.get("id"))]
+    operations = _deps.db.pos_terminal_operations.with_options(read_preference=ReadPreference.PRIMARY).find({
+        "company_id": company_id,
+        "$or": [{"tenant_id": tenant_id}, {"obligation_id": {"$in": invoice_ids}}],
+    })
+    async for operation in operations:
+        if not await pos_payment_dispatch.safely_cancelled_invoice_operation(
+            _deps.db, operation=operation, company_id=company_id, tenant_id=tenant_id, invoice_ids=invoice_ids,
+        ):
+            raise HTTPException(409, "Een POS-opdracht vereist controle. Registreer of betaal niet opnieuw.")
+
+
+@asynccontextmanager
+async def _online_rent_start_claim(link, *, provider=None):
+    if provider is not None and provider not in ("uni5pay", "mope", "stripe"):
+        raise HTTPException(400, "De betaalprovider is ongeldig.")
+    tenants = _deps.db.tenants.with_options(write_concern=_DURABLE)
+    scope = {"id": link["tenant_id"], "company_id": link["company_id"]}
+    claim_id = f"online-rent:{uuid.uuid4()}"
+    claim = {"started": False}
+
+    async def release(*, require_match):
+        try:
+            result = await tenants.update_one(
+                {**scope, "online_rent_claim_id": claim_id},
+                {"$unset": {"online_rent_claim_id": "", "online_rent_claim_state": "",
+                            "online_rent_claim_started_at": "", "online_rent_claim_provider": ""}},
+            )
+        except Exception as error:
+            log.exception("Vrijgeven online huurreservering mislukt: %s", link["tenant_id"])
+            raise HTTPException(502, "De online betaling vereist controle. Betaal niet opnieuw.") from error
+        if require_match and not result.matched_count:
+            raise HTTPException(502, "De online betaling vereist controle. Betaal niet opnieuw.")
+
+    try:
+        fields = {"online_rent_claim_id": claim_id, "online_rent_claim_state": "processing",
+                  "online_rent_claim_started_at": datetime.now(timezone.utc).isoformat()}
+        if provider is not None:
+            fields["online_rent_claim_provider"] = provider
+        acquired = await tenants.update_one(
+            {**scope, "online_rent_claim_id": {"$exists": False}, "cash_rent_claim_id": {"$exists": False}},
+            {"$set": fields, **({"$unset": {"online_rent_claim_provider": ""}} if provider is None else {})},
+        )
+        if not acquired.matched_count:
+            raise HTTPException(409, "Een contante of online huurbetaling loopt of vereist controle.")
+    except BaseException:
+        await release(require_match=False)
+        raise
+    try:
+        await _reject_coordinated_pos_operation(link["company_id"], link["tenant_id"])
+        await _reject_tenant_pos_history(link["company_id"], link["tenant_id"])
+        reserved = await _deps.db.invoices.with_options(read_preference=ReadPreference.PRIMARY).find_one({
+            "company_id": link["company_id"], "tenant_id": link["tenant_id"],
+            "rent_checkout_reservation": {"$regex": "^pos-(?:preparation|coordinated):"},
+        }, {"_id": 0, "id": 1})
+        if reserved is not None:
+            raise HTTPException(409, "Een pinbetaling wordt voorbereid of vereist controle. Betaal niet opnieuw.")
+        yield claim
+    except BaseException:
+        if not claim["started"]:
+            await release(require_match=True)
+        else:
+            try:
+                marked = await tenants.update_one(
+                    {**scope, "online_rent_claim_id": claim_id},
+                    {"$set": {"online_rent_claim_state": "review"}},
+                )
+                if not marked.matched_count:
+                    raise RuntimeError("Online huurreservering ontbreekt")
+            except Exception as mark_error:
+                log.exception("Markeren online huurreservering mislukt: %s", link["tenant_id"])
+                raise HTTPException(502, "De online betaling vereist controle. Betaal niet opnieuw.") from mark_error
+        raise
+    else:
+        await release(require_match=True)
+
+
+async def _start_direct_provider(company_id, tenant_id, provider, start):
+    async with _online_rent_start_claim({"company_id": company_id, "tenant_id": tenant_id}, provider=provider) as claim:
+        def mark_started():
+            claim["started"] = True
+
+        try:
+            return await start(mark_started)
+        except Exception as error:
+            if claim["started"]:
+                raise HTTPException(
+                    502, "Het starten van de betaling is niet bevestigd. Betaal niet opnieuw en neem contact op met uw beheerder.",
+                ) from error
+            raise

@@ -21,6 +21,7 @@ from pymongo.errors import DuplicateKeyError
 
 import payment_audit
 from . import _deps, company_mope as mope, company_stripe as cards, company_uni5pay as uni5pay
+from .online_rent_guard import _start_direct_provider
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
