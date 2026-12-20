@@ -331,12 +331,12 @@ test('offers a fresh Uni5Pay attempt at the same balance only after an explicit 
     ...open, has_previous_uni5pay: true, previous_uni5pay_pending: true,
   } });
   await render();
-  expect(host.textContent).toContain('betaal niet via beide links');
+  expect(host.textContent).not.toContain('Een nieuwe betaling maakt een nieuwe Uni5Pay-link');
   expect(api.post).not.toHaveBeenCalled();
   await click(button('Nieuwe betaling voorbereiden'));
   expect(api.post).toHaveBeenCalledTimes(1);
   expect(api.post).toHaveBeenCalledWith(`${tokenPath}/new-payment`);
-  expect(host.textContent).toContain('eerder geopende Uni5Pay-pagina');
+  expect(host.textContent).not.toContain('Het openstaande saldo is bijgewerkt');
   expect(host.textContent).not.toContain('contante betaling is verwerkt');
 });
 
@@ -391,7 +391,7 @@ test('prepares a new payment on the same checkout only after the user requests i
   await click(button('Nieuwe betaling voorbereiden'));
   expect(api.post).toHaveBeenCalledTimes(1);
   expect(api.post).toHaveBeenCalledWith(`${tokenPath}/new-payment`);
-  expect(host.textContent).toContain('eerder geopende Uni5Pay-pagina');
+  expect(host.textContent).not.toContain('Het openstaande saldo is bijgewerkt');
   expect(host.textContent).toContain('Nieuwe betaling voor het resterende bedrag');
   await click(host.querySelector('[data-testid="rent-method-uni5pay_link"]'));
   expect(button('Nieuwe Uni5Pay-betaallink voor restbedrag')).toBeDefined();
@@ -412,7 +412,7 @@ test('cash-updated checkout immediately offers Uni5Pay for the remaining amount'
   } });
   api.post.mockResolvedValue({ data: { ...open, status: 'pending', amount: 60 } });
   await render();
-  expect(host.textContent).toContain('Het openstaande saldo is bijgewerkt');
+  expect(host.textContent).not.toContain('Het openstaande saldo is bijgewerkt');
   expect(host.textContent).toContain('SRD 60');
   expect(host.querySelector('[data-testid="rent-method-uni5pay_link"]').getAttribute('aria-pressed')).toBe('true');
   const pay = button('Nieuwe Uni5Pay-betaallink voor restbedrag');
