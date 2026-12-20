@@ -1,12 +1,46 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EditableProvider } from '../../lib/landing-editable';
-import { KioskSection } from './MarketingLandingV2';
+import { KioskSection, PosSection } from './MarketingLandingV2';
 
 jest.mock('react-router-dom', () => ({
   useLocation: () => ({ pathname: '/', search: '', hash: '' }),
   useNavigate: () => jest.fn(),
 }));
+
+test('introduces Smart POS and the connector with links for more information', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EditableProvider initialContent={{}}><PosSection /></EditableProvider>));
+    const section = host.querySelector('#pos');
+    expect(section.textContent).toContain('Uni5Pay+ Smart POS');
+    expect(section.textContent).toContain('SuriRent POS Connector');
+    expect(section.textContent).toContain('waarmee uw klanten met een betaalkaart of mobiele telefoon kunnen betalen');
+    expect(section.textContent).toContain('2G, 3G, 4G, wifi en bluetooth');
+    expect(section.textContent).toContain('bedoeld als schakel tussen de SuriRent-kiosk en een lokale betaalterminal');
+    expect(section.textContent).toContain('betaalopdrachten vanuit de kiosk naar de terminal');
+    expect(section.textContent).toContain('Windows-app koppelt u aan SuriRent Cloud');
+    expect(section.textContent).toContain('op de achtergrond actief laten');
+    expect(section.textContent).toContain('bedrijfsvergunning en KKF-inschrijving');
+    expect(section.textContent).not.toContain('nog niet beschikbaar');
+    const images = [...section.querySelectorAll('img')];
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([
+      '/marketing/uni5pay-smart-pos.png',
+      '/marketing/surirent-pos-connector-cloud.png',
+    ]);
+    expect(section.querySelector('[data-testid="pos-terminal-image"] img')).toBe(images[0]);
+    expect(section.querySelector('[data-testid="pos-connector-image"] img')).toBe(images[1]);
+    expect(section.querySelector('[data-testid="pos-connector-image"]').textContent).toContain('Voorbeeldweergave van de cloudverbinding');
+    expect(section.querySelector('a[href="/contact"]')).not.toBeNull();
+    expect(section.querySelector('a[href="https://uni5pay.sr/registratie"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
 
 test('shows editable management kiosk screenshots instead of saved self-service content', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
