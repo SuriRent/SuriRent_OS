@@ -123,6 +123,9 @@ export default function RentCheckout() {
       try {
         const { data: current } = await api.get(endpoint, noCache);
         setData(current);
+        if (current.status === 'review' && current.can_start_new_payment) {
+          setError('De start van de betaling is niet bevestigd. Controleer of u al betaald heeft; u kunt een nieuwe betaling voorbereiden.');
+        }
       }
       catch (reloadError) { setError(formatError(reloadError, 'De betaalstatus kon niet worden opgehaald.')); }
     } finally { setBusy(false); }

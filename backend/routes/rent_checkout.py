@@ -1564,7 +1564,7 @@ async def _foreign_reservations(link: dict, invoice_ids: list[str]) -> list[str]
         return []
     allowed = {link.get("attempt_id") or link["id"]}
     allowed.update(item.get("reservation_id") for item in link.get("superseded_attempts", [])
-                   if item.get("status") == "pending")
+                   if item.get("status") in {"pending", "review"})
     rows = await _deps.db.invoices.find(
         {"id": {"$in": invoice_ids}, "company_id": link["company_id"], "tenant_id": link["tenant_id"]},
         {"_id": 0, "rent_checkout_reservation": 1},
@@ -1714,50 +1714,70 @@ async def _transfer_expired_uni5pay(link: dict, reservation: str) -> dict | None
 
 
 def _replaceable_uni5pay_review(link: dict) -> bool:
-    return (link.get("status") == "review"
-            and link.get("review_reason") == "uni5pay_finality_unconfirmed"
-            and link.get("method") == "uni5pay_link"
-            and link.get("kind") not in {"restschuld", "termijnen"}
-            and bool(link.get("provider_id")) and bool(link.get("amount_cents")))
+    if (link.get("status") != "review" or link.get("method") != "uni5pay_link"
+            or link.get("kind") in {"restschuld", "termijnen"} or not link.get("amount_cents")):
+        return False
+    if link.get("review_reason") == "uni5pay_finality_unconfirmed":
+        return bool(link.get("provider_id"))
+    return (link.get("review_reason") in {None, "provider_start_unconfirmed"}
+            and not link.get("provider_id") and bool(link.get("attempt_id"))
+            and bool(link.get("selected_invoice_ids")))
 
 
 async def _retire_uni5pay_attempt(link: dict, expected_status: str, *, require_active_link: bool = False):
+    uncertain_start = expected_status == "review" and _replaceable_uni5pay_review(link) and not link.get("provider_id")
     if (link.get("method") != "uni5pay_link" or link.get("kind") in {"restschuld", "termijnen"}
-            or not link.get("provider_id") or not link.get("amount_cents")):
+            or (not link.get("provider_id") and not uncertain_start) or not link.get("amount_cents")):
         raise HTTPException(409, "Het online betaalverzoek kan niet veilig worden afgesloten.")
     previous = {key: link.get(key) for key in (
         "attempt_id", "provider_id", "method", "amount_cents", "currency",
-        "selected_invoice_ids", "invoice_snapshot",
+        "selected_invoice_ids", "invoice_snapshot", "provider_order_no",
     )}
     previous["selected_invoice_ids"] = link.get("selected_invoice_ids") or link["invoice_ids"]
     previous["reservation_id"] = link.get("attempt_id") or link["id"]
     if expected_status == "review":
         if not _replaceable_uni5pay_review(link):
             raise HTTPException(409, "Het online betaalverzoek vereist controle.")
-        previous["review_reason"] = link["review_reason"]
+        previous["review_reason"] = link.get("review_reason") or "provider_start_unconfirmed"
     if link.get("legacy_initiator"):
         previous["source_checkout_id"] = link["legacy_initiator"]
-    previous["status"] = "pending"
+    previous["status"] = "review" if uncertain_start else "pending"
     previous["closed_at"] = _now()
     query = {"id": link["id"], "company_id": link["company_id"], "status": expected_status,
-             "attempt_id": link.get("attempt_id"), "provider_id": link["provider_id"],
+             "attempt_id": link.get("attempt_id"), "provider_id": link.get("provider_id"),
              "currency": link["currency"]}
     if expected_status == "review":
         query.update({
-            "tenant_id": link["tenant_id"], "review_reason": "uni5pay_finality_unconfirmed",
+            "tenant_id": link["tenant_id"], "review_reason": link.get("review_reason"),
             "amount_cents": link["amount_cents"], "selected_invoice_ids": link.get("selected_invoice_ids"),
             "superseded_attempts": link.get("superseded_attempts"),
             "superseded_pending": link.get("superseded_pending"),
             "legacy_initiator": link.get("legacy_initiator"),
+            "provider_order_no": link.get("provider_order_no"),
         })
     if require_active_link:
         query["revoked_at"] = {"$exists": False}
+    if uncertain_start:
+        await _deps.db.online_rent_review_history.with_options(write_concern=_CASH_INVOICE_WRITE_CONCERN).update_one(
+            {"_id": {"company_id": link["company_id"], "tenant_id": link["tenant_id"],
+                     "claim_id": f"checkout-attempt:{link['attempt_id']}"}},
+            {"$setOnInsert": {
+                "id": str(uuid.uuid4()), "company_id": link["company_id"], "tenant_id": link["tenant_id"],
+                "provider": "uni5pay", "method": "uni5pay_link",
+                "provider_reference": link.get("provider_order_no"),
+                "amount_cents": link["amount_cents"], "currency": link["currency"],
+                "started_at": link.get("attempted_at"), "archived_at": _now(),
+            }},
+            upsert=True,
+        )
     claimed = await _deps.db.rent_checkouts.update_one(
         query,
-        {"$set": {"status": "retiring", "attempted_at": _now(), "superseded_pending": True,
+        {"$set": {"status": "retiring", "attempted_at": _now(),
+                  "superseded_pending": bool(link.get("superseded_pending")) if uncertain_start else True,
                   "superseded_reservations_released": False},
          "$push": {"superseded_attempts": previous},
-         "$unset": {"provider_id": "", "payment": "", "last_checked": "", "review_reason": ""}},
+         "$unset": {"provider_id": "", "payment": "", "last_checked": "", "review_reason": "",
+                    "provider_order_no": ""}},
     )
     if not claimed.modified_count:
         raise HTTPException(409, "Het betaalverzoek is gewijzigd. Controleer de status opnieuw.")
@@ -1788,7 +1808,7 @@ async def _superseded_provider_tx(link: dict, attempt: dict):
         if not key:
             raise HTTPException(502, "De Uni5Pay-sleutel voor deze betaling ontbreekt.")
         verification_tx = {**tx, "method": tx.get("provider_method", tx["method"])}
-        status = await uni5pay.provider._verified_provider_status(verification_tx, key)
+        status = await uni5pay._verified_company_status(verification_tx, key)
         if status == "paid":
             await _deps.db.kiosk_uni5pay_payments.update_one(
                 {"id": tx["id"], "company_id": link["company_id"], "tenant_id": link["tenant_id"]},
@@ -2454,7 +2474,9 @@ async def _summary(link: dict):
             if not can_start_new:
                 can_start_new = any(option.get("available") and option.get("amount", 0) > 0
                                     for option in result.get("currency_options", []))
-            result["can_start_new_payment"] = can_start_new and bool(link.get("provider_id"))
+            result["can_start_new_payment"] = can_start_new and (
+                bool(link.get("provider_id")) or _replaceable_uni5pay_review(link)
+            )
     if link["status"] == "pending" and link.get("payment"):
         result["payment"] = (
             {key: value for key, value in link["payment"].items() if key not in {"url", "redirect_url"}}
@@ -2756,7 +2778,12 @@ async def _start_payment_for_link(token: str, body: StartIn, link: dict, *, lega
     if link["status"] != "open":
         return await _start_payment_for_link_impl(token, body, link, legacy_source=legacy_source)
     provider = {"mope": "mope", "uni5pay_link": "uni5pay", "creditcard": "stripe", "ideal": "stripe"}.get(body.method)
-    async with _online_rent_start_claim(link, provider=provider) as claim:
+    invoice_ids = None
+    if link.get("kind") not in {"restschuld", "termijnen"}:
+        invoice_ids = body.invoice_ids
+        if invoice_ids is None:
+            invoice_ids = (legacy_source or link).get("invoice_ids")
+    async with _online_rent_start_claim(link, provider=provider, invoice_ids=invoice_ids) as claim:
         return await _start_payment_for_link_impl(token, body, link, legacy_source=legacy_source, online_claim=claim)
 
 
@@ -2811,6 +2838,8 @@ async def _start_payment_for_link_impl(token: str, body: StartIn, link: dict, *,
     if foreign:
         transferred_any = False
         for reservation in foreign:
+            if reservation.startswith(("pos-preparation:", "pos-coordinated:")):
+                continue
             transferred = await _transfer_expired_uni5pay(link, reservation)
             if transferred:
                 link = transferred
@@ -2899,11 +2928,14 @@ async def _start_payment_for_link_impl(token: str, body: StartIn, link: dict, *,
             )
             raise HTTPException(409, "De restschuld is gewijzigd of er loopt al een betaling. Betaal niet opnieuw.")
     reserved_rows = []
+    pos_invoice_ids = set((online_claim or {}).get("pos_invoice_ids", []))
     for row in rows:
         if row["remaining_amount"] <= 0:
             continue
+        if row["id"] in pos_invoice_ids:
+            continue
         previous_reservations = [item["reservation_id"] for item in link.get("superseded_attempts", [])
-                                 if item.get("status") == "pending" and item.get("reservation_id")]
+                                 if item.get("status") in {"pending", "review"} and item.get("reservation_id")]
         reserved = await _deps.db.invoices.find_one_and_update(
             {"id": row["id"], "company_id": link["company_id"], "tenant_id": link["tenant_id"],
              "$or": [{"rent_checkout_reservation": {"$exists": False}},
@@ -2911,6 +2943,18 @@ async def _start_payment_for_link_impl(token: str, body: StartIn, link: dict, *,
             {"$set": {"rent_checkout_reservation": attempt_id}},
         )
         if not reserved:
+            current_invoice = await _deps.db.invoices.find_one(
+                {"id": row["id"], "company_id": link["company_id"], "tenant_id": link["tenant_id"]},
+                {"_id": 0, "rent_checkout_reservation": 1},
+            )
+            current_reservation = (current_invoice or {}).get("rent_checkout_reservation")
+            if isinstance(current_reservation, str) and current_reservation.startswith(
+                ("pos-preparation:", "pos-coordinated:"),
+            ):
+                pos_invoice_ids.add(row["id"])
+                if online_claim is not None:
+                    online_claim["pos_invoice_ids"] = sorted(pos_invoice_ids)
+                continue
             await _restore_start_reservations(link, reserved_rows)
             await _deps.db.rent_checkouts.update_one(
                 {"id": link["id"], "status": "creating", "attempt_id": attempt_id}, {"$set": {"status": "open"}},
@@ -2941,8 +2985,21 @@ async def _start_payment_for_link_impl(token: str, body: StartIn, link: dict, *,
             provider_id = data["payment_id"]
             payment = {"url": data["url"]}
         elif body.method == "uni5pay_link":
+            request_options = {"return_url": return_url}
+            if not debt and not installments:
+                order_no = uni5pay.provider._merchant_order_no()
+                saved_order = await _deps.db.rent_checkouts.with_options(
+                    write_concern=_CASH_INVOICE_WRITE_CONCERN,
+                ).update_one(
+                    {"id": link["id"], "company_id": cid, "tenant_id": tid,
+                     "status": "creating", "attempt_id": attempt_id},
+                    {"$set": {"provider_order_no": order_no}},
+                )
+                if not saved_order.matched_count:
+                    raise HTTPException(409, "De betaalpoging is gewijzigd.")
+                request_options["order_no"] = order_no
             data = await uni5pay._create_request(
-                uni5pay.PaymentRequestIn(tenant_id=tid, method="link", amount=amount), cid, tid, return_url=return_url,
+                uni5pay.PaymentRequestIn(tenant_id=tid, method="link", amount=amount), cid, tid, **request_options,
             )
             provider_id = data["id"]
             payment = {"url": data["payment_link"], "mode": data.get("mode")}
@@ -2957,6 +3014,8 @@ async def _start_payment_for_link_impl(token: str, body: StartIn, link: dict, *,
             )}
         updates = {"status": "pending", "provider_id": provider_id, "payment": payment,
                    "invoice_snapshot": _invoice_summary(rows)}
+        if pos_invoice_ids:
+            updates["pos_invoice_ids"] = sorted(pos_invoice_ids)
         if installments:
             updates["installment_snapshot"] = installment_rows
             updates["installment_invoice_snapshot"] = installment_balances
@@ -2976,10 +3035,19 @@ async def _start_payment_for_link_impl(token: str, body: StartIn, link: dict, *,
         return await _summary({**link, "method": body.method, "amount_cents": cents, "attempt_id": attempt_id,
                                "selected_invoice_ids": selected_ids, **updates})
     except Exception:
+        review_update = {"status": "review"}
+        if body.method == "uni5pay_link" and not debt and not installments:
+            review_update["review_reason"] = "provider_start_unconfirmed"
         await _deps.db.rent_checkouts.update_one(
-            {"id": link["id"], "status": "creating", "attempt_id": attempt_id}, {"$set": {"status": "review"}},
+            {"id": link["id"], "status": "creating", "attempt_id": attempt_id},
+            {"$set": review_update},
         )
         log.exception("Aanmaken huurbetaling niet bevestigd: checkout %s", link["id"])
+        if body.method == "uni5pay_link" and not debt and not installments:
+            raise HTTPException(
+                502, "De start van de betaling is niet bevestigd. De eerdere poging blijft bewaard; "
+                     "u kunt een nieuwe betaling voorbereiden. Controleer eerst of u al betaald heeft.",
+            )
         raise HTTPException(502, "Het starten van de betaling is niet bevestigd. Start geen tweede betaling en neem contact op met uw verhuurder.")
 
 

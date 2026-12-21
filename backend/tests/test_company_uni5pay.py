@@ -33,6 +33,8 @@ def store(monkeypatch):
         for cid in ("company-a", "company-b")
     }
     transactions = []
+    cooldowns = {}
+    attempts = {}
 
     async def save_config(query, update, **kwargs):
         configs.setdefault(query["company_id"], {}).update(update["$set"])
@@ -57,6 +59,30 @@ def store(monkeypatch):
                 return previous
         return None
 
+    async def find_cooldown(query, *args):
+        key = query["_id"]
+        return copy.deepcopy(cooldowns.get((key["company_id"], key["mode"])))
+
+    async def update_cooldown(query, update, **kwargs):
+        key = query["_id"]
+        scope = (key["company_id"], key["mode"])
+        current = cooldowns.setdefault(scope, {"_id": copy.deepcopy(key), "retry_after": 0})
+        current["retry_after"] = max(current["retry_after"], update["$max"]["retry_after"])
+        return SimpleNamespace(matched_count=1)
+
+    async def insert_attempt(row):
+        attempts[row["_id"]] = copy.deepcopy(row)
+
+    async def update_attempt(query, update, **kwargs):
+        row = attempts.get(query["_id"])
+        if not row or any(row.get(key) != value for key, value in query.items()):
+            return SimpleNamespace(matched_count=0)
+        row.update(update.get("$set", {}))
+        return SimpleNamespace(matched_count=1)
+
+    attempts_collection = SimpleNamespace(insert_one=AsyncMock(side_effect=insert_attempt),
+                                          update_one=AsyncMock(side_effect=update_attempt))
+    attempts_collection.with_options = lambda **kwargs: attempts_collection
     db = SimpleNamespace(
         company_settings=SimpleNamespace(
             find_one=AsyncMock(side_effect=lambda q, *args: copy.deepcopy(configs.get(q["company_id"]))),
@@ -70,7 +96,12 @@ def store(monkeypatch):
             find_one=AsyncMock(side_effect=find_tx), update_one=AsyncMock(side_effect=update_tx),
             find_one_and_update=AsyncMock(side_effect=consume),
         ),
+        uni5pay_status_cooldowns=SimpleNamespace(
+            find_one=AsyncMock(side_effect=find_cooldown), update_one=AsyncMock(side_effect=update_cooldown),
+        ),
+        direct_rent_provider_attempts=attempts_collection,
     )
+    db.kiosk_uni5pay_payments.with_options = lambda **kwargs: db.kiosk_uni5pay_payments
     monkeypatch.setattr(_deps, "db", db)
     monkeypatch.setattr(_deps, "company_id_of", lambda user: user.get("company_id"))
     monkeypatch.setattr(_deps, "require_plan_feature", AsyncMock())
@@ -87,7 +118,58 @@ def store(monkeypatch):
     monkeypatch.setattr(payments.provider, "_provider_post", provider)
     hosted = AsyncMock(return_value=("000201fixture", "uni5pay+://payment?qrcode=000201fixture"))
     monkeypatch.setattr(payments.provider, "_hosted_payment_qr", hosted)
-    return SimpleNamespace(db=db, configs=configs, transactions=transactions, provider=provider, hosted=hosted)
+    return SimpleNamespace(db=db, configs=configs, transactions=transactions, provider=provider, hosted=hosted,
+                           cooldowns=cooldowns)
+
+
+def test_rate_limit_defers_only_company_status_checks_not_new_attempts(store):
+    async def scenario():
+        body_a = payments.PaymentRequestIn(amount=10, method="link", tenant_id="company-a-tenant")
+        body_b = payments.PaymentRequestIn(amount=10, method="link", tenant_id="company-b-tenant")
+        first = await payments._create_request(body_a, "company-a", "company-a-tenant")
+        other = await payments._create_request(body_b, "company-b", "company-b-tenant")
+        calls = []
+
+        async def provider_request(path, key, payload):
+            calls.append((path, key))
+            if path == "qrcode_online":
+                return {"id": "new-link", "paymentLink": "https://payment.uni5pay.sr/pay/new"}
+            if key == "company-a-test-api-key" and len([item for item in calls if item[0] != "qrcode_online"]) == 1:
+                raise payments.provider.ProviderRateLimited("HTTP 429", 60)
+            return {"id": "link-id", "status": "PAID", "amount": "10.00", "currency": "968"}
+
+        store.provider.side_effect = provider_request
+        with pytest.raises(payments.provider.ProviderRateLimited):
+            await payments._get_payment(first["id"], "company-a")
+        with pytest.raises(payments.provider.ProviderRateLimited):
+            await payments._get_payment(first["id"], "company-a")
+        assert len(calls) == 1
+        assert (await payments._get_payment(other["id"], "company-b"))["status"] == "paid"
+        assert (await payments._create_request(body_a, "company-a", "company-a-tenant"))["status"] == "pending"
+        store.cooldowns[("company-a", "test")]["retry_after"] = 0
+        assert (await payments._get_payment(first["id"], "company-a"))["status"] == "paid"
+        assert [path for path, _ in calls].count("transaction_verify_link") == 3
+
+    asyncio.run(scenario())
+
+
+def test_rate_limited_start_does_not_prevent_a_new_start(store):
+    async def scenario():
+        body = payments.PaymentRequestIn(amount=10, method="link", tenant_id="company-a-tenant")
+        store.provider.side_effect = [
+            payments.provider.ProviderRateLimited("HTTP 429", 60),
+            {"id": "new-link", "paymentLink": "https://payment.uni5pay.sr/pay/new"},
+        ]
+        with pytest.raises(payments.provider.ProviderRateLimited):
+            await payments._create_request(body, "company-a", "company-a-tenant")
+        assert ("company-a", "test") in store.cooldowns
+        result = await payments._create_request(body, "company-a", "company-a-tenant")
+        with pytest.raises(payments.provider.ProviderRateLimited):
+            await payments._get_payment(result["id"], "company-a")
+        assert store.provider.await_count == 2
+        assert store.transactions[0]["status"] == "pending"
+
+    asyncio.run(scenario())
 
 
 def test_company_keys_are_encrypted_masked_and_blank_updates_preserve_them(store):
