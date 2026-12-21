@@ -33,6 +33,14 @@ setting trusts only requests passing through the Compose `web` service and the
 It requires the Coolify edge proxy to discard client-supplied forwarding
 headers. The connector is disabled by default; enabling it does not enable
 kiosk payment dispatch. Use an installer configured for the same environment.
+Enable `ENABLE_POS_LIVE_UNVERIFIED_REPORT=1` only when terminal reports are
+intentionally accepted. A reported invoice success is not payment evidence and
+never marks an invoice paid automatically. For a coordinated invoice, the
+backend atomically releases its reservation and creates a linked PIN payment
+with `pending_approval`; an authorized administrator must independently verify
+the terminal receipt and provider record before approving it. If the result
+cannot be verified, leave it pending and investigate rather than retrying the
+payment.
 
 For Firebase notifications on Android and Windows, set `FCM_PROJECT_ID` to the
 Firebase project ID and `FCM_SERVICE_ACCOUNT_B64` to the base64-encoded

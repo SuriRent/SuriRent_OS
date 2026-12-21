@@ -111,7 +111,8 @@ async def admin_operation_snapshot(db, *, company_id, connector_id, after=None):
     rows = await db.pos_terminal_operations.find(
         query,
         {"_id": 1, "company_id": 1, "connector_id": 1, "mode": 1, "obligation_kind": 1,
-         "obligation_id": 1, "transaction_id": 1, "amount_cents": 1, "currency": 1, "state": 1},
+         "obligation_id": 1, "transaction_id": 1, "amount_cents": 1, "currency": 1, "state": 1,
+         "terminal_report": 1, "manual_review_payment_id": 1},
     ).sort("_id", 1).limit(_RECOVERY_CANDIDATE_LIMIT + 1).to_list(_RECOVERY_CANDIDATE_LIMIT + 1)
     operations = []
     transaction_ids = set()
@@ -126,12 +127,26 @@ async def admin_operation_snapshot(db, *, company_id, connector_id, after=None):
                 or isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
                 or not isinstance(row.get("currency"), str) or row.get("currency") not in _CURRENCIES
                 or row.get("state") not in ("queued", "dispatched", "review",
-                                            "coordinated_not_dispatchable", "cancelled_not_dispatchable")):
+                                            "coordinated_not_dispatchable", "cancelled_not_dispatchable")
+                or ("terminal_report" in row and (
+                    not isinstance(row["terminal_report"], str) or row["terminal_report"] not in _REPORTS
+                    or (row["terminal_report"] == "unverified_terminal_pending" and row["state"] != "dispatched")
+                    or (row["terminal_report"] != "unverified_terminal_pending" and row["state"] != "review")
+                ))
+                or ("manual_review_payment_id" in row
+                    and (row.get("state") != "review" or row.get("terminal_report") != "unverified_terminal_success"
+                         or not isinstance(row["manual_review_payment_id"], str)
+                         or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", row["manual_review_payment_id"])))):
             raise HTTPException(409, "Een POS-opdracht vereist handmatige controle. Start geen nieuwe betaling.")
         transaction_ids.add(transaction_id)
-        operations.append({key: row[key] for key in (
+        item = {key: row[key] for key in (
             "obligation_kind", "obligation_id", "transaction_id", "amount_cents", "currency", "state",
-        )})
+        )}
+        if "terminal_report" in row:
+            item["terminal_report"] = row["terminal_report"]
+        if "manual_review_payment_id" in row:
+            item["manual_review_payment_id"] = row["manual_review_payment_id"]
+        operations.append(item)
     truncated = len(rows) > _RECOVERY_CANDIDATE_LIMIT
     return {"operations": operations, "truncated": truncated,
             "next_cursor": rows[_RECOVERY_CANDIDATE_LIMIT - 1]["_id"] if truncated else None}

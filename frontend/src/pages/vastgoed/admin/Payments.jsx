@@ -122,6 +122,7 @@ function PendingPaymentCard({ p, onApprove }) {
         </div>
         <p className="text-slate-500 font-semibold truncate text-[11px] mt-0.5">
           Door <span className="text-slate-700 font-bold">{p.kiosk_employee_name || 'Kiosk'}</span> · {METHOD_LABELS[p.method] || p.method}
+          {p.pos_terminal_operation_id && ` · POS ${p.pos_terminal_operation_id}`}
         </p>
         <p className="font-black text-amber-700 tracking-tight mt-0.5 text-[15px]">
           {p.currency} {fmtAmountWhole(p.amount)}
@@ -184,7 +185,10 @@ export function ApprovePaymentSheet({ payment, onCancel, onApproved, modalClassN
           <DetailRow label="Huurder" value={<span className="font-bold text-slate-900">{payment.tenant_name}</span>} />
           <DetailRow label="Bedrag" value={<span className="font-bold text-slate-900">{payment.currency} {fmtAmountWhole(payment.amount)}</span>} />
           <DetailRow label="Methode" value={METHOD_LABELS[payment.method] || payment.method} />
-          <DetailRow label="Ontvangen door" value={payment.kiosk_employee_name || '—'} />
+          <DetailRow label="Ontvangen door" value={payment.received_by || payment.kiosk_employee_name || '—'} />
+          {payment.pos_terminal_operation_id && (
+            <DetailRow label="POS-transactiereferentie" value={payment.pos_terminal_operation_id} />
+          )}
           {payment.method === 'bank' && (
             <>
               <DetailRow label="Land"
@@ -220,6 +224,11 @@ export function ApprovePaymentSheet({ payment, onCancel, onApproved, modalClassN
         {payment.method === 'pin' && (
           <div role="alert" data-testid="approve-pin-warning" className="rounded-2xl p-3 mb-4 border border-amber-200 bg-amber-50 text-sm text-amber-900">
             Deze PIN-melding is geen betaalbevestiging. Controleer zelfstandig of het geld is ontvangen voordat u goedkeurt.
+          </div>
+        )}
+        {payment.note && (
+          <div data-testid="approve-payment-note" className="rounded-2xl p-3 mb-4 border border-slate-200 bg-slate-50 text-sm text-slate-700">
+            {payment.note}
           </div>
         )}
         {payment.method === 'bank' && payment.ocr_status && (
