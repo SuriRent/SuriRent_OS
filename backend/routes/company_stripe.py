@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import secrets
 from typing import Callable, Literal, Optional
+from uuid import uuid4
 
 import stripe
+import direct_rent_attempts
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from . import _deps
 from .saas_stripe import _mask, _to_eur_cents
+from .company_mope import _amount_to_cents
 
 router = APIRouter()
 ADMIN_ROLES = ("admin", "owner", "superadmin")
@@ -119,6 +122,7 @@ class KioskIntentIn(BaseModel):
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
     method: Literal["card", "ideal"]
     origin: Optional[str] = None
+    booking_intent: Optional[direct_rent_attempts.BookingIntent] = None
 
 
 async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[str] = None,
@@ -141,7 +145,16 @@ async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[
                 "original": f"{body.currency} {body.amount}"}
     if deposit_checkout_id:
         metadata.update({"source": "surirent_deposit", "deposit_checkout_id": deposit_checkout_id})
+    attempt_id = None
     if before_provider_request is not None:
+        reference = str(uuid4())
+        attempt_id = await direct_rent_attempts.start(
+            _deps.db, provider="stripe", reference=reference, company_id=cid, tenant_id=body.tenant_id,
+            method="creditcard" if body.method == "card" else "ideal",
+            amount_cents=_amount_to_cents(body.amount), currency=body.currency,
+            created_at=_deps.iso(_deps.now_utc()), mode=a["mode"], booking_intent=body.booking_intent,
+        )
+        metadata["surirent_attempt_id"] = reference
         before_provider_request()
     try:
         pi = stripe.PaymentIntent.create(
@@ -158,15 +171,24 @@ async def _create_intent(body: KioskIntentIn, cid: str, *, return_url: Optional[
     rtu = getattr(na, "redirect_to_url", None) if na else None
     redirect_url = getattr(rtu, "url", None) if rtu else None
     now = _deps.iso(_deps.now_utc())
-    await _deps.db.kiosk_stripe_payments.insert_one({
+    transaction = {
         "id": _deps.new_id(), "token": token, "company_id": cid, "tenant_id": body.tenant_id,
         "tenant_name": tenant.get("name"), "payment_intent_id": pi.id, "client_secret": pi.client_secret,
         "mode": a["mode"], "method": body.method, "amount": body.amount, "currency": body.currency,
         "amount_eur_cents": cents, "eur_rate": rate, "status": "pending", "consumed": False,
         "created_at": now, "updated_at": now,
+        **({"direct_rent_attempt_id": attempt_id} if attempt_id is not None else {}),
         **({"deposit_checkout_id": deposit_checkout_id, "deposit_publishable_key": a["publishable_key"],
             "deposit_redirect_url": redirect_url} if deposit_checkout_id else {}),
-    })
+    }
+    await direct_rent_attempts.store_transaction(
+        _deps.db.kiosk_stripe_payments, transaction, durable=attempt_id is not None,
+    )
+    if attempt_id is not None:
+        await direct_rent_attempts.finish(
+            _deps.db, attempt_id=attempt_id, company_id=cid, tenant_id=body.tenant_id,
+            transaction_id=pi.id, updated_at=_deps.iso(_deps.now_utc()),
+        )
     return {"token": token, "payment_intent_id": pi.id, "client_secret": pi.client_secret,
             "publishable_key": a["publishable_key"], "amount_eur_cents": cents, "method": body.method, "mode": a["mode"], "redirect_url": redirect_url}
 
@@ -237,7 +259,8 @@ async def consume_kiosk_stripe_payment(cid: str, pi_id: str) -> dict:
     if tx["status"] != "paid":
         raise HTTPException(400, "Stripe-betaling is nog niet voltooid")
     res = await _deps.db.kiosk_stripe_payments.find_one_and_update(
-        {"payment_intent_id": pi_id, "consumed": False}, {"$set": {"consumed": True}})
+        {"payment_intent_id": pi_id, "company_id": cid, "consumed": False,
+         "booked_amount": {"$in": [None, 0]}}, {"$set": {"consumed": True}})
     if not res:
         raise HTTPException(409, "Deze Stripe-betaling is al geboekt")
     return tx

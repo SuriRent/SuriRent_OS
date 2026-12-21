@@ -218,6 +218,10 @@ def _payment_amount(invoices: list[dict]) -> Decimal:
     return rounded
 
 
+class ProviderUnavailable(HTTPException):
+    pass
+
+
 def _merchant_order_no() -> str:
     return f"{int(time.time() * 1000)}{secrets.randbelow(1_000_000):06d}"
 
@@ -230,10 +234,10 @@ async def _provider_post(path: str, api_key: str, payload: dict) -> dict:
                 headers={"apiKey": api_key, "Accept": "application/json"},
                 data=payload,
             )
-    except httpx.TimeoutException:
-        raise HTTPException(502, "Uni5Pay reageert niet op tijd. De betaalstatus kan later opnieuw worden gecontroleerd.")
-    except httpx.RequestError:
-        raise HTTPException(502, "Uni5Pay is momenteel niet bereikbaar.")
+    except httpx.TimeoutException as error:
+        raise ProviderUnavailable(502, "Uni5Pay reageert niet op tijd. De betaalstatus kan later opnieuw worden gecontroleerd.") from error
+    except httpx.RequestError as error:
+        raise ProviderUnavailable(502, "Uni5Pay is momenteel niet bereikbaar.") from error
 
     try:
         result = response.json()
@@ -248,6 +252,8 @@ async def _provider_post(path: str, api_key: str, payload: dict) -> dict:
             detail = f"Uni5Pay antwoordde met HTTP {response.status_code}: {message.strip()[:120]}"
         else:
             detail = f"Uni5Pay antwoordde met HTTP {response.status_code}."
+        if response.status_code == 429 or response.status_code >= 500:
+            raise ProviderUnavailable(502, detail)
         raise HTTPException(502, detail)
     if result is None:
         raise HTTPException(502, "Uni5Pay gaf een ongeldig antwoord terug.")

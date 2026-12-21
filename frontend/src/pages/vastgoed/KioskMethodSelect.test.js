@@ -1,13 +1,67 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useKioskPaymentMethods } from '../../lib/kiosk-payment-methods';
-import { MethodSelect, PaymentFlowGuard } from './KioskLayout';
+import { api } from '../../lib/api';
+import { MethodSelect, PaymentFlowGuard, sendApkPrint } from './KioskLayout';
 
 jest.mock('../../lib/kiosk-payment-methods', () => ({ useKioskPaymentMethods: jest.fn() }));
 jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(), useLocation: () => ({ pathname: '/kiosk' }),
   useParams: () => ({}), Link: ({ children }) => children,
 }));
+
+test.each([false, true])('PIN stays unavailable in the operator kiosk (posLayout=%s)', async (posLayout) => {
+  useKioskPaymentMethods.mockReturnValue({
+    loading: false,
+    methods: [{ v: 'contant', l: 'Contant', accent: 'emerald' }, { v: 'pin', l: 'PIN', accent: 'orange' }],
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const onConfirm = jest.fn();
+  const onPaymentView = jest.fn();
+  try {
+    await act(async () => root.render(<MethodSelect posLayout={posLayout}
+      payload={{ amount: 100, currency: 'SRD' }}
+      overview={{ tenant: { name: 'Voorbeeld' }, apartment: { number: '1' } }}
+      customerCommand={{ id: 'command-1', method: 'pin' }}
+      onBack={() => {}} onConfirm={onConfirm} onPaymentView={onPaymentView} />));
+    const pin = host.querySelector('[data-testid="method-pin-unavailable"]');
+    expect(pin.disabled).toBe(true);
+    expect(pin.textContent).toContain('pinautomaatkoppeling in ontwikkeling');
+    expect(host.querySelector('[data-testid="method-pin"]')).toBeNull();
+    await act(async () => pin.click());
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onPaymentView).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="method-contant"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test.each(['rejected', 'incomplete', 'valid'])('APK handles %s receipt data safely', async (result) => {
+  const bridge = jest.fn();
+  window.ReactNativeWebView = { postMessage: bridge };
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  const get = jest.spyOn(api, 'get');
+  if (result === 'rejected') get.mockRejectedValue(new Error('Receipt unavailable'));
+  else get.mockResolvedValue({ data: result === 'valid' ? { lines: [{ text: 'Bon' }] } : {} });
+  try {
+    await sendApkPrint({ bedrag: 'SRD 100' }, 'payment-id');
+    if (result === 'valid') expect(bridge).toHaveBeenCalledTimes(1);
+    else expect(bridge).not.toHaveBeenCalled();
+  } finally {
+    delete window.ReactNativeWebView;
+    warn.mockRestore();
+    log.mockRestore();
+    get.mockRestore();
+  }
+});
 
 test.each([
   ['pay', null, null],

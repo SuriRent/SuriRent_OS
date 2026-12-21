@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api } from '../../../lib/api';
 import { KioskAdminPopup } from '../../../components/KioskAdminPopup';
 import * as embedConfirm from '../../../components/EmbedConfirm';
-import Payments from './Payments';
+import Payments, { ApprovePaymentSheet } from './Payments';
 
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 let mockPagedItems = [];
@@ -53,6 +53,80 @@ const payments = [
   { id: 'b', tenant_id: 'ada', tenant_name: 'Ada', apartment_number: 'A1', receipt_number: 'KW-102', amount: 50, currency: 'SRD', status: 'approved', method: 'bank', paid_at: '2026-12-04T12:00:00Z' },
   { id: 'c', tenant_id: 'bo', tenant_name: 'Bo', apartment_number: 'B1', receipt_number: 'KW-103', amount: 30, currency: 'USD', status: 'rejected', method: 'bank', paid_at: '2026-12-03T12:00:00Z' },
 ];
+
+test.each([['pin', true], ['contant', false]])('approval warns about unconfirmed PIN only (method=%s)', async (method, warning) => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ApprovePaymentSheet
+      payment={{ id: 'pending', tenant_name: 'Bo', amount: 25, currency: 'SRD', method }}
+      onCancel={() => {}} onApproved={() => {}} />));
+    const alert = host.querySelector('[data-testid="approve-pin-warning"]');
+    expect(Boolean(alert)).toBe(warning);
+    if (warning) expect(alert.textContent).toContain('geen betaalbevestiging');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test.each([400, 1280])('unapproved PIN has no receipt actions in payment details at width %i', async (width) => {
+  const previousWidth = window.innerWidth;
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  const pin = { ...payments[0], id: 'pin', method: 'pin', status: 'pending_approval' };
+  mockPagedItems = [pin];
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({
+    data: url === '/payments/paged' ? { items: [pin], has_more: false } : [],
+  }));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Payments embedded />));
+    await act(async () => host.querySelector('[data-testid="payment-row-pin"]').click());
+    const actionsTab = host.querySelector('[data-testid="payment-detail-tab-acties"]');
+    if (actionsTab) await act(async () => actionsTab.click());
+    expect(host.querySelector('[data-testid="payment-pin-receipt-unavailable"]').textContent).toContain('geen goedgekeurde betaling');
+    expect(host.querySelector('[data-testid="payment-image-pin"]')).toBeNull();
+    expect(host.querySelector('[data-testid="payment-email-pin"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    mockPagedItems = [];
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('mobile payment list does not offer a receipt for an unapproved PIN', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  mockPagedItems = [{ ...payments[0], id: 'pin', method: 'pin', status: 'pending_approval', paid_at: new Date().toISOString() }];
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: [] });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Payments />));
+    await act(async () => host.querySelector('[data-testid="mp-row-pin"] button').click());
+    expect(host.querySelector('[data-testid="mp-detail-pin"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mp-image-pin"]')).toBeNull();
+    expect(host.querySelector('[data-testid="mp-email-pin"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    mockPagedItems = [];
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
 
 test.each([[1280, 'true'], [400, 'false']])(
   'new payment uses the desktop popup only at width %i and keeps invoice details',
@@ -218,6 +292,11 @@ test('shows financial review items and reports an unavailable review overview', 
   }, {
     id: 'duplicate', kind: 'betaling', reference: 'B124', reason: 'Mogelijke dubbele online ontvangst.',
     duplicate_receipt_amount: 20, currency: 'SRD',
+  }, {
+    id: 'attempt', kind: 'online-betaalpoging', reference: 'Online betaalpoging',
+    reason: 'De ontvangen betaling is nog niet volledig in de administratie geboekt.',
+    provider_reference: 'attempt-ref', provider_transaction_id: 'pi-paid', method: 'creditcard',
+    amount_cents: 10000, recorded_amount_cents: 4000, currency: 'SRD',
   }] };
   const get = jest.spyOn(api, 'get').mockResolvedValue({ data: [] });
   const host = document.createElement('div');
@@ -227,10 +306,16 @@ test('shows financial review items and reports an unavailable review overview', 
     await act(async () => { root.render(<Payments embedded />); });
     const notice = host.querySelector('[data-testid="payment-review-notice"]');
     expect(notice.textContent).toContain('checkout-1');
-    expect(notice.textContent).toContain('Betaal niet opnieuw');
+    expect(notice.textContent).not.toContain('Betaal niet opnieuw');
     expect(notice.textContent).toContain('provider-1');
+    expect(notice.textContent).toContain('Providertransactie: pi-paid');
+    expect(notice.textContent).toContain('Nog niet geboekt:');
     expect(notice.textContent).toContain('Mogelijk terug te betalen');
     expect(notice.textContent).toContain('20');
+    const guidance = notice.querySelector('[data-testid="duplicate-receipt-guidance"]');
+    expect(guidance.textContent).toContain('niet als beschikbaar tegoed');
+    expect(guidance.textContent).toContain('bewijst niet dat terugbetaling nodig is');
+    expect(guidance.textContent).toContain('betaalt niet automatisch terug');
     expect(notice.textContent).toContain('betalingshistorie');
     expect(notice.textContent).toContain('Geef geen reservering vrij');
     mockReviewError = new Error('offline');
@@ -290,14 +375,25 @@ test.each([
   const actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
-  mockReviewData = { items: [{ id: 'check-1', kind: 'betaallink', reference: 'checkout-1', reason: 'Controle nodig.' }] };
+  mockReviewData = { items: [
+    { id: 'check-1', kind: 'betaallink', reference: 'checkout-1', reason: 'Controle nodig.' },
+    ...['uni5pay', 'mope', 'stripe', '__proto__'].map((provider) => ({
+      id: `online-${provider}`, kind: 'online-huurbetaling', reference: 'Huurder', reason: 'Controle nodig.', provider,
+    })),
+  ] };
   const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { items: [], has_more: false } });
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<Payments {...props} />); });
-    expect(host.querySelector('[data-testid="payment-review-notice"]').textContent).toContain('checkout-1');
+    const notice = host.querySelector('[data-testid="payment-review-notice"]');
+    expect(notice.textContent).toContain('checkout-1');
+    expect(notice.textContent).toContain('Betaalprovider volgens aanvraag: Uni5Pay');
+    expect(notice.textContent).toContain('Betaalprovider volgens aanvraag: Mopé');
+    expect(notice.textContent).toContain('Betaalprovider volgens aanvraag: Stripe');
+    expect(notice.textContent).toContain('Betaalprovider volgens aanvraag: Onbekend');
+    expect(notice.textContent).toContain('Dit bevestigt niet dat een betaling is gestart of ontvangen');
   } finally {
     await act(async () => root.unmount());
     host.remove();

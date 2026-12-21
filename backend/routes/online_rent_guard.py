@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from pymongo import ReadPreference
+from pymongo.errors import PyMongoError
 from pymongo.write_concern import WriteConcern
 
 import pos_payment_dispatch
@@ -50,6 +51,41 @@ async def _reject_tenant_pos_history(company_id: str, tenant_id: str):
             raise HTTPException(409, "Een POS-opdracht vereist controle. Registreer of betaal niet opnieuw.")
 
 
+async def _archive_online_review(company_id: str, tenant_id: str, *, allow_cash_claim: bool = False):
+    scope = {"id": tenant_id, "company_id": company_id, "online_rent_claim_state": "review"}
+    if not allow_cash_claim:
+        scope["cash_rent_claim_id"] = {"$exists": False}
+    else:
+        scope["$or"] = [
+            {"cash_rent_claim_id": {"$exists": False}},
+            {"cash_rent_claim_state": {"$in": ["processing", "review"]},
+             "cash_rent_claim_id": {"$exists": True, "$nin": [None, ""]}},
+        ]
+    previous = await _deps.db.tenants.find_one(
+        scope,
+        {"_id": 0, "online_rent_claim_id": 1, "online_rent_claim_started_at": 1,
+         "online_rent_claim_provider": 1},
+    )
+    previous_id = (previous or {}).get("online_rent_claim_id")
+    if not isinstance(previous_id, str) or not previous_id:
+        return None
+    try:
+        await _deps.db.online_rent_review_history.with_options(write_concern=_DURABLE).update_one(
+            {"_id": {"company_id": company_id, "tenant_id": tenant_id, "claim_id": previous_id}},
+            {"$setOnInsert": {
+                "id": str(uuid.uuid4()), "company_id": company_id, "tenant_id": tenant_id,
+                "provider": previous.get("online_rent_claim_provider"),
+                "started_at": previous.get("online_rent_claim_started_at"),
+                "archived_at": datetime.now(timezone.utc).isoformat(),
+            }},
+            upsert=True,
+        )
+    except PyMongoError as error:
+        log.exception("Bewaren eerdere online huurpoging mislukt: %s", tenant_id)
+        raise HTTPException(503, "De eerdere betaalpoging kon niet worden bewaard. Probeer het later opnieuw.") from error
+    return previous_id
+
+
 @asynccontextmanager
 async def _online_rent_start_claim(link, *, provider=None):
     if provider is not None and provider not in ("uni5pay", "mope", "stripe"):
@@ -78,11 +114,25 @@ async def _online_rent_start_claim(link, *, provider=None):
         if provider is not None:
             fields["online_rent_claim_provider"] = provider
         acquired = await tenants.update_one(
-            {**scope, "online_rent_claim_id": {"$exists": False}, "cash_rent_claim_id": {"$exists": False}},
+            {**scope, "online_rent_claim_id": {"$exists": False},
+             "$or": [{"cash_rent_claim_id": {"$exists": False}},
+                     {"cash_rent_claim_state": {"$in": ["processing", "review"]},
+                      "cash_rent_claim_id": {"$exists": True, "$nin": [None, ""]}}]},
             {"$set": fields, **({"$unset": {"online_rent_claim_provider": ""}} if provider is None else {})},
         )
         if not acquired.matched_count:
-            raise HTTPException(409, "Een contante of online huurbetaling loopt of vereist controle.")
+            previous_id = await _archive_online_review(link["company_id"], link["tenant_id"], allow_cash_claim=True)
+            if not previous_id:
+                raise HTTPException(409, "Een contante of online huurbetaling loopt of vereist controle.")
+            acquired = await tenants.update_one(
+                {**scope, "online_rent_claim_id": previous_id, "online_rent_claim_state": "review",
+                 "$or": [{"cash_rent_claim_id": {"$exists": False}},
+                         {"cash_rent_claim_state": {"$in": ["processing", "review"]},
+                          "cash_rent_claim_id": {"$exists": True, "$nin": [None, ""]}}]},
+                {"$set": fields, **({"$unset": {"online_rent_claim_provider": ""}} if provider is None else {})},
+            )
+            if not acquired.matched_count:
+                raise HTTPException(409, "Een contante of online huurbetaling loopt of vereist controle.")
     except BaseException:
         await release(require_match=False)
         raise
@@ -116,15 +166,22 @@ async def _online_rent_start_claim(link, *, provider=None):
 
 
 async def _start_direct_provider(company_id, tenant_id, provider, start):
-    async with _online_rent_start_claim({"company_id": company_id, "tenant_id": tenant_id}, provider=provider) as claim:
-        def mark_started():
-            claim["started"] = True
+    if provider not in ("uni5pay", "mope", "stripe"):
+        raise HTTPException(400, "De betaalprovider is ongeldig.")
+    tenant = await _deps.db.tenants.find_one({"id": tenant_id, "company_id": company_id}, {"_id": 1})
+    if not tenant:
+        raise HTTPException(404, "Huurder niet gevonden.")
+    started = False
 
-        try:
-            return await start(mark_started)
-        except Exception as error:
-            if claim["started"]:
-                raise HTTPException(
-                    502, "Het starten van de betaling is niet bevestigd. Betaal niet opnieuw en neem contact op met uw beheerder.",
-                ) from error
-            raise
+    def mark_started():
+        nonlocal started
+        started = True
+
+    try:
+        return await start(mark_started)
+    except Exception as error:
+        if started:
+            raise HTTPException(
+                502, "Het starten van de betaling is niet bevestigd. De beheerder kan de eerdere poging controleren.",
+            ) from error
+        raise

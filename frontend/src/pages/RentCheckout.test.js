@@ -73,19 +73,28 @@ test('a different ongoing payment is shown without a payment link or new-payment
   expect(api.post).not.toHaveBeenCalled();
 });
 
-test('requires acknowledgement before paying when an earlier checkout overlaps', async () => {
+test('allows an unconfirmed Uni5Pay request to be replaced only on explicit action', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, status: 'review', methods: [], can_start_new_payment: true,
+  } });
+  api.post.mockResolvedValue({ data: { ...open, has_previous_uni5pay: true } });
+  await render();
+  expect(host.textContent).toContain('status van het eerdere betaalverzoek is nog niet definitief');
+  expect(api.post).not.toHaveBeenCalled();
+  await click(button('Nieuwe betaling voorbereiden'));
+  expect(api.post).toHaveBeenCalledWith(`${tokenPath}/new-payment`);
+  expect(host.textContent).toContain('Kies de facturen');
+});
+
+test('allows payment without acknowledgement when an earlier checkout overlaps', async () => {
   api.get.mockResolvedValue({ data: { ...open, previous_external_payment: true } });
   await render();
   const pay = button('Betalen met Creditcard');
-  expect(pay.disabled).toBe(true);
-  expect(host.textContent).toContain('Een eerdere betaalpagina kan nog actief zijn');
-  const acknowledgement = [...host.querySelectorAll('input[type="checkbox"]')]
-    .find((input) => input.parentElement.textContent.includes('Ik betaal niet via beide'));
-  await click(acknowledgement);
   expect(pay.disabled).toBe(false);
+  expect(host.textContent).not.toContain('Een eerdere betaalpagina kan nog actief zijn');
   await click(pay);
   expect(api.post).toHaveBeenCalledWith(`${tokenPath}/payment`, {
-    method: 'creditcard', invoice_ids: ['invoice-a'], acknowledge_previous_payment: true,
+    method: 'creditcard', invoice_ids: ['invoice-a'],
   });
 });
 

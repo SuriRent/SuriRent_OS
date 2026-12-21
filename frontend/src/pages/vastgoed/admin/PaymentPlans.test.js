@@ -127,6 +127,23 @@ describe('betalingsregelingen in de desktopkiosk', () => {
     expect(host.querySelector('[data-testid="kiosk-plans-table"]')).not.toBeNull();
   });
 
+  test('toont een wachtende termijn niet als betaald', async () => {
+    const installments = [
+      { sequence: 1, amount: 100, status: 'pending_payment', due_date: '2026-01-01', paid_at: '2026-01-02T10:00:00Z' },
+      { sequence: 2, amount: 100, status: 'paid', due_date: '2026-02-01', paid_at: '2026-02-02T10:00:00Z' },
+    ];
+    api.get.mockImplementation((path) => path === '/payment-plans/plan-1'
+      ? Promise.resolve({ data: { ...plans[0], installments } })
+      : Promise.reject(new Error('Niet gevonden')));
+    await act(async () => root.render(<PaymentPlans embedded desktopPopup />));
+    await act(async () => host.querySelector('[data-testid="plan-row-plan-1"]').click());
+    const pending = host.querySelector('[data-testid="plan-inst-row-1"]');
+    expect(pending.textContent).toContain('In verwerking of controle');
+    expect(pending.textContent).not.toContain('Betaald');
+    expect(pending.querySelector('[data-testid="plan-pay-1"]')).toBeNull();
+    expect(host.querySelector('[data-testid="plan-inst-row-2"]').textContent).toContain('Betaald');
+  });
+
   test('toont gekoppelde facturen en behoudt bevestiging voor betalen en annuleren', async () => {
     const plan = { ...plans[0], invoice_ids: ['invoice-1'] };
     api.get.mockImplementation((path) => {

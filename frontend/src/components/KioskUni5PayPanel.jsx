@@ -5,6 +5,7 @@ import Modal from './Modal';
 import Uni5PayQrCard from './Uni5PayQrCard';
 import useVisualViewportPosition from '../lib/use-visual-viewport-position';
 import { openKioskPaymentPage } from '../lib/kiosk-payment-window';
+import { directRentIntent } from '../lib/direct-rent-intent';
 
 export default function KioskUni5PayPanel({ payload, method, tenantPortal = false, autoOpen = false, onPaymentView, onClose, onPaid }) {
   const [payment, setPayment] = useState(null);
@@ -92,6 +93,7 @@ export default function KioskUni5PayPanel({ payload, method, tenantPortal = fals
       requestRef.current = api.post(`${prefix}/uni5pay/request`, {
         amount: payload.amount, currency: payload.currency || 'SRD', method,
         ...(!tenantPortal ? { tenant_id: payload.tenant_id } : {}),
+        booking_intent: directRentIntent(payload),
       });
     }
     requestRef.current.then(({ data }) => {

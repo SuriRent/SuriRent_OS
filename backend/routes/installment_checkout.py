@@ -112,7 +112,7 @@ async def cash_adjusted_invoice_ids(link: dict):
     snapshots = link.get("installment_invoice_snapshot") or []
     invoice_ids = {row["id"] for row in snapshots}
     if not plan_ids or not invoice_ids:
-        raise HTTPException(409, "Deze regeling heeft geen gekoppelde facturen en vereist controle voordat contant wordt geïnd.")
+        raise HTTPException(409, "Deze regeling heeft geen gekoppelde facturen en vereist controle voor handmatige registratie.")
     plans = await _deps.db.payment_plans.find({
         "id": {"$in": list(plan_ids)}, "company_id": link["company_id"], "tenant_id": link["tenant_id"],
         "payment_claim_id": link["id"],
@@ -121,7 +121,7 @@ async def cash_adjusted_invoice_ids(link: dict):
     if original_plan_invoices is None:
         raise HTTPException(
             409,
-            "Dit oudere online termijnverzoek kan niet veilig met contant worden gecombineerd. "
+            "Dit oudere online termijnverzoek kan niet veilig met een handmatige betaling worden gecombineerd. "
             "Controleer eerst de online betaalstatus of annuleer het verzoek bij de provider.",
         )
     if len(plans) != len(plan_ids) or any(

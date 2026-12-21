@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
+import { isUnconfirmedPin, unconfirmedPinLabel } from '../../lib/pin-payment';
 import PosConnectorStatus, { usePosConnectorPreference } from './PosConnectorStatus';
 import { useApiSWR } from '../../lib/swr';
 import { resolveLogoUrl } from '../../lib/branding';
@@ -2216,7 +2217,7 @@ function ReminderPopup({ note, onDismiss }) {
 // =====================================================================
 // Payment history modal
 // =====================================================================
-function PaymentHistoryModal({ tenant, apartment, onClose }) {
+export function PaymentHistoryModal({ tenant, apartment, onClose }) {
   const [items, setItems] = useState(null);
   const [err, setErr] = useState('');
   // Toast-achtige feedback per betaling voor de WhatsApp-knop. Key = payment.id,
@@ -2300,7 +2301,8 @@ function PaymentHistoryModal({ tenant, apartment, onClose }) {
     return jpgCache.current[id];
   };
   useEffect(() => {
-    (items || []).slice(0, 8).forEach((x) => { fetchJpg(x.id).catch(() => {}); });
+    (items || []).filter((item) => !isUnconfirmedPin(item)).slice(0, 8)
+      .forEach((x) => { fetchJpg(x.id).catch(() => {}); });
   }, [items]); // eslint-disable-line
 
   const handleWhatsApp = async (paymentId) => {
@@ -2414,21 +2416,25 @@ function PaymentHistoryModal({ tenant, apartment, onClose }) {
             <p>Nog geen betalingen voor deze huurder.</p>
           </div>
         )}
-        {items && items.map((p) => (
+        {items && items.map((p) => {
+          const unconfirmed = isUnconfirmedPin(p);
+          return (
           <div key={p.id} data-testid={`history-row-${p.id}`} className="py-3 border-b border-slate-100 last:border-0 flex items-center gap-3">
-            <CheckCircle className="w-5 h-5 text-emerald-500 shrink-0" />
+            {unconfirmed ? <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" /> : <CheckCircle className="w-5 h-5 text-emerald-500 shrink-0" />}
             <div className="flex-1 min-w-0 break-words">
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="font-extrabold text-slate-900">{fmtMoney(p.amount, p.currency)}</p>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-orange-100 text-orange-700">{p.category}</span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">{String(p.method || '').toLowerCase() === 'uni5pay_link' ? 'Uni5Pay-betaallink' : METHOD_LABELS[String(p.method || '').toLowerCase()] || p.method}</span>
+                {unconfirmed && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">{unconfirmedPinLabel(p)}</span>}
               </div>
               <p className="text-xs text-slate-500 mt-1">
                 {new Date(p.paid_at).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })}
-                {' · '}{p.receipt_number}
+                {!unconfirmed && <> · {p.receipt_number}</>}
                 {p.period_month ? ` · Periode: ${MONTHS_NL[p.period_month - 1]} ${p.period_year}` : ''}
               </p>
-              {(p.received_by || p.approved_by) && (
+              {unconfirmed && <p className="text-xs text-amber-800 mt-1">Geen betaalbevestiging. Controleer de ontvangst voordat opnieuw wordt betaald.</p>}
+              {!unconfirmed && (p.received_by || p.approved_by) && (
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   {p.received_by ? <>Ontvangen door <b className="text-slate-600">{p.received_by}</b></> : null}
                   {p.received_by && p.approved_by ? ' · ' : ''}
@@ -2436,7 +2442,7 @@ function PaymentHistoryModal({ tenant, apartment, onClose }) {
                 </p>
               )}
             </div>
-            <div className="flex flex-col items-end gap-1 shrink-0">
+            {!unconfirmed && <div className="flex flex-col items-end gap-1 shrink-0">
               <div className="flex items-center gap-1.5">
                 <button data-testid={`history-whatsapp-${p.id}`}
                   onClick={() => handleWhatsApp(p.id)}
@@ -2462,9 +2468,9 @@ function PaymentHistoryModal({ tenant, apartment, onClose }) {
                   {waState[p.id].msg}
                 </p>
               )}
-            </div>
+            </div>}
           </div>
-        ))}
+        ); })}
       </div>
     </KioskModalShell>
   );
@@ -3531,7 +3537,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
   };
   useEffect(() => {
     if (!customerCommand || handledCommand.current === customerCommand.id || methodsLoading) return;
-    const method = methods.find((item) => item.v === customerCommand.method && item.v !== 'bank');
+    const method = methods.find((item) => item.v === customerCommand.method && item.v !== 'bank' && item.v !== 'pin');
     if (!method || stripeMethod || mopeOpen || uni5payMethod) return;
     handledCommand.current = customerCommand.id;
     setCustomerInitiated(true);
@@ -3545,7 +3551,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
     setCustomerInitiated(false);
     close();
   };
-  const methodCards = methods.filter((m) => m.v !== 'bank' && m.v !== 'uni5pay_link').map((m) => {
+  const methodCards = methods.filter((m) => m.v !== 'bank' && m.v !== 'uni5pay_link' && m.v !== 'pin').map((m) => {
     const Icon = { contant: Banknote, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
     return (
       <button key={m.v} onClick={() => { setCustomerInitiated(false); pick(m); }} data-testid={`method-${m.v}`}
@@ -3563,6 +3569,19 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
       </button>
     );
   });
+  const pinUnavailable = (
+    <button type="button" disabled data-testid="method-pin-unavailable"
+      className={posLayout ? 'kiosk-pos-method-card opacity-60 cursor-not-allowed'
+        : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] md:w-[calc(33.333%-0.7rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 sm:aspect-[3/4] shadow-2xl opacity-60 cursor-not-allowed'}>
+      <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 bg-orange-50 text-[#FF5C00]">
+        <CreditCard className="w-7 h-7 sm:w-10 sm:h-10" />
+      </div>
+      <div className="min-w-0 flex-1 sm:flex-none">
+        <p className="break-words text-lg sm:text-2xl font-extrabold text-slate-900">PIN</p>
+        <p className="text-xs sm:text-sm text-slate-600 mt-0.5 sm:mt-1">Nog niet beschikbaar · pinautomaatkoppeling in ontwikkeling</p>
+      </div>
+    </button>
+  );
 
   return (
     <div className={posLayout ? 'kiosk-pos-method' : 'h-full bg-orange-500 flex flex-col'} style={posLayout ? undefined : { padding: '1.5vh 1.5vw 0' }}>
@@ -3609,11 +3628,12 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
                 </button>
               </div>
             </header>
-            <div className="kiosk-pos-method-grid">{methodCards}</div>
+            <div className="kiosk-pos-method-grid">{methodCards}{pinUnavailable}</div>
           </div>
         ) : (
           <div data-testid="kiosk-method-options" className="mx-auto flex min-h-full w-full max-w-6xl flex-wrap content-center justify-center gap-3 px-2 sm:gap-4">
             {methodCards}
+            {pinUnavailable}
           </div>
         )}
       </div>
@@ -3648,12 +3668,17 @@ const fmtPrintDate = (d) => {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
-async function sendApkPrint(data, paymentId) {
+export async function sendApkPrint(data, paymentId) {
   // Volledige bon-gegevens (bedrijf/locatie, saldo, omschrijving…) uit de backend.
   let full = {};
   if (paymentId) {
-    try { full = (await api.get(`/kiosk/payments/${paymentId}/print-data`)).data || {}; }
-    catch (e) { console.warn('[APK PRINT_RECEIPT] print-data niet opgehaald', e); }
+    try {
+      full = (await api.get(`/kiosk/payments/${paymentId}/print-data`)).data;
+      if (!Array.isArray(full?.lines)) throw new Error('Bongegevens zijn onvolledig.');
+    } catch (e) {
+      console.warn('[APK PRINT_RECEIPT] print-data niet opgehaald', e);
+      return;
+    }
   }
   // APK opent zelf het systeem-printvenster; url = print-klare bon (HTML, @media print).
   const url = paymentId ? `${process.env.REACT_APP_BACKEND_URL}/api/payments/${paymentId}/print.html?format=thermal&preview=1` : null;

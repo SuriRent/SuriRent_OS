@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import TenantKioskLayout, { TenantPayConfirm, TenantPaySelect } from './TenantKioskLayout';
+import TenantKioskLayout, { PaidView, TenantPayConfirm, TenantPayMethod, TenantPaySelect } from './TenantKioskLayout';
 import QrLinkPage from './QrLinkPage';
 import { api } from '../../lib/api';
 
@@ -254,6 +254,59 @@ test('selected invoices are submitted together as one payment', async () => {
   expect(api.post).toHaveBeenCalledWith('/tenant-portal/payments', expect.objectContaining({
     amount: 9250, invoice_ids: ['aug', 'sep'], method: 'pin',
   }));
+});
+
+test('PIN selection describes a manual notification even if the server description is misleading', async () => {
+  api.get.mockResolvedValue({ data: { methods: [{ id: 'pin', label: 'PIN', sub: 'Betaal met uw pinpas' }] } });
+  const onConfirm = jest.fn();
+  await act(async () => root.render(<TenantPayMethod payload={{ amount: 100, currency: 'SRD' }} onConfirm={onConfirm} />));
+  const pin = host.querySelector('[data-testid="tk-method-pin"]');
+  expect(pin.textContent).toContain('pinautomaat niet aangesloten');
+  await act(async () => pin.click());
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ method: 'pin' }));
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('tenant PIN flow ends with a pending notification instead of payment success', async () => {
+  localStorage.setItem('tenant_token', 'tenant-token');
+  localStorage.setItem('tenant_kiosk_company_slug', 'bedrijf-a');
+  api.get.mockImplementation((url) => {
+    if (url === '/public/companies/bedrijf-a/branding') return Promise.resolve({ data: company });
+    if (url === '/tenant-portal/overview') return Promise.resolve({ data: payOverview });
+    if (url === '/tenant-portal/invoices') return Promise.resolve({ data: openInvoices });
+    if (url === '/tenant-portal/payment-plans') return Promise.resolve({ data: [] });
+    if (url === '/tenant-portal/payment-methods') {
+      return Promise.resolve({ data: { methods: [{ id: 'pin', label: 'PIN' }] } });
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+  api.post.mockResolvedValue({ data: { status: 'pending_approval' } });
+  await act(async () => root.render(<TenantKioskLayout />));
+  await act(async () => host.querySelector('[data-testid="tk-tile-pay"]').click());
+  await act(async () => host.querySelector('[data-testid="tk-pay-invoice-sep"]').click());
+  await act(async () => host.querySelector('[data-testid="tk-payment-next-btn"]').click());
+  await act(async () => host.querySelector('[data-testid="tk-method-pin"]').click());
+  expect(host.querySelector('[data-testid="tk-pin-warning"]').textContent).toContain('pinautomaat wordt niet gestart');
+  await act(async () => host.querySelector('[data-testid="tk-confirm-submit"]').click());
+  expect(host.querySelector('[data-testid="tk-paid"]').textContent).toContain('Melding verstuurd');
+  expect(host.querySelector('[data-testid="tk-paid"]').textContent).not.toContain('Betaling gelukt');
+  expect(api.post).toHaveBeenCalledWith('/tenant-portal/payments', expect.objectContaining({ method: 'pin' }));
+});
+
+test('PIN confirmation reports a submitted notification rather than a successful payment', async () => {
+  await act(async () => root.render(<PaidView method="pin" onContinue={jest.fn()} />));
+  expect(host.textContent).toContain('Melding verstuurd');
+  expect(host.textContent).toContain('geen betaling bevestigd');
+  expect(host.textContent).not.toContain('Betaling gelukt');
+});
+
+test('uncertain PIN notification failure warns against resending and disables retry', async () => {
+  api.post.mockRejectedValue(new Error('Netwerkfout'));
+  const payload = { amount: 750, currency: 'SRD', category: 'huur', method: 'pin' };
+  await act(async () => root.render(<TenantPayConfirm payload={payload} overview={payOverview} onPaid={jest.fn()} />));
+  await act(async () => host.querySelector('[data-testid="tk-confirm-submit"]').click());
+  expect(host.querySelector('[data-testid="tk-confirm-error"]').textContent).toContain('mogelijk verstuurd');
+  expect(host.querySelector('[data-testid="tk-confirm-submit"]').disabled).toBe(true);
 });
 
 test('a received online payment with a booking error is not presented as an unpaid transaction', async () => {

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { FxRow, FxEmpty, TenantPhoto } from '../../../components/KioskFx';
 import { hostConfirm } from '../../../components/EmbedConfirm';
 import { newCashRequestId, postPaymentWithOnlineWarning } from '../../../lib/cash-payment';
+import { isUnconfirmedPin } from '../../../lib/pin-payment';
 import { useDeepLink } from '../../../lib/deep-link';
 import { closeApprovalNotification } from '../../../lib/approval-notify-sync';
 import {
@@ -40,6 +41,7 @@ function startOfDayUTC(d) {
 const METHOD_LABELS = {
   contant: 'Contant',
   bank: 'Bankoverschrijving',
+  pin: 'PIN',
   creditcard: 'Creditcard',
   ideal: 'iDEAL',
   uni5pay_qr: 'Uni5Pay+ QR',
@@ -215,6 +217,11 @@ export function ApprovePaymentSheet({ payment, onCancel, onApproved, modalClassN
             </>
           )}
         </div>
+        {payment.method === 'pin' && (
+          <div role="alert" data-testid="approve-pin-warning" className="rounded-2xl p-3 mb-4 border border-amber-200 bg-amber-50 text-sm text-amber-900">
+            Deze PIN-melding is geen betaalbevestiging. Controleer zelfstandig of het geld is ontvangen voordat u goedkeurt.
+          </div>
+        )}
         {payment.method === 'bank' && payment.ocr_status && (
           <div className={`rounded-2xl p-3 mb-4 border ${
             payment.ocr_status === 'matched'
@@ -436,6 +443,7 @@ function PaymentRow({ p, onOpen }) {
 // =====================================================================
 function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, showBackButton = true }) {
   const p = payment;
+  const pinReceiptUnavailable = isUnconfirmedPin(p);
   const [detailTab, setDetailTab] = useState('overzicht');
   const [linkedInvoice, setLinkedInvoice] = useState(null);
   // Openstaande facturen van deze huurder — voor "Wijzig gekoppelde factuur"
@@ -587,7 +595,7 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <p className="text-xs font-black uppercase tracking-widest text-slate-400">Betaald</p>
+                <p className="text-xs font-black uppercase tracking-widest text-slate-400">{pinReceiptUnavailable ? 'Bedrag' : 'Betaald'}</p>
                 <p className="text-2xl font-black text-slate-900">{fmtMoney(p.amount, p.currency)}</p>
                 <p className="text-[11px] text-slate-500">op {date.toLocaleDateString('nl-NL', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
               </div>
@@ -752,17 +760,20 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
         <div className="px-4 py-3 border-b border-slate-100">
           <h2 className="text-base font-black text-slate-900">Kwitantie en acties</h2>
         </div>
+        {pinReceiptUnavailable && <p className="px-4 pt-3 text-sm text-amber-800" data-testid="payment-pin-receipt-unavailable">
+          Deze PIN-melding is geen goedgekeurde betaling. Een kwitantie is niet beschikbaar.
+        </p>}
         <div className="grid grid-cols-3 gap-1.5 p-3 sm:gap-2 sm:p-4">
-          <KioskReceiptImageButton paymentId={p.id} filename={`bon-${p.receipt_number || p.id}.jpg`}
+          {!pinReceiptUnavailable && <KioskReceiptImageButton paymentId={p.id} filename={`bon-${p.receipt_number || p.id}.jpg`}
             testId={`payment-image-${p.id}`}
             className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-slate-200 bg-white px-1 py-2.5 text-[10px] font-bold text-slate-700 hover:border-slate-400 sm:gap-2 sm:px-2 sm:text-sm">
             <ImageIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Bon JPG
-          </KioskReceiptImageButton>
-          <button onClick={() => onEmail(p)}
+          </KioskReceiptImageButton>}
+          {!pinReceiptUnavailable && <button onClick={() => onEmail(p)}
             data-testid={`payment-email-${p.id}`}
             className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-blue-300 bg-white px-1 py-2.5 text-[10px] font-bold text-blue-700 hover:bg-blue-50 sm:gap-2 sm:px-2 sm:text-sm">
             <Mail className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Verstuur
-          </button>
+          </button>}
           <button onClick={() => { onDelete(p); onBack(); }}
             data-testid={`payment-delete-${p.id}`}
             className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-red-300 bg-white px-1 py-2.5 text-[10px] font-bold text-red-600 transition hover:bg-red-500 hover:text-white sm:gap-2 sm:px-2 sm:text-sm">
@@ -1040,26 +1051,55 @@ function PaymentReviewNotice({ data, error, tenants, canManageOnline, onRefresh 
       <p className="flex items-center gap-2 font-black"><AlertTriangle className="h-4 w-4 shrink-0" />
         {items.length}{data.truncated ? '+' : ''} aandachtspunt{items.length === 1 && !data.truncated ? '' : 'en'} bij betalingen
       </p>
-      <p className="mt-1">Controleer de betaling bij de provider en in de administratie. Betaal niet opnieuw en neem zo nodig contact op met ondersteuning.</p>
+      <p className="mt-1">Controleer de situatie in de administratie en zo nodig bij de betaalprovider of ondersteuning.</p>
       {actionError && <p role="alert" className="mt-2 font-bold text-red-700">{actionError}</p>}
       <details className="mt-2">
         <summary className="cursor-pointer font-bold">Bekijk aandachtspunten</summary>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>Vergelijk bij online betalingen de referentie, het bedrag en de valuta met de betaalprovider.</li>
           <li>Controleer de betalingshistorie, facturen en eventuele betalingsregeling op een gedeeltelijke verwerking.</li>
-          <li>Laat ondersteuning de gegevens herstellen. Geef geen reservering vrij en start geen nieuwe betaling zonder bevestiging.</li>
+          <li>Laat ondersteuning de gegevens herstellen. Geef geen reservering vrij zonder bevestiging.</li>
         </ol>
         <ul className="mt-2 space-y-1">
           {items.map((item) => {
             const tenant = tenants.find((row) => row.id === item.tenant_id);
             return <li key={`${item.kind}-${item.id}`} className="break-words">
               <span className="font-bold">{tenant?.name || 'Huurder onbekend'} · {item.reference}</span> — {item.reason}
+              {item.advance_details && <span className="block" data-testid="advance-review-details">
+                Opgegeven bedrag: {Number.isFinite(item.advance_details.amount) && item.advance_details.amount > 0
+                  && ['SRD', 'USD', 'EUR'].includes(item.advance_details.currency)
+                  ? fmtMoney(item.advance_details.amount, item.advance_details.currency) : 'onbekend'}
+                {' · '}Betaalwijze: {METHOD_LABELS[item.advance_details.method] || 'onbekend'}
+                {' · '}Maand: {Number.isInteger(item.advance_details.period_month) && item.advance_details.period_month >= 1
+                  && item.advance_details.period_month <= 12 && Number.isInteger(item.advance_details.period_year)
+                  && item.advance_details.period_year >= 2000 && item.advance_details.period_year <= 9999
+                  ? `${MONTHS_NL[item.advance_details.period_month - 1]} ${item.advance_details.period_year}` : 'onbekend'}
+                . Dit bevestigt niet dat de betaling is geboekt.
+              </span>}
+              {item.kind === 'online-huurbetaling' && <span className="block">
+                Betaalprovider volgens aanvraag: {item.provider === 'uni5pay' ? 'Uni5Pay' : item.provider === 'mope' ? 'Mopé'
+                  : item.provider === 'stripe' ? 'Stripe' : 'Onbekend'}. Dit bevestigt niet dat een betaling is gestart of ontvangen.
+              </span>}
               {Number.isFinite(item.duplicate_receipt_amount) && item.currency && <span className="block">
                 Mogelijk terug te betalen: {fmtMoney(item.duplicate_receipt_amount, item.currency)}
               </span>}
+              {Number.isFinite(item.duplicate_receipt_amount) && item.duplicate_receipt_amount > 0 && item.currency &&
+                <div className="mt-1 rounded-lg bg-white/70 p-2" data-testid="duplicate-receipt-guidance">
+                  <p>Dit bedrag is apart gezet, niet als beschikbaar tegoed. De melding bewijst niet dat terugbetaling nodig is.</p>
+                  <p>Vergelijk de factuur en betalingshistorie met de bank of betaalprovider. Controleer of beide betalingen echt zijn ontvangen en welk bedrag te veel is betaald.</p>
+                  <p>Is terugbetaling nodig? Voer die zelf buiten SuriRent uit. Een beheerder bevestigt pas daarna de volledige terugbetaling met de knop hieronder; SuriRent betaalt niet automatisch terug.</p>
+                  <p>Bij twijfel of als terugbetaling niet juist is: laat de melding staan en neem contact op met ondersteuning.</p>
+                </div>}
               {item.provider_reference && <span className="block">
                 Provider: {METHOD_LABELS[item.method] || item.method || 'Onbekend'} · {item.provider_reference}
                 {Number.isFinite(item.amount_cents) && item.currency ? ` · ${fmtMoney(item.amount_cents / 100, item.currency)}` : ''}
+              </span>}
+              {item.provider_transaction_id && <span className="block">
+                Providertransactie: {item.provider_transaction_id}
+              </span>}
+              {Number.isSafeInteger(item.amount_cents) && Number.isSafeInteger(item.recorded_amount_cents)
+                && item.recorded_amount_cents >= 0 && item.recorded_amount_cents <= item.amount_cents && item.currency && <span className="block">
+                Nog niet geboekt: {fmtMoney((item.amount_cents - item.recorded_amount_cents) / 100, item.currency)}
               </span>}
               {canManageOnline && Number.isFinite(item.duplicate_receipt_amount) && item.duplicate_receipt_amount > 0 && item.currency &&
                 <button type="button" disabled={!!confirming} onClick={() => confirmRefund(item)}
@@ -1319,7 +1359,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
 
   return (
     <div data-testid="payments-page" className={kioskLayout ? 'h-full w-full' : embedded ? 'space-y-4' : ''}>
-      {!kioskLayout && <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants}
+      {!kioskLayout && <PaymentReviewNotice key={reviewKey} data={reviewData} error={reviewError} tenants={tenants}
         canManageOnline={canManageOnline} onRefresh={refetchReview} />}
       {!kioskLayout && canManageOnline && <OnlineRentPayments key={localStorage.getItem('active_company_id') || ''} />}
       {kioskLayout ? (
@@ -1339,7 +1379,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
           </div>
 
           {canManageOnline && <OnlineRentPayments key={localStorage.getItem('active_company_id') || ''} />}
-          <PaymentReviewNotice data={reviewData} error={reviewError} tenants={tenants}
+          <PaymentReviewNotice key={reviewKey} data={reviewData} error={reviewError} tenants={tenants}
             canManageOnline={canManageOnline} onRefresh={refetchReview} />
           <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-2 sm:gap-3 pb-3 md:pt-3 overflow-hidden">
             <section className="kiosk-admin-summary bg-white rounded-2xl md:flex-[2] md:order-2 flex flex-col p-2.5 sm:p-6 shrink-0 md:shrink md:overflow-y-auto"
@@ -1517,8 +1557,8 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
                       sub={`${p.tenant_name || 'Onbekende huurder'}${p.receipt_number ? ` · ${p.receipt_number}` : ''}`}
                       meta={`${p.paid_at ? new Date(p.paid_at).toLocaleDateString('nl-NL') : ''}${p.method ? ` · ${METHOD_LABELS[p.method] || p.method}` : ''}`}
                       amount={fmtMoney(p.amount, p.currency)}
-                      status={p.status === 'rejected' ? 'Afgekeurd' : ['allocation_review', 'approving'].includes(p.status) ? 'Controle nodig' : CATEGORY_LABELS[p.category] || 'Betaald'}
-                      tone={p.status === 'rejected' ? 'red' : ['allocation_review', 'approving'].includes(p.status) ? 'amber' : 'green'} />
+                      status={p.status === 'rejected' ? 'Afgekeurd' : p.status === 'pending_approval' ? 'Wacht op goedkeuring' : ['allocation_review', 'approving'].includes(p.status) ? 'Controle nodig' : CATEGORY_LABELS[p.category] || 'Betaald'}
+                      tone={p.status === 'rejected' ? 'red' : ['pending_approval', 'allocation_review', 'approving'].includes(p.status) ? 'amber' : 'green'} />
                   ))}
                   <LoadMoreSentinel active={paged.hasMore || paged.loadingMore}
                     onVisible={paged.loadMore} testid="payments-load-more" />
@@ -1601,16 +1641,16 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
                       )}
                       {p.note && <DetailRow label="Notitie" value={p.note} />}
                       <div className="grid grid-cols-3 gap-1.5 pt-2">
-                        <KioskReceiptImageButton paymentId={p.id} filename={`bon-${p.receipt_number || p.id}.jpg`}
+                        {!isUnconfirmedPin(p) && <KioskReceiptImageButton paymentId={p.id} filename={`bon-${p.receipt_number || p.id}.jpg`}
                           testId={`mp-image-${p.id}`}
                           className="inline-flex items-center justify-center gap-1 px-1.5 py-2 bg-white border border-slate-200 text-slate-700 font-bold rounded-xl text-[11px]">
                           <ImageIcon className="w-3.5 h-3.5" /> Bon JPG
-                        </KioskReceiptImageButton>
-                        <button onClick={() => setEmailing(p)} type="button"
+                        </KioskReceiptImageButton>}
+                        {!isUnconfirmedPin(p) && <button onClick={() => setEmailing(p)} type="button"
                           data-testid={`mp-email-${p.id}`}
                           className="inline-flex items-center justify-center gap-1 px-1.5 py-2 bg-white border border-blue-200 text-blue-700 font-bold rounded-xl text-[11px]">
                           <Mail className="w-3.5 h-3.5" /> Mail
-                        </button>
+                        </button>}
                         <button onClick={() => setDeleting(p)} type="button"
                           data-testid={`mp-delete-${p.id}`}
                           className="inline-flex items-center justify-center gap-1 px-1.5 py-2 bg-white border border-red-200 text-red-600 font-bold rounded-xl text-[11px]">

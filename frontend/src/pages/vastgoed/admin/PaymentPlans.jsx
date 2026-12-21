@@ -1022,7 +1022,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
           {(desktopPopup ? plan.installments.slice((currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE, currentInstallmentPage * KIOSK_TABLE_PAGE_SIZE) : plan.installments).map((i, idx) => {
             const today = new Date().toISOString().slice(0, 10);
             const isOverdue = i.status === 'pending' && i.due_date < today;
-            const installmentStatus = i.status === 'paid' ? 'Betaald' : i.status === 'cancelled' ? 'Geannuleerd' : isOverdue ? 'Achterstallig' : i.status === 'pending' ? 'Openstaand' : (i.status || 'Onbekend');
+            const installmentStatus = i.status === 'paid' ? 'Betaald' : i.status === 'cancelled' ? 'Geannuleerd' : i.status === 'pending_payment' ? 'In verwerking of controle' : isOverdue ? 'Achterstallig' : i.status === 'pending' ? 'Openstaand' : (i.status || 'Onbekend');
             // Bepaal de eerst-openstaande termijn; alleen die krijgt de
             // effectieve (gecapte) bedrag-weergave.
             const isNext = (desktopPopup ? (currentInstallmentPage - 1) * KIOSK_TABLE_PAGE_SIZE + idx : idx) === firstPendingIdx;
@@ -1048,7 +1048,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                   </p>
                   <p className="text-xs text-slate-500">
                     Vervaldatum: {i.due_date}
-                    {i.paid_at && ` · Betaald ${new Date(i.paid_at).toLocaleDateString('nl-NL')}`}
+                    {i.status === 'paid' && i.paid_at && ` · Betaald ${new Date(i.paid_at).toLocaleDateString('nl-NL')}`}
                   </p>
                   <p className="text-xs text-slate-500">{installmentStatus}</p>
                 </div>

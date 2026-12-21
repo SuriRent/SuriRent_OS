@@ -8,6 +8,7 @@ from urllib.parse import quote, urlparse
 from uuid import uuid4
 
 import httpx
+import direct_rent_attempts
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -109,6 +110,7 @@ class MopeRequestIn(BaseModel):
     amount: float = Field(gt=0)
     currency: Literal["SRD", "USD", "EUR"] = "SRD"
     tenant_id: Optional[str] = None
+    booking_intent: Optional[direct_rent_attempts.BookingIntent] = None
 
 
 @router.get("/company/mope-config")
@@ -167,6 +169,7 @@ async def _create_request(
     deposit_checkout_id: Optional[str] = None,
     order_no: Optional[str] = None,
     before_provider_request: Optional[Callable[[], None]] = None,
+    booking_intent: Optional[direct_rent_attempts.BookingIntent] = None,
 ) -> dict:
     await _deps.require_plan_feature(company_id, "allow_mope", "Mopé-betalingen")
     config = await _config(company_id)
@@ -189,7 +192,13 @@ async def _create_request(
         "currency": currency,
         "redirect_url": redirect_url,
     }
+    attempt_id = None
     if before_provider_request is not None:
+        attempt_id = await direct_rent_attempts.start(
+            _deps.db, provider="mope", reference=local_id, company_id=company_id, tenant_id=tenant_id,
+            method="mope", amount_cents=amount_cents, currency=currency,
+            created_at=_deps.iso(_deps.now_utc()), booking_intent=booking_intent,
+        )
         before_provider_request()
     response = await _request_api("POST", "shop/payment_request", config["api_token"], payload)
     if not response.is_success:
@@ -212,7 +221,7 @@ async def _create_request(
         raise HTTPException(502, "Mopé gaf geen geldige betaalverzoek-link terug")
 
     now = _deps.iso(_deps.now_utc())
-    await _deps.db.kiosk_mope_payments.insert_one({
+    transaction = {
         "id": local_id,
         "payment_request_id": payment_id,
         "company_id": company_id,
@@ -228,7 +237,16 @@ async def _create_request(
         "booked_amount_cents": 0,
         "created_at": now,
         "updated_at": now,
-    })
+        **({"direct_rent_attempt_id": attempt_id} if attempt_id is not None else {}),
+    }
+    await direct_rent_attempts.store_transaction(
+        _deps.db.kiosk_mope_payments, transaction, durable=attempt_id is not None,
+    )
+    if attempt_id is not None:
+        await direct_rent_attempts.finish(
+            _deps.db, attempt_id=attempt_id, company_id=company_id, tenant_id=tenant_id,
+            transaction_id=payment_id, updated_at=_deps.iso(_deps.now_utc()),
+        )
     return {"payment_id": payment_id, "url": payment_url, "amount_cents": amount_cents, "currency": currency}
 
 
@@ -343,7 +361,7 @@ async def kiosk_mope_request(body: MopeRequestIn, session: dict = Depends(_deps.
         session["company_id"], body.tenant_id, "mope",
         lambda mark: _create_request(
             session["company_id"], body.tenant_id, body.amount, body.currency, "kiosk",
-            before_provider_request=mark,
+            before_provider_request=mark, booking_intent=body.booking_intent,
         ),
     )
 
@@ -361,7 +379,7 @@ async def tenant_mope_request(body: MopeRequestIn, tenant: dict = Depends(_deps.
         tenant["company_id"], tenant["id"], "mope",
         lambda mark: _create_request(
             tenant["company_id"], tenant["id"], body.amount, body.currency, "tenant_portal",
-            before_provider_request=mark,
+            before_provider_request=mark, booking_intent=body.booking_intent,
         ),
     )
 

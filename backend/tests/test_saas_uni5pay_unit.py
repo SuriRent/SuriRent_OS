@@ -413,6 +413,54 @@ def test_provider_http_error_includes_safe_provider_reason(monkeypatch):
         asyncio.run(saas_uni5pay._provider_post("qrcode_online", "test-key", {}))
 
 
+@pytest.mark.parametrize("status,unavailable", [(400, False), (401, False), (429, True), (500, True), (503, True)])
+def test_provider_unavailability_is_distinguished_from_other_errors(monkeypatch, status, unavailable):
+    class Response:
+        status_code = status
+        is_success = False
+
+        def json(self):
+            return {}
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient", Client)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(saas_uni5pay._provider_post("transaction_verify_link", "test-key", {}))
+    assert isinstance(error.value, saas_uni5pay.ProviderUnavailable) is unavailable
+
+
+@pytest.mark.parametrize("error_type", [saas_uni5pay.httpx.TimeoutException, saas_uni5pay.httpx.RequestError])
+def test_provider_connection_errors_are_temporarily_unavailable(monkeypatch, error_type):
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            raise error_type("connection failed")
+
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient", Client)
+    with pytest.raises(saas_uni5pay.ProviderUnavailable):
+        asyncio.run(saas_uni5pay._provider_post("transaction_verify_link", "test-key", {}))
+
+
 def test_saas_uni5pay_api_keys_are_encrypted_at_rest():
     stored = merge_section("saas_uni5pay", {}, {
         "mode": "test", "enabled": True,
