@@ -86,6 +86,22 @@ test('allows an unconfirmed Uni5Pay request to be replaced only on explicit acti
   expect(host.textContent).toContain('Kies de facturen');
 });
 
+test('offers another attempt after an unconfirmed start without a conflicting warning', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...open, methods: [{ id: 'uni5pay_link', label: 'Uni5Pay+' }],
+  } });
+  await render();
+  api.post.mockRejectedValueOnce(new Error('Start geen tweede betaling'));
+  api.get.mockResolvedValueOnce({ data: {
+    ...open, status: 'review', methods: [], can_start_new_payment: true,
+  } });
+  await click(button('Betalen met Uni5Pay+'));
+  expect(host.textContent).toContain('Controleer of u al betaald heeft');
+  expect(host.textContent).not.toContain('Start geen tweede betaling');
+  expect(button('Nieuwe betaling voorbereiden')).toBeDefined();
+  expect(api.post).toHaveBeenCalledTimes(1);
+});
+
 test('allows payment without acknowledgement when an earlier checkout overlaps', async () => {
   api.get.mockResolvedValue({ data: { ...open, previous_external_payment: true } });
   await render();

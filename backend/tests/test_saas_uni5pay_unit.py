@@ -1,5 +1,6 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import AsyncMock
@@ -16,6 +17,11 @@ _deps.get_current_user = lambda: None
 
 from routes import saas_uni5pay
 from routes.saas_uni5pay import _merchant_order_no, _payment_amount, _verify_amount
+
+
+def test_retry_after_accepts_future_http_date():
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=120)
+    assert 60 < saas_uni5pay._retry_after_seconds(format_datetime(retry_at, usegmt=True)) <= 120
 
 
 @pytest.mark.parametrize(("config", "expected"), [
@@ -439,6 +445,38 @@ def test_provider_unavailability_is_distinguished_from_other_errors(monkeypatch,
     with pytest.raises(HTTPException) as error:
         asyncio.run(saas_uni5pay._provider_post("transaction_verify_link", "test-key", {}))
     assert isinstance(error.value, saas_uni5pay.ProviderUnavailable) is unavailable
+
+
+@pytest.mark.parametrize("header,expected", [
+    ("120", 120), ("5", 60), ("99999", 3600), ("999999999", 3600), ("invalid", 60), ("²", 60),
+    ("9" * 5000, 60), ("Mon, 01 Jan 2001 00:00:00 GMT", 60),
+])
+def test_rate_limit_retains_provider_retry_interval(monkeypatch, header, expected):
+    class Response:
+        status_code = 429
+        is_success = False
+        headers = {"Retry-After": header}
+
+        def json(self):
+            return {}
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr(saas_uni5pay.httpx, "AsyncClient", Client)
+    with pytest.raises(saas_uni5pay.ProviderRateLimited) as error:
+        asyncio.run(saas_uni5pay._provider_post("transaction_verify_link", "test-key", {}))
+    assert error.value.retry_seconds == expected
 
 
 @pytest.mark.parametrize("error_type", [saas_uni5pay.httpx.TimeoutException, saas_uni5pay.httpx.RequestError])

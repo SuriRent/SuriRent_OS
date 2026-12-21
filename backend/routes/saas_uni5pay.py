@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import base64
 import io
+import math
 import os
 import re
 import secrets
 import time
 from decimal import Decimal, InvalidOperation
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Optional
 from urllib.parse import parse_qsl, parse_qs, urlencode, urlsplit, urlunsplit
@@ -222,6 +225,27 @@ class ProviderUnavailable(HTTPException):
     pass
 
 
+class ProviderRateLimited(ProviderUnavailable):
+    def __init__(self, detail: str, retry_seconds: int = 60):
+        super().__init__(502, detail)
+        self.retry_seconds = retry_seconds
+
+
+def _retry_after_seconds(value: str) -> int:
+    value = value.strip()
+    if re.fullmatch(r"[0-9]{1,9}", value):
+        seconds = int(value)
+    else:
+        try:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            seconds = math.ceil(date.timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            seconds = 60
+    return max(60, min(seconds, 3600))
+
+
 def _merchant_order_no() -> str:
     return f"{int(time.time() * 1000)}{secrets.randbelow(1_000_000):06d}"
 
@@ -252,7 +276,10 @@ async def _provider_post(path: str, api_key: str, payload: dict) -> dict:
             detail = f"Uni5Pay antwoordde met HTTP {response.status_code}: {message.strip()[:120]}"
         else:
             detail = f"Uni5Pay antwoordde met HTTP {response.status_code}."
-        if response.status_code == 429 or response.status_code >= 500:
+        if response.status_code == 429:
+            retry_after = str(getattr(response, "headers", {}).get("Retry-After", "")).strip()
+            raise ProviderRateLimited(detail, _retry_after_seconds(retry_after))
+        if response.status_code >= 500:
             raise ProviderUnavailable(502, detail)
         raise HTTPException(502, detail)
     if result is None:

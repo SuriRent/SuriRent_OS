@@ -21,6 +21,47 @@ from routes.online_rent_guard import _archive_online_review, _online_rent_start_
 from test_rent_checkout import server_function
 
 
+def test_uni5pay_cooldown_is_shared_and_does_not_cross_company_or_mode(monkeypatch):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to a local test database")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"surirent_uni5pay_cooldown_{uuid.uuid4().hex}"
+        db = client[name]
+        monkeypatch.setattr(_deps, "db", db)
+        verify = AsyncMock(return_value="paid")
+        monkeypatch.setattr(company_uni5pay.provider, "_verified_provider_status", verify)
+        try:
+            await asyncio.gather(*(
+                company_uni5pay._defer_status_checks(
+                    "company", "live", company_uni5pay.provider.ProviderRateLimited("HTTP 429", seconds),
+                ) for seconds in (60, 120, 240, 60)
+            ))
+            cooldown = await db.uni5pay_status_cooldowns.find_one({
+                "_id": {"company_id": "company", "mode": "live"},
+            })
+            assert cooldown["retry_after"] >= company_uni5pay.time.time() + 230
+            with pytest.raises(company_uni5pay.provider.ProviderRateLimited):
+                await company_uni5pay._verified_company_status({"company_id": "company", "mode": "live"}, "key")
+            verify.assert_not_awaited()
+            assert await company_uni5pay._verified_company_status({"company_id": "company", "mode": "test"}, "key") == "paid"
+            assert await company_uni5pay._verified_company_status({"company_id": "other", "mode": "live"}, "key") == "paid"
+            await db.uni5pay_status_cooldowns.update_one(
+                {"_id": {"company_id": "company", "mode": "live"}}, {"$set": {"retry_after": 0}},
+            )
+            assert await company_uni5pay._verified_company_status({"company_id": "company", "mode": "live"}, "key") == "paid"
+            assert verify.await_count == 3
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
 def test_timed_out_direct_start_remains_visible_after_new_start(monkeypatch):
     url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
     if not url:
