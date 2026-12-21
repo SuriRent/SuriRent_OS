@@ -1,6 +1,7 @@
 """Uni5Pay QR and payment links using each company's own merchant keys."""
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 from typing import Callable, Literal, Optional
 from urllib.parse import urlsplit
@@ -8,6 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 import direct_rent_attempts
 
 from . import _deps, saas_uni5pay as provider
@@ -16,6 +18,30 @@ from settings_service import merge_section, reveal_section
 
 router = APIRouter()
 PAYMENT_METHODS = ("uni5pay_qr", "uni5pay_link")
+
+
+async def _defer_status_checks(company_id: str, mode: str, error: provider.ProviderRateLimited):
+    key = {"_id": {"company_id": company_id, "mode": mode}}
+    update = {"$max": {"retry_after": time.time() + error.retry_seconds}}
+    try:
+        await _deps.db.uni5pay_status_cooldowns.update_one(key, update, upsert=True)
+    except DuplicateKeyError:
+        await _deps.db.uni5pay_status_cooldowns.update_one(key, update)
+
+
+async def _verified_company_status(tx: dict, api_key: str) -> str:
+    company_id, mode = tx["company_id"], tx["mode"]
+    cooldown = await _deps.db.uni5pay_status_cooldowns.find_one(
+        {"_id": {"company_id": company_id, "mode": mode}}, {"retry_after": 1},
+    )
+    remaining = (cooldown or {}).get("retry_after", 0) - time.time()
+    if remaining > 0:
+        raise provider.ProviderRateLimited("Uni5Pay heeft statuscontroles tijdelijk beperkt.", int(remaining) + 1)
+    try:
+        return await provider._verified_provider_status(tx, api_key)
+    except provider.ProviderRateLimited as error:
+        await _defer_status_checks(company_id, mode, error)
+        raise
 
 
 async def _admin(user: dict = Depends(_deps.get_current_user)) -> dict:
@@ -125,9 +151,13 @@ async def _create_request(
             created_at=_deps.iso(_deps.now_utc()), mode=config["mode"], booking_intent=body.booking_intent,
         )
         before_provider_request()
-    result = await provider._provider_post(
-        "qrcode_online", config["api_key"], payload,
-    )
+    try:
+        result = await provider._provider_post(
+            "qrcode_online", config["api_key"], payload,
+        )
+    except provider.ProviderRateLimited as error:
+        await _defer_status_checks(cid, config["mode"], error)
+        raise
     link = result.get("paymentLink")
     try:
         parsed = urlsplit(str(link or ""))
@@ -186,7 +216,7 @@ async def _refresh(tx: dict) -> dict:
         raise HTTPException(502, "De Uni5Pay API-key voor deze betaling is niet meer beschikbaar.")
     # Keep the cashier's QR booking method separate from provider verification.
     verification_tx = {**tx, "method": tx.get("provider_method", tx["method"])}
-    status = await provider._verified_provider_status(verification_tx, key)
+    status = await _verified_company_status(verification_tx, key)
     if status != "pending":
         await _deps.db.kiosk_uni5pay_payments.update_one(
             {"id": tx["id"], "company_id": tx["company_id"], "status": "pending"},

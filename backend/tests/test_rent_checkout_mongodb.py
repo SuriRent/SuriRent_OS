@@ -24,6 +24,150 @@ from test_rent_checkout import server_function
 from routes import _deps, rent_checkout as checkout
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_unconfirmed_uni5pay_start_can_be_retried_with_mongodb(monkeypatch, legacy):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to a local test database")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"rent_start_retry_{uuid.uuid4().hex}"
+        db = client[name]
+        token, now = "a" * 32, checkout._now()
+        invoice = {
+            "id": "invoice", "company_id": "company", "tenant_id": "tenant", "currency": "SRD",
+            "amount": 100, "paid_amount": 0, "status": "open", "invoice_number": "F001",
+            "period_month": 1, "period_year": 2026, "rent_checkout_reservation": "old-attempt",
+        }
+        link = {
+            "id": "checkout", "token_hash": checkout._hash(token), "status": "review",
+            "company_id": "company", "tenant_id": "tenant", "currency": "SRD",
+            "invoice_ids": ["invoice"], "selected_invoice_ids": ["invoice"],
+            "invoice_snapshot": [{**invoice, "remaining_amount": 100}],
+            "amount_cents": 10000, "attempt_id": "old-attempt", "method": "uni5pay_link",
+            "created_at": now, "attempted_at": now, "expires_at": now + timedelta(days=1),
+        }
+        if not legacy:
+            link.update({"review_reason": "provider_start_unconfirmed", "provider_order_no": "old-order"})
+        monkeypatch.setattr(_deps, "db", db)
+        monkeypatch.setattr(_deps, "enrich_rent_invoices", AsyncMock(
+            side_effect=lambda rows: [{**row, "remaining_amount": row["amount"] - row["paid_amount"]} for row in rows],
+        ))
+        monkeypatch.setattr(checkout, "_methods", AsyncMock(return_value=[{"id": "uni5pay_link", "label": "Uni5Pay+"}]))
+        monkeypatch.setattr(checkout, "_origin", lambda: "https://app.example.test")
+        monkeypatch.setattr(checkout.uni5pay, "_create_request", AsyncMock(return_value={
+            "id": "provider-new", "payment_link": "https://payment.uni5pay.sr/new",
+        }))
+        try:
+            await db.tenants.insert_one({"id": "tenant", "company_id": "company"})
+            await db.companies.insert_one({"id": "company", "name": "Test"})
+            await db.invoices.insert_one(invoice)
+            await db.rent_checkouts.insert_one(link)
+            assert (await checkout.checkout(token, Response()))["can_start_new_payment"]
+            outcomes = await asyncio.gather(
+                checkout.new_payment(token, Response()), checkout.new_payment(token, Response()),
+                return_exceptions=True,
+            )
+            assert any(isinstance(result, dict) and result["status"] == "open" for result in outcomes)
+            stored = await db.rent_checkouts.find_one({"id": "checkout"}, {"_id": 0})
+            assert len(stored["superseded_attempts"]) == 1
+            assert stored["superseded_attempts"][0]["status"] == "review"
+            history = await db.online_rent_review_history.find_one({
+                "_id.claim_id": "checkout-attempt:old-attempt",
+            })
+            assert history["provider_reference"] == (None if legacy else "old-order")
+            result = await checkout.start_payment(
+                token, checkout.StartIn(method="uni5pay_link", invoice_ids=["invoice"]), Response(),
+            )
+            assert result["status"] == "pending"
+            stored = await db.rent_checkouts.find_one({"id": "checkout"}, {"_id": 0})
+            assert stored["provider_id"] == "provider-new"
+            assert stored["superseded_attempts"][0]["attempt_id"] == "old-attempt"
+            assert (await db.invoices.find_one({"id": "invoice"}))["rent_checkout_reservation"] == stored["attempt_id"]
+            assert await db.payments.count_documents({}) == 0
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
+def test_pos_reserved_invoice_does_not_block_online_start_mongodb(monkeypatch):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to a local test database")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"rent_pos_parallel_start_{uuid.uuid4().hex}"
+        db = client[name]
+        token, now = "b" * 32, checkout._now()
+        monkeypatch.setattr(_deps, "db", db)
+        monkeypatch.setattr(_deps, "enrich_rent_invoices", AsyncMock(
+            side_effect=lambda rows: [{**row, "remaining_amount": row["amount"] - row["paid_amount"]} for row in rows],
+        ))
+        monkeypatch.setattr(checkout, "_methods", AsyncMock(return_value=[{"id": "mope", "label": "Mopé"}]))
+        monkeypatch.setattr(checkout, "_origin", lambda: "https://app.example.test")
+        monkeypatch.setattr(checkout, "_summary", AsyncMock(side_effect=lambda link: link))
+        provider = AsyncMock(return_value={"payment_id": "provider-a", "url": "https://pay.example.test/a"})
+        monkeypatch.setattr(checkout.mope, "_create_request", provider)
+        try:
+            await db.tenants.insert_one({"id": "tenant", "company_id": "company"})
+            await db.rent_checkouts.insert_one({
+                "id": "checkout", "token_hash": checkout._hash(token), "status": "open",
+                "company_id": "company", "tenant_id": "tenant", "currency": "SRD",
+                "invoice_ids": ["invoice"], "invoice_snapshot": [], "amount_cents": 10000,
+                "created_at": now, "expires_at": now + timedelta(days=1),
+            })
+            await db.invoices.insert_one({
+                "id": "invoice", "company_id": "company", "tenant_id": "tenant", "currency": "SRD",
+                "amount": 100, "paid_amount": 0, "status": "open",
+                "rent_checkout_reservation": "pos-coordinated:active",
+            })
+            await db.pos_terminal_operations.insert_one({
+                "_id": "pos-operation", "company_id": "company", "tenant_id": "tenant",
+                "obligation_kind": "invoice", "obligation_id": "invoice",
+                "state": "coordinated_not_dispatchable",
+            })
+            await db.companies.insert_one({"id": "company", "name": "Test"})
+            result = await checkout.start_payment(
+                token, checkout.StartIn(method="mope", invoice_ids=["invoice"]), Response(),
+            )
+            assert result["status"] == "pending"
+            provider.assert_awaited_once()
+            stored = await db.rent_checkouts.find_one({"id": "checkout"}, {"_id": 0})
+            assert stored["pos_invoice_ids"] == ["invoice"]
+            context = {
+                "Optional": Optional, "List": List, "PaymentIn": PaymentIn, "db": db,
+                "HTTPException": HTTPException, "asyncio": asyncio,
+                "_next_receipt_number": AsyncMock(return_value="B001"),
+                "new_id": lambda: uuid.uuid4().hex,
+                "iso": lambda date: date.isoformat(),
+                "now_utc": checkout._now,
+                "_allocate_payment_to_invoices": AsyncMock(),
+            }
+            context["_create_payment_doc"] = server_function("_create_payment_doc", context)
+            book = server_function("_book_rent_checkout", context)
+            payment = await book(stored)
+            assert payment["status"] == "allocation_review"
+            assert payment["allocation_review_reason"] == "rent_invoice_reserved_by_other_payment"
+            assert payment["amount"] == 100
+            assert await db.payments.count_documents({"rent_checkout_id": stored["attempt_id"]}) == 1
+            invoice = await db.invoices.find_one({"id": "invoice"}, {"_id": 0})
+            assert invoice["rent_checkout_reservation"] == "pos-coordinated:active"
+            assert invoice["paid_amount"] == 0
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("method,case", [
     ("mope", "poll"), ("uni5pay_link", "active"), ("uni5pay_link", "concurrent"), ("creditcard", "concurrent"),
     ("ideal", "concurrent"), ("mope", "duplicate"), ("mope", "incomplete"),
@@ -1564,7 +1708,7 @@ def test_direct_provider_starts_do_not_block_on_pos_or_other_starts(monkeypatch,
     asyncio.run(scenario())
 
 
-def test_online_rent_start_and_pos_preparation_are_serialized(monkeypatch):
+def test_online_rent_start_is_not_blocked_by_pos_preparation_for_another_invoice(monkeypatch):
     import pos_invoice_preparation
 
     url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
@@ -1636,10 +1780,11 @@ def test_online_rent_start_and_pos_preparation_are_serialized(monkeypatch):
                 )
 
             await prepare("pos-first")
-            with pytest.raises(HTTPException) as error:
-                await start("pos-first")
-            assert error.value.status_code == 409
-            assert "pos-first" not in provider_calls
+            assert (await start("pos-first"))["status"] == "pending"
+            assert "pos-first" in provider_calls
+            assert (await db.invoices.find_one({
+                "company_id": "company", "id": "pos-first-pos",
+            }))["rent_checkout_reservation"].startswith("pos-preparation:")
             assert "online_rent_claim_id" not in await db.tenants.find_one({"id": "pos-first"})
 
             online = asyncio.create_task(start("online-first"))
@@ -1677,11 +1822,10 @@ def test_online_rent_start_and_pos_preparation_are_serialized(monkeypatch):
                     assert error.status_code == 409
                     return False
 
-            pos_won, online_won = await asyncio.wait_for(
+            _, online_won = await asyncio.wait_for(
                 asyncio.gather(competing_pos(), competing_online()), 15,
             )
-            assert pos_won != online_won
-            assert ("race" in provider_calls) == online_won
+            assert online_won and "race" in provider_calls
 
             with pytest.raises(HTTPException) as error:
                 await start("uncertain")
@@ -1691,8 +1835,7 @@ def test_online_rent_start_and_pos_preparation_are_serialized(monkeypatch):
             assert tenant["online_rent_claim_provider"] == "mope"
             with pytest.raises(HTTPException):
                 await prepare("uncertain")
-            with pytest.raises(HTTPException):
-                await start("uncertain")
+            assert (await start("uncertain"))["status"] == "review"
             assert provider_calls.count("uncertain") == 1
 
             cancelled = asyncio.create_task(start("cancelled"))
@@ -1717,7 +1860,7 @@ def test_online_rent_start_and_pos_preparation_are_serialized(monkeypatch):
             }
             overview = server_function("payment_review_needed", review_context)
             review = await overview(Response(), {"company_id": "company"})
-            assert any(row["id"] == "uncertain" and row["kind"] == "online-huurbetaling"
+            assert any(row["id"] == "link-uncertain" and row["kind"] == "betaallink"
                        for row in review["items"])
         finally:
             release.set()
@@ -1858,8 +2001,7 @@ def test_online_plan_or_debt_start_is_serialized_with_pos(monkeypatch, kind):
             assert (await db.tenants.find_one({"id": "uncertain"}))["online_rent_claim_state"] == "review"
             with pytest.raises(HTTPException):
                 await prepare("uncertain")
-            with pytest.raises(HTTPException):
-                await start("uncertain")
+            assert (await start("uncertain"))["status"] == "review"
             assert calls.count("uncertain") == 1
 
             with pytest.raises(HTTPException):
@@ -2103,8 +2245,15 @@ def test_transferred_legacy_link_preserves_capability_scope(monkeypatch, case):
                     await checkout._sync_superseded(await db.rent_checkouts.find_one({"id": "personal"}, {"_id": 0}))
                 payments = await db.payments.find({"company_id": "company", "tenant_id": "tenant"}).to_list(None)
                 assert len(payments) == 2 and len({payment["rent_checkout_id"] for payment in payments}) == 2
-                assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 60
-                assert any(payment.get("duplicate_receipt_state") == "review" for payment in payments)
+                if case == "legacy-finality-old-first":
+                    assert any(payment.get("status") == "allocation_review"
+                               and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                               for payment in payments)
+                    assert any(payment.get("status") == "approved" for payment in payments)
+                    assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 0
+                else:
+                    assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 60
+                    assert any(payment.get("duplicate_receipt_state") == "review" for payment in payments)
                 assert (await db.invoices.find_one({"id": "a"}))["paid_amount"] == 60
                 assert (await db.invoices.find_one({"id": "secret"}))["paid_amount"] == 0
                 return
@@ -2134,8 +2283,15 @@ def test_transferred_legacy_link_preserves_capability_scope(monkeypatch, case):
                     await checkout._sync_superseded(await db.rent_checkouts.find_one({"id": "personal"}, {"_id": 0}))
                 payments = await db.payments.find({"company_id": "company", "tenant_id": "tenant"}).to_list(None)
                 assert len(payments) == 2 and len({payment["rent_checkout_id"] for payment in payments}) == 2
-                assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 60
-                assert any(payment.get("duplicate_receipt_state") == "review" for payment in payments)
+                if case == "finality-old-first":
+                    assert any(payment.get("status") == "allocation_review"
+                               and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                               for payment in payments)
+                    assert any(payment.get("status") == "approved" for payment in payments)
+                    assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 0
+                else:
+                    assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 60
+                    assert any(payment.get("duplicate_receipt_state") == "review" for payment in payments)
                 assert (await db.invoices.find_one({"id": "a"}))["paid_amount"] == 60
                 return
             if case in {"source-revoked", "source-expired"}:
@@ -2261,8 +2417,15 @@ def test_transferred_legacy_link_preserves_capability_scope(monkeypatch, case):
                     await checkout._sync_superseded(await db.rent_checkouts.find_one({"id": "personal"}, {"_id": 0}))
                 payments = await db.payments.find({"company_id": "company", "tenant_id": "tenant"}).to_list(None)
                 assert len(payments) == 2 and len({payment["rent_checkout_id"] for payment in payments}) == 2
-                assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 60
-                assert any(payment.get("duplicate_receipt_state") == "review" for payment in payments)
+                if case == "unavailable-old-first":
+                    assert any(payment.get("status") == "allocation_review"
+                               and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                               for payment in payments)
+                    assert any(payment.get("status") == "approved" for payment in payments)
+                    assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 0
+                else:
+                    assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 60
+                    assert any(payment.get("duplicate_receipt_state") == "review" for payment in payments)
                 assert (await db.invoices.find_one({"id": "a"}))["paid_amount"] == 60
                 assert (await db.invoices.find_one({"id": "secret"}))["paid_amount"] == 0
                 assert "secret" not in str(await checkout.checkout(token, Response()))
@@ -2293,13 +2456,23 @@ def test_transferred_legacy_link_preserves_capability_scope(monkeypatch, case):
                         {"id": "personal"},
                         {"$pull": {"superseded_attempts": {"provider_id": "new-provider"}}},
                     )
-                receipt = await checkout._legacy_summary(
-                    await db.rent_checkouts.find_one({"id": "old"}, {"_id": 0}),
-                    await checkout._legacy_target(await db.rent_checkouts.find_one({"id": "old"}, {"_id": 0}), force=True),
-                )
-                assert receipt["status"] == "paid" and receipt["receipt_number"]
-                assert (await checkout.continue_checkout(token, Response()))["status"] == "settled"
-                assert (await checkout.checkout(token, Response()))["status"] == "settled"
+                source = await db.rent_checkouts.find_one({"id": "old"}, {"_id": 0})
+                target = await checkout._legacy_target(source, force=True)
+                receipt = await checkout._legacy_summary(source, target)
+                if case in {"late-original-receipt", "late-retry-receipt", "receipt-after-retransfer"}:
+                    assert receipt["status"] == "pending"
+                    provider_id = "old-provider" if case == "late-original-receipt" else "new-provider"
+                    payment = await db.payments.find_one({"uni5pay_transaction_id": provider_id})
+                    assert payment["status"] == "allocation_review"
+                    assert payment["allocation_review_reason"] == "rent_invoice_reserved_by_other_payment"
+                    invoice = await db.invoices.find_one({"id": "a"})
+                    owner = await db.rent_checkouts.find_one({"id": "personal"})
+                    assert invoice["paid_amount"] == 0
+                    assert invoice["rent_checkout_reservation"] == owner["attempt_id"]
+                else:
+                    assert receipt["status"] == "paid" and receipt["receipt_number"]
+                    assert (await checkout.continue_checkout(token, Response()))["status"] == "settled"
+                    assert (await checkout.checkout(token, Response()))["status"] == "settled"
         finally:
             release.set()
             await client.drop_database(name)
@@ -2565,7 +2738,15 @@ def test_transfer_expired_legacy_uni5pay_with_real_mongodb(monkeypatch, scenario
                     await checkout._sync(personal, force=True)
                 payments = await db.payments.find({"method": "uni5pay_link"}).to_list(None)
                 assert len(payments) == len({payment["rent_checkout_id"] for payment in payments}) == 3
-                assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 200
+                duplicate_amount = sum(payment.get("duplicate_receipt_amount", 0) for payment in payments)
+                assert duplicate_amount in {100, 200}
+                if duplicate_amount == 100:
+                    assert any(payment.get("status") == "allocation_review"
+                               and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                               for payment in payments)
+                assert all(payment.get("duplicate_receipt_state") == "review"
+                           for payment in payments if payment.get("duplicate_receipt_amount"))
+                assert (await db.invoices.find_one({"id": "invoice"}))["paid_amount"] == 100
                 return
             if scenario_name in {"retransfer", "retransfer-legacy-initiator", "active-retransfer"}:
                 if scenario_name == "retransfer-legacy-initiator":
@@ -2636,12 +2817,29 @@ def test_transfer_expired_legacy_uni5pay_with_real_mongodb(monkeypatch, scenario
             if scenario_name == "other-currency":
                 assert (await db.invoices.find_one({"id": "usd"}))["paid_amount"] == 25
                 assert {payment["currency"] for payment in payments} == {"USD", "SRD"}
-            assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == (
-                140 if scenario_name in {"cash", "active-cash"} else 240 if scenario_name == "multi-cash"
-                else 200 if scenario_name == "multiple-prior" else 100
-            )
-            assert all(payment.get("duplicate_receipt_state") == "review"
-                       for payment in payments if payment.get("duplicate_receipt_amount"))
+            if scenario_name == "old-first":
+                assert any(payment.get("status") == "allocation_review"
+                           and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                           for payment in payments)
+                assert any(payment.get("status") == "approved" for payment in payments)
+                assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == 0
+            elif scenario_name in {"concurrent", "active-concurrent"}:
+                duplicate_amount = sum(payment.get("duplicate_receipt_amount", 0) for payment in payments)
+                assert duplicate_amount in {0, 100}
+                if duplicate_amount == 0:
+                    assert any(payment.get("status") == "allocation_review"
+                               and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                               for payment in payments)
+                else:
+                    assert any(payment.get("duplicate_receipt_state") == "review"
+                               for payment in payments if payment.get("duplicate_receipt_amount"))
+            else:
+                assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == (
+                    140 if scenario_name in {"cash", "active-cash"} else 240 if scenario_name == "multi-cash"
+                    else 200 if scenario_name == "multiple-prior" else 100
+                )
+                assert all(payment.get("duplicate_receipt_state") == "review"
+                           for payment in payments if payment.get("duplicate_receipt_amount"))
         finally:
             await client.drop_database(name)
             client.close()
@@ -3201,9 +3399,23 @@ def test_replaced_uni5pay_attempts_with_real_mongodb(monkeypatch, order):
             assert len(payments) == (1 if order in {"old-before-new", "paid-before-start", "full-cash", "inflight-before-cash"} else 2)
             assert len({payment["rent_checkout_id"] for payment in payments}) == len(payments)
             assert (await db.invoices.find_one({"id": "invoice"}))["paid_amount"] == 100
-            assert sum(payment.get("duplicate_receipt_amount", 0) for payment in payments) == (
-                40 if order in {"old-before-new", "paid-before-start", "inflight-before-cash"} else 100
-            )
+            duplicate_amount = sum(payment.get("duplicate_receipt_amount", 0) for payment in payments)
+            if order in {"old-first", "same-balance-old-first", "unavailable-old-first",
+                         "unavailable-mope-old-first", "initial-unavailable-old-first"}:
+                assert duplicate_amount == 0
+                assert any(payment.get("status") == "allocation_review"
+                           and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                           for payment in payments)
+            elif order in {"concurrent", "double-start", "same-balance-concurrent"}:
+                assert duplicate_amount in {0, 100}
+                if duplicate_amount == 0:
+                    assert any(payment.get("status") == "allocation_review"
+                               and payment.get("allocation_review_reason") == "rent_invoice_reserved_by_other_payment"
+                               for payment in payments)
+            else:
+                assert duplicate_amount == (
+                    40 if order in {"old-before-new", "paid-before-start", "inflight-before-cash"} else 100
+                )
             allocated = sum(allocation["amount"] for payment in payments for allocation in payment.get("allocations", []))
             assert allocated == 100 - cash_amount
             assert all(payment.get("duplicate_receipt_state") == "review"
@@ -4008,14 +4220,21 @@ def test_pending_invoice_payment_with_replaced_online_attempt(monkeypatch, metho
                 await online()
             assert (await db.invoices.find_one({"id": "invoice"}))["paid_amount"] == 100
             payments = await db.payments.find({"company_id": "company"}).to_list(None)
-            assert len(payments) == 2 and all(payment["status"] == "approved" for payment in payments)
+            assert len(payments) == 2
             manual = next(payment for payment in payments if payment["id"] == pending["id"])
             online_payment = next(payment for payment in payments if payment["method"] == "uni5pay_link")
             assert online_payment["uni5pay_transaction_id"] == "old-provider"
             assert online_payment["rent_checkout_id"] == "old-attempt"
-            duplicate = manual if online_first else online_payment
-            assert duplicate["duplicate_receipt_state"] == "review"
-            assert duplicate["duplicate_receipt_amount"] == 60
+            if reservation == "new-attempt":
+                assert manual["status"] == "approved" and manual["credit_remaining"] == 60
+                assert online_payment["status"] == "allocation_review"
+                assert online_payment["allocation_review_reason"] == "rent_invoice_reserved_by_other_payment"
+                assert online_payment["amount"] == 60
+            else:
+                assert all(payment["status"] == "approved" for payment in payments)
+                duplicate = manual if online_first else online_payment
+                assert duplicate["duplicate_receipt_state"] == "review"
+                assert duplicate["duplicate_receipt_amount"] == 60
             assert manual["credit_remaining"] == 60
         finally:
             await client.drop_database(name)

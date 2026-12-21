@@ -654,7 +654,8 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
     ).limit(101).to_list(101)
     online_history = await db.online_rent_review_history.find(
         {"company_id": cid},
-        {"_id": 1, "id": 1, "tenant_id": 1, "provider": 1, "started_at": 1},
+        {"_id": 1, "id": 1, "tenant_id": 1, "provider": 1, "started_at": 1,
+         "provider_reference": 1, "amount_cents": 1, "currency": 1, "method": 1},
     ).limit(101).to_list(101)
     provider_attempts = await db.direct_rent_provider_attempts.find(
         {"company_id": cid, "$or": [
@@ -729,6 +730,11 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
                   if row.get("status") == "approving" and row.get("advance_preparation_started_at")
                   else "Vooruitbetaling zonder bevestigde factuurtoewijzing. Vergelijk betaalbewijs en factuur en schakel ondersteuning in. Betaal niet opnieuw."
                   if row.get("allocation_review_reason") == "advance_target_unallocated"
+                  else "Online huurbetaling bevestigd terwijl een andere betaling dezelfde factuur gebruikt. Controleer beide betaalbewijzen en verwerk de factuurtoewijzing handmatig; SuriRent betaalt niet automatisch terug."
+                  if row.get("allocation_review_reason") in {
+                      "rent_invoice_reserved_by_other_payment", "pos_payment_preparation_pending",
+                      "pos_payment_requires_review",
+                  }
                   else "Toewijzing aan facturen vereist controle.")
         item = {"kind": "betaling", "id": row["id"], "tenant_id": row.get("tenant_id"),
                 "reference": row.get("receipt_number") or row["id"],
@@ -795,7 +801,10 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
                       "reference": "Eerdere online betaalpoging",
                       "reason": "Een eerdere online betaalpoging vereist nog controle.",
                       "at": row.get("started_at"),
-                      "provider": provider if provider in ("uni5pay", "mope", "stripe") else None})
+                      "provider": provider if provider in ("uni5pay", "mope", "stripe") else None,
+                      "method": row.get("method"),
+                      "provider_reference": row.get("provider_reference"),
+                      "amount_cents": row.get("amount_cents"), "currency": row.get("currency")})
     for row in provider_attempts[:100]:
         provider_name = {"uni5pay": "Uni5Pay", "mope": "Mopé", "stripe": "Stripe"}.get(
             row.get("provider"), "Onbekend",
@@ -13226,9 +13235,16 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
             "id": {"$in": explicit_invoice_ids}, "company_id": company_id or tenant.get("company_id"),
             "tenant_id": body.tenant_id,
         }, {"_id": 0, "id": 1, "rent_checkout_reservation": 1}).to_list(None)
-        if any(row.get("rent_checkout_reservation") and row["rent_checkout_reservation"] !=
-               (cash_reservations or {}).get(row["id"], reservation_id)
-               for row in selected):
+        has_foreign_reservation = any(
+            row.get("rent_checkout_reservation") and row["rent_checkout_reservation"] !=
+            (cash_reservations or {}).get(row["id"], reservation_id)
+            for row in selected
+        )
+        deferred_rent_review = (
+            status == "allocation_review"
+            and (bank_statement_metadata or {}).get("rent_checkout_overpayment_review") is True
+        )
+        if has_foreign_reservation and not deferred_rent_review:
             raise HTTPException(status_code=409, detail="Voor deze facturen loopt al een online betaling. Betaal niet opnieuw.")
     elif (matched_invoice and matched_invoice.get("rent_checkout_reservation")
           and matched_invoice["rent_checkout_reservation"] !=
@@ -13482,13 +13498,57 @@ async def _book_rent_checkout(checkout: dict) -> dict:
         mope_payment_request_id=checkout["provider_id"] if method == "mope" else None,
         uni5pay_transaction_id=checkout["provider_id"] if method in {"uni5pay_link", "uni5pay_qr"} else None,
     )
+    review_reason = None
+    invoice_ids = checkout.get("selected_invoice_ids") or checkout["invoice_ids"]
+    if invoice_ids:
+        scope = {"company_id": checkout["company_id"], "tenant_id": checkout["tenant_id"]}
+        allowed_reservations = {attempt_id, checkout["id"]}
+        allowed_reservations.update(
+            item.get("reservation_id") for item in checkout.get("superseded_attempts", [])
+            if item.get("reservation_id")
+        )
+        reserved_invoices = await db.invoices.find(
+            {**scope, "id": {"$in": invoice_ids}},
+            {"_id": 0, "id": 1, "rent_checkout_reservation": 1},
+        ).to_list(None)
+        if any(row.get("rent_checkout_reservation")
+               and row["rent_checkout_reservation"] not in allowed_reservations for row in reserved_invoices):
+            review_reason = "rent_invoice_reserved_by_other_payment"
+        else:
+            preparation = await db.pos_invoice_preparations.find_one({
+                "company_id": checkout["company_id"], "invoice_id": {"$in": invoice_ids},
+                "state": "prepared_not_dispatchable",
+            }, {"_id": 1})
+            if preparation is not None:
+                review_reason = "pos_payment_preparation_pending"
+            else:
+                operations = db.pos_terminal_operations.find({
+                    "company_id": checkout["company_id"], "obligation_kind": "invoice",
+                    "obligation_id": {"$in": invoice_ids},
+                })
+                async for operation in operations:
+                    if not await pos_payment_dispatch.safely_cancelled_invoice_operation(
+                        db, operation=operation, company_id=checkout["company_id"],
+                        tenant_id=checkout["tenant_id"], invoice_ids=invoice_ids,
+                    ):
+                        review_reason = "pos_payment_requires_review"
+                        break
     payment = await _create_payment_doc(
         body, company_id=checkout["company_id"], approved_by="Online huur-checkout",
-        bank_statement_metadata=metadata, cash_reservations=checkout.get("reservation_ids"),
+        status="allocation_review" if review_reason else "approved",
+        bank_statement_metadata={
+            **metadata,
+            **({"allocation_review_reason": review_reason} if review_reason else {}),
+        },
+        cash_reservations=checkout.get("reservation_ids"),
     )
     stored = await db.payments.find_one(
         {"id": payment["id"], "company_id": checkout["company_id"]}, {"_id": 0},
     )
+    if review_reason:
+        if not stored or stored.get("status") != "allocation_review":
+            raise HTTPException(502, "De ontvangen betaling vereist controle voordat opnieuw wordt betaald.")
+        return stored
     allocated = sum(float(item["amount"]) for item in (stored or {}).get("allocations", []))
     duplicate = float((stored or {}).get("duplicate_receipt_amount") or 0)
     if abs(allocated + duplicate - amount) >= 0.005:
