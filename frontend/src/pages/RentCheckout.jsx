@@ -19,7 +19,6 @@ export default function RentCheckout() {
   const [pollFinished, setPollFinished] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectedMethod, setSelectedMethod] = useState('');
-  const [acknowledgePreviousPayment, setAcknowledgePreviousPayment] = useState(false);
   const [receiptError, setReceiptError] = useState('');
   const endpoint = `/public/rent-checkouts/${encodeURIComponent(token)}`;
   const returnUrl = `${window.location.origin}${window.location.pathname}`;
@@ -114,7 +113,6 @@ export default function RentCheckout() {
     try {
       const { data: result } = await api.post(`${endpoint}/payment`, {
         method, ...(!['restschuld', 'termijnen'].includes(data.kind) ? { invoice_ids: selectedIds } : {}),
-        ...(acknowledgePreviousPayment ? { acknowledge_previous_payment: true } : {}),
       });
       setData(result);
       const redirect = result.payment?.url || result.payment?.redirect_url;
@@ -345,9 +343,13 @@ export default function RentCheckout() {
                 : installments ? 'Deze achterstallige termijnen staan niet meer open. U hoeft niet opnieuw te betalen.'
                 : 'Deze huurfacturen zijn inmiddels voldaan. U hoeft niet opnieuw te betalen.'}
             </p>}
-            {data.status === 'review' && <p role="alert" className="rent-checkout-status rent-checkout-status-warning">
-              De betaalstatus vereist controle door uw verhuurder. Betaal niet opnieuw en neem contact op.
-            </p>}
+            {data.status === 'review' && <div role="alert" className="rent-checkout-status rent-checkout-status-warning">
+              {data.can_start_new_payment ? <>
+                <p>De status van het eerdere betaalverzoek is nog niet definitief.</p>
+                <button type="button" onClick={newPayment} disabled={busy}
+                  className="rent-checkout-secondary">Nieuwe betaling voorbereiden</button>
+              </> : <p>De betaalstatus vereist controle door uw verhuurder. Betaal niet opnieuw en neem contact op.</p>}
+            </div>}
             {data.status === 'failed' && <div role="alert" className="rent-checkout-status rent-checkout-status-warning">
               <p>{data.can_retry
                 ? 'Deze betaling is geannuleerd. U kunt via deze link een nieuwe betaling voorbereiden.'
@@ -356,11 +358,6 @@ export default function RentCheckout() {
                 className="rent-checkout-secondary">Nieuwe betaling voorbereiden</button>}
             </div>}
             {data.status === 'open' && <div className="rent-checkout-methods">
-              {data.previous_external_payment && <label className="rent-checkout-status rent-checkout-status-warning rent-checkout-risk">
-                <input type="checkbox" className="rent-checkout-checkbox" checked={acknowledgePreviousPayment} disabled={busy}
-                  onChange={(event) => setAcknowledgePreviousPayment(event.target.checked)} />
-                Een eerdere betaalpagina kan nog actief zijn. Ik betaal niet via beide pagina's.
-              </label>}
               <h2><CreditCard aria-hidden="true" /> {data.has_previous_uni5pay
                 ? 'Nieuwe betaling voor het resterende bedrag' : 'Kies uw betaalmethode'}</h2>
               {selecting && !selectedIds.length && <p role="alert" className="rent-checkout-description">Selecteer minimaal één openstaande factuur.</p>}
@@ -384,8 +381,7 @@ export default function RentCheckout() {
                 Creditcard en iDEAL worden afgerekend in EUR tegen de bedrijfswisselkoers.
               </p>}
               {data.methods.length > 0 && <button type="button" className="rent-checkout-pay"
-                disabled={busy || !method || (selecting && !selectedIds.length)
-                  || (data.previous_external_payment && !acknowledgePreviousPayment)} onClick={() => start(selectedMethod)}>
+                disabled={busy || !method || (selecting && !selectedIds.length)} onClick={() => start(selectedMethod)}>
                 {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Lock aria-hidden="true" />}
                 <span>{method ? (data.has_previous_uni5pay && method.id === 'uni5pay_link'
                   ? 'Nieuwe Uni5Pay-betaallink voor restbedrag'

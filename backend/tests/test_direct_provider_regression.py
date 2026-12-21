@@ -15,8 +15,9 @@ def guard_store(store, monkeypatch):
 
 
 @pytest.mark.parametrize("route", ["uni-kiosk", "uni-tenant", "mope-kiosk", "mope-tenant", "stripe-kiosk"])
-def test_direct_provider_routes_use_online_payment_guard(guard_store, monkeypatch, route):
+def test_direct_provider_routes_allow_existing_online_claim(guard_store, monkeypatch, route):
     async def scenario():
+        guard_store.tenants.rows[0].update({"online_rent_claim_id": "previous", "online_rent_claim_state": "review"})
         if route.startswith("uni"):
             provider = checkout.uni5pay
             method = "_create_request"
@@ -29,7 +30,7 @@ def test_direct_provider_routes_use_online_payment_guard(guard_store, monkeypatc
         calls = []
 
         async def create(*args, before_provider_request, **kwargs):
-            assert guard_store.tenants.rows[0]["online_rent_claim_state"] == "processing"
+            assert guard_store.tenants.rows[0]["online_rent_claim_id"] == "previous"
             before_provider_request()
             calls.append(True)
             return {"status": "pending"}
@@ -51,13 +52,13 @@ def test_direct_provider_routes_use_online_payment_guard(guard_store, monkeypatc
 
         assert result == {"status": "pending"}
         assert calls == [True]
-        assert "online_rent_claim_id" not in guard_store.tenants.rows[0]
+        assert guard_store.tenants.rows[0]["online_rent_claim_state"] == "review"
 
     asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("provider_started", [False, True])
-def test_direct_provider_failure_preserves_uncertain_payment_for_review(guard_store, provider_started):
+def test_direct_provider_failure_does_not_create_tenant_wide_block(guard_store, provider_started):
     async def scenario():
         async def create(mark_started):
             if provider_started:
@@ -68,17 +69,16 @@ def test_direct_provider_failure_preserves_uncertain_payment_for_review(guard_st
             with pytest.raises(HTTPException) as error:
                 await checkout._start_direct_provider("company-a", "tenant-a", "uni5pay", create)
             assert error.value.status_code == 502
-            assert "niet opnieuw" in error.value.detail
-            assert guard_store.tenants.rows[0]["online_rent_claim_state"] == "review"
+            assert "niet bevestigd" in error.value.detail
         else:
             with pytest.raises(RuntimeError, match="provider failed"):
                 await checkout._start_direct_provider("company-a", "tenant-a", "uni5pay", create)
-            assert "online_rent_claim_id" not in guard_store.tenants.rows[0]
+        assert "online_rent_claim_id" not in guard_store.tenants.rows[0]
 
     asyncio.run(scenario())
 
 
-def test_direct_provider_does_not_start_when_pos_reservation_exists(guard_store):
+def test_direct_provider_can_start_when_pos_reservation_exists(guard_store):
     async def scenario():
         guard_store.invoices.rows[0]["rent_checkout_reservation"] = "pos-coordinated:pending"
         calls = []
@@ -86,10 +86,25 @@ def test_direct_provider_does_not_start_when_pos_reservation_exists(guard_store)
         async def create(mark_started):
             calls.append(True)
 
-        with pytest.raises(HTTPException) as error:
-            await checkout._start_direct_provider("company-a", "tenant-a", "uni5pay", create)
-        assert error.value.status_code == 409
-        assert not calls
+        await checkout._start_direct_provider("company-a", "tenant-a", "uni5pay", create)
+        assert calls == [True]
+        assert guard_store.invoices.rows[0]["rent_checkout_reservation"] == "pos-coordinated:pending"
         assert "online_rent_claim_id" not in guard_store.tenants.rows[0]
+
+    asyncio.run(scenario())
+
+
+def test_direct_provider_still_requires_tenant_in_the_company(guard_store):
+    async def scenario():
+        called = False
+
+        async def create(mark_started):
+            nonlocal called
+            called = True
+
+        with pytest.raises(HTTPException) as error:
+            await checkout._start_direct_provider("other-company", "tenant-a", "uni5pay", create)
+        assert error.value.status_code == 404
+        assert not called
 
     asyncio.run(scenario())
