@@ -12,6 +12,8 @@ import {
   Landmark, FileUp, ChevronLeft, MapPin,
 } from 'lucide-react';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
+import { isUnconfirmedPin, unconfirmedPinLabel } from '../../lib/pin-payment';
+import { directRentIntent } from '../../lib/direct-rent-intent';
 import KioskUni5PayPanel from '../../components/KioskUni5PayPanel';
 import TenantPushToggle from '../../components/TenantPushToggle';
 import { KioskReceiptImageButton } from '../../components/KioskReceiptImageButton';
@@ -1129,7 +1131,7 @@ export function TenantPaySelect({ overview, onBack, onConfirm }) {
 // =====================================================================
 // PAY METHOD — door de beheerder ingeschakelde methodes
 // =====================================================================
-const PIN_METHOD = { v: 'pin', l: 'PIN', sub: 'Betaal met uw pinpas', icon: CreditCard };
+const PIN_METHOD = { v: 'pin', l: 'PIN', sub: 'Melding ter controle; pinautomaat niet aangesloten', icon: CreditCard };
 
 const CARD_METHOD = { v: 'creditcard', l: 'Creditcard', sub: 'Scan de QR-code met uw telefoon', icon: CreditCard };
 const MOPE_METHOD = { v: 'mope', l: 'Mopé', sub: 'Scan de QR-code en betaal met Mopé', icon: Wallet };
@@ -1151,7 +1153,7 @@ function TenantStripeQr({ payload, onPaid, onClose }) {
         timer = setTimeout(() => poll(pi), 2000);
       }).catch(() => { if (!stop) timer = setTimeout(() => poll(pi), 3000); });
     };
-    api.post('/tenant-portal/stripe/intent', { amount: payload.amount, currency: payload.currency || 'SRD' })
+    api.post('/tenant-portal/stripe/intent', { amount: payload.amount, currency: payload.currency || 'SRD', booking_intent: directRentIntent(payload) })
       .then(({ data }) => {
         if (stop) return;
         setState({ phase: 'qr', token: data.token, pi: data.payment_intent_id, mode: data.mode, err: '' });
@@ -1206,7 +1208,7 @@ function TenantMopeQr({ payload, onPaid, onClose }) {
         if (!stop) timer = setTimeout(() => poll(paymentId), 3500);
       });
     };
-    api.post('/tenant-portal/mope/request', { amount: payload.amount, currency: payload.currency || 'SRD' })
+    api.post('/tenant-portal/mope/request', { amount: payload.amount, currency: payload.currency || 'SRD', booking_intent: directRentIntent(payload) })
       .then(({ data }) => {
         if (stop) return;
         setState({ phase: 'qr', paymentId: data.payment_id, url: data.url, err: '' });
@@ -1243,7 +1245,7 @@ function TenantMopeQr({ payload, onPaid, onClose }) {
   );
 }
 
-function TenantPayMethod({ payload, onConfirm }) {
+export function TenantPayMethod({ payload, onConfirm }) {
   const cur = payload.currency || 'SRD';
   const [methods, setMethods] = useState([PIN_METHOD]);
   const [qrOpen, setQrOpen] = useState(false);
@@ -1260,7 +1262,7 @@ function TenantPayMethod({ payload, onConfirm }) {
             const base = m.id.startsWith('uni5pay_')
               ? { v: m.id, l: m.label, sub: m.sub, icon: m.id === 'uni5pay_qr' ? QrCode : Smartphone }
               : m.id === 'creditcard' ? CARD_METHOD : m.id === 'mope' ? MOPE_METHOD : PIN_METHOD;
-            return { ...base, l: m.label || base.l, sub: m.sub || base.sub };
+            return { ...base, l: m.label || base.l, sub: m.id === 'pin' ? base.sub : m.sub || base.sub };
           });
         if (list.length) setMethods(list);
       })
@@ -1560,7 +1562,9 @@ export function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
       playSuccessPing();
       onPaid();
     } catch (e) {
-      setErr(payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid
+      setErr(payload.method === 'pin'
+        ? 'De melding is mogelijk verstuurd. Controleer dit bij de beheerder en stuur niet opnieuw.'
+        : payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid
         ? `Uw online betaling is ontvangen, maar kon niet worden verwerkt. Neem contact op met de beheerder en betaal niet opnieuw. ${formatError(e, '')}`
         : formatError(e, 'Betaling mislukt'));
       playErrorBuzz();
@@ -1635,15 +1639,15 @@ export function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
           {payload.method === 'pin' && (
             <div className="mb-3 p-3 rounded-xl bg-amber-50 border border-amber-200" data-testid="tk-pin-warning">
               <p className="text-xs font-bold text-amber-800 leading-snug">
-                ⏳ Uw pinbetaling wordt door de beheerder gecontroleerd en daarna verwerkt.
+                De pinautomaat wordt niet gestart. U verstuurt alleen een melding ter controle door de beheerder; dit bevestigt geen betaling.
               </p>
             </div>
           )}
           {err && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3" data-testid="tk-confirm-error">{err}</p>}
-          <button onClick={submit} disabled={busy || (!!err && (payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid))} data-testid="tk-confirm-submit"
+          <button onClick={submit} disabled={busy || (!!err && (payload.method === 'pin' || payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid))} data-testid="tk-confirm-submit"
             className="w-full h-14 rounded-2xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] text-white font-black text-base shadow-lg active:scale-95 transition disabled:opacity-50 flex items-center justify-center gap-2">
             {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
-            {payload.method === 'bank' ? 'Verstuur ter controle' : 'Bevestig betaling'}
+            {payload.method === 'bank' || payload.method === 'pin' ? 'Verstuur ter controle' : 'Bevestig betaling'}
           </button>
         </div>
       </div>
@@ -1663,7 +1667,7 @@ function ConfirmRow({ label, value }) {
 // =====================================================================
 // HISTORY — alle betalingen van de huurder met bon-JPG
 // =====================================================================
-function TenantHistoryView({ overview, onBack }) {
+export function TenantHistoryView({ overview, onBack }) {
   const [items, setItems] = useState(null);
   const [err, setErr] = useState('');
   const apt = overview?.apartment;
@@ -1715,22 +1719,28 @@ function TenantHistoryView({ overview, onBack }) {
               <p>Nog geen betalingen.</p>
             </div>
           )}
-          {items && items.map((p) => (
+          {items && items.map((p) => {
+            const unconfirmed = isUnconfirmedPin(p);
+            return (
             <div key={p.id} className="py-3 border-b border-slate-100 last:border-0 flex items-start gap-3"
               data-testid={`tk-history-row-${p.id}`}>
-              <CheckCircle2 className="w-5 h-5 text-emerald-500 mt-0.5 shrink-0" />
+              {unconfirmed
+                ? <AlertCircle className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
+                : <CheckCircle2 className="w-5 h-5 text-emerald-500 mt-0.5 shrink-0" />}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="font-extrabold text-slate-900">{fmtMoney(p.amount, p.currency)}</p>
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-orange-100 text-orange-700">{p.category}</span>
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-600">{p.method}</span>
+                  {unconfirmed && <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-800">{unconfirmedPinLabel(p)}</span>}
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
                   {new Date(p.paid_at).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })}
-                  {' · '}{p.receipt_number}
+                  {!unconfirmed && <> · {p.receipt_number}</>}
                   {p.period_month ? ` · ${MONTHS_NL[p.period_month - 1]} ${p.period_year}` : ''}
                 </p>
-                {(p.received_by || p.approved_by) && (
+                {unconfirmed && <p className="text-xs text-amber-800 mt-1">Geen betaalbevestiging. Neem contact op met de beheerder voordat u opnieuw betaalt.</p>}
+                {!unconfirmed && (p.received_by || p.approved_by) && (
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {p.received_by ? <>Ontvangen door <b className="text-slate-600">{p.received_by}</b></> : null}
                     {p.received_by && p.approved_by && p.received_by !== p.approved_by ? ' · ' : ''}
@@ -1738,13 +1748,13 @@ function TenantHistoryView({ overview, onBack }) {
                   </p>
                 )}
               </div>
-              <KioskReceiptImageButton paymentId={p.id} filename={`bon-${p.receipt_number || p.id}.jpg`}
+              {!unconfirmed && <KioskReceiptImageButton paymentId={p.id} filename={`bon-${p.receipt_number || p.id}.jpg`}
                 testId={`tk-history-image-${p.id}`}
                 className="px-2.5 h-8 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs flex items-center gap-1 shrink-0 disabled:opacity-50">
                 <Printer className="w-3 h-3" /> Bon
-              </KioskReceiptImageButton>
+              </KioskReceiptImageButton>}
             </div>
-          ))}
+          ); })}
         </div>
       </div>
     </div>
@@ -1754,7 +1764,8 @@ function TenantHistoryView({ overview, onBack }) {
 // =====================================================================
 // PAID — succes-scherm
 // =====================================================================
-function PaidView({ onContinue }) {
+export function PaidView({ onContinue, method }) {
+  const pendingPin = method === 'pin';
   return (
     <div className="h-full w-full flex items-center justify-center px-5 py-10" data-testid="tk-paid">
       <motion.div
@@ -1764,12 +1775,14 @@ function PaidView({ onContinue }) {
         <motion.div
           initial={{ scale: 0 }} animate={{ scale: 1 }}
           transition={{ delay: 0.15, type: 'spring', stiffness: 200 }}
-          className="w-24 h-24 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-4">
-          <CheckCircle2 className="w-14 h-14 text-emerald-500" strokeWidth={2.5} />
+          className={`w-24 h-24 rounded-full ${pendingPin ? 'bg-amber-100' : 'bg-emerald-100'} flex items-center justify-center mx-auto mb-4`}>
+          <CheckCircle2 className={`w-14 h-14 ${pendingPin ? 'text-amber-600' : 'text-emerald-500'}`} strokeWidth={2.5} />
         </motion.div>
-        <h2 className="text-3xl font-black text-slate-900">Betaling gelukt</h2>
+        <h2 className="text-3xl font-black text-slate-900">{pendingPin ? 'Melding verstuurd' : 'Betaling gelukt'}</h2>
         <p className="text-sm text-slate-500 mt-2 max-w-xs mx-auto">
-          Bedankt voor uw betaling. De kwitantie wordt automatisch naar uw e-mail gestuurd.
+          {pendingPin
+            ? 'De beheerder controleert uw melding. De pinautomaat is niet gestart en er is geen betaling bevestigd.'
+            : 'Bedankt voor uw betaling. De kwitantie wordt automatisch naar uw e-mail gestuurd.'}
         </p>
         <button onClick={onContinue} data-testid="tk-paid-continue"
           className="mt-6 h-14 px-10 rounded-2xl bg-gradient-to-r from-[#FF8A3D] to-[#FF5C00] text-white font-black text-base shadow-lg active:scale-95 transition">
@@ -2095,6 +2108,7 @@ export default function TenantKioskLayout() {
   const [, setViewHistoryTick] = useState(0);
   const [loginMode, setLoginMode] = useState('pin');
   const [payload, setPayload] = useState(null);  // payment-flow draft = useState(null);  // payment-flow draft
+  const [completedPaymentMethod, setCompletedPaymentMethod] = useState(null);
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(false);
   const [prefill, setPrefill] = useState(null);
@@ -2441,6 +2455,7 @@ export default function TenantKioskLayout() {
               <TenantPayConfirm payload={payload} overview={overview}
                 onBack={goViewBack}
                 onPaid={() => {
+                  setCompletedPaymentMethod(payload.method);
                   viewHistory.current = { entries: ['dashboard', 'paid'], index: 1 };
                   setView('paid');
                   setViewHistoryTick((tick) => tick + 1);
@@ -2448,7 +2463,7 @@ export default function TenantKioskLayout() {
                   loadOverview();
                 }} />
             )}
-            {view === 'paid' && <PaidView onContinue={() => navigateView('dashboard', { reset: true })} />}
+            {view === 'paid' && <PaidView method={completedPaymentMethod} onContinue={() => navigateView('dashboard', { reset: true })} />}
             {view === 'history' && (
               <TenantHistoryView overview={overview} onBack={goViewBack} />
             )}

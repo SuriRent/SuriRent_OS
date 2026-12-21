@@ -390,7 +390,8 @@ def make_router(db, helpers):
         async with cash_installment_checkout_claim(body, plan, user.get("id") or user.get("sub")) as link:
             if link:
                 return await core["pay_checkout_cash"](
-                    plan, seq, link["id"], body.cash_request_id, amount=body.amount, note=body.note or "",
+                    plan, seq, link["id"], body.cash_request_id if body.method == "contant" else None,
+                    method=body.method, amount=body.amount, note=body.note or "",
                     received_by=user.get("name") or "", approved_by_label=user.get("name") or "",
                 )
             return await core["pay_installment_for"](
@@ -798,7 +799,10 @@ def _build_pay_core(db, helpers):
             receipts.append(payment)
         return receipts
 
-    async def pay_checkout_cash(plan: dict, seq: int, claim_id: str, cash_request_id: str, **kwargs) -> dict:
+    async def pay_checkout_cash(plan: dict, seq: int, claim_id: str, cash_request_id: Optional[str],
+                                *, method: str = "contant", **kwargs) -> dict:
+        if method not in {"contant", "bank"} or (method == "contant" and not cash_request_id):
+            raise HTTPException(400, "De handmatige termijnbetaling is ongeldig.")
         claimed = await db.payment_plans.find_one({
             "id": plan["id"], "company_id": plan["company_id"], "tenant_id": plan["tenant_id"],
             "payment_claim_id": claim_id, "status": "active",
@@ -814,11 +818,11 @@ def _build_pay_core(db, helpers):
         if (not isinstance(amount, (int, float)) or not math.isfinite(amount) or _round2(amount) <= 0
                 or _round2(amount) > _round2(inst.get("amount") or 0)
                 or _round2(amount) > _round2(await _linked_invoice_open_sum(claimed.get("invoice_ids") or []))):
-            raise HTTPException(409, "Het termijnbedrag is gewijzigd; controleer de contante betaling.")
+            raise HTTPException(409, "Het termijnbedrag is gewijzigd; controleer de betaling.")
         try:
             await _pay_installment_claimed(
                 claimed, seq, claim_id=claim_id, cash_request_id=cash_request_id,
-                method="contant", **kwargs,
+                method=method, **kwargs,
             )
             if sync_invoice:
                 for invoice_id in claimed.get("invoice_ids") or []:
@@ -838,6 +842,12 @@ def _build_pay_core(db, helpers):
                 {"$set": {"payment_claim_state": "review"}},
             )
             raise
+
+    async def sync_checkout_invoices(claim_id: str, invoice_ids: list[str]) -> None:
+        if not sync_invoice:
+            raise HTTPException(503, "Synchronisatie van de betalingsregeling is niet beschikbaar.")
+        for invoice_id in invoice_ids:
+            await sync_invoice(invoice_id, payment_claim_id=claim_id)
 
     async def release_checkout_claim(plan: dict, claim_id: str) -> None:
         from fastapi import HTTPException
@@ -874,5 +884,6 @@ def _build_pay_core(db, helpers):
         "abort_payment": abort_payment,
         "pay_claimed_installments": pay_claimed_installments,
         "release_checkout_claim": release_checkout_claim,
+        "sync_checkout_invoices": sync_checkout_invoices,
         "pay_checkout_cash": pay_checkout_cash,
     }

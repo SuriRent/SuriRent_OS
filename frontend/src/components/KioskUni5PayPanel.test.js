@@ -74,6 +74,24 @@ test('operator QR uses one request in StrictMode and waits for verified status',
   } finally { await cleanup(); }
 });
 
+test('sends the selected invoice and installment with the payment request', async () => {
+  const { cleanup } = await setup({
+    payload: {
+      ...payload, category: 'huur', plain_amount: 60, invoice_ids: ['invoice-1'],
+      plan_items: [{ plan_id: 'plan-1', seq: 2, amount: 40 }],
+    },
+  });
+  try {
+    expect(api.post).toHaveBeenCalledWith('/kiosk/uni5pay/request', expect.objectContaining({
+      booking_intent: {
+        plain_amount_cents: 6000, category: 'huur', invoice_ids: ['invoice-1'],
+        plan_items: [{ plan_id: 'plan-1', seq: 2, amount_cents: 4000 }],
+        period_month: null, period_year: null,
+      },
+    }));
+  } finally { await cleanup(); }
+});
+
 test('QR opens the red card immediately and replaces its loader without another start action', async () => {
   let resolveRequest;
   api.post.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve; }));

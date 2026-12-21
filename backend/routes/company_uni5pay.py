@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+import direct_rent_attempts
 
 from . import _deps, saas_uni5pay as provider
 from .company_mope import _amount_to_cents
@@ -83,6 +84,7 @@ class PaymentRequestIn(BaseModel):
     currency: Literal["SRD"] = "SRD"
     tenant_id: Optional[str] = None
     method: Literal["qr", "link"] = "qr"
+    booking_intent: Optional[direct_rent_attempts.BookingIntent] = None
 
 
 async def _create_request(
@@ -115,7 +117,13 @@ async def _create_request(
         "url_notify": f"{origin}/api/kiosk/uni5pay/notify",
     }
     payload["payment_desc"] = f"SuriRent {'borgbetaling' if deposit_checkout_id else 'huurbetaling'} - {tenant.get('name') or 'huurder'}"[:120]
+    attempt_id = None
     if before_provider_request is not None:
+        attempt_id = await direct_rent_attempts.start(
+            _deps.db, provider="uni5pay", reference=order_no, company_id=cid, tenant_id=tenant_id,
+            method=f"uni5pay_{body.method}", amount_cents=cents, currency="SRD",
+            created_at=_deps.iso(_deps.now_utc()), mode=config["mode"], booking_intent=body.booking_intent,
+        )
         before_provider_request()
     result = await provider._provider_post(
         "qrcode_online", config["api_key"], payload,
@@ -138,8 +146,16 @@ async def _create_request(
         "original_amount": payload["amount"], "amount_cents": cents, "currency": "SRD",
         "booked_amount_cents": 0, "created_at": now, "updated_at": now,
         **({"deposit_checkout_id": deposit_checkout_id} if deposit_checkout_id else {}),
+        **({"direct_rent_attempt_id": attempt_id} if attempt_id is not None else {}),
     }
-    await _deps.db.kiosk_uni5pay_payments.insert_one(tx)
+    await direct_rent_attempts.store_transaction(
+        _deps.db.kiosk_uni5pay_payments, tx, durable=attempt_id is not None,
+    )
+    if attempt_id is not None:
+        await direct_rent_attempts.finish(
+            _deps.db, attempt_id=attempt_id, company_id=cid, tenant_id=tenant_id,
+            transaction_id=tx["id"], updated_at=_deps.iso(_deps.now_utc()),
+        )
     if body.method == "qr":
         try:
             content, deep_link = await provider._hosted_payment_qr(link)

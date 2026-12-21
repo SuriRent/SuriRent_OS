@@ -6,6 +6,7 @@ import { api, formatError, fmtMoney } from '../lib/api';
 import { playSuccessPing } from '../lib/tap-sounds';
 import { StripePayElements } from './StripePayElements';
 import { openKioskPaymentPage } from '../lib/kiosk-payment-window';
+import { directRentIntent } from '../lib/direct-rent-intent';
 
 export function KioskMopePanel({ payload, tenantName, autoOpen = false, onPaymentView, onClose, onPaid, zIndex = 80 }) {
   const [request, setRequest] = useState(null);
@@ -35,14 +36,14 @@ export function KioskMopePanel({ payload, tenantName, autoOpen = false, onPaymen
       } catch (e) {
         if (stopped) return;
         setError(formatError(e, 'De Mopé-betaalstatus kon niet worden gecontroleerd.'));
-        onPaymentView?.({ kind: 'error', method: 'mope', message: formatError(e, 'De betaalstatus kon niet worden gecontroleerd. Betaal niet opnieuw.') });
+        onPaymentView?.({ kind: 'error', method: 'mope', message: formatError(e, 'De betaalstatus kon niet worden gecontroleerd.') });
         return;
       }
       if (!stopped) timer = setTimeout(() => poll(paymentId), 2500);
     };
     if (!requestRef.current) {
       requestRef.current = api.post('/kiosk/mope/request', {
-        tenant_id: payload.tenant_id, amount: payload.amount, currency,
+        tenant_id: payload.tenant_id, amount: payload.amount, currency, booking_intent: directRentIntent(payload),
       });
     }
     requestRef.current.then(({ data }) => {
@@ -84,7 +85,7 @@ export function KioskMopePanel({ payload, tenantName, autoOpen = false, onPaymen
             <p className="text-sm font-bold text-slate-900 mt-4">Scan de QR-code met de Mopé-app</p>
             <p className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Wachten op bevestiging van Mopé…</p>
             <a href={request.url} target="_blank" rel="noreferrer" className="mt-4 block text-sm font-bold text-[#FF5C00] underline">Open Mopé-betaallink</a>
-            <p className="text-[11px] text-slate-400 mt-3">Het verzoek blijft maximaal 24 uur actief. Sluiten annuleert het niet; betaal niet nadat u dit venster hebt gesloten.</p>
+            <p className="text-[11px] text-slate-400 mt-3">Het verzoek blijft maximaal 24 uur actief; sluiten annuleert het niet.</p>
           </>
         )}
         <button onClick={onClose} data-testid="kiosk-mope-cancel" className="mt-6 w-full h-12 rounded-2xl bg-slate-100 text-slate-700 font-bold">Sluiten</button>
@@ -106,7 +107,7 @@ export function KioskStripePanel({ payload, method, tenantName, autoOpen = true,
   useEffect(() => {
     let active = true;
     if (!requestRef.current) {
-      requestRef.current = api.post('/kiosk/stripe/intent', { tenant_id: payload.tenant_id, amount: payload.amount, currency: cur, method, origin: window.location.origin });
+      requestRef.current = api.post('/kiosk/stripe/intent', { tenant_id: payload.tenant_id, amount: payload.amount, currency: cur, method, origin: window.location.origin, booking_intent: directRentIntent(payload) });
     }
     requestRef.current.then(({ data }) => {
       if (!active) return;
@@ -146,7 +147,7 @@ export function KioskStripePanel({ payload, method, tenantName, autoOpen = true,
       } catch (e) {
         if (!stop) {
           setErr(formatError(e, 'De Stripe-betaalstatus kon niet worden gecontroleerd.'));
-          onPaymentView?.({ kind: 'error', method: method === 'ideal' ? 'ideal' : 'creditcard', message: formatError(e, 'De betaalstatus kon niet worden gecontroleerd. Betaal niet opnieuw.') });
+          onPaymentView?.({ kind: 'error', method: method === 'ideal' ? 'ideal' : 'creditcard', message: formatError(e, 'De betaalstatus kon niet worden gecontroleerd.') });
         }
         return;
       }
