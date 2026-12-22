@@ -1029,7 +1029,8 @@ async def authenticated_prepared_invoices(db, *, device_token, company_id, conne
             if (row.get("company_id") != company_id or row.get("connector_id") != connector_id
                     or row.get("mode") != "live" or row.get("state") != "coordinated_not_dispatchable"
                     or row.get("obligation_kind") != "invoice" or not _identifier(invoice_id)
-                    or not _identifier(row.get("tenant_id")) or not _identifier(transaction_id)
+                    or not _identifier(row.get("tenant_id")) or not isinstance(transaction_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", transaction_id)
                     or transaction_id in transactions or row.get("_id") != _key(company_id, "invoice", invoice_id)
                     or isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
                     or not isinstance(row.get("currency"), str) or row.get("currency") not in _CURRENCIES

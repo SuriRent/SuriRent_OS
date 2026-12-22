@@ -99,7 +99,9 @@ def test_prepared_invoices_route_with_real_mongodb(monkeypatch):
 
                 bad_values = [
                     ("obligation_kind", "deposit"), ("obligation_id", ""), ("tenant_id", ""),
-                    ("transaction_id", ""), ("amount_cents", True), ("amount_cents", 0),
+                    ("transaction_id", ""), ("transaction_id", "transaction/1"),
+                    ("transaction_id", "transaction 1"), ("transaction_id", "a" * 129),
+                    ("amount_cents", True), ("amount_cents", 0),
                     ("amount_cents", 9007199254740992), ("amount_cents", 1.5),
                     ("currency", "srd"), ("dispatched_at", None), ("terminal_report", None),
                     ("company_id", ["company"]), ("connector_id", ["connector"]),
