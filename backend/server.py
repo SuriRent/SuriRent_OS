@@ -12153,7 +12153,7 @@ async def _ocr_id_card(file: UploadFile, company_id: str | None):
 # =====================================================================
 # Payments (admin)
 # =====================================================================
-async def _next_receipt_number() -> str:
+async def _next_receipt_number(session=None) -> str:
     # KW{year}-{seq 5 digits}
     from pymongo import ReturnDocument
     year = now_utc().year
@@ -12162,6 +12162,7 @@ async def _next_receipt_number() -> str:
         {"$inc": {"seq": 1}},
         upsert=True,
         return_document=ReturnDocument.AFTER,
+        session=session,
     )
     seq = counter.get("seq", 1)
     return f"KW{year}-{seq:05d}"
@@ -13098,18 +13099,21 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                               bank_statement_metadata: Optional[dict] = None,
                               cash_reservations: Optional[dict] = None,
                               pending_online_attempts: Optional[dict] = None,
-                              period_invoice_snapshot: Optional[dict] = None) -> dict:
+                              period_invoice_snapshot: Optional[dict] = None,
+                              payment_id: Optional[str] = None,
+                              pos_terminal_operation_id: Optional[str] = None,
+                              session=None) -> dict:
     q = {"id": body.tenant_id}
     if company_id:
         q["company_id"] = company_id
-    tenant = await db.tenants.find_one(q, {"_id": 0})
+    tenant = await db.tenants.find_one(q, {"_id": 0}, session=session)
     if not tenant:
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
     apt_id = body.apartment_id or tenant.get("apartment_id")
-    receipt_no = await _next_receipt_number()
+    receipt_no = await _next_receipt_number(session=session)
     company_name = ""
     if company_id:
-        c = await db.companies.find_one({"id": company_id}, {"_id": 0, "name": 1})
+        c = await db.companies.find_one({"id": company_id}, {"_id": 0, "name": 1}, session=session)
         company_name = (c or {}).get("name", "")
     paid_at = paid_at_override or iso(now_utc())
     # Automatisch koppelen aan een openstaande factuur:
@@ -13234,7 +13238,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         selected = await db.invoices.find({
             "id": {"$in": explicit_invoice_ids}, "company_id": company_id or tenant.get("company_id"),
             "tenant_id": body.tenant_id,
-        }, {"_id": 0, "id": 1, "rent_checkout_reservation": 1}).to_list(None)
+        }, {"_id": 0, "id": 1, "rent_checkout_reservation": 1}, session=session).to_list(None)
         has_foreign_reservation = any(
             row.get("rent_checkout_reservation") and row["rent_checkout_reservation"] !=
             (cash_reservations or {}).get(row["id"], reservation_id)
@@ -13251,7 +13255,7 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
           (cash_reservations or {}).get(matched_invoice["id"], reservation_id)):
         raise HTTPException(status_code=409, detail="Voor deze factuur loopt al een online betaling. Betaal niet opnieuw.")
     doc = {
-        "id": new_id(),
+        "id": payment_id or new_id(),
         "company_id": company_id or tenant.get("company_id"),
         "tenant_id": body.tenant_id,
         "apartment_id": apt_id,
@@ -13277,6 +13281,8 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         "approved_at": approved_at,
         "approved_by_user_id": approved_by_user_id,
     }
+    if pos_terminal_operation_id:
+        doc["pos_terminal_operation_id"] = pos_terminal_operation_id
     if explicit_invoice_ids:
         doc["invoice_ids"] = explicit_invoice_ids
         if period_invoice_snapshot:
@@ -13310,11 +13316,11 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
     payment_audit.record_creation(doc, approved_by_user_id or kiosk_employee_id,
                                   approved_by or kiosk_employee_name or "Systeem")
     try:
-        await db.payments.insert_one(doc)
+        await db.payments.insert_one(doc, session=session)
     except DuplicateKeyError as exc:
         if body.method == "contant" and body.cash_request_id and await db.payments.find_one({
             "company_id": doc["company_id"], "cash_request_id": body.cash_request_id,
-        }, {"_id": 0, "id": 1}):
+        }, {"_id": 0, "id": 1}, session=session):
             raise HTTPException(409, "Deze contante betaling is al geregistreerd of vereist controle. Registreer niet opnieuw.") from exc
         raise
     doc.pop("_id", None)
@@ -16702,8 +16708,108 @@ async def pos_live_operation_report(
         obligation_kind=body.obligation_kind, obligation_id=body.obligation_id,
         transaction_id=body.transaction_id, report=body.report,
     )
+    if body.report == "unverified_terminal_success" and body.obligation_kind == "invoice":
+        payment_id = await _record_pos_terminal_review_payment(
+            company_id=cid, connector_id=connector_id, invoice_id=body.obligation_id,
+            transaction_id=body.transaction_id,
+        )
+        if payment_id:
+            result["manual_review_payment_id"] = payment_id
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+async def _record_pos_terminal_review_payment(*, company_id, connector_id, invoice_id, transaction_id):
+    from pos_invoice_quote import invoice_balance_snapshot
+    from pymongo.write_concern import WriteConcern
+
+    operation_key = pos_payment_dispatch._key(company_id, "invoice", invoice_id)
+    operation_query = {
+        "_id": operation_key, "company_id": company_id, "connector_id": connector_id, "mode": "live",
+        "obligation_kind": "invoice", "obligation_id": invoice_id, "transaction_id": transaction_id,
+        "state": "review", "terminal_report": "unverified_terminal_success",
+    }
+    payment_id = str(uuid.uuid5(
+        uuid.NAMESPACE_URL, f"surirent-pos-review:{company_id}:{connector_id}:{invoice_id}:{transaction_id}",
+    ))
+
+    async with await db.client.start_session() as session:
+        async def record(active_session):
+            operation = await db.pos_terminal_operations.find_one(
+                operation_query, {"_id": 0}, session=active_session,
+            )
+            if not operation:
+                raise HTTPException(409, "De POS-melding is gewijzigd; controleer de factuur handmatig.")
+            tenant_id = operation.get("tenant_id")
+            reservation = operation.get("invoice_reservation")
+            amount_cents = operation.get("amount_cents")
+            currency = operation.get("currency")
+            if not tenant_id or not isinstance(reservation, str) or not reservation.startswith("pos-coordinated:"):
+                return None
+            if (isinstance(amount_cents, bool) or not isinstance(amount_cents, int) or amount_cents <= 0
+                    or currency not in {"SRD", "USD", "EUR"}
+                    or not isinstance(operation.get("guard_generation"), str)
+                    or not re.fullmatch(r"[a-f0-9]{32}", operation["guard_generation"])):
+                raise HTTPException(409, "De POS-opdracht vereist handmatige controle; boek niet opnieuw.")
+
+            linked_payment_id = operation.get("manual_review_payment_id")
+            if linked_payment_id:
+                payment = await db.payments.find_one(
+                    {"id": payment_id, "company_id": company_id}, {"_id": 0}, session=active_session,
+                )
+                if (linked_payment_id != payment_id or not payment
+                        or payment.get("pos_terminal_operation_id") != transaction_id
+                        or payment.get("method") != "pin" or payment.get("tenant_id") != tenant_id
+                        or payment.get("amount") != amount_cents / 100 or payment.get("currency") != currency
+                        or payment.get("invoice_ids") != [invoice_id]):
+                    raise HTTPException(409, "De bestaande PIN-controle wijkt af; laat een beheerder dit onderzoeken.")
+                return payment_id
+
+            invoice = await db.invoices.find_one(
+                {"id": invoice_id, "company_id": company_id, "tenant_id": tenant_id,
+                 "rent_checkout_reservation": reservation},
+                {"_id": 1}, session=active_session,
+            )
+            if not invoice:
+                raise HTTPException(409, "De factuurreservering is gewijzigd; controleer de factuur handmatig.")
+            balance = await invoice_balance_snapshot(
+                db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=active_session,
+            )
+            if balance != {"invoice_id": invoice_id, "amount_cents": amount_cents, "currency": currency}:
+                raise HTTPException(409, "Het factuursaldo is gewijzigd; controleer de terminalbon handmatig.")
+
+            released = await db.invoices.update_one(
+                {"_id": invoice["_id"], "company_id": company_id, "tenant_id": tenant_id,
+                 "rent_checkout_reservation": reservation},
+                {"$unset": {"rent_checkout_reservation": ""}}, session=active_session,
+            )
+            if released.matched_count != 1:
+                raise HTTPException(409, "De factuurreservering is gewijzigd; betaal niet opnieuw.")
+
+            payment = await _create_payment_doc(
+                PaymentIn(
+                    tenant_id=tenant_id, amount=amount_cents / 100, currency=currency,
+                    method="pin", category="huur", invoice_ids=[invoice_id],
+                    note=("POS-terminal meldt succes; niet onafhankelijk geverifieerd. "
+                          f"Controleer de terminalbon en Uni5Pay-registratie vóór goedkeuring. "
+                          f"Transactiereferentie: {transaction_id}"),
+                    received_by="POS-terminal",
+                ),
+                company_id=company_id, approved_by="POS-terminalmelding (niet geverifieerd)",
+                status="pending_approval", payment_id=payment_id,
+                pos_terminal_operation_id=transaction_id, session=active_session,
+            )
+            linked = await db.pos_terminal_operations.update_one(
+                {**operation_query, "manual_review_payment_id": {"$exists": False}},
+                {"$set": {"manual_review_payment_id": payment["id"]}}, session=active_session,
+            )
+            if linked.matched_count != 1:
+                raise HTTPException(409, "De POS-controle is gewijzigd; controleer de factuur handmatig.")
+            return payment["id"]
+
+        return await session.with_transaction(
+            record, write_concern=WriteConcern(w="majority", j=True),
+        )
 
 
 @api.post("/settings/pos-live-connectors/{connector_id}/local-release-code")

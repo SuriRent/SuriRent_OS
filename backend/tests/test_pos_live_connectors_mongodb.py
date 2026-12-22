@@ -18,8 +18,10 @@ def test_unverified_report_route_requires_opt_in_https_and_valid_input(monkeypat
     identity = {"obligation_kind": "invoice", "obligation_id": "invoice-1", "transaction_id": "txn-1"}
     body = {**identity, "report": "unverified_terminal_success"}
     expected = {"mode": "live", "state": "review", "terminal_report": body["report"]}
-    report = AsyncMock(return_value=expected)
+    report = AsyncMock(side_effect=lambda *_args, **_kwargs: dict(expected))
     monkeypatch.setattr(server.pos_payment_dispatch, "authenticated_report_unverified", report)
+    manual_review = AsyncMock(return_value="payment-1")
+    monkeypatch.setattr(server, "_record_pos_terminal_review_payment", manual_review)
     monkeypatch.setenv("ENABLE_POS_LIVE_CONNECTOR", "1")
     monkeypatch.setenv("POS_LIVE_CONNECTOR_COMPANY_ID", "company")
     monkeypatch.delenv("ENABLE_POS_LIVE_UNVERIFIED_REPORT", raising=False)
@@ -38,10 +40,20 @@ def test_unverified_report_route_requires_opt_in_https_and_valid_input(monkeypat
             assert (await api.post(endpoint, json={**body, "transaction_id": 1}, headers=headers)).status_code == 422
             assert report.await_count == 0
             result = await api.post(endpoint, json=body, headers=headers)
-            assert result.status_code == 200 and result.json() == expected
+            assert result.status_code == 200 and result.json() == {
+                **expected, "manual_review_payment_id": "payment-1",
+            }
             assert result.headers["cache-control"] == "no-store"
             report.assert_awaited_once_with(server.db, company_id="company", connector_id="connector",
                                             device_token=token, **body)
+            manual_review.assert_awaited_once_with(
+                company_id="company", connector_id="connector", invoice_id="invoice-1",
+                transaction_id="txn-1",
+            )
+            manual_review.reset_mock()
+            non_invoice = await api.post(endpoint, json={**body, "obligation_kind": "deposit"}, headers=headers)
+            assert non_invoice.status_code == 200 and "manual_review_payment_id" not in non_invoice.json()
+            manual_review.assert_not_awaited()
             monkeypatch.setenv("ENABLE_POS_LIVE_CONNECTOR", "0")
             assert (await api.post(endpoint, json=body, headers=headers)).status_code == 503
 

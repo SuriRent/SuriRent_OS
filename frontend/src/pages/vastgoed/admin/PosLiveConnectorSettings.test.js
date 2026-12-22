@@ -470,3 +470,25 @@ test('loads subsequent pages only on request and does not present them as comple
   expect(button('Volgende opdrachten')).toBeUndefined();
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test('shows the linked manual-review payment and rejects malformed references', async () => {
+  let valid = true;
+  api.get.mockImplementation(async url => {
+    if (url.endsWith('/availability')) return { data: { enabled: false, has_connectors: true } };
+    if (url === base) return { data: [{ id, name: 'Kassa', status: 'revoked', online: false }] };
+    return { data: { truncated: false, next_cursor: null, operations: [{
+      obligation_kind: 'invoice', obligation_id: 'invoice-1', transaction_id: 'tx-1',
+      amount_cents: 5000, currency: 'SRD', state: 'review',
+      terminal_report: 'unverified_terminal_success',
+      manual_review_payment_id: valid ? 'payment-1' : 'invalid/reference',
+    }] } };
+  });
+  await act(async () => root.render(<PosLiveConnectorSettings />));
+  await act(async () => button('Bekijk POS-opdrachten').click());
+  const snapshot = host.querySelector(`[data-testid="pos-live-operations-${id}"]`);
+  expect(snapshot.textContent).toContain('Wachtende PIN-betaling voor handmatige controle: payment-1');
+  valid = false;
+  await act(async () => button('Bekijk POS-opdrachten').click());
+  expect(host.querySelector(`[data-testid="pos-live-operations-${id}"]`)).toBeNull();
+  expect(host.querySelector('[role="alert"]').textContent).toContain('Controleer handmatig');
+});

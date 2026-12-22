@@ -200,6 +200,7 @@ class PaymentOut(BaseModel):
     ocr_confidence: Optional[float] = None
     ocr_mismatch_reasons: Optional[list] = None
     auto_approved: Optional[bool] = None
+    pos_terminal_operation_id: Optional[str] = None
 
 
 class PaymentApproveIn(BaseModel):

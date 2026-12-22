@@ -228,7 +228,13 @@ function OperationSnapshot({ connectorId, disabled }) {
             || typeof item.transaction_id !== 'string' || !item.transaction_id
             || !Number.isSafeInteger(item.amount_cents) || item.amount_cents <= 0
             || !['SRD', 'EUR', 'USD'].includes(item.currency)
-            || !Object.prototype.hasOwnProperty.call(operationStates, item.state))) {
+            || !Object.prototype.hasOwnProperty.call(operationStates, item.state)
+            || (Object.prototype.hasOwnProperty.call(item, 'terminal_report')
+              && !['unverified_terminal_pending', 'unverified_terminal_success', 'review'].includes(item.terminal_report))
+            || (Object.prototype.hasOwnProperty.call(item, 'manual_review_payment_id')
+              && (item.state !== 'review' || item.terminal_report !== 'unverified_terminal_success'
+                || typeof item.manual_review_payment_id !== 'string'
+                || !/^[A-Za-z0-9_-]{1,128}$/.test(item.manual_review_payment_id))))) {
         throw new Error('De opdrachten konden niet worden bevestigd.');
       }
       if (mounted.current) setSnapshot(data);
@@ -255,6 +261,9 @@ function OperationSnapshot({ connectorId, disabled }) {
           <p className="font-bold">{operationStates[item.state]}</p>
           <p>{item.obligation_kind}: {item.obligation_id} · Transactie: {item.transaction_id}</p>
           <p>{item.currency} {(item.amount_cents / 100).toFixed(2)}</p>
+          {item.manual_review_payment_id && <p>
+            Wachtende PIN-betaling voor handmatige controle: {item.manual_review_payment_id}.
+          </p>}
         </li>)}
       </ul>
       {snapshot.next_cursor && <button type="button" className={buttonClass} disabled={disabled || loading}

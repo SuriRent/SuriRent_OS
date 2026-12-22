@@ -1,6 +1,8 @@
 import asyncio
 from copy import deepcopy
 
+import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
 import pos_payment_dispatch as dispatch
@@ -96,5 +98,32 @@ def test_admin_snapshot_is_scoped_bounded_read_only_and_available_after_revocati
             assert (await api.get(path)).status_code == 409
             second["transaction_id"] = old_id
         assert rows == before
+
+    asyncio.run(scenario())
+
+
+def test_admin_snapshot_preserves_manual_review_payment_link_and_rejects_bad_reference():
+    from types import SimpleNamespace
+
+    row = {
+        "_id": dispatch._key("company", "invoice", "invoice-1"),
+        "company_id": "company", "connector_id": "connector", "mode": "live",
+        "obligation_kind": "invoice", "obligation_id": "invoice-1",
+        "transaction_id": "txn-1", "amount_cents": 10000, "currency": "SRD",
+        "state": "review", "terminal_report": "unverified_terminal_success",
+        "manual_review_payment_id": "payment-1",
+    }
+    db = SimpleNamespace(
+        pos_live_connectors=Collection([{"_id": "connector", "company_id": "company", "mode": "live"}]),
+        pos_terminal_operations=Collection([row]),
+    )
+
+    async def scenario():
+        result = await dispatch.admin_operation_snapshot(db, company_id="company", connector_id="connector")
+        assert result["operations"][0]["manual_review_payment_id"] == "payment-1"
+        row["manual_review_payment_id"] = "invalid/reference"
+        with pytest.raises(HTTPException) as error:
+            await dispatch.admin_operation_snapshot(db, company_id="company", connector_id="connector")
+        assert error.value.status_code == 409
 
     asyncio.run(scenario())
