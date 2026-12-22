@@ -10,6 +10,12 @@ const KIND = /^[a-z][a-z0-9_]{0,31}$/;
 const TRANSACTION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MARKER = Buffer.from('SuriRent POS enrollment in progress\n');
 
+function temporaryCloudError(message, cause) {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.code = 'POS_CLOUD_TEMPORARY';
+  return error;
+}
+
 function validId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 128
     && value === value.trim() && !value.includes('\0');
@@ -140,9 +146,18 @@ function createRegistration({ appOrigin, credentialFile, safeStorage, fetchImpl 
     try {
       response = await post(saved.id, 'heartbeat', saved.deviceToken);
     } catch (error) {
-      throw new Error('SuriRent is niet bereikbaar; de connectorstatus is onbekend.', { cause: error });
+      throw temporaryCloudError('SuriRent is niet bereikbaar; de connectorstatus is onbekend.', error);
     }
-    if (!response.ok) throw new Error('De connector is niet beschikbaar of is ingetrokken.');
+    if ([408, 429, 500, 502, 503, 504].includes(response.status)) {
+      const error = temporaryCloudError(`SuriRent is tijdelijk niet beschikbaar (HTTP ${response.status}).`);
+      error.cloudStatus = response.status;
+      throw error;
+    }
+    if (!response.ok) {
+      const error = new Error('De connector is niet beschikbaar of is ingetrokken.');
+      error.cloudStatus = response.status;
+      throw error;
+    }
     const payload = await response.json();
     if (payload?.status !== 'connected' || (mode === 'live' && (payload.mode !== 'live' || payload.id !== saved.id))) {
       throw new Error('De connectorstatus is niet bevestigd.');
@@ -154,7 +169,11 @@ function createRegistration({ appOrigin, credentialFile, safeStorage, fetchImpl 
       let acknowledgement;
       try {
         const reply = await post(saved.id, 'connection-probe/ack', saved.deviceToken, { probe_id: payload.probe_id });
-        if (!reply.ok) throw new Error('Verbindingstest niet bevestigd.');
+        if (!reply.ok) {
+          const error = new Error('Verbindingstest niet bevestigd.');
+          error.cloudStatus = reply.status;
+          throw error;
+        }
         acknowledgement = await reply.json();
       } catch (error) {
         throw new Error('De verbindingstest is niet bevestigd. Controleer de status in SuriRent.', { cause: error });
@@ -243,6 +262,140 @@ function createRegistration({ appOrigin, credentialFile, safeStorage, fetchImpl 
     } catch (error) {
       throw new Error('De herstelopdrachten zijn niet bevestigd. Controleer handmatig; start geen nieuwe betaling.', { cause: error });
     }
+  }
+
+  async function listPreparedInvoices(after) {
+    const saved = await credentials();
+    try {
+      if (after !== undefined && (typeof after !== 'string' || !/^[a-f0-9]{64}$/.test(after))) {
+        throw new Error('Ongeldige paginaverwijzing.');
+      }
+      const action = `operations/prepared-invoices${after === undefined ? '' : `?after=${after}`}`;
+      const response = await post(saved.id, action, saved.deviceToken);
+      if (!response.ok) throw new Error('Voorbereidingen niet beschikbaar.');
+      const payload = await response.json();
+      if (!payload || !Array.isArray(payload.operations) || payload.operations.length > 50
+          || typeof payload.truncated !== 'boolean' || (payload.truncated && payload.operations.length !== 50)) {
+        throw new Error('Ongeldige lijst met voorbereidingen.');
+      }
+      const hasCursor = Object.hasOwn(payload, 'next_cursor');
+      if ((after !== undefined && !hasCursor)
+          || (hasCursor && (payload.truncated
+            ? typeof payload.next_cursor !== 'string' || !/^[a-f0-9]{64}$/.test(payload.next_cursor)
+              || (after !== undefined && payload.next_cursor <= after)
+            : payload.next_cursor !== null))) {
+        throw new Error('Ongeldige paginaverwijzing.');
+      }
+      const transactions = new Set();
+      const invoices = new Set();
+      let company;
+      const operations = payload.operations.map(row => {
+        if (!row || !validId(row.company_id) || row.connector_id !== saved.id
+            || !validId(row.invoice_id) || !validId(row.tenant_id)
+            || typeof row.transaction_id !== 'string' || !TRANSACTION_ID.test(row.transaction_id)
+            || row.state !== 'coordinated_not_dispatchable' || row.dispatch_allowed !== false
+            || (company !== undefined && company !== row.company_id)
+            || transactions.has(row.transaction_id) || invoices.has(row.invoice_id)) {
+          throw new Error('Ongeldige POS-voorbereiding.');
+        }
+        saleBody({ transactionId: row.transaction_id, amountCents: row.amount_cents, currency: row.currency });
+        company = row.company_id;
+        transactions.add(row.transaction_id);
+        invoices.add(row.invoice_id);
+        return {
+          company_id: row.company_id, connector_id: row.connector_id, invoice_id: row.invoice_id,
+          tenant_id: row.tenant_id, transaction_id: row.transaction_id, amount_cents: row.amount_cents,
+          currency: row.currency, state: row.state, dispatch_allowed: false,
+        };
+      });
+      const current = await credentials();
+      if (current.id !== saved.id || current.deviceToken !== saved.deviceToken) {
+        throw new Error('De lokale connectorregistratie is gewijzigd.');
+      }
+      return { operations, truncated: payload.truncated, next_cursor: hasCursor ? payload.next_cursor : null };
+    } catch (error) {
+      throw new Error('De POS-voorbereidingen zijn niet bevestigd. Start geen betaling.', { cause: error });
+    }
+  }
+
+  async function nextAuthorization() {
+    const saved = await credentials();
+    try {
+      const response = await post(saved.id, 'operations/next-authorization', saved.deviceToken);
+      if (!response.ok) throw new Error('Wachtrij niet beschikbaar.');
+      const payload = await response.json();
+      if (!payload || typeof payload.blocked !== 'boolean'
+          || !Object.hasOwn(payload, 'operation')
+          || (payload.blocked && payload.operation !== null)) throw new Error('Ongeldige wachtrijstatus.');
+      const row = payload.operation;
+      if (row !== null) {
+        if (!row || !validId(row.company_id) || row.connector_id !== saved.id
+            || row.obligation_kind !== 'invoice' || !validId(row.obligation_id)
+            || typeof row.transaction_id !== 'string' || !TRANSACTION_ID.test(row.transaction_id)
+            || typeof row.authorization_expires_at !== 'string'
+            || !Number.isFinite(Date.parse(row.authorization_expires_at))) {
+          throw new Error('Ongeldige betaalautorisatie.');
+        }
+        saleBody({ transactionId: row.transaction_id, amountCents: row.amount_cents, currency: row.currency });
+      }
+      const current = await credentials();
+      if (current.id !== saved.id || current.deviceToken !== saved.deviceToken) {
+        throw new Error('De lokale connectorregistratie is gewijzigd.');
+      }
+      return { blocked: payload.blocked, operation: row === null ? null : {
+        company_id: row.company_id, connector_id: row.connector_id, obligation_kind: row.obligation_kind,
+        obligation_id: row.obligation_id, transaction_id: row.transaction_id, amount_cents: row.amount_cents,
+        currency: row.currency, authorization_expires_at: row.authorization_expires_at,
+      } };
+    } catch (error) {
+      throw new Error('De betaalwachtrij is niet bevestigd. Controleer handmatig; start geen betaling.', { cause: error });
+    }
+  }
+
+  async function dispatchPayment(identity) {
+    if (!identity || !validId(identity.company_id) || !CONNECTOR_ID.test(identity.connector_id || '')
+        || typeof identity.obligation_kind !== 'string' || !KIND.test(identity.obligation_kind)
+        || !validId(identity.obligation_id) || typeof identity.transaction_id !== 'string'
+        || !TRANSACTION_ID.test(identity.transaction_id)) {
+      throw new Error('De betaalopdracht heeft ongeldige gegevens.');
+    }
+    const expected = {
+      company_id: identity.company_id, connector_id: identity.connector_id, obligation_kind: identity.obligation_kind,
+      obligation_id: identity.obligation_id, transaction_id: identity.transaction_id,
+      expected_amount_cents: identity.expected_amount_cents, expected_currency: identity.expected_currency,
+    };
+    saleBody({ transactionId: expected.transaction_id,
+      amountCents: expected.expected_amount_cents, currency: expected.expected_currency });
+    const saved = await credentials();
+    if (expected.connector_id !== saved.id) throw new Error('De connector-ID komt niet overeen.');
+    let payload;
+    try {
+      const response = await post(saved.id, 'operations/dispatch', saved.deviceToken, {
+        obligation_kind: expected.obligation_kind, obligation_id: expected.obligation_id,
+        transaction_id: expected.transaction_id, expected_amount_cents: expected.expected_amount_cents,
+        expected_currency: expected.expected_currency,
+      });
+      if (!response.ok) throw new Error('Uitgifte niet bevestigd.');
+      payload = await response.json();
+      if (!payload || payload.mode !== 'live' || payload.state !== 'dispatched'
+          || Object.hasOwn(payload, 'terminal_report')
+          || ['company_id', 'connector_id', 'obligation_kind', 'obligation_id', 'transaction_id']
+            .some(key => payload[key] !== expected[key])
+          || payload.amount_cents !== expected.expected_amount_cents || payload.currency !== expected.expected_currency) {
+        throw new Error('De betaalopdracht komt niet overeen.');
+      }
+      const current = await credentials();
+      if (current.id !== saved.id || current.deviceToken !== saved.deviceToken) {
+        throw new Error('De lokale connectorregistratie is gewijzigd.');
+      }
+    } catch (error) {
+      throw new Error('De uitgifte is niet bevestigd. Controleer de bestaande opdracht; start geen nieuwe betaling.', { cause: error });
+    }
+    return {
+      mode: 'live', state: 'dispatched', company_id: payload.company_id, connector_id: payload.connector_id,
+      obligation_kind: payload.obligation_kind, obligation_id: payload.obligation_id,
+      transaction_id: payload.transaction_id, amount_cents: payload.amount_cents, currency: payload.currency,
+    };
   }
 
   async function reportPayment(identity) {
@@ -359,7 +512,8 @@ function createRegistration({ appOrigin, credentialFile, safeStorage, fetchImpl 
     return { status: 'released' };
   }
 
-  if (mode === 'live') return { enroll, heartbeat, inspectPayment, listRecoveryCandidates, reportPayment, localIdentity, releaseLocal };
+  if (mode === 'live') return { enroll, heartbeat, dispatchPayment, inspectPayment, listRecoveryCandidates, listPreparedInvoices, nextAuthorization,
+    reportPayment, localIdentity, releaseLocal };
   return { enroll, heartbeat, claimSimulationJob, reportSimulationJob, localIdentity, releaseLocal };
 }
 

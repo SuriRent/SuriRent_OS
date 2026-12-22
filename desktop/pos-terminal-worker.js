@@ -1,6 +1,7 @@
 'use strict';
 
 const { saleBody } = require('./pos-middleware');
+const { validTerminalReferences } = require('./pos-terminal-reference');
 
 const KIND = /^[a-z][a-z0-9_]{0,31}$/;
 const REPORTS = new Set(['unverified_terminal_pending', 'unverified_terminal_success', 'review']);
@@ -43,6 +44,9 @@ async function inspectExistingTransaction(identity, gateway, terminal, localOnly
   saleBody(payment);
   const result = await check.call(terminal, payment);
   if (localOnly) {
+    if (result?.state === 'dispatch_attempt_only' && Object.keys(result).length === 1) {
+      return { transactionId: payment.transactionId, localRegistration: 'dispatch_attempt_only' };
+    }
     if (!result || result.state !== 'local_match') throw new Error('De lokale registratie vereist controle.');
     if (result.localOutcome !== undefined
         && result.localOutcome !== 'not_recorded' && !REPORTS.has(result.localOutcome)) {
@@ -65,11 +69,18 @@ async function inspectExistingTransaction(identity, gateway, terminal, localOnly
           || (result.localFollowUp.confirmation === 'confirmed' && result.localFollowUp.attempt !== 'attempted'))) {
       throw new Error('De lokale vervolgstatus vereist controle.');
     }
+    if (result.localReferences !== undefined
+        && (!validTerminalReferences(result.localReferences)
+          || (result.localOutcome !== 'unverified_terminal_success'
+            && result.localFollowUp?.outcome !== 'unverified_terminal_success'))) {
+      throw new Error('De lokale terminalreferenties vereisen controle.');
+    }
     return { transactionId: payment.transactionId, localRegistration: 'matches',
       ...(result.localOutcome !== undefined ? { localOutcome: result.localOutcome } : {}),
       ...(result.localReportAttempt !== undefined ? { localReportAttempt: result.localReportAttempt } : {}),
       ...(result.localReportConfirmation !== undefined ? { localReportConfirmation: result.localReportConfirmation } : {}),
-      ...(result.localFollowUp !== undefined ? { localFollowUp: result.localFollowUp } : {}) };
+      ...(result.localFollowUp !== undefined ? { localFollowUp: result.localFollowUp } : {}),
+      ...(result.localReferences !== undefined ? { localReferences: result.localReferences } : {}) };
   }
   if (!result || !REPORTS.has(result.state)) throw new Error('Het terminalresultaat is ongeldig.');
   return { transactionId: payment.transactionId, report: result.state };
@@ -101,7 +112,8 @@ function createTerminalInspector({ companyId, connectorId, gateway, terminal }) 
 function createTerminalWorker({ companyId, connectorId, gateway, terminal }) {
   if (!validId(companyId) || !validId(connectorId)
       || !gateway || typeof gateway.dispatchPayment !== 'function' || typeof gateway.reportPayment !== 'function'
-      || !terminal || typeof terminal.startSale !== 'function' || typeof terminal.claimReportAttempt !== 'function'
+      || !terminal || typeof terminal.claimDispatchAttempt !== 'function'
+      || typeof terminal.startSale !== 'function' || typeof terminal.claimReportAttempt !== 'function'
       || typeof terminal.recordReportConfirmation !== 'function') {
     throw new Error('De connectorconfiguratie is onvolledig.');
   }
@@ -112,9 +124,20 @@ function createTerminalWorker({ companyId, connectorId, gateway, terminal }) {
     phase = 'dispatching';
     try {
       const identity = identityFor(companyId, connectorId, request);
-      const job = await gateway.dispatchPayment({ ...identity });
+      const expectedAmount = request.amount_cents;
+      const expectedCurrency = request.currency;
+      saleBody({ transactionId: identity.transaction_id, amountCents: expectedAmount, currency: expectedCurrency });
+      await terminal.claimDispatchAttempt({
+        transactionId: identity.transaction_id, amountCents: expectedAmount, currency: expectedCurrency,
+        companyId: identity.company_id, connectorId: identity.connector_id,
+        obligationKind: identity.obligation_kind, obligationId: identity.obligation_id,
+      });
+      const job = await gateway.dispatchPayment({
+        ...identity, expected_amount_cents: expectedAmount, expected_currency: expectedCurrency,
+      });
       if (!job || job.mode !== 'live' || job.state !== 'dispatched'
-          || Object.keys(identity).some(key => job[key] !== identity[key]) || 'terminal_report' in job) {
+          || Object.keys(identity).some(key => job[key] !== identity[key]) || 'terminal_report' in job
+          || job.amount_cents !== expectedAmount || job.currency !== expectedCurrency) {
         throw new Error('De opgehaalde betaalopdracht vereist controle.');
       }
       const payment = paymentFor(identity, job);

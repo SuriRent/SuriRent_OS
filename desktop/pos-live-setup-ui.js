@@ -4,18 +4,35 @@ const $ = id => document.getElementById(id);
 let busy = false;
 let statusRequest = 0;
 let recoveryVersion = 0;
+let preparedVersion = 0;
+let preparedNext;
 let terminalBusy = true;
 let terminalConfigured = false;
 let terminalDirty = false;
 let pairingStatusVersion = 0;
+let pairingStatusBusy = false;
+let pairingLocalState = 'unknown';
+let terminalPaymentActive = false;
 
 function updateTerminalCheck() {
-  $('terminal-check').disabled = terminalBusy || terminalDirty || !terminalConfigured;
+  $('terminal-check').disabled = terminalBusy || terminalPaymentActive || terminalDirty || !terminalConfigured;
+  $('terminal-auth-check').disabled = terminalBusy || terminalPaymentActive || terminalDirty || !terminalConfigured
+    || pairingLocalState !== 'unverified';
+  const canPairNew = pairingLocalState === 'unknown' || pairingLocalState === 'absent';
+  $('terminal-pair').disabled = window.posLiveSetup.preview || terminalBusy || terminalPaymentActive || terminalDirty || !terminalConfigured
+    || !canPairNew || !$('pairing-code').value.trim();
+  $('terminal-repair').disabled = window.posLiveSetup.preview || terminalBusy || terminalPaymentActive || terminalDirty || !terminalConfigured
+    || pairingLocalState !== 'unverified' || !$('pairing-code').value.trim();
+  $('pairing-code').disabled = window.posLiveSetup.preview || terminalBusy || terminalPaymentActive;
+  $('pairing-local-check').disabled = terminalBusy || pairingStatusBusy;
 }
 
 function clearPairingStatus() {
   pairingStatusVersion++;
+  pairingLocalState = 'unknown';
   $('pairing-local-status').textContent = 'Er is nog geen lokale controle uitgevoerd.';
+  $('terminal-auth-status').textContent = 'Nog geen ondertekende controle uitgevoerd.';
+  updateTerminalCheck();
 }
 
 for (const id of ['terminal-address', 'terminal-port', 'terminal-name']) {
@@ -31,9 +48,12 @@ for (const id of ['terminal-address', 'terminal-port', 'terminal-name']) {
 }
 
 $('pairing-local-check').addEventListener('click', async () => {
+  if (terminalBusy || pairingStatusBusy) return;
   const version = ++pairingStatusVersion;
-  $('pairing-local-check').disabled = true;
+  pairingStatusBusy = true;
+  updateTerminalCheck();
   $('pairing-local-status').textContent = 'Lokale registratie controleren…';
+  $('terminal-auth-status').textContent = 'Nog geen ondertekende controle uitgevoerd.';
   try {
     const result = await window.posLiveSetup.terminalPairingStatus();
     if (version !== pairingStatusVersion) return;
@@ -41,18 +61,22 @@ $('pairing-local-check').addEventListener('click', async () => {
     const messages = {
       absent: 'Geen lokale terminalregistratie gevonden. Er is geen terminal verbonden.',
       incomplete: 'Terminalkoppeling niet afgerond. Controleer handmatig; koppel niet opnieuw.',
+      replacement_incomplete: 'Herstelverzoek niet afgerond. Controleer de terminalstatus; probeer niet opnieuw.',
       settings_missing: 'Terminalinstellingen ontbreken. Controleer de lokale registratie handmatig.',
       endpoint_mismatch: 'Het ingestelde terminaladres wijkt af. Controleer de registratie handmatig.',
       unverified: 'Lokale registratie aanwezig, maar de terminal en de verbinding zijn niet geverifieerd.',
     };
     if (!Object.hasOwn(messages, result.value?.state)) throw new Error('Ongeldige registratiestatus.');
+    pairingLocalState = result.value.state;
     $('pairing-local-status').textContent = `${messages[result.value.state]} Deze controle gebruikt de opgeslagen terminalinstellingen.`;
   } catch (error) {
     if (version === pairingStatusVersion) {
+      pairingLocalState = 'unknown';
       $('pairing-local-status').textContent = error.message || 'Lokale terminalregistratie niet beschikbaar.';
     }
   } finally {
-    $('pairing-local-check').disabled = false;
+    pairingStatusBusy = false;
+    updateTerminalCheck();
   }
 });
 
@@ -124,7 +148,7 @@ $('terminal-save').addEventListener('click', async () => {
 });
 
 $('terminal-check').addEventListener('click', async () => {
-  if (terminalBusy || terminalDirty || !terminalConfigured) return;
+  if (terminalBusy || terminalPaymentActive || terminalDirty || !terminalConfigured) return;
   terminalBusy = true;
   updateTerminalCheck();
   for (const id of ['terminal-address', 'terminal-port', 'terminal-name', 'terminal-save']) $(id).disabled = true;
@@ -148,11 +172,92 @@ $('terminal-check').addEventListener('click', async () => {
   }
 });
 
+$('terminal-auth-check').addEventListener('click', async () => {
+  if (terminalBusy || terminalPaymentActive || terminalDirty || !terminalConfigured
+      || pairingLocalState !== 'unverified') return;
+  terminalBusy = true;
+  updateTerminalCheck();
+  for (const id of ['terminal-address', 'terminal-port', 'terminal-name', 'terminal-save']) $(id).disabled = true;
+  $('terminal-auth-status').textContent = 'Bevestiging vragen…';
+  try {
+    const result = await window.posLiveSetup.terminalAuthCheck();
+    if (!result.ok) throw new Error(result.error);
+    const messages = {
+      cancelled: 'Controle geannuleerd; er is geen verzoek verstuurd.',
+      accepted: 'Het ondertekende statusverzoek kreeg HTTP 200. De terminalidentiteit is niet geverifieerd; er is geen betaling gestart.',
+      rejected: 'Het statusverzoek werd geweigerd. De reden is onbekend; er is geen betaling gestart.',
+    };
+    if (!Object.hasOwn(messages, result.value?.state)) {
+      if (result.value?.state !== 'inconclusive' || !Number.isSafeInteger(result.value?.statusCode)) {
+        throw new Error('Ongeldig antwoord op de ondertekende controle.');
+      }
+      $('terminal-auth-status').textContent = `HTTP ${result.value.statusCode}; de handtekening is niet bevestigd. Er is geen betaling gestart.`;
+    } else {
+      $('terminal-auth-status').textContent = messages[result.value.state];
+    }
+  } catch (error) {
+    $('terminal-auth-status').textContent = error.message || 'De ondertekende controle is niet bevestigd.';
+  } finally {
+    terminalBusy = false;
+    updateTerminalCheck();
+    for (const id of ['terminal-address', 'terminal-port', 'terminal-name', 'terminal-save']) $(id).disabled = false;
+  }
+});
+
+$('pairing-code').addEventListener('input', updateTerminalCheck);
+async function submitPairing(replaceExisting) {
+  if (terminalBusy || terminalPaymentActive || terminalDirty || !terminalConfigured) return;
+  if (replaceExisting ? pairingLocalState !== 'unverified'
+    : !['unknown', 'absent'].includes(pairingLocalState)) return;
+  const code = $('pairing-code').value.trim();
+  if (!code) return;
+  $('pairing-code').value = '';
+  clearPairingStatus();
+  terminalBusy = true;
+  updateTerminalCheck();
+  for (const id of ['terminal-address', 'terminal-port', 'terminal-name', 'terminal-save']) $(id).disabled = true;
+  $('pairing-local-status').textContent = 'Bevestiging vragen…';
+  try {
+    const result = await window.posLiveSetup.terminalPair(code, replaceExisting);
+    if (!result.ok) throw new Error(result.error);
+    if (result.value?.state === 'cancelled') {
+      $('pairing-local-status').textContent = 'Koppelen geannuleerd; geen verzoek verzonden.';
+    } else if (result.value?.state === 'local_pairing_saved_unverified' && result.value.authRequired === true) {
+      pairingLocalState = 'unverified';
+      $('pairing-local-status').textContent = 'Lokale terminalregistratie opgeslagen, maar niet geverifieerd. Dit is geen betaalbewijs.';
+    } else if (result.value?.state === 'local_pairing_saved_unverified' && result.value.authRequired === false) {
+      pairingLocalState = 'unverified';
+      $('pairing-local-status').textContent = 'Registratie opgeslagen zonder vereiste authenticatie. Betaalverwerking blijft geblokkeerd.';
+    } else {
+      throw new Error('Ongeldig antwoord.');
+    }
+  } catch {
+    pairingLocalState = replaceExisting ? 'replacement_incomplete' : 'incomplete';
+    $('pairing-local-status').textContent = 'Koppeling niet bevestigd. Controleer handmatig en koppel niet opnieuw.';
+  } finally {
+    terminalBusy = false;
+    updateTerminalCheck();
+    for (const id of ['terminal-address', 'terminal-port', 'terminal-name', 'terminal-save']) $(id).disabled = false;
+  }
+}
+$('terminal-pair').addEventListener('click', () => submitPairing(false));
+$('terminal-repair').addEventListener('click', () => submitPairing(true));
+
 function clearRecovery() {
   recoveryVersion++;
   $('recovery-results').hidden = true;
   $('recovery-summary').textContent = '';
   $('recovery-list').replaceChildren();
+}
+
+function clearPrepared() {
+  preparedVersion++;
+  preparedNext = undefined;
+  $('prepared-results').hidden = true;
+  $('prepared-summary').textContent = '';
+  $('prepared-list').replaceChildren();
+  $('prepared-next').hidden = true;
+  $('prepared-next').disabled = true;
 }
 
 function showCloudStatus(label, indicator) {
@@ -177,16 +282,38 @@ async function refresh() {
     const ready = state.registrationState === 'ready';
     const canRelease = ready || state.registrationState === 'incomplete';
     const presence = state.presencePhase;
-    const presenceKnown = ['stopped', 'starting', 'connected', 'error'].includes(presence);
+    const presenceKnown = ['stopped', 'starting', 'connected', 'reconnecting', 'error'].includes(presence);
     $('presence-status').textContent = presence === 'connected'
-      ? state.presenceFresh === true ? 'Cloudverbinding actief; geen betaalopdrachten beschikbaar.' : 'Cloudverbinding niet recent bevestigd; wacht op de controle.'
+      ? state.presenceFresh === true ? 'Cloudverbinding actief.' : 'Cloudverbinding niet recent bevestigd; wacht op de controle.'
       : presence === 'starting' ? 'Cloudverbinding starten…'
+        : presence === 'reconnecting' ? 'Cloudverbinding tijdelijk verbroken. Opnieuw verbinden…'
         : presence === 'stopped' ? 'Cloudverbinding gestopt.'
           : presence === 'error' ? 'Cloudverbinding gestopt na een fout. Controleer de registratie en start zo nodig opnieuw.'
             : 'Cloudstatus onbekend.';
     $('presence-start').disabled = busy || state.busy || !ready || !presenceKnown
-      || presence === 'starting' || presence === 'connected';
-    $('presence-stop').disabled = busy || state.busy || !presenceKnown || presence !== 'connected';
+      || presence === 'starting' || presence === 'connected' || presence === 'reconnecting';
+    $('presence-stop').disabled = busy || state.busy || !presenceKnown
+      || !['connected', 'reconnecting'].includes(presence);
+    const paymentPhase = state.paymentPhase || 'stopped';
+    const paymentMessages = {
+      stopped: 'Betaalopdrachten uitgeschakeld.',
+      starting: 'Betaalopdrachten inschakelen…',
+      waiting: 'Wachten op een geautoriseerde kioskbetaling.',
+      processing: 'Betaalopdracht wordt verwerkt. Sluit de app niet af.',
+      stopping: 'De lopende actie wordt veilig afgewacht.',
+      review: 'Verwerking gestopt voor controle. De terminalmelding is geen betaalbewijs.',
+      error: 'Verwerking gestopt na een fout. Controleer de bestaande betaling; betaal niet opnieuw.',
+    };
+    const paymentKnown = Object.hasOwn(paymentMessages, paymentPhase);
+    const paymentActive = ['starting', 'waiting', 'processing', 'stopping'].includes(paymentPhase);
+    terminalPaymentActive = paymentActive || !paymentKnown;
+    updateTerminalCheck();
+    $('payments-status').textContent = window.posLiveSetup.preview
+      ? 'Betaalopdrachten zijn in deze preview geblokkeerd.'
+      : paymentMessages[paymentPhase] || 'De betaalstatus is onbekend; controleer handmatig.';
+    $('payments-start').disabled = window.posLiveSetup.preview || busy || state.busy || !ready || presence !== 'connected'
+      || !paymentKnown || paymentPhase !== 'stopped';
+    $('payments-stop').disabled = busy || state.busy || !paymentKnown || paymentPhase === 'stopped';
     $('status').textContent = state.busy ? 'Bezig…'
       : state.registrationState === 'absent' ? 'Nog niet gekoppeld'
         : state.registrationState === 'incomplete' ? 'Koppeling niet afgerond. Trek de connector eerst in via SuriRent voordat je opnieuw koppelt.'
@@ -195,16 +322,18 @@ async function refresh() {
               : 'Lokale registratie aanwezig; cloudverbinding niet gecontroleerd';
     if (ready && presence === 'connected' && state.presenceFresh === true) showCloudStatus('Verbonden', 'connected');
     else if (ready && presence === 'connected') showCloudStatus('Storing', 'warning');
-    else if (presence === 'starting' && ready) showCloudStatus('Verbinden…', 'warning');
+    else if (['starting', 'reconnecting'].includes(presence) && ready) showCloudStatus('Verbinden…', 'warning');
     else if (state.registrationState === 'absent' || (ready && presence === 'stopped')) {
       showCloudStatus('Niet verbonden', 'disconnected');
     } else if (presence === 'error' || ['incomplete', 'unreadable'].includes(state.registrationState)) {
       showCloudStatus('Storing', 'warning');
     } else showCloudStatus('Status onbekend', 'warning');
-    $('enroll').disabled = busy || state.busy || state.registered;
-    for (const id of ['check', 'recovery-candidates']) $(id).disabled = busy || state.busy || !ready;
-    for (const id of ['release', 'show-identity']) $(id).disabled = busy || state.busy || !canRelease;
-    if (!ready) clearRecovery();
+    $('enroll').disabled = busy || state.busy || paymentActive || state.registered;
+    for (const id of ['check', 'recovery-candidates', 'prepared-invoices']) {
+      $(id).disabled = busy || state.busy || paymentActive || !ready;
+    }
+    for (const id of ['release', 'show-identity']) $(id).disabled = busy || state.busy || paymentActive || !canRelease;
+    if (!ready) { clearRecovery(); clearPrepared(); }
     if (state.error) $('error').textContent = state.error;
     return true;
   } catch {
@@ -212,10 +341,14 @@ async function refresh() {
     $('status').textContent = 'Status niet beschikbaar';
     showCloudStatus('Status onbekend', 'warning');
     $('error').textContent = 'Controleer de lokale connector.';
-    for (const id of ['enroll', 'check', 'release', 'show-identity', 'recovery-candidates',
-      'presence-start', 'presence-stop']) $(id).disabled = true;
+    for (const id of ['enroll', 'check', 'release', 'show-identity', 'recovery-candidates', 'prepared-invoices',
+      'presence-start', 'presence-stop', 'payments-start', 'payments-stop']) $(id).disabled = true;
     $('presence-status').textContent = 'Cloudstatus onbekend.';
+    $('payments-status').textContent = 'De betaalstatus is onbekend; controleer handmatig.';
+    terminalPaymentActive = true;
+    updateTerminalCheck();
     clearRecovery();
+    clearPrepared();
     return false;
   }
 }
@@ -243,6 +376,7 @@ async function run(action) {
 
 $('enroll').addEventListener('click', () => {
   clearRecovery();
+  clearPrepared();
   const id = $('id').value.trim();
   const token = $('token').value.trim();
   $('token').value = '';
@@ -251,6 +385,70 @@ $('enroll').addEventListener('click', () => {
 $('check').addEventListener('click', () => run(() => window.posLiveSetup.checkConnection()));
 $('presence-start').addEventListener('click', () => run(() => window.posLiveSetup.startPresence()));
 $('presence-stop').addEventListener('click', () => run(() => window.posLiveSetup.stopPresence()));
+$('payments-start').addEventListener('click', () => run(() => window.posLiveSetup.startPayments()));
+$('payments-stop').addEventListener('click', () => run(() => window.posLiveSetup.stopPayments()));
+function loadPreparedInvoices(after) {
+  if (busy) return;
+  clearPrepared();
+  const version = preparedVersion;
+  run(() => window.posLiveSetup.preparedInvoices(after)).then(result => {
+    if (!result || version !== preparedVersion) return;
+    const { operations, truncated, next_cursor: nextCursor } = result.value;
+    $('prepared-summary').textContent = truncated ? (nextCursor
+      ? 'Maximaal 50 voorbereidingen getoond; er is een volgende pagina.'
+      : 'Maximaal 50 voorbereidingen getoond; de lijst is onvolledig en de server ondersteunt geen volgende pagina.')
+      : operations.length ? `${operations.length} voorbereiding(en) gevonden.`
+        : 'Geen voorbereide facturen gevonden.';
+    if (truncated && typeof nextCursor === 'string' && /^[a-f0-9]{64}$/.test(nextCursor)) {
+      preparedNext = nextCursor;
+      $('prepared-next').hidden = false;
+      $('prepared-next').disabled = false;
+    }
+    $('prepared-list').replaceChildren(...operations.map(operation => {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      const button = document.createElement('button');
+      const comparison = document.createElement('p');
+      const amount = `${Math.floor(operation.amount_cents / 100).toLocaleString('nl-NL')},${String(operation.amount_cents % 100).padStart(2, '0')}`;
+      label.textContent = `Factuur ${operation.invoice_id} · ${operation.currency} ${amount} · niet uitgegeven`;
+      button.type = 'button';
+      button.className = 'btn';
+      button.textContent = 'Controleer lokale blokkade';
+      comparison.className = 'hint';
+      comparison.setAttribute('role', 'status');
+      button.addEventListener('click', () => {
+        if (busy || version !== preparedVersion) return;
+        button.disabled = true;
+        comparison.textContent = 'Lokale blokkade controleren…';
+        const identity = { invoice_id: operation.invoice_id, transaction_id: operation.transaction_id,
+          ...(after === undefined ? {} : { after }) };
+        run(() => window.posLiveSetup.inspectPreparedInvoice(identity)).then(checked => {
+          if (version !== preparedVersion) return;
+          button.disabled = false;
+          const value = checked?.value;
+          if (value?.invoiceId !== identity.invoice_id || value.transactionId !== identity.transaction_id
+              || !['recorded', 'history_recorded', 'not_recorded'].includes(value.state)) {
+            comparison.textContent = 'Lokale controle niet bevestigd. Controleer handmatig; start geen betaling.';
+          } else if (value.state === 'recorded') {
+            comparison.textContent = 'Momentopname: een lokale verplichtingsblokkade is gevonden. Dit is geen betaalbewijs. Controleer handmatig; start geen betaling.';
+          } else if (value.state === 'history_recorded') {
+            comparison.textContent = 'Momentopname: een eerdere lokale betaalregistratie is gevonden. Dit is geen betaalbewijs. Controleer handmatig; start geen betaling.';
+          } else {
+            comparison.textContent = 'Momentopname: geen lokale blokkade of betaalregistratie gevonden. Andere apparaten en betaalmethoden zijn niet gecontroleerd. '
+              + 'Dit is geen toestemming om te betalen; controleer handmatig.';
+          }
+        });
+      });
+      item.append(label, button, comparison);
+      return item;
+    }));
+    $('prepared-results').hidden = false;
+  });
+}
+$('prepared-invoices').addEventListener('click', () => loadPreparedInvoices());
+$('prepared-next').addEventListener('click', () => {
+  if (preparedNext !== undefined) loadPreparedInvoices(preparedNext);
+});
 $('recovery-candidates').addEventListener('click', () => {
   clearRecovery();
   const version = recoveryVersion;
@@ -332,6 +530,24 @@ $('recovery-candidates').addEventListener('click', () => {
               review: 'Het eerste terminalantwoord vereist controle.',
             };
             const value = checked?.value;
+            if (value?.localRegistration === 'dispatch_attempt_only' && value.transactionId === operation.transaction_id
+                && Number.isSafeInteger(value.amountCents) && value.amountCents > 0
+                && ['SRD', 'EUR', 'USD'].includes(value.currency)
+                && value.localOutcome === undefined && value.localReportAttempt === undefined
+                && value.localReportConfirmation === undefined && value.localFollowUp === undefined
+                && value.localReferences === undefined) {
+              comparison.textContent = 'Een lokale uitgiftepoging komt overeen, maar er is geen volledige lokale terminalregistratie gevonden. '
+                + 'Dit bewijst niet of de pinautomaat is benaderd of betaald. Controleer handmatig; start geen nieuwe betaling.';
+              return;
+            }
+            const references = value?.localReferences;
+            const validReferences = references === undefined || (references && typeof references === 'object'
+              && !Array.isArray(references) && Object.keys(references).length > 0
+              && Object.keys(references).every(key => ['reference_no', 'trace_no'].includes(key)
+                && typeof references[key] === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(references[key])
+                && (references[key].match(/\d/g) || []).length < 13)
+              && (value.localOutcome === 'unverified_terminal_success'
+                || value.localFollowUp?.outcome === 'unverified_terminal_success'));
             if (value?.localRegistration === 'matches' && value.transactionId === operation.transaction_id
                 && Number.isSafeInteger(value.amountCents) && value.amountCents > 0
                 && ['SRD', 'EUR', 'USD'].includes(value.currency)
@@ -339,6 +555,7 @@ $('recovery-candidates').addEventListener('click', () => {
                 && (value.localReportConfirmation === undefined
                   || ['confirmed', 'unconfirmed'].includes(value.localReportConfirmation))
                 && (value.localReportConfirmation !== 'confirmed' || value.localReportAttempt === 'attempted')
+                && validReferences
                 && (value.localFollowUp === undefined
                   || (value.localOutcome === 'unverified_terminal_pending' && value.localReportConfirmation === 'confirmed'
                     && ['unverified_terminal_success', 'review'].includes(value.localFollowUp?.outcome)
@@ -351,6 +568,12 @@ $('recovery-candidates').addEventListener('click', () => {
                 + (value.localOutcome === undefined
                   ? 'Dit is geen betaalbewijs en bevestigt geen terminalresultaat.'
                   : `${outcomeMessages[value.localOutcome]} Dit is geen betaalbewijs.`);
+              if (references) {
+                comparison.textContent += ` Niet-geverifieerde terminalreferenties: ${[
+                  references.reference_no && `referentie ${references.reference_no}`,
+                  references.trace_no && `trace ${references.trace_no}`,
+                ].filter(Boolean).join(' · ')}. Vergelijk met de bon; dit is geen betaalbewijs.`;
+              }
               if (value.localReportAttempt === 'attempted' && value.localReportConfirmation === 'confirmed') {
                 reportStatus.textContent = 'SuriRent bevestigde eerder de ontvangst van deze melding. Dit is geen actuele betaalstatus of betaalbewijs; controleer handmatig.';
               } else if (value.localReportAttempt === 'attempted') {
@@ -483,4 +706,5 @@ $('release').addEventListener('click', () => {
 });
 loadTerminalSettings();
 refresh();
+document.addEventListener?.('visibilitychange', () => { if (!document.hidden && !busy) refresh(); });
 setInterval(() => { if (!busy) return refresh(); }, 2000);

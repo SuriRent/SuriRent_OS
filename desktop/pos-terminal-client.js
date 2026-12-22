@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { readStatus, saleBody, signedHeaders } = require('./pos-middleware');
 const { validTerminalEndpoint } = require('./pos-terminal-http');
+const { terminalReferences } = require('./pos-terminal-reference');
 
 const STATUS_POLL_DELAYS_MS = [2000, 10000, 30000];
 
@@ -22,7 +23,8 @@ function createTerminalClient({ transport, journal, clientId, secret,
   const requestDescriptor = transport && Object.getOwnPropertyDescriptor(transport, 'request');
   if (!transport || !Object.isFrozen(transport) || typeof requestDescriptor?.value !== 'function'
       || !validTerminalEndpoint(endpointDescriptor?.value)
-      || !journal || typeof journal.claim !== 'function' || typeof journal.verify !== 'function'
+      || !journal || typeof journal.claimDispatchAttempt !== 'function'
+      || typeof journal.claim !== 'function' || typeof journal.verify !== 'function'
       || typeof journal.recordOutcome !== 'function' || typeof journal.readOutcome !== 'function'
       || typeof journal.reportAttemptState !== 'function' || typeof journal.claimReportAttempt !== 'function'
       || typeof journal.reportConfirmationState !== 'function' || typeof journal.recordReportConfirmation !== 'function'
@@ -53,14 +55,20 @@ function createTerminalClient({ transport, journal, clientId, secret,
     await journal.verify(current);
   }
 
-  async function queryStatus(current) {
+  async function queryStatus(current, includeReferences = false) {
     await verifyCurrent(current);
     const response = await send('GET', `/transaction/${current.transactionId}/status`);
     if (response?.statusCode !== 200) return { state: 'review' };
-    return unverified(readStatus(response.body, current));
+    const result = unverified(readStatus(response.body, current));
+    const references = includeReferences && result.state === 'unverified_terminal_success'
+      ? terminalReferences(response.body?.result) : undefined;
+    return references ? { ...result, references } : result;
   }
 
   return {
+    async claimDispatchAttempt(payment) {
+      await journal.claimDispatchAttempt(paymentSnapshot(payment, endpoint));
+    },
     async startSale(payment) {
       const current = paymentSnapshot(payment, endpoint);
       const body = saleBody(current);
@@ -70,6 +78,10 @@ function createTerminalClient({ transport, journal, clientId, secret,
       if (response?.statusCode === 200) {
         result = unverified(readStatus({ transaction_id: response.body?.transaction_id,
           status: response.body?.status, result: response.body }, current));
+        if (result.state === 'unverified_terminal_success') {
+          const references = terminalReferences(response.body);
+          if (references) result.references = references;
+        }
       } else if (response?.statusCode === 202 && response.body?.transaction_id === current.transactionId
           && response.body?.status === 'PENDING') result = { state: 'unverified_terminal_pending' };
       if (result.state === 'unverified_terminal_pending') {
@@ -77,7 +89,7 @@ function createTerminalClient({ transport, journal, clientId, secret,
           for (const delay of STATUS_POLL_DELAYS_MS) {
             if (result.state !== 'unverified_terminal_pending') break;
             await wait(delay);
-            result = await queryStatus(current);
+            result = await queryStatus(current, true);
           }
         } catch (error) {
           try { await journal.recordOutcome(current, 'review'); }
@@ -87,8 +99,8 @@ function createTerminalClient({ transport, journal, clientId, secret,
           throw new Error('De terminalstatus is niet bevestigd. Controleer de bestaande betaling; betaal niet opnieuw.', { cause: error });
         }
       }
-      await journal.recordOutcome(current, result.state);
-      return result;
+      await journal.recordOutcome(current, result.state, result.references);
+      return { state: result.state };
     },
     async status(payment) {
       const current = paymentSnapshot(payment, endpoint);
@@ -97,13 +109,8 @@ function createTerminalClient({ transport, journal, clientId, secret,
     async checkLocal(payment) {
       const current = paymentSnapshot(payment, endpoint);
       saleBody(current);
-      const localOutcome = await journal.readOutcome(current);
-      const localReportAttempt = await journal.reportAttemptState(current);
-      const localReportConfirmation = await journal.reportConfirmationState(current);
-      const localFollowUp = typeof journal.pendingFollowUpState === 'function'
-        ? await journal.pendingFollowUpState(current) : undefined;
-      return { state: 'local_match', localOutcome, localReportAttempt, localReportConfirmation,
-        ...(localFollowUp ? { localFollowUp } : {}) };
+      if (typeof journal.checkLocal !== 'function') throw new Error('De lokale controle is niet beschikbaar.');
+      return journal.checkLocal(current);
     },
     async claimReportAttempt(payment, report) {
       const current = paymentSnapshot(payment, endpoint);
@@ -126,11 +133,11 @@ function createTerminalClient({ transport, journal, clientId, secret,
       }
       const existing = await journal.readPendingFollowUp(current);
       if (existing !== 'not_recorded') return { state: existing };
-      const result = await queryStatus(current);
+      const result = await queryStatus(current, true);
       if (result.state !== 'unverified_terminal_pending') {
-        await journal.recordPendingFollowUp(current, result.state);
+        await journal.recordPendingFollowUp(current, result.state, result.references);
       }
-      return result;
+      return { state: result.state };
     },
     async claimPendingFollowUpReport(payment, report) {
       if (typeof journal.claimPendingFollowUpReport !== 'function') {

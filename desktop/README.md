@@ -91,6 +91,14 @@ npm test
 npm run build:windows
 ```
 
+Voor een afzonderlijke POS-previewconnector gebruik `npm run build:pos-preview`.
+Deze verbindt uitsluitend met `https://preview.surirent.sr` en gebruikt
+`%APPDATA%\SuriRent-POS-preview`, een eigen Windows-appidentiteit en installer.
+De productieconnector en zijn registratie worden niet overgenomen of aangepast.
+De betaalverwerking is in voorbereiding, maar terminalkoppeling en
+betaalopdrachten zijn in deze previewbuild geblokkeerd. Controleer eerst de
+volledige betaalroute en mogelijke invloed op de bestaande terminalkoppeling.
+
 De 64-bits installer staat daarna in `dist`. De installer is niet digitaal
 ondertekend; Windows SmartScreen kan daarom een waarschuwing tonen. Test
 betalingen, externe aanmeldingen, camera, printen en randapparatuur in een

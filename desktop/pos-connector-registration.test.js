@@ -8,6 +8,9 @@ const path = require('node:path');
 const test = require('node:test');
 const { createConnectorRegistration, createLiveConnectorRegistration } = require('./pos-connector-registration');
 const { createLiveSetupController } = require('./pos-live-setup-controller');
+const { createTerminalWorker } = require('./pos-terminal-worker');
+const { createLivePresence } = require('./pos-live-presence');
+const { createCloudDiagnostics } = require('./pos-cloud-diagnostics');
 
 const id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
 const enrollmentToken = 'a'.repeat(43);
@@ -80,7 +83,7 @@ test('registers live credentials only over HTTPS and keeps them separate from si
           ? { id, device_token: deviceToken, mode: 'live' } : { id, status: 'connected', mode: 'live' } };
       },
     });
-    assert.deepEqual(Object.keys(registration).sort(), ['enroll', 'heartbeat', 'inspectPayment', 'listRecoveryCandidates', 'localIdentity', 'releaseLocal', 'reportPayment']);
+    assert.deepEqual(Object.keys(registration).sort(), ['dispatchPayment', 'enroll', 'heartbeat', 'inspectPayment', 'listPreparedInvoices', 'listRecoveryCandidates', 'localIdentity', 'nextAuthorization', 'releaseLocal', 'reportPayment']);
     assert.deepEqual(await registration.enroll(id, enrollmentToken), { id });
     assert.equal(calls[0].url, `https://example.test/api/pos-live-connectors/${id}/enroll`);
     assert.equal(calls[0].options.headers.Authorization, `Bearer ${enrollmentToken}`);
@@ -103,6 +106,330 @@ test('registers live credentials only over HTTPS and keeps them separate from si
     });
     await assert.rejects(simulation.heartbeat(), /registratie vereist controle/);
     assert.equal(calls.length, 2);
+  });
+});
+
+test('classifies temporary heartbeat failures without retrying an invalid registration', async () => {
+  await temporaryCredentials(async credentialFile => {
+    let response = { ok: true, json: async () => ({ id, device_token: deviceToken, mode: 'live' }) };
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async () => {
+        if (response instanceof Error) throw response;
+        return response;
+      },
+    });
+    await registration.enroll(id, enrollmentToken);
+    response = new Error('network timeout');
+    await assert.rejects(registration.heartbeat(), { code: 'POS_CLOUD_TEMPORARY' });
+    for (const status of [408, 429, 500, 502, 503, 504]) {
+      response = { ok: false, status };
+      await assert.rejects(registration.heartbeat(), { code: 'POS_CLOUD_TEMPORARY', cloudStatus: status });
+    }
+    response = { ok: false, status: 401 };
+    await assert.rejects(registration.heartbeat(), error => error.code !== 'POS_CLOUD_TEMPORARY' && error.cloudStatus === 401);
+  });
+});
+
+test('records a real registration network failure and recovery without recording credentials', { timeout: 5000 }, async () => {
+  await temporaryCredentials(async credentialFile => {
+    let offline = false;
+    let tick;
+    let scheduled;
+    const logFile = path.join(path.dirname(credentialFile), 'cloud-diagnose.log');
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async url => {
+        if (url.endsWith('/enroll')) return {
+          ok: true, json: async () => ({ id, device_token: deviceToken, mode: 'live' }),
+        };
+        if (offline) throw new TypeError('secret', { cause: Object.assign(new Error('secret'), { code: 'ENOTFOUND' }) });
+        return { ok: true, json: async () => ({ id, status: 'connected', mode: 'live' }) };
+      },
+    });
+    const presence = createLivePresence({
+      registration, onDiagnostic: createCloudDiagnostics(logFile),
+      setTimer: callback => {
+        tick = callback;
+        if (scheduled) { scheduled(); scheduled = undefined; }
+        return 1;
+      },
+      clearTimer: () => { tick = undefined; },
+    });
+    const advance = () => new Promise(resolve => { scheduled = resolve; tick(); });
+    try {
+      await registration.enroll(id, enrollmentToken);
+      await presence.start();
+      offline = true;
+      await advance();
+      assert.equal(presence.status().phase, 'reconnecting');
+      offline = false;
+      await advance();
+      assert.equal(presence.status().phase, 'connected');
+      await presence.stop();
+      const content = await fs.readFile(logFile, 'utf8');
+      const events = content.trim().split('\n').map(JSON.parse);
+      assert.deepEqual(events.map(event => event.event), ['started', 'failed', 'recovered', 'stopped']);
+      assert.equal(events[1].reason, 'ENOTFOUND');
+      assert.equal(content.includes(deviceToken), false);
+      assert.equal(content.includes(enrollmentToken), false);
+      assert.doesNotMatch(content, /secret|example\.test/);
+    } finally {
+      await presence.stop();
+      await fs.rm(logFile, { force: true });
+    }
+  });
+});
+
+test('retrieves only a valid authorized invoice for this connector without dispatching', async () => {
+  await temporaryCredentials(async credentialFile => {
+    const calls = [];
+    const row = {
+      company_id: 'company', connector_id: id, obligation_kind: 'invoice', obligation_id: 'invoice-1',
+      transaction_id: 'transaction-1', amount_cents: 1025, currency: 'SRD',
+      authorization_expires_at: '2026-01-01T00:02:00+00:00',
+    };
+    let payload = { blocked: false, operation: row };
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async (url, options) => {
+        calls.push({ url, options });
+        return { ok: true, json: async () => url.endsWith('/enroll')
+          ? { id, device_token: deviceToken, mode: 'live' } : payload };
+      },
+    });
+    await registration.enroll(id, enrollmentToken);
+    assert.deepEqual(await registration.nextAuthorization(), payload);
+    assert.equal(calls[1].url, `https://example.test/api/pos-live-connectors/${id}/operations/next-authorization`);
+    assert.equal(calls[1].options.headers.Authorization, `Bearer ${deviceToken}`);
+    for (const changes of [
+      { connector_id: 'other' }, { obligation_kind: 'other' }, { transaction_id: '../other' },
+      { amount_cents: 0 }, { currency: 'XXX' }, { authorization_expires_at: 'invalid' },
+    ]) {
+      payload = { blocked: false, operation: { ...row, ...changes } };
+      await assert.rejects(registration.nextAuthorization(), /niet bevestigd/);
+    }
+    payload = { blocked: true, operation: row };
+    await assert.rejects(registration.nextAuthorization(), /niet bevestigd/);
+    payload = { blocked: true, operation: null };
+    assert.deepEqual(await registration.nextAuthorization(), payload);
+    payload = { blocked: false, operation: null };
+    assert.deepEqual(await registration.nextAuthorization(), payload);
+    assert.ok(calls.every(call => !call.url.endsWith('/dispatch')));
+  });
+});
+
+test('reads only non-dispatchable prepared invoices for the registered connector', async () => {
+  await temporaryCredentials(async credentialFile => {
+    const calls = [];
+    const row = {
+      company_id: 'company', connector_id: id, invoice_id: 'invoice-1', tenant_id: 'tenant-1',
+      transaction_id: 'transaction-1', amount_cents: 1025, currency: 'SRD',
+      state: 'coordinated_not_dispatchable', dispatch_allowed: false,
+    };
+    let payload = { operations: [row], truncated: false };
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async (url, options) => {
+        calls.push({ url, options });
+        return { ok: true, json: async () => url.endsWith('/enroll')
+          ? { id, device_token: deviceToken, mode: 'live' } : payload };
+      },
+    });
+    await registration.enroll(id, enrollmentToken);
+    assert.deepEqual(await registration.listPreparedInvoices(), { ...payload, next_cursor: null });
+    assert.equal(calls[1].url, `https://example.test/api/pos-live-connectors/${id}/operations/prepared-invoices`);
+    assert.equal(calls[1].options.headers.Authorization, `Bearer ${deviceToken}`);
+    for (const changes of [
+      { connector_id: 'other' }, { state: 'queued' }, { dispatch_allowed: true },
+      { amount_cents: 0 }, { currency: 'XXX' }, { transaction_id: '../other' },
+    ]) {
+      payload = { operations: [{ ...row, ...changes }], truncated: false };
+      await assert.rejects(registration.listPreparedInvoices(), /niet bevestigd/);
+    }
+    payload = { operations: [row, row], truncated: false };
+    await assert.rejects(registration.listPreparedInvoices(), /niet bevestigd/);
+    payload = { operations: [row], truncated: true };
+    await assert.rejects(registration.listPreparedInvoices(), /niet bevestigd/);
+    const rows = Array.from({ length: 50 }, (_, index) => ({
+      ...row, invoice_id: `invoice-${index}`, transaction_id: `transaction-${index}`,
+    }));
+    payload = { operations: rows, truncated: true, next_cursor: 'b'.repeat(64) };
+    const page = await registration.listPreparedInvoices('a'.repeat(64));
+    assert.equal(page.next_cursor, 'b'.repeat(64));
+    assert.match(calls.at(-1).url, new RegExp(`\\?after=${'a'.repeat(64)}$`));
+    payload.next_cursor = 'a'.repeat(64);
+    await assert.rejects(registration.listPreparedInvoices('a'.repeat(64)), /niet bevestigd/);
+    delete payload.next_cursor;
+    await assert.rejects(registration.listPreparedInvoices('a'.repeat(64)), /niet bevestigd/);
+    assert.equal((await registration.listPreparedInvoices()).next_cursor, null);
+    await assert.rejects(registration.listPreparedInvoices('../invalid'), /niet bevestigd/);
+  });
+});
+
+test('prepares an authenticated one-time dispatch request and validates the exact response', async () => {
+  await temporaryCredentials(async credentialFile => {
+    const calls = [];
+    const identity = {
+      company_id: 'company', connector_id: id, obligation_kind: 'invoice',
+      obligation_id: 'invoice-1', transaction_id: 'txn-1', expected_amount_cents: 1025, expected_currency: 'SRD',
+    };
+    const job = {
+      company_id: 'company', connector_id: id, obligation_kind: 'invoice', obligation_id: 'invoice-1',
+      transaction_id: 'txn-1', amount_cents: 1025, currency: 'SRD', mode: 'live', state: 'dispatched',
+    };
+    let payload = { ...job, ignored: 'not returned' };
+    let failure = false;
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async (url, options) => {
+        calls.push({ url, options });
+        if (url.endsWith('/enroll')) return { ok: true, json: async () => ({ id, device_token: deviceToken, mode: 'live' }) };
+        if (failure) throw new Error('simulated timeout');
+        return { ok: true, json: async () => payload };
+      },
+    });
+    await registration.enroll(id, enrollmentToken);
+    assert.deepEqual(await registration.dispatchPayment(identity), job);
+    assert.equal(calls[1].url, `https://example.test/api/pos-live-connectors/${id}/operations/dispatch`);
+    assert.equal(calls[1].options.headers.Authorization, `Bearer ${deviceToken}`);
+    assert.equal(calls[1].options.redirect, 'error');
+    assert.deepEqual(JSON.parse(calls[1].options.body), {
+      obligation_kind: 'invoice', obligation_id: 'invoice-1', transaction_id: 'txn-1',
+      expected_amount_cents: 1025, expected_currency: 'SRD',
+    });
+
+    for (const changes of [
+      { company_id: 'other' }, { connector_id: 'other' }, { transaction_id: 'other' },
+      { state: 'queued' }, { mode: 'simulation' }, { amount_cents: 1026 }, { currency: 'USD' },
+      { terminal_report: 'unverified_terminal_success' },
+    ]) {
+      payload = { ...job, ...changes };
+      const before = calls.length;
+      await assert.rejects(registration.dispatchPayment(identity), /uitgifte is niet bevestigd/);
+      assert.equal(calls.length, before + 1);
+    }
+    for (const changes of [
+      { expected_amount_cents: undefined }, { expected_amount_cents: true },
+      { expected_currency: 'XXX' }, { transaction_id: '../other' }, { connector_id: id.replace('a', 'b') },
+    ]) {
+      const before = calls.length;
+      await assert.rejects(registration.dispatchPayment({ ...identity, ...changes }));
+      assert.equal(calls.length, before);
+    }
+    failure = true;
+    const before = calls.length;
+    await assert.rejects(registration.dispatchPayment(identity), /controleer de bestaande opdracht/i);
+    assert.equal(calls.length, before + 1);
+  });
+});
+
+test('uses the original dispatch details if the caller changes its request during the exchange', async () => {
+  await temporaryCredentials(async credentialFile => {
+    let release;
+    let dispatched;
+    const gate = new Promise(resolve => { release = resolve; });
+    const identity = {
+      company_id: 'company', connector_id: id, obligation_kind: 'invoice',
+      obligation_id: 'invoice-1', transaction_id: 'txn-1', expected_amount_cents: 1025, expected_currency: 'SRD',
+    };
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async (url, options) => {
+        if (url.endsWith('/enroll')) return { ok: true, json: async () => ({ id, device_token: deviceToken, mode: 'live' }) };
+        dispatched = JSON.parse(options.body);
+        await gate;
+        return { ok: true, json: async () => ({
+          company_id: 'company', connector_id: id, obligation_kind: 'invoice', obligation_id: 'invoice-1',
+          transaction_id: 'txn-1', amount_cents: 2000, currency: 'SRD', mode: 'live', state: 'dispatched',
+        }) };
+      },
+    });
+    await registration.enroll(id, enrollmentToken);
+    const action = registration.dispatchPayment(identity);
+    identity.expected_amount_cents = 2000;
+    release();
+    await assert.rejects(action, /uitgifte is niet bevestigd/);
+    assert.equal(dispatched.expected_amount_cents, 1025);
+  });
+});
+
+test('rejects a dispatch acknowledgement if the local registration changed while waiting', async () => {
+  await temporaryCredentials(async credentialFile => {
+    let release;
+    let notify;
+    const sent = new Promise(resolve => { notify = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const identity = {
+      company_id: 'company', connector_id: id, obligation_kind: 'invoice',
+      obligation_id: 'invoice-1', transaction_id: 'txn-1', expected_amount_cents: 1025, expected_currency: 'SRD',
+    };
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async url => {
+        if (url.endsWith('/enroll')) return { ok: true, json: async () => ({ id, device_token: deviceToken, mode: 'live' }) };
+        notify();
+        await gate;
+        return { ok: true, json: async () => ({
+          company_id: 'company', connector_id: id, obligation_kind: 'invoice', obligation_id: 'invoice-1',
+          transaction_id: 'txn-1', amount_cents: 1025, currency: 'SRD', mode: 'live', state: 'dispatched',
+        }) };
+      },
+    });
+    await registration.enroll(id, enrollmentToken);
+    const action = registration.dispatchPayment(identity);
+    await sent;
+    await fs.writeFile(credentialFile, 'changed');
+    release();
+    await assert.rejects(action, /uitgifte is niet bevestigd/);
+  });
+});
+
+test('connects the prepared dispatch gateway to the worker without accepting a mismatched job', async () => {
+  await temporaryCredentials(async credentialFile => {
+    const calls = [];
+    const job = {
+      company_id: 'company', connector_id: id, obligation_kind: 'invoice', obligation_id: 'invoice-1',
+      transaction_id: 'txn-1', amount_cents: 1025, currency: 'SRD', mode: 'live', state: 'dispatched',
+    };
+    const request = {
+      obligation_kind: job.obligation_kind, obligation_id: job.obligation_id, transaction_id: job.transaction_id,
+      amount_cents: job.amount_cents, currency: job.currency,
+    };
+    let responseJob = { ...job, amount_cents: 1026 };
+    const registration = createLiveConnectorRegistration({
+      appOrigin: 'https://example.test', credentialFile, safeStorage: fakeSafeStorage(),
+      fetchImpl: async (url, options) => {
+        calls.push({ url, options });
+        if (url.endsWith('/enroll')) return { ok: true, json: async () => ({ id, device_token: deviceToken, mode: 'live' }) };
+        if (url.endsWith('/operations/dispatch')) return { ok: true, json: async () => responseJob };
+        if (url.endsWith('/operations/report')) return { ok: true, json: async () => ({
+          ...responseJob, state: 'review', terminal_report: 'unverified_terminal_success',
+        }) };
+        throw new Error('unexpected request');
+      },
+    });
+    await registration.enroll(id, enrollmentToken);
+    let terminalCalls = 0;
+    const terminal = {
+      claimDispatchAttempt: async () => {},
+      startSale: async () => { terminalCalls++; return { state: 'unverified_terminal_success' }; },
+      claimReportAttempt: async () => {},
+      recordReportConfirmation: async () => {},
+    };
+    const worker = () => createTerminalWorker({
+      companyId: 'company', connectorId: id, gateway: registration, terminal,
+    });
+    await assert.rejects(worker().executeOnce(request), /uitgifte is niet bevestigd/);
+    assert.equal(terminalCalls, 0);
+    assert.equal(calls.length, 2);
+
+    responseJob = { ...job, transaction_id: 'txn-2' };
+    assert.deepEqual(await worker().executeOnce({ ...request, transaction_id: 'txn-2' }), {
+      transactionId: 'txn-2', report: 'unverified_terminal_success',
+    });
+    assert.equal(terminalCalls, 1);
+    assert.deepEqual(calls.slice(2).map(call => new URL(call.url).pathname.split('/').pop()), ['dispatch', 'report']);
   });
 });
 

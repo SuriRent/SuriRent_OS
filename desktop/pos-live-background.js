@@ -1,6 +1,6 @@
 'use strict';
 
-function createBackgroundTray({ app, window, Tray, Menu, nativeImage, iconPath, isQuitting }) {
+function createBackgroundTray({ app, window, Tray, Menu, nativeImage, iconPath, isQuitting, title = 'SuriRent POS Connector' }) {
   const icon = nativeImage.createFromPath(iconPath);
   if (icon.isEmpty()) throw new Error('Het systeemvakpictogram kon niet worden geladen.');
 
@@ -11,11 +11,11 @@ function createBackgroundTray({ app, window, Tray, Menu, nativeImage, iconPath, 
     window.focus();
   };
   const tray = new Tray(icon);
-  tray.setToolTip('SuriRent POS Connector');
+  tray.setToolTip(title);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'SuriRent POS Connector openen', click: show },
+    { label: `${title} openen`, click: show },
     { type: 'separator' },
-    { label: 'SuriRent POS Connector volledig afsluiten', click: () => app.quit() },
+    { label: `${title} volledig afsluiten`, click: () => app.quit() },
   ]));
   tray.on('click', show);
   window.on('close', event => {

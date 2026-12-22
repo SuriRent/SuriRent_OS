@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { app, dialog, safeStorage } = require('electron');
+const { app, dialog, nativeImage, safeStorage } = require('electron');
 
 const profile = process.env.POS_LIVE_SMOKE_APPDATA;
 const packagedApp = process.env.POS_LIVE_SMOKE_APP;
@@ -17,6 +17,10 @@ if (!fs.statSync(profile).isDirectory() || fs.readdirSync(profile).length !== 0
   throw new Error('Gebruik een nieuwe, lege en afzonderlijke testmap.');
 }
 app.setPath('appData', profile);
+const icon = path.join(path.dirname(path.dirname(packagedApp)), 'pos-connector.ico');
+if (!fs.statSync(icon).isFile()) throw new Error('Het ingepakte systeemvakpictogram ontbreekt.');
+const createFromPath = nativeImage.createFromPath;
+nativeImage.createFromPath = file => createFromPath(file.endsWith('pos-connector.ico') ? icon : file);
 globalThis.fetch = async () => { throw new Error('Netwerktoegang is niet toegestaan tijdens deze test.'); };
 for (const protocol of ['node:http', 'node:https']) {
   require(protocol).request = () => { throw new Error('Netwerktoegang is niet toegestaan tijdens deze test.'); };
@@ -35,26 +39,48 @@ app.on('browser-window-created', (_event, window) => {
         const loaded = await window.posLiveSetup.terminalLoad();
         const invalid = await window.posLiveSetup.enroll('invalid', 'invalid');
         const presence = await window.posLiveSetup.startPresence();
+        const payments = await window.posLiveSetup.startPayments();
         const invalidRecovery = await window.posLiveSetup.reportLocalRecovery({ transaction_id: 'invalid/value' }, 'review');
         return { title: document.title, notice: document.querySelector('.notice').textContent,
-          status, initial, saved, loaded, invalid, presence, invalidRecovery };
+          environment: document.getElementById('environment-label').textContent, preview: window.posLiveSetup.preview,
+          status, initial, saved, loaded, invalid, presence, payments, invalidRecovery };
       })()`);
       assert.match(result.title, /POS Connector/);
-      assert.match(result.notice, /PIN-betalingen zijn nog niet beschikbaar/);
+      if (process.env.POS_LIVE_SMOKE_PREVIEW === '1') {
+        assert.match(result.notice, /PIN-betalingen zijn nog geblokkeerd/);
+        assert.match(result.title, /Preview/);
+        assert.match(result.environment, /PREVIEW/);
+        assert.equal(result.preview, true);
+        assert.equal(app.getPath('userData'), path.join(profile, 'SuriRent-POS-preview'));
+        const blockedPair = await window.webContents.executeJavaScript("window.posLiveSetup.terminalPair('test', false)");
+        assert.equal(blockedPair.ok, false);
+        assert.match(blockedPair.error, /geblokkeerd/);
+        assert.match(result.payments.error, /geblokkeerd/);
+      } else {
+        assert.match(result.notice, /PIN-betalingen zijn nog niet beschikbaar/);
+        assert.equal(result.preview, false);
+        assert.equal(app.getPath('userData'), path.join(profile, 'SuriRent-POS-productie'));
+      }
       assert.equal(result.status.ok, true);
       assert.equal(result.status.value.registrationState, 'absent');
       assert.equal(result.status.value.presencePhase, 'stopped');
+      assert.equal(result.status.value.paymentPhase, 'stopped');
       assert.deepEqual(result.initial, { ok: true, value: null });
       assert.equal(result.saved.ok, true);
       assert.deepEqual(result.loaded.value, { address: '192.168.99.42', port: '1234', name: 'Testterminal' });
       assert.equal(result.invalid.ok, false);
       assert.equal(result.presence.ok, false);
+      assert.equal(result.payments.ok, false);
       assert.equal(result.invalidRecovery.ok, false);
       const originalDialog = dialog.showMessageBox;
       try {
         dialog.showMessageBox = async () => ({ response: 0 });
         const cancelled = await window.webContents.executeJavaScript('window.posLiveSetup.terminalCheck()');
         assert.deepEqual(cancelled, { ok: true, value: { state: 'cancelled' } });
+        if (process.env.POS_LIVE_SMOKE_PREVIEW !== '1') {
+          const cancelledPairing = await window.webContents.executeJavaScript("window.posLiveSetup.terminalPair('smoke-test-code', false)");
+          assert.deepEqual(cancelledPairing, { ok: true, value: { state: 'cancelled' } });
+        }
         dialog.showMessageBox = async () => ({ response: 1 });
         const blocked = await window.webContents.executeJavaScript('window.posLiveSetup.terminalCheck()');
         assert.equal(blocked.ok, false);
@@ -77,7 +103,25 @@ app.on('browser-window-created', (_event, window) => {
       const present = await window.webContents.executeJavaScript('window.posLiveSetup.terminalPairingStatus()');
       assert.deepEqual(present, { ok: true, value: { state: 'unverified' } });
       await store.close();
-      const { createTerminalPairingClient } = require(path.join(path.dirname(packagedApp), 'pos-terminal-pairing-client.js'));
+      if (process.env.POS_LIVE_SMOKE_PREVIEW !== '1') {
+        const legacyPairing = safeStorage.encryptString(JSON.stringify({
+          version: 1, endpoint, clientId: 'legacy-test-client', secret: 'legacy-test-secret', authRequired: true,
+        }));
+        const connectorFile = path.join(app.getPath('userData'), 'connector.bin');
+        const legacyConnector = safeStorage.encryptString(JSON.stringify({
+          origin: 'https://app.surirent.sr', id: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+          deviceToken: 'b'.repeat(43), mode: 'live',
+        }));
+        fs.writeFileSync(filePath, legacyPairing);
+        fs.writeFileSync(connectorFile, legacyConnector);
+        const oldPairing = await window.webContents.executeJavaScript('window.posLiveSetup.terminalPairingStatus()');
+        const oldConnector = await window.webContents.executeJavaScript('window.posLiveSetup.status()');
+        assert.deepEqual(oldPairing, { ok: true, value: { state: 'unverified' } });
+        assert.equal(oldConnector.value.registrationState, 'ready');
+        assert.deepEqual(fs.readFileSync(filePath), legacyPairing);
+        assert.deepEqual(fs.readFileSync(connectorFile), legacyConnector);
+      }
+      const { pairConfiguredTerminal } = require(path.join(path.dirname(packagedApp), 'pos-live-terminal-pairing.js'));
       const { createTerminalPairingHttpTransport } = require(path.join(path.dirname(packagedApp), 'pos-terminal-http.js'));
       const flowStore = createTerminalPairingStore({ filePath: path.join(profile, 'pairing-flow-test.bin'), safeStorage });
       let requests = 0;
@@ -102,10 +146,11 @@ app.on('browser-window-created', (_event, window) => {
           return req;
         },
       });
-      const pairing = createTerminalPairingClient({ store: flowStore, transport });
-      assert.deepEqual(await pairing.pair({
-        clientName: 'Testkassa', machineFingerprint: 'test-machine', pairingCode: 'smoke-test-code',
-      }), { state: 'local_pairing_saved_unverified' });
+      assert.deepEqual(await pairConfiguredTerminal({
+        pairingCode: 'smoke-test-code', loadSettings: async () => ({ address: '192.168.99.42', port: '1234', name: 'Testkassa' }),
+        store: flowStore, confirm: async () => true, isClosing: () => false,
+        fingerprint: () => 'test-machine', createTransport: () => transport,
+      }), { state: 'local_pairing_saved_unverified', authRequired: true });
       assert.equal(requests, 1);
       assert.deepEqual(await flowStore.inspect(endpoint), { state: 'unverified' });
       await flowStore.close();
@@ -200,8 +245,10 @@ app.on('browser-window-created', (_event, window) => {
       await assert.rejects(restartedRecovery.report(recoveryIdentity, 'review'), /al geprobeerd/);
       assert.equal(recoveryReports, 1);
       const { createTerminalWorker } = require(path.join(path.dirname(packagedApp), 'pos-terminal-worker.js'));
-      const workerPayment = { ...recoveryPayment, transactionId: 'smoke-worker-transaction' };
-      const workerIdentity = { ...recoveryIdentity, transaction_id: workerPayment.transactionId };
+      const workerPayment = { ...recoveryPayment, transactionId: 'smoke-worker-transaction',
+        obligationId: 'smoke-worker-invoice' };
+      const workerIdentity = { ...recoveryIdentity, transaction_id: workerPayment.transactionId,
+        obligation_id: workerPayment.obligationId };
       const job = { ...workerIdentity, mode: 'live', state: 'dispatched', amount_cents: 500, currency: 'SRD' };
       const workerClient = createTerminalClient({
         journal, clientId: 'smoke-test-client', secret: 'smoke-test-secret', wait: async () => {},
@@ -221,7 +268,7 @@ app.on('browser-window-created', (_event, window) => {
           },
         },
       });
-      assert.deepEqual(await worker.executeOnce(workerIdentity),
+      assert.deepEqual(await worker.executeOnce({ ...workerIdentity, amount_cents: 500, currency: 'SRD' }),
         { transactionId: workerIdentity.transaction_id, report: 'unverified_terminal_pending' });
       const reopenedJournal = createTerminalJournal({ directory: journalDirectory, safeStorage });
       assert.equal(await reopenedJournal.reportConfirmationState(workerPayment), 'confirmed');
@@ -235,8 +282,19 @@ app.on('browser-window-created', (_event, window) => {
         assert.equal(data.includes('unverified_terminal_pending'), false);
         assert.equal(data.includes('smoke-recovery-transaction'), false);
       }
-      console.log('Ingepakte POS-instelapp, veilige opslag en lokale instellingen werken zonder netwerk.');
+      window.close();
+      assert.equal(window.isDestroyed(), false);
+      assert.equal(window.isVisible(), false);
+      app.emit('second-instance');
+      assert.equal(window.isVisible(), true);
+      const cloud = await window.webContents.executeJavaScript(`({
+        text: document.getElementById('cloud-summary').textContent,
+        state: document.getElementById('cloud-summary').dataset.state
+      })`);
+      assert.deepEqual(cloud, { text: 'Niet verbonden', state: 'disconnected' });
+      console.log('POS-instelapp, achtergrondvenster en lokale instellingen werken zonder netwerk.');
       clearTimeout(timeout);
+      app.quit();
       app.quit();
     } catch (error) {
       console.error(error);

@@ -13,13 +13,14 @@ function createTerminalPairingClient({ transport, store }) {
   }
   let phase = 'ready';
 
-  async function pair(input) {
+  async function pair(input, { replaceExisting = false } = {}) {
     if (phase !== 'ready') throw new Error('De terminalkoppeling vereist controle; probeer niet automatisch opnieuw.');
     if (!input || typeof input !== 'object') throw new Error('Ongeldige gegevens voor de terminalkoppeling.');
+    if (typeof replaceExisting !== 'boolean') throw new Error('Ongeldige herstelactie.');
     const body = createPairBody(input);
     phase = 'preparing';
     try {
-      const { attemptId } = await store.begin(endpoint);
+      const { attemptId } = await store.begin(endpoint, input.machineFingerprint, { replaceExisting });
       if (typeof attemptId !== 'string' || !/^[0-9a-f]{32}$/.test(attemptId)) {
         throw new Error('De lokale registratie is niet bevestigd.');
       }

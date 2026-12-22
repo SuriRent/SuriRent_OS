@@ -42,6 +42,14 @@ the terminal receipt and provider record before approving it. If the result
 cannot be verified, leave it pending and investigate rather than retrying the
 payment.
 
+The standard `docker-compose.yml` does not pass the experimental POS payment or
+recovery flags to the backend. A separately approved test environment may add
+`docker-compose.pos-experimental.yml` as a Compose override; all its flags
+default to `0`, so selecting the override alone does not enable payments.
+Do not use it to enable terminal payments without separate approval and a
+reviewed recovery procedure. Never reuse production connector credentials or
+terminal journals in a separate environment.
+
 For Firebase notifications on Android and Windows, set `FCM_PROJECT_ID` to the
 Firebase project ID and `FCM_SERVICE_ACCOUNT_B64` to the base64-encoded
 service-account JSON in the Coolify resource's environment settings. The

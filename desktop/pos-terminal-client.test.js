@@ -11,7 +11,7 @@ const test = require('node:test');
 const { createTerminalJournal, createLocalJournalChecker } = require('./pos-terminal-journal');
 const { createTerminalClient } = require('./pos-terminal-client');
 const { createTerminalHttpTransport } = require('./pos-terminal-http');
-const { createTerminalWorker } = require('./pos-terminal-worker');
+const { createTerminalWorker, createTerminalInspector } = require('./pos-terminal-worker');
 const { createLiveRecoveryReporter } = require('./pos-live-recovery-inspector');
 const { saleBody } = require('./pos-middleware');
 
@@ -50,6 +50,190 @@ async function temporaryJournal(run) {
   }
 }
 
+test('records one dispatch attempt before contacting the cloud and blocks repeats after restart', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    let dispatches = 0;
+    let sends = 0;
+    const makeWorker = () => createTerminalWorker({
+      companyId: payment.companyId, connectorId: payment.connectorId,
+      gateway: {
+        dispatchPayment: async () => { dispatches++; throw new Error('simulated timeout'); },
+        reportPayment: async () => { throw new Error('must not report'); },
+      },
+      terminal: createTerminalClient({
+        clientId: 'client', secret: 'secret', journal: createTerminalJournal({ directory, safeStorage }),
+        transport: Object.freeze({ endpoint, request: async () => { sends++; throw new Error('must not send'); } }),
+      }),
+    });
+    const request = {
+      obligation_kind: payment.obligationKind, obligation_id: payment.obligationId,
+      transaction_id: payment.transactionId, amount_cents: payment.amountCents, currency: payment.currency,
+    };
+    const results = await Promise.allSettled([makeWorker().executeOnce(request), makeWorker().executeOnce(request)]);
+    assert.equal(results.filter(result => result.status === 'rejected').length, 2);
+    assert.equal(dispatches, 1);
+    assert.equal(sends, 0);
+    const names = await fs.readdir(directory);
+    assert.equal(names.length, 2);
+    assert.ok(names.some(name => name.endsWith('.dispatch-attempt')));
+    assert.ok(names.some(name => name.endsWith('.obligation-attempt')));
+    for (const name of names) {
+      const record = await fs.readFile(path.join(directory, name));
+      assert.equal(record.includes(Buffer.from(payment.transactionId)), false);
+      assert.equal(record.includes(Buffer.from(payment.obligationId)), false);
+      assert.equal(record.includes(Buffer.from(endpoint)), false);
+    }
+    await assert.rejects(makeWorker().executeOnce(request), /uitgifte is al geprobeerd/);
+    await fs.writeFile(path.join(directory, names.find(name => name.endsWith('.obligation-attempt'))), 'damaged');
+    await assert.rejects(makeWorker().executeOnce(request), /uitgifte is al geprobeerd/);
+    assert.equal(dispatches, 1);
+  });
+});
+
+test('blocks a different transaction for the same obligation before cloud contact', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    let dispatches = 0;
+    const makeWorker = (companyId = payment.companyId, connectorId = payment.connectorId) => createTerminalWorker({
+      companyId, connectorId,
+      gateway: {
+        dispatchPayment: async () => { dispatches++; throw new Error('simulated timeout'); },
+        reportPayment: async () => { throw new Error('must not report'); },
+      },
+      terminal: createTerminalClient({
+        clientId: 'client', secret: 'secret', journal: createTerminalJournal({ directory, safeStorage }),
+        transport: Object.freeze({ endpoint, request: async () => { throw new Error('must not send'); } }),
+      }),
+    });
+    const request = {
+      obligation_kind: 'invoice', obligation_id: 'invoice-1',
+      transaction_id: 'transaction-a', amount_cents: 1025, currency: 'SRD',
+    };
+    const results = await Promise.allSettled([
+      makeWorker().executeOnce(request),
+      makeWorker().executeOnce({ ...request, transaction_id: 'transaction-b' }),
+    ]);
+    assert.equal(results.filter(result => result.status === 'rejected').length, 2);
+    assert.equal(dispatches, 1);
+    await assert.rejects(
+      makeWorker('company', 'other-connector').executeOnce({ ...request, transaction_id: 'transaction-c', amount_cents: 100 }),
+      /dezelfde schuld/,
+    );
+    assert.equal(dispatches, 1);
+    await assert.rejects(
+      makeWorker().executeOnce({ ...request, obligation_id: 'another-invoice', transaction_id: 'transaction-d' }),
+      /simulated timeout/,
+    );
+    await assert.rejects(
+      makeWorker('other-company').executeOnce({ ...request, transaction_id: 'transaction-e' }),
+      /simulated timeout/,
+    );
+    await assert.rejects(
+      makeWorker().executeOnce({ ...request, obligation_kind: 'deposit', transaction_id: 'transaction-f' }),
+      /simulated timeout/,
+    );
+    assert.equal(dispatches, 4);
+  });
+});
+
+test('checks older encrypted transactions and fails closed on damaged history', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    const journal = createTerminalJournal({ directory, safeStorage });
+    await journal.claim(payment);
+    await assert.rejects(
+      journal.claimDispatchAttempt({ ...payment, transactionId: 'new-transaction' }),
+      /betaalopdracht bestaat al/,
+    );
+    const oldRecord = (await fs.readdir(directory)).find(name => name.endsWith('.bin'));
+    await fs.writeFile(path.join(directory, oldRecord), 'damaged');
+    await assert.rejects(
+      journal.claimDispatchAttempt({ ...payment, transactionId: 'another-transaction', obligationId: 'another-invoice' }),
+      /vereist controle/,
+    );
+    const identity = JSON.stringify([payment.companyId, payment.obligationKind, 'another-invoice']);
+    const obligationMarker = `${crypto.createHash('sha256').update(identity).digest('hex')}.obligation-attempt`;
+    const saved = JSON.parse(safeStorage.decryptString(await fs.readFile(path.join(directory, obligationMarker))));
+    assert.equal(saved.transactionId, 'another-transaction');
+    const transactionFile = `${crypto.createHash('sha256').update('another-transaction').digest('hex')}.bin.dispatch-attempt`;
+    await assert.rejects(fs.stat(path.join(directory, transactionFile)), { code: 'ENOENT' });
+    await assert.rejects(
+      createTerminalJournal({ directory, safeStorage }).claimDispatchAttempt({
+        ...payment, transactionId: 'retry-transaction', obligationId: 'another-invoice',
+      }),
+      /dezelfde schuld/,
+    );
+  });
+});
+
+test('finds older dispatch attempts without an obligation marker', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    const name = `${crypto.createHash('sha256').update(payment.transactionId).digest('hex')}.bin.dispatch-attempt`;
+    await fs.writeFile(path.join(directory, name), safeStorage.encryptString(JSON.stringify({ version: 1, ...payment })));
+    const journal = createTerminalJournal({ directory, safeStorage });
+    await assert.rejects(
+      journal.claimDispatchAttempt({ ...payment, transactionId: 'legacy-new-id' }),
+      /betaalopdracht bestaat al/,
+    );
+    await journal.claimDispatchAttempt({ ...payment, transactionId: 'different-invoice', obligationId: 'invoice-2' });
+    assert.deepEqual(await createLocalJournalChecker({ directory, safeStorage, terminalEndpoint: endpoint }).checkLocal(payment),
+      { state: 'dispatch_attempt_only' });
+  });
+});
+
+test('does not contact the cloud when an older journal has orphaned records', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    const journal = createTerminalJournal({ directory, safeStorage });
+    await journal.claim(payment);
+    await journal.recordOutcome(payment, 'review');
+    const primary = (await fs.readdir(directory)).find(name => name.endsWith('.bin'));
+    await fs.unlink(path.join(directory, primary));
+    let dispatches = 0;
+    let sends = 0;
+    const worker = createTerminalWorker({
+      companyId: payment.companyId, connectorId: payment.connectorId,
+      gateway: {
+        dispatchPayment: async () => { dispatches++; },
+        reportPayment: async () => { throw new Error('must not report'); },
+      },
+      terminal: createTerminalClient({
+        clientId: 'client', secret: 'secret', journal,
+        transport: Object.freeze({ endpoint, request: async () => { sends++; } }),
+      }),
+    });
+    await assert.rejects(worker.executeOnce({
+      obligation_kind: 'invoice', obligation_id: 'another-invoice',
+      transaction_id: 'new-transaction', amount_cents: 1025, currency: 'SRD',
+    }), /betaalhistorie is onvolledig/);
+    assert.equal(dispatches, 0);
+    assert.equal(sends, 0);
+  });
+});
+
+test('does not contact the cloud when durable dispatch protection is unavailable or a prior sale exists', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    let dispatches = 0;
+    const gateway = {
+      dispatchPayment: async () => { dispatches++; throw new Error('must not dispatch'); },
+      reportPayment: async () => { throw new Error('must not report'); },
+    };
+    const client = storage => createTerminalClient({
+      clientId: 'client', secret: 'secret', journal: createTerminalJournal({ directory, safeStorage: storage }),
+      transport: Object.freeze({ endpoint, request: async () => { throw new Error('must not send'); } }),
+    });
+    const request = {
+      obligation_kind: payment.obligationKind, obligation_id: payment.obligationId,
+      transaction_id: payment.transactionId, amount_cents: payment.amountCents, currency: payment.currency,
+    };
+    const worker = storage => createTerminalWorker({
+      companyId: payment.companyId, connectorId: payment.connectorId, gateway, terminal: client(storage),
+    });
+    await assert.rejects(worker({ isEncryptionAvailable: () => false }).executeOnce(request), /sleutelopslag/);
+    assert.deepEqual(await fs.readdir(directory), []);
+    await createTerminalJournal({ directory, safeStorage }).claim(payment);
+    await assert.rejects(worker(safeStorage).executeOnce(request), /betaalopdracht bestaat al/);
+    assert.equal(dispatches, 0);
+  });
+});
+
 test('reserves an encrypted transaction once before sending, including across restart', async () => {
   await temporaryJournal(async (directory, safeStorage) => {
     const journal = createTerminalJournal({ directory, safeStorage });
@@ -60,7 +244,8 @@ test('reserves an encrypted transaction once before sending, including across re
         calls.push(request);
         return { statusCode: 200, body: {
           transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0',
-          amount: payment.amountCents, masked_pan: 'not-to-be-returned',
+          amount: payment.amountCents, reference_no: 'SALE-1', trace_no: '123456',
+          masked_pan: 'not-to-be-returned',
         } };
       } }),
     });
@@ -81,12 +266,38 @@ test('reserves an encrypted transaction once before sending, including across re
     const outcome = await fs.readFile(path.join(directory, outcomeFile));
     assert.equal(outcome.includes(Buffer.from('unverified_terminal_success')), false);
     assert.equal(outcome.includes(Buffer.from('not-to-be-returned')), false);
+    assert.equal(outcome.includes(Buffer.from('SALE-1')), false);
+    const savedOutcome = JSON.parse(safeStorage.decryptString(outcome));
+    assert.deepEqual(savedOutcome.references, { reference_no: 'SALE-1', trace_no: '123456' });
+    assert.equal(JSON.stringify(savedOutcome).includes('not-to-be-returned'), false);
     const reopened = createTerminalJournal({ directory, safeStorage });
     await reopened.verify(payment);
     assert.equal(await reopened.readOutcome(payment), 'unverified_terminal_success');
+    assert.deepEqual(await reopened.readOutcomeReferences(payment), { reference_no: 'SALE-1', trace_no: '123456' });
     await assert.rejects(reopened.recordOutcome(payment, 'review'), /bestaat al/);
     await assert.rejects(reopened.claim(payment), /bestaat al/);
     await assert.rejects(reopened.verify({ ...payment, amountCents: 1026 }), /komt niet overeen/);
+  });
+});
+
+test('keeps a terminal result with a different currency in review without repeating the sale', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    let calls = 0;
+    const journal = createTerminalJournal({ directory, safeStorage });
+    const client = createTerminalClient({
+      clientId: 'client', secret: 'example-secret', journal,
+      transport: Object.freeze({ endpoint, request: async () => {
+        calls++;
+        return { statusCode: 200, body: {
+          transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0',
+          amount: payment.amountCents, currency: 'USD',
+        } };
+      } }),
+    });
+    assert.deepEqual(await client.startSale(payment), { state: 'review' });
+    assert.equal(await journal.readOutcome(payment), 'review');
+    await assert.rejects(client.startSale(payment), /bestaat al/);
+    assert.equal(calls, 1);
   });
 });
 
@@ -119,12 +330,29 @@ test('rejects damaged or mismatched local outcomes without treating them as abse
     await assert.rejects(journal.recordOutcome(payment, 'review'), /Geen lokale betaalopdracht/);
     await journal.claim(payment);
     const filename = path.join(directory, `${crypto.createHash('sha256').update(payment.transactionId).digest('hex')}.bin.outcome`);
-    for (const value of ['null', '{', JSON.stringify({ ...payment, version: 1, outcome: 'unverified_terminal_success', companyId: 'other' })]) {
+    for (const value of [
+      'null', '{',
+      JSON.stringify({ ...payment, version: 1, outcome: 'unverified_terminal_success', companyId: 'other' }),
+      JSON.stringify({ ...payment, version: 1, outcome: 'unverified_terminal_success', references: { reference_no: '1234-5678-9012-3456' } }),
+      JSON.stringify({ ...payment, version: 1, outcome: 'review', references: { reference_no: 'REF-1' } }),
+      JSON.stringify({ ...payment, version: 1, outcome: 'unverified_terminal_success', references: { masked_pan: 'secret' } }),
+    ]) {
       const encrypted = safeStorage.encryptString(value);
       await fs.writeFile(filename, encrypted);
       await assert.rejects(journal.readOutcome(payment), /controle/);
       assert.deepEqual(await fs.readFile(filename), encrypted);
     }
+  });
+});
+
+test('reads existing journal outcomes without terminal references', async () => {
+  await temporaryJournal(async (directory, safeStorage) => {
+    const journal = createTerminalJournal({ directory, safeStorage });
+    await journal.claim(payment);
+    await journal.recordOutcome(payment, 'unverified_terminal_success');
+    const reopened = createTerminalJournal({ directory, safeStorage });
+    assert.equal(await reopened.readOutcome(payment), 'unverified_terminal_success');
+    assert.equal(await reopened.readOutcomeReferences(payment), undefined);
   });
 });
 
@@ -153,11 +381,11 @@ test('a failed local outcome write reports review and never repeats the terminal
       reportPayment: async value => { reports.push(value.report); return { ...job, state: 'review', terminal_report: value.report }; },
     } });
     const identity = { obligation_kind: 'invoice', obligation_id: 'invoice-1', transaction_id: payment.transactionId };
-    await assert.rejects(worker.executeOnce(identity), /uitkomst is onzeker/);
+    await assert.rejects(worker.executeOnce({ ...identity, amount_cents: payment.amountCents, currency: payment.currency }), /uitkomst is onzeker/);
     assert.deepEqual(reports, ['review']);
     assert.equal(await journal.readOutcome(payment), 'not_recorded');
     assert.equal(await createTerminalJournal({ directory, safeStorage }).reportAttemptState(payment), 'attempted');
-    await assert.rejects(worker.executeOnce(identity), /vereist controle/);
+    await assert.rejects(worker.executeOnce({ ...identity, amount_cents: payment.amountCents, currency: payment.currency }), /vereist controle/);
     assert.equal(sends, 1);
   });
 });
@@ -343,7 +571,7 @@ test('keeps the original transaction details if the caller changes its object du
   let reserved;
   const client = createTerminalClient({
     clientId: 'client', secret: 'secret', wait: async () => {},
-    journal: { claim: async value => { reserved = value; await waiting; }, verify: async () => {},
+    journal: { claimDispatchAttempt: async () => {}, claim: async value => { reserved = value; await waiting; }, verify: async () => {},
       recordOutcome: async () => {}, readOutcome: async () => 'not_recorded',
       reportAttemptState: async () => 'not_attempted', claimReportAttempt: async () => {},
       reportConfirmationState: async () => 'unconfirmed', recordReportConfirmation: async () => {} },
@@ -381,7 +609,7 @@ test('follows an asynchronous sale by its original ID and records the unverified
         }
         return { statusCode: 200, body: { transaction_id: payment.transactionId, status: 'SUCCESS',
           result: { transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0',
-            amount: payment.amountCents, masked_pan: 'not-stored' } } };
+            amount: payment.amountCents, reference_no: 'REF-123', trace_no: '123456', masked_pan: 'not-stored' } } };
       } }),
     });
     assert.deepEqual(await client.startSale(payment), { state: 'unverified_terminal_success' });
@@ -390,18 +618,33 @@ test('follows an asynchronous sale by its original ID and records the unverified
     assert.deepEqual(delays, [2000, 10000]);
     const reopened = createTerminalJournal({ directory, safeStorage });
     assert.equal(await reopened.readOutcome(payment), 'unverified_terminal_success');
+    assert.deepEqual(await reopened.readOutcomeReferences(payment), { reference_no: 'REF-123', trace_no: '123456' });
+    const checker = createLocalJournalChecker({ directory, safeStorage, terminalEndpoint: endpoint });
+    const inspector = createTerminalInspector({
+      companyId: payment.companyId, connectorId: payment.connectorId, terminal: checker,
+      gateway: { inspectPayment: async () => ({
+        company_id: payment.companyId, connector_id: payment.connectorId, obligation_kind: payment.obligationKind,
+        obligation_id: payment.obligationId, transaction_id: payment.transactionId,
+        amount_cents: payment.amountCents, currency: payment.currency, mode: 'live', state: 'review',
+      }) },
+    });
+    assert.deepEqual((await inspector.inspectLocal({
+      obligation_kind: payment.obligationKind, obligation_id: payment.obligationId, transaction_id: payment.transactionId,
+    })).localReferences, { reference_no: 'REF-123', trace_no: '123456' });
     await assert.rejects(client.startSale(payment), /bestaat al/);
     assert.equal(calls.length, 3);
     for (const name of await fs.readdir(directory)) {
-      assert.equal((await fs.readFile(path.join(directory, name))).includes('not-stored'), false);
+      const contents = await fs.readFile(path.join(directory, name));
+      assert.equal(contents.includes('not-stored'), false);
+      assert.equal(contents.includes('REF-123'), false);
     }
   });
 });
 
 test('does not accept an asynchronous result for a different transaction or amount', async () => {
   for (const result of [
-    { transaction_id: 'different', status: 'SUCCESS', rsp_code: '0', amount: payment.amountCents },
-    { transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0', amount: payment.amountCents + 1 },
+    { transaction_id: 'different', status: 'SUCCESS', rsp_code: '0', amount: payment.amountCents, reference_no: 'OTHER' },
+    { transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0', amount: payment.amountCents + 1, reference_no: 'OTHER' },
   ]) {
     await temporaryJournal(async (directory, safeStorage) => {
       const journal = createTerminalJournal({ directory, safeStorage });
@@ -417,6 +660,7 @@ test('does not accept an asynchronous result for a different transaction or amou
       });
       assert.deepEqual(await client.startSale(payment), { state: 'review' });
       assert.equal(await journal.readOutcome(payment), 'review');
+      assert.equal(await journal.readOutcomeReferences(payment), undefined);
       assert.equal(requests, 2);
     });
   }
@@ -477,6 +721,7 @@ test('reports an asynchronous success as unverified, never as a booked payment',
     });
     assert.deepEqual(await worker.executeOnce({
       obligation_kind: job.obligation_kind, obligation_id: job.obligation_id, transaction_id: job.transaction_id,
+      amount_cents: payment.amountCents, currency: payment.currency,
     }), { transactionId: payment.transactionId, report: 'unverified_terminal_success' });
     assert.deepEqual(calls, ['POST', 'GET']);
     assert.deepEqual(reports, ['unverified_terminal_success']);
@@ -517,6 +762,7 @@ test('reports uncertain asynchronous status for review without a second sale', a
     });
     await assert.rejects(worker.executeOnce({
       obligation_kind: job.obligation_kind, obligation_id: job.obligation_id, transaction_id: job.transaction_id,
+      amount_cents: payment.amountCents, currency: payment.currency,
     }), /uitkomst is onzeker/);
     assert.deepEqual(calls, ['POST', 'GET']);
     assert.deepEqual(reports, ['review']);
@@ -557,7 +803,7 @@ test('processes a server-issued job through the journal and terminal client with
     });
     const worker = createTerminalWorker({ companyId: 'company', connectorId: 'connector', gateway, terminal });
     const identity = { obligation_kind: job.obligation_kind, obligation_id: job.obligation_id, transaction_id: job.transaction_id };
-    assert.deepEqual(await worker.executeOnce(identity), {
+    assert.deepEqual(await worker.executeOnce({ ...identity, amount_cents: payment.amountCents, currency: payment.currency }), {
       transactionId: payment.transactionId, report: 'unverified_terminal_pending',
     });
     const reopened = createTerminalJournal({ directory, safeStorage });
@@ -565,7 +811,7 @@ test('processes a server-issued job through the journal and terminal client with
     assert.equal(await reopened.reportConfirmationState(payment), 'confirmed');
     await assert.rejects(reopened.claimReportAttempt(payment, 'unverified_terminal_pending'), /al geprobeerd/);
     const second = createTerminalWorker({ companyId: 'company', connectorId: 'connector', gateway, terminal });
-    await assert.rejects(second.executeOnce(identity), /Already dispatched/);
+    await assert.rejects(second.executeOnce({ ...identity, amount_cents: payment.amountCents, currency: payment.currency }), /uitgifte is al geprobeerd/);
     assert.deepEqual(await second.inspectLocal(identity), {
       transactionId: payment.transactionId, localRegistration: 'matches', localOutcome: 'unverified_terminal_pending',
       localReportAttempt: 'attempted', localReportConfirmation: 'confirmed',
@@ -617,7 +863,7 @@ test('an uncertain initial report blocks recovery reporting after restart', asyn
       }) }),
     });
     const worker = createTerminalWorker({ companyId: 'company', connectorId: 'connector', gateway: registration, terminal });
-    await assert.rejects(worker.executeOnce(identity), /statusmelding is niet bevestigd/);
+    await assert.rejects(worker.executeOnce({ ...identity, amount_cents: payment.amountCents, currency: payment.currency }), /statusmelding is niet bevestigd/);
     assert.equal(await createTerminalJournal({ directory, safeStorage }).reportConfirmationState(payment), 'unconfirmed');
     const recovery = createLiveRecoveryReporter({
       registration, journalDirectory: directory, safeStorage,
@@ -659,12 +905,13 @@ test('follows a confirmed pending transaction without another sale and records t
         if (request.method === 'POST') return { statusCode: 202, body: { transaction_id: payment.transactionId, status: 'PENDING' } };
         return { statusCode: 200, body: final
           ? { transaction_id: payment.transactionId, status: 'SUCCESS',
-            result: { transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0', amount: payment.amountCents } }
+            result: { transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0',
+              amount: payment.amountCents, reference_no: 'REF-456', trace_no: '654321', masked_pan: 'not-stored' } }
           : { transaction_id: payment.transactionId, status: 'PENDING' } };
       } }),
     });
     const initial = createTerminalWorker({ companyId: payment.companyId, connectorId: payment.connectorId, gateway, terminal: makeClient() });
-    assert.equal((await initial.executeOnce(identity)).report, 'unverified_terminal_pending');
+    assert.equal((await initial.executeOnce({ ...identity, amount_cents: payment.amountCents, currency: payment.currency })).report, 'unverified_terminal_pending');
     const worker = createTerminalWorker({ companyId: payment.companyId, connectorId: payment.connectorId, gateway, terminal: makeClient() });
     const pendingRemote = remote;
     remote = { ...job };
@@ -686,6 +933,8 @@ test('follows a confirmed pending transaction without another sale and records t
     assert.deepEqual((await inspector.checkLocal(payment)).localFollowUp, {
       outcome: 'unverified_terminal_success', attempt: 'attempted', confirmation: 'confirmed',
     });
+    assert.deepEqual((await inspector.checkLocal(payment)).localReferences,
+      { reference_no: 'REF-456', trace_no: '654321' });
     await assert.rejects(worker.continuePending(identity), /vereist controle/);
     assert.equal(reports.length, 2);
   });

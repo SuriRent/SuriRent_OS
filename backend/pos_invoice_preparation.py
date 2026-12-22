@@ -134,7 +134,7 @@ async def _reject_tenant_coordinated_operation(db, *, company_id, tenant_id, ses
             {"$or": [
                 {"invoice_reservation": {"$exists": True}},
                 {"cancelled_invoice_reservation": {"$exists": True}},
-                {"state": {"$in": ["coordinated_not_dispatchable", "cancelled_not_dispatchable"]}},
+                {"state": {"$in": ["coordinated_not_dispatchable", "authorized_queued", "cancelled_not_dispatchable"]}},
             ]},
         ],
     }

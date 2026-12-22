@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from pymongo import ReadPreference, ReturnDocument
@@ -35,6 +35,18 @@ _identifier = valid_identifier
 _COMPANY_HISTORY_LIMIT = 100
 _RECOVERY_CANDIDATE_LIMIT = 50
 _TENANT_HISTORY_LIMIT = 100
+
+
+def _snapshot_timestamp(value):
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(value)
+        if timestamp.utcoffset() is None:
+            return None
+        return timestamp.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except (ValueError, OverflowError):
+        return None
 
 
 async def kiosk_invoice_snapshot(db, *, company_id, tenant_id, invoice_id, connector_id):
@@ -94,6 +106,45 @@ async def kiosk_invoice_snapshot(db, *, company_id, tenant_id, invoice_id, conne
         return await session.with_transaction(inspect, read_concern=ReadConcern("snapshot"))
 
 
+async def kiosk_authorization_status(db, *, company_id, tenant_id, invoice_id, connector_id,
+                                     transaction_id=None, authorization_id=None):
+    """Read an existing authorization without changing or confirming a payment."""
+    if (not all(_identifier(value) for value in (company_id, tenant_id, invoice_id, connector_id))
+            or (transaction_id is None) == (authorization_id is None)
+            or (transaction_id is not None and not _identifier(transaction_id))
+            or (authorization_id is not None and (
+                not isinstance(authorization_id, str)
+                or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][0-9a-f]{3}-[a-f0-9]{12}",
+                                    authorization_id)
+            ))):
+        raise HTTPException(400, "De factuur- of transactiegegevens zijn ongeldig.")
+    query = {
+        "_id": _key(company_id, "invoice", invoice_id), "company_id": company_id,
+        "tenant_id": tenant_id, "connector_id": connector_id,
+        "obligation_kind": "invoice", "obligation_id": invoice_id, "mode": "live",
+    }
+    query["transaction_id" if transaction_id is not None else "authorization_id"] = (
+        transaction_id if transaction_id is not None else authorization_id
+    )
+    row = await db.pos_terminal_operations.with_options(read_preference=ReadPreference.PRIMARY).find_one(query)
+    if row is None:
+        raise HTTPException(404, "De PIN-opdracht kon niet worden vastgesteld. Controleer handmatig.")
+    transaction_id = row.get("transaction_id")
+    amount, currency, state = row.get("amount_cents"), row.get("currency"), row.get("state")
+    if (isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
+            or not _identifier(transaction_id)
+            or not isinstance(currency, str) or currency not in _CURRENCIES
+            or not isinstance(state, str)
+            or state not in {"authorized_queued", "dispatched", "review", "cancelled_not_dispatchable"}):
+        raise HTTPException(409, "De PIN-opdracht vereist handmatige controle.")
+    status = {
+        "authorized_queued": "waiting" if _authorization_valid(row) else "review",
+        "dispatched": "dispatched", "review": "review", "cancelled_not_dispatchable": "cancelled",
+    }[state]
+    return {"invoice_id": invoice_id, "connector_id": connector_id, "transaction_id": transaction_id,
+            "amount_cents": amount, "currency": currency, "status": status}
+
+
 async def admin_operation_snapshot(db, *, company_id, connector_id, after=None):
     """Return a bounded, read-only snapshot for an authorized company administrator."""
     if not _identifier(company_id) or not _identifier(connector_id):
@@ -111,8 +162,8 @@ async def admin_operation_snapshot(db, *, company_id, connector_id, after=None):
     rows = await db.pos_terminal_operations.find(
         query,
         {"_id": 1, "company_id": 1, "connector_id": 1, "mode": 1, "obligation_kind": 1,
-         "obligation_id": 1, "transaction_id": 1, "amount_cents": 1, "currency": 1, "state": 1,
-         "terminal_report": 1, "manual_review_payment_id": 1},
+         "obligation_id": 1, "tenant_id": 1, "transaction_id": 1, "amount_cents": 1, "currency": 1, "state": 1,
+         "terminal_report": 1, "manual_review_payment_id": 1, "created_at": 1, "dispatched_at": 1},
     ).sort("_id", 1).limit(_RECOVERY_CANDIDATE_LIMIT + 1).to_list(_RECOVERY_CANDIDATE_LIMIT + 1)
     operations = []
     transaction_ids = set()
@@ -126,7 +177,7 @@ async def admin_operation_snapshot(db, *, company_id, connector_id, after=None):
                 or not _identifier(transaction_id) or transaction_id in transaction_ids
                 or isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
                 or not isinstance(row.get("currency"), str) or row.get("currency") not in _CURRENCIES
-                or row.get("state") not in ("queued", "dispatched", "review",
+                or row.get("state") not in ("queued", "authorized_queued", "dispatched", "review",
                                             "coordinated_not_dispatchable", "cancelled_not_dispatchable")
                 or ("terminal_report" in row and (
                     not isinstance(row["terminal_report"], str) or row["terminal_report"] not in _REPORTS
@@ -136,12 +187,20 @@ async def admin_operation_snapshot(db, *, company_id, connector_id, after=None):
                 or ("manual_review_payment_id" in row
                     and (row.get("state") != "review" or row.get("terminal_report") != "unverified_terminal_success"
                          or not isinstance(row["manual_review_payment_id"], str)
-                         or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", row["manual_review_payment_id"])))):
+                         or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", row["manual_review_payment_id"])))
+                or (row.get("state") in ("coordinated_not_dispatchable", "authorized_queued")
+                    and (kind != "invoice" or not _identifier(row.get("tenant_id"))))):
             raise HTTPException(409, "Een POS-opdracht vereist handmatige controle. Start geen nieuwe betaling.")
         transaction_ids.add(transaction_id)
         item = {key: row[key] for key in (
             "obligation_kind", "obligation_id", "transaction_id", "amount_cents", "currency", "state",
         )}
+        item["created_at"] = _snapshot_timestamp(row.get("created_at"))
+        item["dispatched_at"] = _snapshot_timestamp(row.get("dispatched_at")) if row["state"] in ("dispatched", "review") else None
+        if row["state"] in ("coordinated_not_dispatchable", "authorized_queued"):
+            item["tenant_id"] = row["tenant_id"]
+        elif kind == "invoice" and row["state"] in ("dispatched", "review") and _identifier(row.get("tenant_id")):
+            item["tenant_id"] = row["tenant_id"]
         if "terminal_report" in row:
             item["terminal_report"] = row["terminal_report"]
         if "manual_review_payment_id" in row:
@@ -166,12 +225,32 @@ def _collection(db):
 
 def _summary(doc):
     keys = ("mode", "company_id", "obligation_kind", "obligation_id", "connector_id", "transaction_id",
-            "amount_cents", "currency", "state", "created_at", "dispatched_at", "terminal_report")
+            "amount_cents", "currency", "state", "created_at", "dispatched_at", "terminal_report",
+            "authorization_expires_at")
     return {key: doc[key] for key in keys if key in doc}
 
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _authorization_valid(operation):
+    authorization_id = operation.get("authorization_id")
+    expiry = operation.get("authorization_expires_at")
+    created = operation.get("created_at")
+    if not isinstance(authorization_id, str) or not re.fullmatch(
+        r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", authorization_id,
+    ):
+        return False
+    try:
+        deadline = datetime.fromisoformat(expiry) if isinstance(expiry, str) else None
+        started = datetime.fromisoformat(created) if isinstance(created, str) else None
+        now = datetime.now(timezone.utc)
+        return (deadline is not None and deadline.utcoffset() is not None
+                and started is not None and started.utcoffset() is not None
+                and deadline - started == timedelta(minutes=2) and started <= now < deadline)
+    except (ValueError, OverflowError):
+        return False
 
 
 async def _reject_preparation(db, *, company_id, obligation_id, session):
@@ -284,10 +363,25 @@ async def reserve(db, *, company_id, obligation_kind, obligation_id, connector_i
         raise HTTPException(409, "Deze betalingsreferentie vereist controle. Start geen nieuwe betaling.") from None
 
 
-async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, connector_id):
-    """Reserve a rent invoice and a non-dispatchable POS operation atomically."""
+async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, connector_id,
+                                      expected_amount_cents=None, expected_currency=None, authorization_id=None):
+    """Reserve an invoice, optionally recording a separate, explicit payment authorization."""
     if not all(_identifier(value) for value in (company_id, tenant_id, invoice_id, connector_id)):
         raise HTTPException(400, "De factuur- of connectorreferentie is ongeldig.")
+    if (expected_amount_cents is not None or expected_currency is not None) and (
+        isinstance(expected_amount_cents, bool) or not isinstance(expected_amount_cents, int)
+        or not 0 < expected_amount_cents <= _MAX_SAFE_INTEGER
+        or not isinstance(expected_currency, str) or expected_currency not in _CURRENCIES
+    ):
+        raise HTTPException(400, "Het verwachte factuurbedrag is ongeldig.")
+    if authorization_id is not None and (
+        not isinstance(authorization_id, str)
+        or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", authorization_id)
+        or expected_amount_cents is None
+    ):
+        raise HTTPException(400, "De betaalautorisatie is ongeldig.")
+    authorized = authorization_id is not None
+    target_state = "authorized_queued" if authorized else "coordinated_not_dispatchable"
     key = _key(company_id, "invoice", invoice_id)
     generation = await ensure_guard(db, company_id=company_id, obligation_id=invoice_id)
     if generation is None:
@@ -335,12 +429,19 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
         balance = await invoice_balance_snapshot(
             db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
         )
+        if expected_amount_cents is not None and (
+            balance["amount_cents"] != expected_amount_cents or balance["currency"] != expected_currency
+        ):
+            raise HTTPException(409, "Het factuursaldo is gewijzigd. Controleer het bedrag opnieuw.")
         if existing is not None:
             reservation = existing.get("invoice_reservation")
             if (existing.get("company_id") != company_id or existing.get("tenant_id") != tenant_id
                     or existing.get("obligation_kind") != "invoice" or existing.get("obligation_id") != invoice_id
                     or existing.get("connector_id") != connector_id or existing.get("mode") != "live"
-                    or existing.get("state") != "coordinated_not_dispatchable"
+                    or existing.get("state") != target_state
+                    or (authorized and existing.get("authorization_id") != authorization_id)
+                    or (authorized and not _authorization_valid(existing))
+                    or (not authorized and ("authorization_id" in existing or "authorization_expires_at" in existing))
                     or any(field in existing for field in (
                         "dispatched_at", "terminal_report", "cancelled_invoice_reservation",
                         "cancelled_at", "cancelled_by",
@@ -371,13 +472,17 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
         )
         if not locked.modified_count:
             raise HTTPException(409, "Voor deze factuur loopt al een betaling of controle.")
+        created_at = datetime.now(timezone.utc)
         operation = {
             "_id": key, "company_id": company_id, "tenant_id": tenant_id, "obligation_kind": "invoice",
             "obligation_id": invoice_id, "connector_id": connector_id, "mode": "live",
             "transaction_id": str(uuid.uuid4()), "amount_cents": balance["amount_cents"], "currency": balance["currency"],
-            "state": "coordinated_not_dispatchable", "created_at": _now(), "guard_generation": generation,
+            "state": target_state, "created_at": created_at.isoformat(), "guard_generation": generation,
             "invoice_reservation": reservation,
         }
+        if authorized:
+            operation["authorization_id"] = authorization_id
+            operation["authorization_expires_at"] = (created_at + timedelta(minutes=2)).isoformat()
         await collection.insert_one(operation, session=session)
         return _summary(operation)
 
@@ -388,10 +493,15 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
         raise HTTPException(409, "De POS-reservering vereist controle. Start geen betaling.") from None
 
 
-async def cancel_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, actor_id):
+async def cancel_coordinated_invoice(
+    db, *, company_id, tenant_id, invoice_id, actor_id, expected_connector_id=None, expected_transaction_id=None,
+):
     """Cancel only a provably unissued coordinated reservation; caller authorizes actor."""
     if not all(_identifier(value) for value in (company_id, tenant_id, invoice_id, actor_id)):
         raise HTTPException(400, "De factuur-, huurder- of gebruikersreferentie is ongeldig.")
+    if ((expected_connector_id is not None or expected_transaction_id is not None)
+            and not all(_identifier(value) for value in (expected_connector_id, expected_transaction_id))):
+        raise HTTPException(400, "De connector- of transactiereferentie is ongeldig.")
     key = _key(company_id, "invoice", invoice_id)
     collection = _collection(db)
 
@@ -399,6 +509,10 @@ async def cancel_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, a
         operation = await collection.find_one({"_id": key}, session=session)
         if operation is None:
             raise HTTPException(404, "POS-factuuropdracht niet gevonden.")
+        if (expected_connector_id is not None
+                and (operation.get("connector_id") != expected_connector_id
+                     or operation.get("transaction_id") != expected_transaction_id)):
+            raise HTTPException(409, "De POS-reservering is gewijzigd en vereist controle.")
         state = operation.get("state")
         generation = operation.get("guard_generation")
         reservation = (operation.get("cancelled_invoice_reservation") if state == "cancelled_not_dispatchable"
@@ -406,7 +520,7 @@ async def cancel_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, a
         if ((operation.get("company_id"), operation.get("tenant_id"), operation.get("obligation_kind"),
              operation.get("obligation_id"), operation.get("mode")) !=
                 (company_id, tenant_id, "invoice", invoice_id, "live")
-                or state not in ("coordinated_not_dispatchable", "cancelled_not_dispatchable")
+                or state not in ("coordinated_not_dispatchable", "authorized_queued", "cancelled_not_dispatchable")
                 or not isinstance(generation, str) or not re.fullmatch(r"[a-f0-9]{32}", generation)
                 or not _identifier(reservation) or not reservation.startswith("pos-coordinated:")
                 or not _identifier(operation.get("transaction_id"))
@@ -475,7 +589,7 @@ async def cancel_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, a
             raise HTTPException(409, "De factuurreservering vereist controle en is niet vrijgegeven.")
         cancelled_at = _now()
         updated = await collection.update_one(
-            {"_id": key, "state": "coordinated_not_dispatchable",
+            {"_id": key, "state": state,
              "guard_generation": generation, "invoice_reservation": reservation},
             {"$set": {"state": "cancelled_not_dispatchable", "cancelled_at": cancelled_at,
                       "cancelled_by": actor_id, "cancelled_invoice_reservation": reservation},
@@ -489,16 +603,108 @@ async def cancel_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, a
         return await session.with_transaction(cancel, write_concern=_DURABLE)
 
 
-async def dispatch(db, *, company_id, obligation_kind, obligation_id, connector_id, transaction_id, session=None):
+def _validate_dispatch_expectation(amount, currency):
+    if (isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
+            or not isinstance(currency, str) or currency not in _CURRENCIES):
+        raise HTTPException(400, "Het verwachte bedrag of de verwachte valuta is ongeldig.")
+
+
+async def dispatch(db, *, company_id, obligation_kind, obligation_id, connector_id, transaction_id,
+                   expected_amount_cents=None, expected_currency=None, session=None, require_authorization=False):
     key = _key(company_id, obligation_kind, obligation_id)
     if not _identifier(connector_id) or not _identifier(transaction_id):
         raise HTTPException(400, "De connector- of transactiereferentie is ongeldig.")
+    if expected_amount_cents is not None or expected_currency is not None:
+        _validate_dispatch_expectation(expected_amount_cents, expected_currency)
+
     async def issue(active_session):
+        authorized_identity = {
+            "_id": key, "mode": "live", "company_id": company_id, "connector_id": connector_id,
+            "obligation_kind": obligation_kind, "obligation_id": obligation_id,
+            "transaction_id": transaction_id, "state": "authorized_queued",
+        }
+        authorized = await _collection(db).find_one(authorized_identity, session=active_session)
+        if authorized is not None:
+            if expected_amount_cents is None or obligation_kind != "invoice" or not _authorization_valid(authorized):
+                raise HTTPException(409, "De betaalautorisatie is verlopen of vereist controle. Start geen betaling.")
+            if await _collection(db).find_one({
+                "company_id": company_id, "connector_id": connector_id, "mode": "live",
+                "state": {"$in": ["dispatched", "review"]}, "_id": {"$ne": key},
+            }, {"_id": 1}, session=active_session):
+                raise HTTPException(409, "Een eerdere connectoropdracht vereist controle. Start geen betaling.")
+            generation = authorized.get("guard_generation")
+            tenant_id = authorized.get("tenant_id")
+            reservation = authorized.get("invoice_reservation")
+            if (not isinstance(generation, str) or not re.fullmatch(r"[a-f0-9]{32}", generation)
+                    or not _identifier(tenant_id) or not _identifier(reservation)
+                    or not reservation.startswith("pos-coordinated:")
+                    or any(field in authorized for field in (
+                        "dispatched_at", "terminal_report", "cancelled_invoice_reservation",
+                        "cancelled_at", "cancelled_by",
+                    ))
+                    or isinstance(authorized.get("amount_cents"), bool)
+                    or not isinstance(authorized.get("amount_cents"), int)
+                    or authorized["amount_cents"] != expected_amount_cents
+                    or authorized.get("currency") != expected_currency):
+                raise HTTPException(409, "De betaalautorisatie vereist controle. Start geen betaling.")
+            await touch_guard(db, company_id=company_id, obligation_id=obligation_id, session=active_session,
+                              expected_generation=generation)
+            invoices = await db.invoices.find(
+                {"company_id": company_id, "id": obligation_id},
+                {"_id": 1, "tenant_id": 1, "rent_checkout_reservation": 1}, session=active_session,
+            ).limit(2).to_list(2)
+            tenants = await db.tenants.find(
+                {"company_id": company_id, "id": tenant_id}, {"_id": 1}, session=active_session,
+            ).limit(2).to_list(2)
+            if (len(invoices) != 1 or len(tenants) != 1 or invoices[0].get("tenant_id") != tenant_id
+                    or invoices[0].get("rent_checkout_reservation") != reservation):
+                raise HTTPException(409, "De factuurreservering vereist controle. Start geen betaling.")
+            tenant = await db.tenants.update_one(
+                {"_id": tenants[0]["_id"], "cash_rent_claim_id": {"$exists": False},
+                 "online_rent_claim_id": {"$exists": False}},
+                {"$set": {"pos_cash_coordination_nonce": uuid.uuid4().hex}}, session=active_session,
+            )
+            if not tenant.matched_count:
+                raise HTTPException(409, "Een huurbetaling loopt of vereist controle.")
+            await _reject_tenant_pos_history(
+                db, company_id=company_id, tenant_id=tenant_id, operation_key=key, session=active_session,
+            )
+            await _reject_preparation(db, company_id=company_id, obligation_id=obligation_id, session=active_session)
+            await _reject_other_operations(
+                db, company_id=company_id, obligation_id=obligation_id, key=key, session=active_session,
+            )
+            balance = await invoice_balance_snapshot(
+                db, company_id=company_id, tenant_id=tenant_id, invoice_id=obligation_id, session=active_session,
+            )
+            conflicts = await _known_conflicts(
+                db, company_id=company_id, tenant_id=tenant_id, invoice_id=obligation_id, session=active_session,
+            )
+            if (balance["amount_cents"] != expected_amount_cents or balance["currency"] != expected_currency
+                    or conflicts["online_checkout"] or conflicts["unconfirmed_payment"] or conflicts["provider_history"]
+                    or not _authorization_valid(authorized)):
+                raise HTTPException(409, "De factuur of betaalautorisatie is gewijzigd. Start geen betaling.")
+            doc = await _collection(db).find_one_and_update(
+                {**authorized_identity, "guard_generation": generation, "invoice_reservation": reservation,
+                 "authorization_id": authorized["authorization_id"],
+                 "authorization_expires_at": authorized["authorization_expires_at"]},
+                {"$set": {"state": "dispatched", "dispatched_at": _now()}},
+                return_document=ReturnDocument.AFTER, session=active_session,
+            )
+            if doc is None:
+                raise HTTPException(409, "De betaalopdracht is al opgehaald of vereist controle.")
+            return _summary(doc)
+        if require_authorization:
+            raise HTTPException(409, "Een geldige kioskbetaalautorisatie ontbreekt. Start geen betaling.")
         identity = {"_id": key, "mode": "live", "company_id": company_id, "connector_id": connector_id,
                     "obligation_kind": obligation_kind, "obligation_id": obligation_id,
                     "transaction_id": transaction_id, "state": "queued",
                     "invoice_reservation": {"$exists": False},
                     "cancelled_invoice_reservation": {"$exists": False}}
+        if expected_amount_cents is not None:
+            identity.update({
+                "amount_cents": expected_amount_cents, "currency": expected_currency,
+                "$or": [{"amount_cents": {"$type": "int"}}, {"amount_cents": {"$type": "long"}}],
+            })
         existing = await _collection(db).find_one(identity, {"guard_generation": 1}, session=active_session)
         generation = existing.get("guard_generation") if existing else None
         if not isinstance(generation, str) or not re.fullmatch(r"[a-f0-9]{32}", generation):
@@ -939,11 +1145,53 @@ async def _with_active_connector(db, *, company_id, connector_id, device_token, 
 
 
 async def authenticated_dispatch(db, *, device_token, company_id, connector_id, obligation_kind,
-                                 obligation_id, transaction_id):
+                                 obligation_id, transaction_id, expected_amount_cents=None, expected_currency=None):
+    _validate_dispatch_expectation(expected_amount_cents, expected_currency)
+
     async def execute(session):
         return await dispatch(db, company_id=company_id, connector_id=connector_id,
                               obligation_kind=obligation_kind, obligation_id=obligation_id,
-                              transaction_id=transaction_id, session=session)
+                              transaction_id=transaction_id, expected_amount_cents=expected_amount_cents,
+                              expected_currency=expected_currency, session=session, require_authorization=True)
+
+    return await _with_active_connector(db, company_id=company_id, connector_id=connector_id,
+                                        device_token=device_token, operation=execute)
+
+
+async def authenticated_next_authorization(db, *, device_token, company_id, connector_id):
+    """Find one authorized invoice without issuing it or contacting the terminal."""
+    async def execute(session):
+        scope = {"company_id": company_id, "connector_id": connector_id, "mode": "live"}
+        if await _collection(db).find_one(
+            {**scope, "state": {"$in": ["dispatched", "review"]}}, {"_id": 1}, session=session,
+        ):
+            return {"operation": None, "blocked": True}
+        row = await _collection(db).find_one(
+            {**scope, "state": "authorized_queued"}, sort=[("_id", 1)], session=session,
+        )
+        if row is None:
+            return {"operation": None, "blocked": False}
+        invoice_id, transaction_id = row.get("obligation_id"), row.get("transaction_id")
+        amount, currency = row.get("amount_cents"), row.get("currency")
+        if (row.get("company_id") != company_id or row.get("connector_id") != connector_id
+                or row.get("mode") != "live" or row.get("state") != "authorized_queued"
+                or row.get("obligation_kind") != "invoice" or not _identifier(invoice_id)
+                or row.get("_id") != _key(company_id, "invoice", invoice_id)
+                or not _identifier(row.get("tenant_id"))
+                or not isinstance(transaction_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", transaction_id)
+                or isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
+                or not isinstance(currency, str) or currency not in _CURRENCIES
+                or any(field in row for field in ("dispatched_at", "terminal_report",
+                                                  "cancelled_invoice_reservation", "cancelled_at", "cancelled_by"))):
+            raise HTTPException(409, "Een POS-autorisatie vereist controle. Start geen betaling.")
+        if not _authorization_valid(row):
+            return {"operation": None, "blocked": True}
+        return {"operation": {
+            "company_id": company_id, "connector_id": connector_id, "obligation_kind": "invoice",
+            "obligation_id": invoice_id, "transaction_id": transaction_id, "amount_cents": amount,
+            "currency": currency, "authorization_expires_at": row["authorization_expires_at"],
+        }, "blocked": False}
 
     return await _with_active_connector(db, company_id=company_id, connector_id=connector_id,
                                         device_token=device_token, operation=execute)
@@ -1004,7 +1252,7 @@ async def authenticated_recovery_candidates(db, *, device_token, company_id, con
 
 
 async def authenticated_prepared_invoices(db, *, device_token, company_id, connector_id, after=None):
-    """List prepared invoice operations without authorizing or dispatching payment."""
+    """List prepared invoice snapshots without issuing or authorizing a payment."""
     if after is not None and (not isinstance(after, str) or not re.fullmatch(r"[0-9a-f]{64}", after)):
         raise HTTPException(400, "De verwijzing naar de volgende pagina is ongeldig.")
 
@@ -1015,32 +1263,35 @@ async def authenticated_prepared_invoices(db, *, device_token, company_id, conne
             query["_id"] = {"$gt": after}
         rows = await _collection(db).find(
             query,
-            {"_id": 1, "company_id": 1, "connector_id": 1, "mode": 1, "state": 1,
-             "obligation_kind": 1, "obligation_id": 1, "tenant_id": 1, "transaction_id": 1,
+            {"_id": 1, "company_id": 1, "connector_id": 1, "tenant_id": 1, "mode": 1,
+             "state": 1, "obligation_kind": 1, "obligation_id": 1, "transaction_id": 1,
              "amount_cents": 1, "currency": 1, "dispatched_at": 1, "terminal_report": 1},
             session=session,
         ).sort("_id", 1).limit(_RECOVERY_CANDIDATE_LIMIT + 1).to_list(_RECOVERY_CANDIDATE_LIMIT + 1)
         operations = []
         transactions = set()
         for row in rows[:_RECOVERY_CANDIDATE_LIMIT]:
-            invoice_id, transaction_id, amount = (
-                row.get("obligation_id"), row.get("transaction_id"), row.get("amount_cents"),
+            invoice_id, transaction_id, amount, currency = (
+                row.get("obligation_id"), row.get("transaction_id"),
+                row.get("amount_cents"), row.get("currency"),
             )
             if (row.get("company_id") != company_id or row.get("connector_id") != connector_id
                     or row.get("mode") != "live" or row.get("state") != "coordinated_not_dispatchable"
                     or row.get("obligation_kind") != "invoice" or not _identifier(invoice_id)
-                    or not _identifier(row.get("tenant_id")) or not isinstance(transaction_id, str)
+                    or not _identifier(row.get("tenant_id"))
+                    or not isinstance(transaction_id, str)
                     or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", transaction_id)
                     or transaction_id in transactions or row.get("_id") != _key(company_id, "invoice", invoice_id)
                     or isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
-                    or not isinstance(row.get("currency"), str) or row.get("currency") not in _CURRENCIES
+                    or not isinstance(currency, str) or currency not in _CURRENCIES
                     or "dispatched_at" in row or "terminal_report" in row):
                 raise HTTPException(409, "Een POS-voorbereiding vereist controle. Start geen betaling.")
             transactions.add(transaction_id)
             operations.append({
-                "company_id": company_id, "connector_id": connector_id, "invoice_id": invoice_id,
-                "tenant_id": row["tenant_id"], "transaction_id": transaction_id, "amount_cents": amount,
-                "currency": row["currency"], "state": row["state"], "dispatch_allowed": False,
+                "company_id": company_id, "connector_id": connector_id,
+                "invoice_id": invoice_id, "tenant_id": row["tenant_id"], "transaction_id": transaction_id,
+                "amount_cents": amount, "currency": currency,
+                "state": "coordinated_not_dispatchable", "dispatch_allowed": False,
             })
         truncated = len(rows) > _RECOVERY_CANDIDATE_LIMIT
         return {"operations": operations, "truncated": truncated,

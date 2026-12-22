@@ -10,6 +10,7 @@ const { PassThrough } = require('node:stream');
 const test = require('node:test');
 const { createPairBody, createTerminalPairingStore } = require('./pos-terminal-pairing-store');
 const { createTerminalPairingClient } = require('./pos-terminal-pairing-client');
+const { pairConfiguredTerminal } = require('./pos-live-terminal-pairing');
 const { createTerminalPairingHttpTransport } = require('./pos-terminal-http');
 const { createTerminalClient } = require('./pos-terminal-client');
 const { createTerminalJournal } = require('./pos-terminal-journal');
@@ -85,6 +86,49 @@ test('preserves an unfinished attempt and refuses to replace or use it', async t
   await store.complete({ endpoint, attemptId, response: { ...pairResponse,
     body: { ...pairResponse.body, auth_required: false } } });
   assert.equal((await store.readUnverifiedCredentials(endpoint)).authRequired, false);
+});
+
+test('replaces only terminal credentials after a confirmed response and preserves other local data', async t => {
+  const { filePath, store } = await fixture(t);
+  const journalPath = path.join(path.dirname(filePath), 'terminal-journal');
+  await fs.mkdir(journalPath);
+  await fs.writeFile(path.join(journalPath, 'history.marker'), 'preserve');
+  const first = await store.begin(endpoint, 'first-machine');
+  await store.complete({ endpoint, ...first, response: pairResponse });
+  const previousBytes = await fs.readFile(filePath);
+  const replacementResponse = { statusCode: 200, body: {
+    client_id: 'replacement-client', secret: 'replacement-secret', auth_required: true,
+  } };
+
+  const replacement = await store.begin(endpoint, 'replacement-machine', { replaceExisting: true });
+  assert.deepEqual(await store.inspect(endpoint), { state: 'replacement_incomplete' });
+  await assert.rejects(store.readUnverifiedCredentials(endpoint), /vervanging.*controle/);
+  assert.deepEqual(await fs.readFile(filePath), previousBytes);
+  await store.complete({ endpoint, ...replacement, response: replacementResponse });
+
+  assert.deepEqual(await store.inspect(endpoint), { state: 'unverified' });
+  assert.deepEqual(await store.readUnverifiedCredentials(endpoint), {
+    clientId: 'replacement-client', secret: 'replacement-secret', authRequired: true,
+  });
+  assert.equal((await fs.readFile(filePath)).includes('replacement-secret'), false);
+  assert.equal(await fs.readFile(path.join(journalPath, 'history.marker'), 'utf8'), 'preserve');
+});
+
+test('an uncertain replacement preserves old credentials but blocks use and another attempt', async t => {
+  const { store } = await fixture(t);
+  const first = await store.begin(endpoint, 'first-machine');
+  await store.complete({ endpoint, ...first, response: pairResponse });
+  const replacement = await store.begin(endpoint, 'replacement-machine', { replaceExisting: true });
+
+  assert.deepEqual(await store.inspect(endpoint), { state: 'replacement_incomplete' });
+  await assert.rejects(store.readUnverifiedCredentials(endpoint), /vervanging.*controle/);
+  await assert.rejects(store.begin(endpoint, 'retry-machine', { replaceExisting: true }), /vervanging vereist controle/);
+  await assert.rejects(store.complete({
+    endpoint, attemptId: '0'.repeat(32),
+    response: { statusCode: 200, body: { client_id: 'other', secret: 'secret', auth_required: true } },
+  }), /vervanging komt niet overeen/);
+  assert.deepEqual(await store.inspect(endpoint), { state: 'replacement_incomplete' });
+  assert.equal(replacement.attemptId.length, 32);
 });
 
 test('rejects invalid input and unavailable encryption without starting an attempt', async t => {
@@ -173,6 +217,97 @@ test('pairing writes a local reservation before one simulated bank request and s
   assert.deepEqual(await store.readUnverifiedCredentials(endpoint), credentials);
   await assert.rejects(client.pair(input), /vereist controle/);
   assert.equal(seen.length, 1);
+});
+
+test('configured pairing sends exactly one JSON request after confirmation and saves the fingerprint first', async t => {
+  const { filePath, store } = await fixture(t);
+  let requests = 0;
+  const settings = { address: '192.168.10.3', port: '8080', name: 'Kassa' };
+  const result = await pairConfiguredTerminal({
+    pairingCode: 'test-code', loadSettings: async () => settings, store,
+    isClosing: () => false, confirm: async value => { assert.deepEqual(value, settings); return true; },
+    fingerprint: () => 'surirent/test-machine',
+    createTransport: () => Object.freeze({ endpoint, requestPair: async body => {
+      requests++;
+      assert.deepEqual(JSON.parse(body), { client_name: 'Kassa', machine_fingerprint: 'surirent/test-machine', pairing_code: 'test-code' });
+      assert.match(await fs.readFile(filePath, 'utf8'), /surirent\/test-machine/);
+      return pairResponse;
+    } }),
+  });
+  assert.deepEqual(result, { state: 'local_pairing_saved_unverified', authRequired: true });
+  assert.equal(requests, 1);
+  assert.deepEqual(await store.inspect(endpoint), { state: 'unverified' });
+  assert.equal((await fs.readFile(filePath)).includes('test-code'), false);
+  await assert.rejects(pairConfiguredTerminal({
+    pairingCode: 'test-code', loadSettings: async () => settings, store,
+    isClosing: () => false, confirm: async () => { throw new Error('must not confirm'); },
+  }), /bestaande terminalregistratie/);
+  assert.equal(requests, 1);
+});
+
+test('configured recovery explicitly replaces an existing local registration after confirmation', async t => {
+  const { store } = await fixture(t);
+  const initial = await store.begin(endpoint, 'old-machine');
+  await store.complete({ endpoint, ...initial, response: pairResponse });
+  let requests = 0;
+  const settings = { address: '192.168.10.3', port: '8080', name: 'Kassa 4' };
+  const result = await pairConfiguredTerminal({
+    pairingCode: 'fresh-code', replaceExisting: true, loadSettings: async () => settings, store,
+    isClosing: () => false,
+    confirm: async (value, options) => {
+      assert.deepEqual(value, settings);
+      assert.deepEqual(options, { replaceExisting: true });
+      return true;
+    },
+    fingerprint: () => 'replacement-machine',
+    createTransport: () => Object.freeze({ endpoint, requestPair: async body => {
+      requests++;
+      assert.equal(JSON.parse(body).pairing_code, 'fresh-code');
+      assert.deepEqual(await store.inspect(endpoint), { state: 'replacement_incomplete' });
+      return { statusCode: 200, body: {
+        client_id: 'fresh-client', secret: 'fresh-secret', auth_required: true,
+      } };
+    } }),
+  });
+  assert.deepEqual(result, { state: 'local_pairing_saved_unverified', authRequired: true });
+  assert.equal(requests, 1);
+  assert.deepEqual(await store.readUnverifiedCredentials(endpoint), {
+    clientId: 'fresh-client', secret: 'fresh-secret', authRequired: true,
+  });
+});
+
+test('configured pairing cancels without a marker and rejects changed settings or closing before sending', async t => {
+  const { store } = await fixture(t);
+  let settings = { address: '192.168.10.3', port: '8080', name: '' };
+  let requests = 0;
+  let closing = false;
+  const options = {
+    pairingCode: 'test-code', loadSettings: async () => settings, store, isClosing: () => closing,
+    fingerprint: () => 'test-machine',
+    createTransport: () => { requests++; throw new Error('must not send'); },
+  };
+  assert.deepEqual(await pairConfiguredTerminal({ ...options, confirm: async () => false }), { state: 'cancelled' });
+  await assert.rejects(pairConfiguredTerminal({ ...options, confirm: async () => {
+    settings = { ...settings, port: '8081' };
+    return true;
+  } }), /gewijzigd/);
+  await assert.rejects(pairConfiguredTerminal({ ...options, confirm: async () => { closing = true; return true; } }), /afgesloten/);
+  assert.equal(requests, 0);
+  assert.deepEqual(await store.inspect(endpoint), { state: 'absent' });
+});
+
+test('configured pairing preserves an uncertain attempt and prevents another request', async t => {
+  const { store } = await fixture(t);
+  let requests = 0;
+  const options = {
+    pairingCode: 'test-code', loadSettings: async () => ({ address: '192.168.10.3', port: '8080', name: '' }),
+    store, isClosing: () => false, confirm: async () => true, fingerprint: () => 'test-machine',
+    createTransport: () => Object.freeze({ endpoint, requestPair: async () => { requests++; throw new Error('timeout'); } }),
+  };
+  await assert.rejects(pairConfiguredTerminal(options), /niet bevestigd/);
+  assert.deepEqual(await store.inspect(endpoint), { state: 'incomplete' });
+  await assert.rejects(pairConfiguredTerminal(options), /bestaande terminalregistratie/);
+  assert.equal(requests, 1);
 });
 
 test('pairing does not retry or expose secrets after a lost or malformed response', async t => {

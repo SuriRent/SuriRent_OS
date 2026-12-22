@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -70,6 +71,149 @@ test('does not confirm missing, mismatched or unconfigured local registrations',
   f.setSettings(null);
   await assert.rejects(f.inspector.inspect(identity), /instellingen ontbreken/);
   assert.equal(f.calls.length, callCount);
+});
+
+test('identifies only a matching dispatch attempt without inferring a terminal result', async t => {
+  const f = await fixture(t);
+  await f.journal.claimDispatchAttempt(payment);
+  const file = (await fs.readdir(f.dir)).find(name => name.endsWith('.dispatch-attempt'));
+  const before = await fs.readFile(path.join(f.dir, file));
+  assert.deepEqual(await f.inspector.inspect(identity), {
+    transactionId: 'transaction-1', localRegistration: 'dispatch_attempt_only', amountCents: 5000, currency: 'SRD',
+  });
+  assert.deepEqual(await fs.readFile(path.join(f.dir, file)), before);
+  f.setResponse({ ...job, amount_cents: 5100 });
+  await assert.rejects(f.inspector.inspect(identity), /uitgiftepoging vereist controle/);
+  f.setResponse(job);
+  f.setSettings({ address: '192.168.1.51', port: '1234' });
+  await assert.rejects(f.inspector.inspect(identity), /uitgiftepoging vereist controle/);
+  f.setSettings({ address: '192.168.1.50', port: '1234' });
+  await fs.writeFile(path.join(f.dir, file), 'damaged');
+  await assert.rejects(f.inspector.inspect(identity), /lokale betaalopdracht vereist controle/);
+});
+
+test('checks a prepared invoice obligation marker without modifying the journal or contacting the terminal', async t => {
+  const f = await fixture(t);
+  const row = { ...job, invoice_id: payment.obligationId, state: 'coordinated_not_dispatchable', dispatch_allowed: false };
+  let operations = [row];
+  let lists = 0;
+  const inspector = createLiveRecoveryInspector({
+    journalDirectory: f.dir, safeStorage,
+    registration: { listPreparedInvoices: async () => { lists++; return { operations, truncated: false }; } },
+    terminalSettings: { load: async () => { throw new Error('terminal settings must not be read'); } },
+  });
+  const request = { invoice_id: 'invoice-1', transaction_id: 'transaction-1' };
+  assert.deepEqual(await inspector.inspectPreparedInvoice(request),
+    { invoiceId: 'invoice-1', transactionId: 'transaction-1', state: 'not_recorded' });
+  assert.deepEqual(await fs.readdir(f.dir), []);
+  await f.journal.claimDispatchAttempt(payment);
+  const attempt = (await fs.readdir(f.dir)).find(name => name.endsWith('.dispatch-attempt'));
+  await fs.unlink(path.join(f.dir, attempt));
+  const [marker] = await fs.readdir(f.dir);
+  const original = await fs.readFile(path.join(f.dir, marker));
+  assert.deepEqual(await inspector.inspectPreparedInvoice(request),
+    { invoiceId: 'invoice-1', transactionId: 'transaction-1', state: 'recorded' });
+  assert.deepEqual(await fs.readdir(f.dir), [marker]);
+  assert.deepEqual(await fs.readFile(path.join(f.dir, marker)), original);
+  operations = [{ ...row, company_id: 'another-company' }];
+  assert.equal((await inspector.inspectPreparedInvoice(request)).state, 'not_recorded');
+  operations = [{ ...row, state: 'dispatched' }];
+  await assert.rejects(inspector.inspectPreparedInvoice(request), /gewijzigd of niet beschikbaar/);
+  operations = [{ ...row, transaction_id: 'another-transaction' }];
+  await assert.rejects(inspector.inspectPreparedInvoice(request), /gewijzigd of niet beschikbaar/);
+  operations = [row];
+  await fs.writeFile(path.join(f.dir, marker), 'damaged');
+  await assert.rejects(inspector.inspectPreparedInvoice(request), /vereist controle/);
+  assert.equal(lists, 6);
+});
+
+test('rechecks the selected page using the original invoice and transaction references', async t => {
+  const f = await fixture(t);
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  let receivedCursor;
+  const row = { ...job, invoice_id: payment.obligationId, state: 'coordinated_not_dispatchable', dispatch_allowed: false };
+  const inspector = createLiveRecoveryInspector({
+    journalDirectory: f.dir, safeStorage,
+    registration: { listPreparedInvoices: async after => { receivedCursor = after; return waiting; } },
+  });
+  const request = { invoice_id: 'invoice-1', transaction_id: 'transaction-1', after: 'a'.repeat(64) };
+  const result = inspector.inspectPreparedInvoice(request);
+  request.invoice_id = 'changed';
+  request.transaction_id = 'changed';
+  request.after = 'b'.repeat(64);
+  release({ operations: [row], truncated: false, next_cursor: null });
+  assert.deepEqual(await result, { invoiceId: 'invoice-1', transactionId: 'transaction-1', state: 'not_recorded' });
+  assert.equal(receivedCursor, 'a'.repeat(64));
+});
+
+test('rejects a marker with mismatched obligation details rather than treating it as absent', async t => {
+  const f = await fixture(t);
+  await f.journal.claimDispatchAttempt(payment);
+  const marker = (await fs.readdir(f.dir)).find(name => name.endsWith('.obligation-attempt'));
+  await fs.writeFile(path.join(f.dir, marker), safeStorage.encryptString(JSON.stringify({
+    version: 1, ...payment, obligationId: 'another-invoice',
+  })));
+  await assert.rejects(f.journal.checkObligation({
+    companyId: payment.companyId, obligationKind: payment.obligationKind, obligationId: payment.obligationId,
+  }), /verplichtingsblokkade vereist controle/);
+});
+
+test('finds an older transaction and dispatch attempt by obligation without changing them', async t => {
+  for (const kind of ['transaction', 'dispatch']) {
+    const f = await fixture(t);
+    const oldPayment = { ...payment, transactionId: 'earlier-transaction', connectorId: 'earlier-connector' };
+    if (kind === 'transaction') {
+      await f.journal.claim(oldPayment);
+    } else {
+      const name = `${crypto.createHash('sha256').update(oldPayment.transactionId).digest('hex')}.bin.dispatch-attempt`;
+      await fs.writeFile(path.join(f.dir, name), safeStorage.encryptString(JSON.stringify({ version: 1, ...oldPayment })));
+    }
+    const [file] = await fs.readdir(f.dir);
+    const before = await fs.readFile(path.join(f.dir, file));
+    const row = { ...job, invoice_id: payment.obligationId, state: 'coordinated_not_dispatchable', dispatch_allowed: false };
+    const inspector = createLiveRecoveryInspector({
+      journalDirectory: f.dir, safeStorage,
+      registration: { listPreparedInvoices: async () => ({ operations: [row], truncated: false }) },
+    });
+    const request = { invoice_id: payment.obligationId, transaction_id: payment.transactionId };
+    assert.deepEqual(await inspector.inspectPreparedInvoice(request),
+      { invoiceId: request.invoice_id, transactionId: request.transaction_id, state: 'history_recorded' });
+    assert.deepEqual(await fs.readdir(f.dir), [file]);
+    assert.deepEqual(await fs.readFile(path.join(f.dir, file)), before);
+    assert.deepEqual(await f.journal.checkObligation({
+      companyId: 'other-company', obligationKind: 'invoice', obligationId: payment.obligationId,
+    }), { state: 'not_recorded' });
+    assert.deepEqual(await f.journal.checkObligation({
+      companyId: payment.companyId, obligationKind: 'deposit', obligationId: payment.obligationId,
+    }), { state: 'not_recorded' });
+    await fs.writeFile(path.join(f.dir, file), 'damaged');
+    await assert.rejects(inspector.inspectPreparedInvoice(request), /vereist controle/);
+    await assert.rejects(f.journal.checkObligation({
+      companyId: 'other-company', obligationKind: 'invoice', obligationId: payment.obligationId,
+    }), /vereist controle/);
+  }
+});
+
+test('does not create a missing journal directory for a local obligation inspection', async t => {
+  const f = await fixture(t);
+  const directory = path.join(f.dir, 'missing-journal');
+  const journal = createTerminalJournal({ directory, safeStorage });
+  assert.deepEqual(await journal.checkObligation({
+    companyId: payment.companyId, obligationKind: payment.obligationKind, obligationId: payment.obligationId,
+  }), { state: 'not_recorded' });
+  await assert.rejects(fs.stat(directory), { code: 'ENOENT' });
+});
+
+test('reports an orphaned journal record as needing review, not as absent', async t => {
+  const f = await fixture(t);
+  await f.journal.claim(payment);
+  await f.journal.recordOutcome(payment, 'review');
+  const primary = (await fs.readdir(f.dir)).find(name => name.endsWith('.bin'));
+  await fs.unlink(path.join(f.dir, primary));
+  await assert.rejects(f.journal.checkObligation({
+    companyId: payment.companyId, obligationKind: payment.obligationKind, obligationId: payment.obligationId,
+  }), /betaalhistorie is onvolledig/);
 });
 
 test('shows only an unverified local terminal report after comparing the same operation', async t => {

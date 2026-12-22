@@ -42,17 +42,19 @@ function saleBody({ transactionId, amountCents, currency }) {
   return `{"transaction_id":${JSON.stringify(transactionId)},"category":"sale","amount":${amount},"currency":${JSON.stringify(currency)}}`;
 }
 
-function readStatus(payload, { transactionId, amountCents }) {
+function readStatus(payload, { transactionId, amountCents, currency }) {
   assertTransactionId(transactionId);
-  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
-    throw new Error('Ongeldig verwacht bedrag.');
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0 || !CURRENCIES.has(currency)) {
+    throw new Error('Ongeldig verwacht bedrag of ongeldige valuta.');
   }
   if (!payload || payload.transaction_id !== transactionId) return { state: 'review' };
+  if (Object.hasOwn(payload, 'currency') && payload.currency !== currency) return { state: 'review' };
   if (payload.status === 'PENDING') return { state: 'pending' };
   if (payload.status !== 'SUCCESS') return { state: 'review' };
   const result = payload.result;
   if (!result || result.transaction_id !== transactionId || result.status !== 'SUCCESS'
-      || result.rsp_code !== '0' || result.amount !== amountCents) {
+      || result.rsp_code !== '0' || result.amount !== amountCents
+      || (Object.hasOwn(result, 'currency') && result.currency !== currency)) {
     return { state: 'review' };
   }
   return { state: 'reported_success' };

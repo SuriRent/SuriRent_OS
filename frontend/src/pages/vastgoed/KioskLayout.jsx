@@ -21,6 +21,7 @@ import {
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
 import { isUnconfirmedPin, unconfirmedPinLabel } from '../../lib/pin-payment';
+import PosInvoiceSnapshot from './PosInvoiceSnapshot';
 import PosConnectorStatus, { usePosConnectorPreference } from './PosConnectorStatus';
 import { useApiSWR } from '../../lib/swr';
 import { resolveLogoUrl } from '../../lib/branding';
@@ -3516,33 +3517,56 @@ export function PaymentFlowGuard({ step, overview, payload, onRecover, children 
   );
 }
 
-export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentView, customerCommand, posLayout = false }) {
+export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentView, customerCommand, posLayout = false, companyId }) {
   const { tenant, apartment: apt } = overview;
   const cur = payload.currency || 'SRD';
   const [stripeMethod, setStripeMethod] = useState(null);
   const [mopeOpen, setMopeOpen] = useState(false);
   const [uni5payMethod, setUni5PayMethod] = useState(null);
   const [customerInitiated, setCustomerInitiated] = useState(false);
+  const [posAuthorizationStarted, setPosAuthorizationStarted] = useState(false);
+  const [posPaymentOpen, setPosPaymentOpen] = useState(false);
+  const posAuthorizationStartedRef = useRef(false);
   const handledCommand = useRef(null);
   const { methods, loading: methodsLoading, error: methodsError, retry: retryMethods } = useKioskPaymentMethods(cur);
   const period = payload.period_month && payload.period_year
     ? `${MONTHS_NL[payload.period_month - 1]} ${payload.period_year}` : '';
   const description = payload.note || payload.category || 'Betaling';
+  const amountCents = typeof payload.amount === 'number' && Number.isFinite(payload.amount)
+    ? Math.round(payload.amount * 100) : null;
+  const expectedPosAmount = Number.isSafeInteger(amountCents) && amountCents > 0
+    && Math.abs(payload.amount * 100 - amountCents) < 0.000001 ? amountCents : null;
+  const invoiceSnapshot = typeof companyId === 'string' && typeof payload.tenant_id === 'string'
+    && Array.isArray(payload.invoice_ids) && payload.invoice_ids.length === 1
+    && typeof payload.invoice_ids[0] === 'string'
+    ? <PosInvoiceSnapshot key={`${companyId}:${payload.tenant_id}:${payload.invoice_ids[0]}`}
+        companyId={companyId} tenantId={payload.tenant_id} invoiceId={payload.invoice_ids[0]}
+        expectedAmountCents={expectedPosAmount} expectedCurrency={cur}
+        onAuthorizationStarted={() => { posAuthorizationStartedRef.current = true; setPosAuthorizationStarted(true); }} />
+    : null;
   const pick = (m) => {
+    if (posAuthorizationStartedRef.current) return;
     if (m.v !== 'contant') onPaymentView?.({ kind: 'loading', method: m.v });
     if (m.stripe) setStripeMethod(m.stripe);
     else if (m.v === 'mope') setMopeOpen(true);
     else if (m.uni5pay) setUni5PayMethod(m.uni5pay);
     else onConfirm({ ...payload, method: m.v });
   };
+  const backFromMethod = () => {
+    if (posAuthorizationStartedRef.current && !window.confirm(
+      'De PIN-opdracht kan nog lopen of controle vereisen. Start geen andere betaling voor deze factuur. '
+      + 'Laat een beheerder eerst de terminal en de factuur controleren. Wilt u dit scherm toch verlaten?',
+    )) return;
+    onBack();
+  };
   useEffect(() => {
-    if (!customerCommand || handledCommand.current === customerCommand.id || methodsLoading) return;
+    if (posAuthorizationStarted || !customerCommand || handledCommand.current === customerCommand.id || methodsLoading) return;
     const method = methods.find((item) => item.v === customerCommand.method && item.v !== 'bank' && item.v !== 'pin');
     if (!method || stripeMethod || mopeOpen || uni5payMethod) return;
     handledCommand.current = customerCommand.id;
     setCustomerInitiated(true);
     pick(method);
-  }, [customerCommand, methodsLoading, methods, stripeMethod, mopeOpen, uni5payMethod]);
+  }, [customerCommand, methodsLoading, methods, stripeMethod, mopeOpen, uni5payMethod, posAuthorizationStarted]);
   const closePayment = (close) => {
     onPaymentView?.({
       kind: 'error', method: uni5payMethod ? `uni5pay_${uni5payMethod}` : mopeOpen ? 'mope' : stripeMethod === 'ideal' ? 'ideal' : 'creditcard',
@@ -3555,6 +3579,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
     const Icon = { contant: Banknote, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
     return (
       <button key={m.v} onClick={() => { setCustomerInitiated(false); pick(m); }} data-testid={`method-${m.v}`}
+        disabled={posAuthorizationStarted}
         className={posLayout ? 'kiosk-pos-method-card' : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] md:w-[calc(33.333%-0.7rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 hover:scale-[1.02] sm:hover:scale-[1.03] active:scale-[0.98] transition sm:aspect-[3/4] shadow-2xl'}>
         <div className={`w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 ${
           m.accent === 'red' ? 'bg-red-50 text-red-500' : m.accent === 'orange' ? 'bg-orange-50 text-[#FF5C00]' : m.accent === 'pink' ? 'bg-pink-50 text-[#CC0066]' : 'bg-emerald-50 text-emerald-500'
@@ -3569,16 +3594,19 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
       </button>
     );
   });
-  const pinUnavailable = (
-    <button type="button" disabled data-testid="method-pin-unavailable"
-      className={posLayout ? 'kiosk-pos-method-card opacity-60 cursor-not-allowed'
-        : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] md:w-[calc(33.333%-0.7rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 sm:aspect-[3/4] shadow-2xl opacity-60 cursor-not-allowed'}>
+  const pinMethod = (
+    <button type="button" disabled={!invoiceSnapshot} onClick={() => setPosPaymentOpen(true)}
+      data-testid={invoiceSnapshot ? 'method-pin' : 'method-pin-unavailable'}
+      className={posLayout ? 'kiosk-pos-method-card disabled:opacity-60 disabled:cursor-not-allowed'
+        : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] md:w-[calc(33.333%-0.7rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 sm:aspect-[3/4] shadow-2xl disabled:opacity-60 disabled:cursor-not-allowed'}>
       <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 bg-orange-50 text-[#FF5C00]">
         <CreditCard className="w-7 h-7 sm:w-10 sm:h-10" />
       </div>
       <div className="min-w-0 flex-1 sm:flex-none">
         <p className="break-words text-lg sm:text-2xl font-extrabold text-slate-900">PIN</p>
-        <p className="text-xs sm:text-sm text-slate-600 mt-0.5 sm:mt-1">Nog niet beschikbaar · pinautomaatkoppeling in ontwikkeling</p>
+        <p className="text-xs sm:text-sm text-slate-600 mt-0.5 sm:mt-1">
+          {invoiceSnapshot ? 'Controleer of PIN beschikbaar is' : 'PIN is alleen beschikbaar voor één geselecteerde factuur'}
+        </p>
       </div>
     </button>
   );
@@ -3586,7 +3614,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
   return (
     <div className={posLayout ? 'kiosk-pos-method' : 'h-full bg-orange-500 flex flex-col'} style={posLayout ? undefined : { padding: '1.5vh 1.5vw 0' }}>
       {!posLayout && <div className="kiosk-chrome flex md:grid md:grid-cols-3 items-center justify-between flex-wrap gap-2 px-1 sm:px-2 py-2">
-        <button onClick={onBack} data-testid="method-back"
+        <button onClick={backFromMethod} data-testid="method-back"
           className="kiosk-theme-control md:hidden flex items-center gap-1.5 text-white font-bold bg-white/20 backdrop-blur-sm rounded-lg px-3 py-1.5 sm:px-4 sm:py-2">
           <ArrowLeft className="w-4 h-4" /> <span className="text-xs sm:text-sm">Terug</span>
         </button>
@@ -3606,7 +3634,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
         </div>
         <div className="flex items-center gap-3">
           <strong className="whitespace-nowrap">{fmtMoney(payload.amount, cur)}</strong>
-          <button type="button" onClick={onBack} data-testid="method-edit-selection" className="min-h-11 rounded-lg bg-slate-100 px-3 text-sm font-bold text-slate-700">Bedrag of facturen wijzigen</button>
+          <button type="button" onClick={backFromMethod} data-testid="method-edit-selection" className="min-h-11 rounded-lg bg-slate-100 px-3 text-sm font-bold text-slate-700">Bedrag of facturen wijzigen</button>
         </div>
       </div>}
       <div className={posLayout ? 'kiosk-pos-method-content' : 'flex-1 min-h-0 pb-6 overflow-y-auto'}>
@@ -3623,21 +3651,26 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
                   <span>Te betalen</span>
                   <strong>{fmtMoney(payload.amount, cur)}</strong>
                 </div>
-                <button type="button" onClick={onBack} className="kiosk-pos-step-back">
+                <button type="button" onClick={backFromMethod} data-testid="pos-method-back" className="kiosk-pos-step-back">
                   <ArrowLeft className="h-5 w-5" /> Facturen wijzigen
                 </button>
               </div>
             </header>
-            <div className="kiosk-pos-method-grid">{methodCards}{pinUnavailable}</div>
+            <div className="kiosk-pos-method-grid">{methodCards}{pinMethod}</div>
+            <div hidden={!posPaymentOpen && !posAuthorizationStarted}>{invoiceSnapshot}</div>
           </div>
         ) : (
           <div data-testid="kiosk-method-options" className="mx-auto flex min-h-full w-full max-w-6xl flex-wrap content-center justify-center gap-3 px-2 sm:gap-4">
             {methodCards}
-            {pinUnavailable}
+            {pinMethod}
+            <div hidden={!posPaymentOpen && !posAuthorizationStarted}>{invoiceSnapshot}</div>
           </div>
         )}
       </div>
       {methodsLoading && <p className="p-3 text-sm text-slate-500">Betaalmethoden laden...</p>}
+      {posAuthorizationStarted && <p role="status" className="p-3 text-sm text-slate-700">
+        De PIN-opdracht kan nog lopen of controle vereisen. Vraag een beheerder om hulp voordat u een andere betaling start.
+      </p>}
       {methodsError && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
         <p>Niet alle betaalmethoden konden worden geladen. {formatError(methodsError)}</p>
         <button type="button" onClick={retryMethods} className="mt-2 min-h-11 rounded-lg bg-white px-4 font-bold text-red-700">Betaalmethoden opnieuw ophalen</button>
@@ -8119,6 +8152,7 @@ export default function KioskLayout() {
             {step === 'method' && paymentPayload && overview && (
               <MethodSelect payload={paymentPayload} overview={overview} onBack={() => setStep('pay')}
                 customerCommand={customerDisplay.command} onPaymentView={setDisplayPayment}
+                companyId={activeCompany?.id || company?.id}
                 onConfirm={(p) => { setPaymentPayload(p); setStep('confirm'); }} />
             )}
             {step === 'confirm' && paymentPayload && overview && (

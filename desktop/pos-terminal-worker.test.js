@@ -7,7 +7,8 @@ const { createTerminalWorker: createGuardedWorker, createTerminalInspector } = r
 function createTerminalWorker(options) {
   return createGuardedWorker({
     ...options,
-    terminal: { claimReportAttempt: async () => {}, recordReportConfirmation: async () => {}, ...options.terminal },
+    terminal: { claimDispatchAttempt: async () => {}, claimReportAttempt: async () => {},
+      recordReportConfirmation: async () => {}, ...options.terminal },
   });
 }
 
@@ -16,7 +17,8 @@ const job = {
   obligation_kind: 'invoice', obligation_id: 'invoice-1', transaction_id: 'txn-1',
   amount_cents: 1025, currency: 'SRD',
 };
-const request = { obligation_kind: job.obligation_kind, obligation_id: job.obligation_id, transaction_id: job.transaction_id };
+const request = { obligation_kind: job.obligation_kind, obligation_id: job.obligation_id,
+  transaction_id: job.transaction_id, amount_cents: job.amount_cents, currency: job.currency };
 
 function acknowledgement(report) {
   return { ...job, state: report === 'unverified_terminal_pending' ? 'dispatched' : 'review', terminal_report: report };
@@ -78,6 +80,10 @@ test('dispatches once, reports an unverified outcome and halts', async () => {
   });
   assert.deepEqual(await worker.executeOnce(request), { transactionId: 'txn-1', report: 'unverified_terminal_success' });
   assert.deepEqual(calls.map(call => call[0]), ['dispatch', 'terminal', 'report']);
+  assert.deepEqual(calls[0][1], {
+    company_id: 'company', connector_id: 'connector', obligation_kind: 'invoice', obligation_id: 'invoice-1',
+    transaction_id: 'txn-1', expected_amount_cents: 1025, expected_currency: 'SRD',
+  });
   assert.deepEqual(calls[1][1], {
     transactionId: 'txn-1', amountCents: 1025, currency: 'SRD',
     companyId: 'company', connectorId: 'connector', obligationKind: 'invoice', obligationId: 'invoice-1',
@@ -92,7 +98,7 @@ test('refuses another company, simulation, prior report or changed transaction b
   for (const changes of [
     { company_id: 'other' }, { connector_id: 'other' }, { transaction_id: 'other' },
     { mode: 'simulation' }, { state: 'queued' }, { terminal_report: 'unverified_terminal_pending' },
-    { amount_cents: 0 },
+    { amount_cents: 0 }, { amount_cents: 1026 }, { currency: 'USD' },
   ]) {
     let terminalCalls = 0;
     const worker = createTerminalWorker({
@@ -107,6 +113,43 @@ test('refuses another company, simulation, prior report or changed transaction b
     assert.equal(terminalCalls, 0);
     assert.equal(worker.status().phase, 'halted');
   }
+});
+
+test('requires a valid expected amount and currency before issuing a job', async () => {
+  for (const changes of [
+    { amount_cents: undefined }, { amount_cents: 0 }, { amount_cents: true },
+    { amount_cents: 1.5 }, { currency: undefined }, { currency: 'XXX' },
+  ]) {
+    let claims = 0;
+    const worker = createTerminalWorker({
+      companyId: 'company', connectorId: 'connector',
+      gateway: { dispatchPayment: async () => { claims++; }, reportPayment: async () => {} },
+      terminal: { startSale: async () => { throw new Error('must not start'); } },
+    });
+    await assert.rejects(worker.executeOnce({ ...request, ...changes }));
+    assert.equal(claims, 0);
+    assert.equal(worker.status().phase, 'halted');
+  }
+});
+
+test('uses the original expected amount if the caller changes its request during dispatch', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let sends = 0;
+  const worker = createTerminalWorker({
+    companyId: 'company', connectorId: 'connector',
+    gateway: {
+      dispatchPayment: async () => { await gate; return { ...job, amount_cents: 2000 }; },
+      reportPayment: async () => { throw new Error('must not report'); },
+    },
+    terminal: { startSale: async () => { sends++; } },
+  });
+  const mutable = { ...request };
+  const action = worker.executeOnce(mutable);
+  mutable.amount_cents = 2000;
+  release();
+  await assert.rejects(action, /betaalopdracht vereist controle/);
+  assert.equal(sends, 0);
 });
 
 test('marks a failed terminal request for review once and never repeats it', async () => {
@@ -239,6 +282,20 @@ test('local inspection rejects invalid server jobs and nonmatching local results
     terminal: { checkLocal: async () => ({ state: 'unverified_terminal_success' }) },
   });
   await assert.rejects(inspector.inspectLocal(request), /lokale registratie vereist controle/);
+});
+
+test('local inspection rejects references without a matching unverified success', async () => {
+  for (const result of [
+    { localOutcome: 'review', localReferences: { reference_no: 'REF-1' } },
+    { localOutcome: 'unverified_terminal_success', localReferences: { reference_no: '1234-5678-9012-3456' } },
+    { localOutcome: 'unverified_terminal_success', localReferences: { masked_pan: 'secret' } },
+  ]) {
+    const inspector = createTerminalInspector({
+      companyId: 'company', connectorId: 'connector', gateway: { inspectPayment: async () => ({ ...job }) },
+      terminal: { checkLocal: async () => ({ state: 'local_match', ...result }) },
+    });
+    await assert.rejects(inspector.inspectLocal(request), /terminalreferenties vereisen controle/);
+  }
 });
 
 test('status inspection rejects mismatched or unissued jobs without contacting the terminal', async () => {

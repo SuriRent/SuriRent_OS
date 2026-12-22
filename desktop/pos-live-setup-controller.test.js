@@ -16,7 +16,7 @@ test('only enrolls, checks and releases when explicitly requested', async () => 
       releaseLocal: async (id, token) => { calls.push(['release', id, token]); registered = false; return { status: 'released' }; },
     },
   });
-  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped', presenceFresh: false });
+  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped', presenceFresh: false, paymentPhase: 'stopped' });
   assert.deepEqual(calls, []);
   await controller.enroll('id', 'enrollment-code');
   assert.equal((await controller.status()).connectionChecked, false);
@@ -24,8 +24,35 @@ test('only enrolls, checks and releases when explicitly requested', async () => 
   assert.equal((await controller.status()).connectionChecked, true);
   assert.deepEqual(await controller.identity(), { id: 'id', incomplete: false });
   await controller.release('id', 'release-code');
-  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped', presenceFresh: false });
+  assert.deepEqual(await controller.status(), { registered: false, registrationState: 'absent', busy: false, error: '', connectionChecked: false, presencePhase: 'stopped', presenceFresh: false, paymentPhase: 'stopped' });
   assert.deepEqual(calls, [['enroll', 'id', 'enrollment-code'], ['heartbeat'], ['release', 'id', 'release-code']]);
+});
+
+test('requires explicit confirmation and stops payment processing before disconnecting', async () => {
+  const calls = [];
+  let confirmed = false;
+  let phase = 'stopped';
+  const controller = createLiveSetupController({
+    credentialExists: async () => true,
+    registration: { localIdentity: async () => ({ id: 'id', incomplete: false }) },
+    presence: {
+      status: () => ({ phase: 'connected' }), matchesIdentity: () => true,
+      stop: async () => { calls.push('presence-stop'); },
+    },
+    paymentProcessor: {
+      status: () => ({ phase }),
+      start: async () => { calls.push('start'); phase = 'waiting'; return { phase }; },
+      stop: async () => { calls.push('stop'); phase = 'stopped'; },
+    },
+    confirmPaymentProcessing: async () => confirmed,
+  });
+  assert.deepEqual(await controller.startPaymentProcessing(), { phase: 'cancelled' });
+  assert.deepEqual(calls, []);
+  confirmed = true;
+  assert.deepEqual(await controller.startPaymentProcessing(), { phase: 'waiting' });
+  assert.throws(() => controller.checkConnection(), /bezig/);
+  await controller.stopPresence();
+  assert.deepEqual(calls, ['start', 'stop', 'presence-stop']);
 });
 
 test('serializes actions and waits for an in-flight enrollment before closing', async () => {
@@ -45,6 +72,36 @@ test('serializes actions and waits for an in-flight enrollment before closing', 
   assert.throws(() => controller.enroll('id', 'code'), /afgesloten/);
   finish();
   await enrollment;
+  await closing;
+  assert.equal(closed, true);
+});
+
+test('serializes pairing against terminal actions and payments, and waits for the full pairing before closing', async () => {
+  let finish;
+  let entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const pending = new Promise(resolve => { finish = resolve; });
+  const controller = createLiveSetupController({
+    credentialExists: async () => false,
+    registration: {},
+    pairTerminal: async (code, replaceExisting) => {
+      assert.equal(code, 'test-code');
+      assert.equal(replaceExisting, true);
+      entered();
+      return pending;
+    },
+  });
+  const pairing = controller.terminalPair('test-code', true);
+  await started;
+  assert.throws(() => controller.terminalPair('other-code'), /bezig/);
+  assert.throws(() => controller.terminalAction(() => {}), /bezig/);
+  assert.throws(() => controller.startPaymentProcessing(), /bezig/);
+  let closed = false;
+  const closing = controller.close().then(() => { closed = true; });
+  await Promise.resolve();
+  assert.equal(closed, false);
+  finish({ state: 'local_pairing_saved_unverified' });
+  await pairing;
   await closing;
   assert.equal(closed, true);
 });
@@ -97,6 +154,23 @@ test('does not present a failed recovery list as an empty result', async () => {
   assert.equal(calls, 1);
 });
 
+test('only reads prepared invoices on request and does not overlap connector actions', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let calls = 0;
+  const controller = createLiveSetupController({
+    credentialExists: async () => true,
+    registration: { listPreparedInvoices: async () => { calls++; return pending; } },
+  });
+  await controller.status();
+  assert.equal(calls, 0);
+  const request = controller.preparedInvoices();
+  assert.throws(() => controller.recoveryCandidates(), /bezig/);
+  finish({ operations: [], truncated: false });
+  assert.deepEqual(await request, { operations: [], truncated: false });
+  assert.equal(calls, 1);
+});
+
 test('runs local recovery inspection only on request and serializes connector actions', async () => {
   let finish;
   let calls = 0;
@@ -115,6 +189,23 @@ test('runs local recovery inspection only on request and serializes connector ac
   assert.throws(() => controller.recoveryCandidates(), /bezig/);
   finish({ transactionId: 'txn', localRegistration: 'matches' });
   assert.deepEqual(await checking, { transactionId: 'txn', localRegistration: 'matches' });
+});
+
+test('serializes the explicitly requested prepared invoice marker check', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const calls = [];
+  const controller = createLiveSetupController({
+    credentialExists: async () => false, registration: {},
+    recoveryInspector: { inspectPreparedInvoice: identity => { calls.push(identity); return pending; } },
+  });
+  const identity = { invoice_id: 'invoice-1', transaction_id: 'txn' };
+  const checking = controller.inspectPreparedInvoice(identity);
+  await Promise.resolve();
+  assert.deepEqual(calls, [identity]);
+  assert.throws(() => controller.preparedInvoices(), /bezig/);
+  finish({ invoiceId: 'invoice-1', transactionId: 'txn', state: 'recorded' });
+  assert.equal((await checking).state, 'recorded');
 });
 
 test('requires explicit confirmation before reporting and serializes connector actions', async () => {

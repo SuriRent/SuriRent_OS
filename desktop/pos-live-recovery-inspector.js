@@ -6,6 +6,27 @@ const { createTerminalHttpTransport } = require('./pos-terminal-http');
 const { createTerminalInspector } = require('./pos-terminal-worker');
 
 function createLiveRecoveryInspector({ registration, terminalSettings, journalDirectory, safeStorage }) {
+  async function inspectPreparedInvoice(identity) {
+    const invoiceId = identity?.invoice_id;
+    const transactionId = identity?.transaction_id;
+    const after = identity?.after;
+    if (typeof invoiceId !== 'string' || typeof transactionId !== 'string') {
+      throw new Error('De POS-voorbereiding is ongeldig.');
+    }
+    const list = await registration.listPreparedInvoices(after);
+    const matches = list.operations.filter(row => row.invoice_id === invoiceId
+      && row.transaction_id === transactionId
+      && row.state === 'coordinated_not_dispatchable' && row.dispatch_allowed === false);
+    if (matches.length !== 1) {
+      throw new Error('De POS-voorbereiding is gewijzigd of niet beschikbaar. Controleer handmatig; start geen betaling.');
+    }
+    const journal = createTerminalJournal({ directory: journalDirectory, safeStorage });
+    const result = await journal.checkObligation({
+      companyId: matches[0].company_id, obligationKind: 'invoice', obligationId: matches[0].invoice_id,
+    });
+    return { invoiceId, transactionId, state: result.state };
+  }
+
   async function inspect(identity) {
     const settings = await terminalSettings.load();
     if (!settings) throw new Error('Lokale pinautomaatinstellingen ontbreken.');
@@ -29,7 +50,7 @@ function createLiveRecoveryInspector({ registration, terminalSettings, journalDi
     }
     return { ...result, ...inspectedPayment };
   }
-  return Object.freeze({ inspect });
+  return Object.freeze({ inspect, inspectPreparedInvoice });
 }
 
 function createLiveRecoveryReporter({ registration, terminalSettings, journalDirectory, safeStorage }) {

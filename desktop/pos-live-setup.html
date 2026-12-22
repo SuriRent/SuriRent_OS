@@ -24,13 +24,13 @@
     <div class="sidebottom"><strong>Lokale Connector</strong><span id="side-status" class="cloud-indicator" data-state="warning">Status ophalen…</span><div class="side-version">SuriRent POS Connector</div></div>
   </aside>
   <main class="main">
-    <header class="topbar"><small>SURIRENT / <span id="breadcrumb">OVERZICHT</span></small><div class="right"><span class="env">● PRODUCTIE</span><span class="avatar">SR</span></div></header>
+    <header class="topbar"><small>SURIRENT / <span id="breadcrumb">OVERZICHT</span></small><div class="right"><span class="env" id="environment-label">● PRODUCTIE</span><span class="avatar">SR</span></div></header>
     <div class="content">
       <div class="pagehead">
         <div><div class="eyebrow">SuriRent POS Connector</div><h1 id="page-title">Connector overzicht</h1><p id="page-description">Beheer je cloudkoppeling en lokale betaalterminal vanuit één plek.</p></div>
         <span class="badge">IN ONTWIKKELING</span>
       </div>
-      <div class="notice"><span class="notice-icon">ⓘ</span><div><strong>Productieconnector in ontwikkeling.</strong> Verbinding met de pinautomaat en PIN-betalingen zijn nog niet beschikbaar. De cloudkoppeling gebruikt de productieomgeving.</div></div>
+      <div class="notice"><span class="notice-icon">ⓘ</span><div id="environment-notice"><strong>Productieconnector in ontwikkeling.</strong> PIN-betalingen zijn nog niet beschikbaar voor productie. Een terminalmelding is geen betaalbewijs. De cloudkoppeling gebruikt de productieomgeving.</div></div>
       <p id="error" class="error" role="alert"></p>
 
       <section data-view="dashboard">
@@ -42,15 +42,15 @@
         <div class="grid">
           <article class="panel"><div class="panelhead"><div><h2>Snelle configuratie</h2><p>Volg deze stappen om jouw connector voor te bereiden.</p></div></div>
             <div class="steps"><div class="stepNo">1</div><div><strong>Connector koppelen aan SuriRent</strong><p>Gebruik de connector-ID en de eenmalige koppelcode uit Betaalmethoden.</p></div></div>
-            <div class="steps"><div class="stepNo">2</div><div><strong>Lokale betaalterminal instellen</strong><p>Vul het IP-adres en de poort in. De terminal wordt nog niet verbonden.</p></div></div>
+            <div class="steps"><div class="stepNo">2</div><div><strong>Lokale betaalterminal instellen</strong><p>Vul het IP-adres en de poort in. Opslaan maakt geen verbinding.</p></div></div>
             <div class="steps"><div class="stepNo">3</div><div><strong>Veilige betalingen aansluiten</strong><p>Deze functie is nog in ontwikkeling.</p></div></div>
             <button type="button" class="btn primary" data-go="cloud">Begin met instellen →</button>
           </article>
           <article class="panel"><div class="panelhead"><div><h2>Connectorinformatie</h2><p>Huidige configuratiestatus</p></div></div>
-            <div class="listitem"><div><strong>Cloudstatus</strong><small>Productieomgeving</small></div><span class="pill cloud-indicator" id="cloud-info" data-state="warning">Status ophalen…</span></div>
+            <div class="listitem"><div><strong>Cloudstatus</strong><small id="environment-cloud">Productieomgeving</small></div><span class="pill cloud-indicator" id="cloud-info" data-state="warning">Status ophalen…</span></div>
             <div class="listitem"><div><strong>Terminal-IP</strong><small>Lokaal opgeslagen</small></div><span class="pill" id="ip-preview">Status ophalen…</span></div>
             <div class="listitem"><div><strong>Terminalnaam</strong><small>Lokale herkenning</small></div><span class="pill" id="name-preview">Status ophalen…</span></div>
-            <div class="listitem"><div><strong>Terminalverbinding</strong><small>Lokaal netwerk</small></div><span class="pill">Niet beschikbaar</span></div>
+            <div class="listitem"><div><strong>Terminalverbinding</strong><small>Lokaal netwerk</small></div><span class="pill">Handmatig controleren</span></div>
             <div class="listitem"><div><strong>Betalingen</strong><small>Transacties</small></div><span class="pill">Niet beschikbaar</span></div>
           </article>
         </div>
@@ -65,19 +65,23 @@
               <div class="field"><label for="terminal-type">Terminaltype</label><input id="terminal-type" value="PAX / Uni5Pay" disabled></div>
               <div class="field"><label for="terminal-name">Herkenbare naam (optioneel)</label><input id="terminal-name" maxlength="80" autocomplete="off" placeholder="Bijv. Kassa 1" disabled></div>
             </div>
-            <div class="actions"><button type="button" class="btn primary" id="terminal-save" disabled>Instellingen bewaren</button><button type="button" class="btn dark" id="terminal-check" disabled>Test lokale verbinding</button></div>
+            <div class="actions"><button type="button" class="btn primary" id="terminal-save" disabled>Instellingen bewaren</button><button type="button" class="btn dark" id="terminal-check" disabled>Test lokale verbinding</button><button type="button" class="btn" id="terminal-auth-check" disabled>Test ondertekende verbinding</button></div>
             <p class="hint" id="terminal-message" role="status">Instellingen ophalen…</p>
             <p class="hint" id="terminal-check-status" role="status">Nog geen verbindingstest uitgevoerd.</p>
+            <p class="hint" id="terminal-auth-status" role="status">Nog geen ondertekende controle uitgevoerd.</p>
             <p class="hint">Een verbindingstest gebruikt alleen na bevestiging het opgeslagen adres en start geen betaling. Het antwoord verifieert de pinautomaat niet.</p>
+            <p class="hint">De ondertekende controle leest na bevestiging de mandstatus. Mandgegevens worden niet getoond of opgeslagen. Er wordt geen betaling gestart en de terminalidentiteit wordt niet geverifieerd.</p>
           </article>
-          <article class="panel"><div class="panelhead"><div><h2>Terminal koppelen</h2><p>Beveiligde pairing is nog niet beschikbaar.</p></div></div>
-            <div class="steps"><div class="stepNo">1</div><div><strong>Terminalverbinding</strong><p>De veilige verbinding wordt nog ontwikkeld.</p></div></div>
-            <div class="steps"><div class="stepNo">2</div><div><strong>Pairing</strong><p>De werkwijze moet nog met Uni5Pay worden bevestigd.</p></div></div>
-            <div class="field pairing"><label for="pairing-code">PAX-pairingcode</label><input id="pairing-code" type="password" placeholder="Nog niet beschikbaar" disabled></div>
-            <button type="button" class="btn" disabled>Pairing controleren</button>
+          <article class="panel"><div class="panelhead"><div><h2>Terminal koppelen</h2><p>De JSON-koppeling kan na afzonderlijke bevestiging worden verstuurd.</p></div></div>
+            <p class="hint" id="terminal-preview-note" hidden>Terminal koppelen is in deze preview geblokkeerd om de bestaande koppeling te beschermen.</p>
+            <p class="hint">Let op: HTTP is onbeveiligd. De koppelcode en het terminalgeheim kunnen op het netwerk worden afgeluisterd of gewijzigd. De terminalidentiteit wordt niet gecontroleerd. Gebruik alleen een vertrouwd, afgeschermd netwerk.</p>
+            <div class="field pairing"><label for="pairing-code">PAX-pairingcode</label><input id="pairing-code" type="password" autocomplete="off" maxlength="512" placeholder="Koppelcode"></div>
+            <button type="button" class="btn" id="terminal-pair" disabled>Terminal koppelen</button>
+            <button type="button" class="btn" id="terminal-repair" disabled>Bestaande koppeling herstellen</button>
             <button type="button" class="btn" id="pairing-local-check">Bekijk lokale terminalregistratie</button>
             <p class="hint" id="pairing-local-status" role="status">Er is nog geen lokale controle uitgevoerd.</p>
-            <p class="hint">Dit leest alleen deze computer en maakt geen verbinding met de pinautomaat.</p>
+            <p class="hint">Herstellen is alleen beschikbaar voor een bestaande lokale registratie na controle. Dit vervangt uitsluitend de terminalkoppelgegevens; de aparte transactieregistratie en cloudkoppeling blijven behouden.</p>
+            <p class="hint">De lokale controle leest alleen deze computer. Koppelen start geen betaling en is geen betaalbewijs.</p>
           </article>
         </div>
       </section>
@@ -92,17 +96,26 @@
           <article class="panel"><h2>Verbindingsstatus</h2><p id="status" role="status">Status ophalen…</p>
             <div class="actions"><button type="button" class="btn primary" id="presence-start" disabled>Cloudverbinding starten</button><button type="button" class="btn" id="presence-stop" disabled>Cloudverbinding stoppen</button></div>
             <p id="presence-status" class="hint" role="status">Cloudverbinding ophalen…</p>
-            <p class="hint">Dit houdt alleen contact met SuriRent. Er worden nog geen betaalopdrachten opgehaald of betalingen gestart. Na het sluiten blijft de connector actief in het systeemvak.</p>
+            <p class="hint">Dit houdt alleen contact met SuriRent; de pinautomaat wordt apart gecontroleerd. Betaalopdrachten moeten afzonderlijk worden ingeschakeld. Na het sluiten blijft de connector actief in het systeemvak.</p>
+            <div class="actions"><button type="button" class="btn" id="payments-start" disabled>Betaalopdrachten inschakelen</button><button type="button" class="btn" id="payments-stop" disabled>Betaalopdrachten stoppen</button></div>
+            <p id="payments-status" class="hint" role="status">Betaalopdrachten uitgeschakeld.</p>
+            <p class="hint">Dit kan echte betalingen starten. Een terminalmelding is niet geverifieerd en wordt niet automatisch geboekt. Na één opdracht of een fout stopt de verwerking voor controle.</p>
           </article>
         </div>
       </section>
 
       <section data-view="payments" hidden>
         <article class="panel"><div class="panelhead"><div><h2>Transacties</h2><p>Een transactieoverzicht en PIN-betalingen zijn nog niet beschikbaar.</p></div><span class="badge">NIET BESCHIKBAAR</span></div><div class="empty">Er is geen transactieoverzicht beschikbaar.<br><span>Dit zegt niets over bestaande betalingen.</span></div></article>
+        <article class="panel recent"><div class="panelhead"><div><h2>Voorbereide facturen</h2><p>Bekijk de voorbereidingen die bij deze connector horen.</p></div></div>
+          <button type="button" class="btn" id="prepared-invoices" disabled>Bekijk voorbereide facturen</button>
+          <div id="prepared-results" hidden><p id="prepared-summary" class="hint" role="status"></p><ul id="prepared-list"></ul>
+            <button type="button" class="btn" id="prepared-next" hidden>Volgende pagina</button>
+            <p class="hint">Momentopname: pagina's kunnen wijzigen. Dit zijn geen betaalopdrachten. Er wordt niets naar de pinautomaat gestuurd of geboekt.</p></div>
+        </article>
         <article class="panel recent"><div class="panelhead"><div><h2>Bestaande opdrachten controleren</h2><p>Vraag handmatig een momentopname van bestaande opdrachten op.</p></div></div>
           <button type="button" class="btn" id="recovery-candidates">Bekijk bestaande opdrachten</button>
           <div id="recovery-results" hidden><p id="recovery-summary" class="hint" role="status"></p><ul id="recovery-list"></ul><p class="hint">Geen betaalbewijs. Controleer handmatig; betaal niet opnieuw en geef geen blokkade vrij op basis van deze lijst.</p></div>
-          <p class="hint">Vergelijk per opdracht de servergegevens met de lokale registratie. Een lopende transactie kun je na aparte bevestiging op de pinautomaat controleren; dit gebruikt onbeveiligde HTTP en vereist een bestaande lokale terminalregistratie. Nieuw koppelen is nog niet beschikbaar. Een opgeslagen melding kun je afzonderlijk doorgeven. Geen van deze controles is betaalbewijs. Bij onzekere doorgifte: controleer handmatig en probeer niet opnieuw.</p>
+          <p class="hint">Vergelijk per opdracht de servergegevens met de lokale registratie. Een lopende transactie kun je na aparte bevestiging op de pinautomaat controleren; dit gebruikt onbeveiligde HTTP en vereist een bestaande lokale terminalregistratie. Een opgeslagen melding kun je afzonderlijk doorgeven. Geen van deze controles is betaalbewijs. Bij onzekere doorgifte: controleer handmatig en probeer niet opnieuw.</p>
         </article>
       </section>
 

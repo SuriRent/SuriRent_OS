@@ -8,13 +8,15 @@ const vm = require('node:vm');
 
 function makeElements() {
   const elements = {};
-  for (const id of ['status', 'enroll', 'check', 'presence-start', 'presence-stop', 'presence-status', 'release', 'show-identity',
+  for (const id of ['status', 'enroll', 'check', 'presence-start', 'presence-stop', 'presence-status',
+    'payments-start', 'payments-stop', 'payments-status', 'release', 'show-identity',
     'error', 'local-identity', 'release-id', 'release-code', 'id', 'token',
     'recovery-candidates', 'recovery-results', 'recovery-summary', 'recovery-list',
+    'prepared-invoices', 'prepared-results', 'prepared-summary', 'prepared-list', 'prepared-next',
     'terminal-address', 'terminal-port', 'terminal-name', 'terminal-save', 'terminal-message',
-    'terminal-check', 'terminal-check-status',
+    'terminal-check', 'terminal-check-status', 'terminal-auth-check', 'terminal-auth-status',
     'terminal-summary', 'ip-preview', 'name-preview', 'cloud-summary', 'cloud-info', 'side-status',
-    'pairing-local-check', 'pairing-local-status']) {
+    'pairing-local-check', 'pairing-local-status', 'pairing-code', 'terminal-pair', 'terminal-repair']) {
     elements[id] = { disabled: false, hidden: true, textContent: '', value: '', children: [], dataset: {},
       replaceChildren(...children) { this.children = children; },
       addEventListener(type, callback) { this[type] = callback; } };
@@ -22,39 +24,26 @@ function makeElements() {
   return elements;
 }
 
-test('cloud indicators require a fresh connection rather than only a registration', async () => {
+test('preview blocks pairing and payment controls even when the connector is ready', async () => {
   const elements = makeElements();
-  let state = { registered: true, registrationState: 'ready', presencePhase: 'stopped',
-    presenceFresh: false, connectionChecked: true };
-  let refresh;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
     document: { getElementById: id => elements[id] },
     window: { posLiveSetup: {
-      status: async () => ({ ok: true, value: state }),
-      terminalLoad: async () => ({ ok: true, value: null }),
+      preview: true,
+      status: async () => ({ ok: true, value: { registered: true, registrationState: 'ready',
+        presencePhase: 'connected', presenceFresh: true, paymentPhase: 'stopped', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: { address: '192.168.1.20', port: '9089', name: '' } }),
     } },
-    setInterval(callback) { refresh = callback; },
+    setInterval() {},
   });
   await new Promise(resolve => setImmediate(resolve));
-  const check = (text, color) => {
-    for (const id of ['cloud-summary', 'cloud-info', 'side-status']) {
-      assert.equal(elements[id].textContent, text);
-      assert.equal(elements[id].dataset.state, color);
-    }
-  };
-  check('Niet verbonden', 'disconnected');
-  state = { ...state, presencePhase: 'connected', presenceFresh: true };
-  await refresh();
-  check('Verbonden', 'connected');
-  state = { ...state, presenceFresh: false };
-  await refresh();
-  check('Storing', 'warning');
-  state = { ...state, presencePhase: 'error' };
-  await refresh();
-  check('Storing', 'warning');
-  state = null;
-  await refresh();
-  check('Status onbekend', 'warning');
+  elements['pairing-code'].value = 'test';
+  elements['pairing-code'].input();
+  assert.equal(elements['terminal-pair'].disabled, true);
+  assert.equal(elements['terminal-repair'].disabled, true);
+  assert.equal(elements['pairing-code'].disabled, true);
+  assert.equal(elements['payments-start'].disabled, true);
+  assert.match(elements['payments-status'].textContent, /geblokkeerd/);
 });
 
 test('only checks local terminal registration on request and clears stale status on settings changes', async () => {
@@ -65,7 +54,7 @@ test('only checks local terminal registration on request and clears stale status
     document: { getElementById: id => elements[id] },
     window: { posLiveSetup: {
       status: async () => ({ ok: true, value: { registered: false, registrationState: 'absent', busy: false } }),
-      terminalLoad: async () => ({ ok: true, value: null }),
+      terminalLoad: async () => ({ ok: true, value: { address: '192.168.1.20', port: '9089', name: '' } }),
       terminalSave: async () => ({ ok: true, value: { address: '192.168.1.1', port: '8080', name: '' } }),
       terminalPairingStatus: async () => { calls++; return { ok: true, value: { state } }; },
     } },
@@ -80,6 +69,10 @@ test('only checks local terminal registration on request and clears stale status
   elements['pairing-local-check'].click();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(elements['pairing-local-status'].textContent, /niet geverifieerd/);
+  elements['pairing-code'].value = 'repair-code';
+  elements['pairing-code'].input();
+  assert.equal(elements['terminal-pair'].disabled, true);
+  assert.equal(elements['terminal-repair'].disabled, false);
   state = 'endpoint_mismatch';
   elements['pairing-local-check'].click();
   await new Promise(resolve => setImmediate(resolve));
@@ -153,6 +146,105 @@ test('tests the saved terminal connection only on request and clears it when set
   assert.match(elements['terminal-check-status'].textContent, /Verbinding mislukt/);
 });
 
+test('signed terminal diagnostic is offered only for a saved registration and never starts a payment', async () => {
+  const elements = makeElements();
+  let calls = 0;
+  let result = { ok: true, value: { state: 'accepted' } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id] },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: { registered: false, registrationState: 'absent', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: { address: '192.168.1.20', port: '9089', name: '' } }),
+      terminalPairingStatus: async () => ({ ok: true, value: { state: 'unverified' } }),
+      terminalAuthCheck: async () => { calls++; return result; },
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements['terminal-auth-check'].disabled, true);
+  elements['terminal-auth-check'].click();
+  assert.equal(calls, 0);
+  elements['pairing-local-check'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements['terminal-auth-check'].disabled, false);
+  elements['terminal-auth-check'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.match(elements['terminal-auth-status'].textContent, /HTTP 200.*niet geverifieerd.*geen betaling/i);
+  result = { ok: true, value: { state: 'rejected', statusCode: 401, serverTime: 1700000000 } };
+  elements['terminal-auth-check'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements['terminal-auth-status'].textContent, /werd geweigerd.*reden is onbekend/i);
+  result = { ok: true, value: { state: 'inconclusive', statusCode: 404 } };
+  elements['terminal-auth-check'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements['terminal-auth-status'].textContent, /HTTP 404.*niet bevestigd/);
+  elements['terminal-address'].input();
+  assert.equal(elements['terminal-auth-check'].disabled, true);
+});
+
+test('pairing is explicit, clears the code and blocks duplicate actions while pending', async () => {
+  const elements = makeElements();
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let calls = 0;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id] },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: { registered: false, registrationState: 'absent', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: { address: '192.168.1.20', port: '8080', name: '' } }),
+      terminalPair: code => { calls++; assert.equal(code, 'test-code'); return pending; },
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 0);
+  assert.equal(elements['terminal-pair'].disabled, true);
+  elements['pairing-code'].value = 'test-code';
+  elements['pairing-code'].input();
+  assert.equal(elements['terminal-pair'].disabled, false);
+  elements['terminal-pair'].click();
+  elements['terminal-pair'].click();
+  assert.equal(calls, 1);
+  assert.equal(elements['pairing-code'].value, '');
+  assert.equal(elements['terminal-save'].disabled, true);
+  assert.equal(elements['terminal-check'].disabled, true);
+  finish({ ok: true, value: { state: 'local_pairing_saved_unverified', authRequired: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements['pairing-local-status'].textContent, /niet geverifieerd/);
+  assert.equal(elements['terminal-save'].disabled, false);
+});
+
+test('repair action requires a locally observed registration and passes explicit replacement intent', async () => {
+  const elements = makeElements();
+  let pairArguments;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id] },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: { registered: false, registrationState: 'absent', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: { address: '192.168.1.20', port: '9089', name: 'Kassa 4' } }),
+      terminalPairingStatus: async () => ({ ok: true, value: { state: 'unverified' } }),
+      terminalPair: async (...args) => {
+        pairArguments = args;
+        return { ok: true, value: { state: 'local_pairing_saved_unverified', authRequired: true } };
+      },
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  elements['pairing-code'].value = 'fresh-code';
+  elements['pairing-code'].input();
+  assert.equal(elements['terminal-repair'].disabled, true);
+  elements['pairing-local-check'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements['terminal-repair'].disabled, false);
+  elements['terminal-repair'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(pairArguments, ['fresh-code', true]);
+  assert.equal(elements['pairing-code'].value, '');
+  assert.match(elements['pairing-local-status'].textContent, /opgeslagen.*niet geverifieerd/i);
+});
+
 function makeNode(tag) {
   return {
     tag, textContent: '', children: [],
@@ -161,6 +253,127 @@ function makeNode(tag) {
     addEventListener(type, callback) { this[type] = callback; },
   };
 }
+
+test('shows prepared invoices only after an explicit request and never presents them as payments', async () => {
+  const elements = makeElements();
+  let calls = 0;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id], createElement: makeNode },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: { registered: true, registrationState: 'ready', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: null }),
+      preparedInvoices: async () => {
+        calls++;
+        return { ok: true, value: { operations: [{ invoice_id: 'invoice-1', transaction_id: 'txn', currency: 'SRD', amount_cents: 1025 }],
+          truncated: false } };
+      },
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 0);
+  elements['prepared-invoices'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.equal(elements['prepared-results'].hidden, false);
+  assert.match(elements['prepared-list'].children[0].children[0].textContent, /invoice-1.*SRD 10,25.*niet uitgegeven/);
+});
+
+test('checks the prepared invoice marker only on request and warns that absence is not permission to pay', async () => {
+  const elements = makeElements();
+  let checks = 0;
+  let state = 'not_recorded';
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id], createElement: makeNode },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: { registered: true, registrationState: 'ready', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: null }),
+      preparedInvoices: async () => ({ ok: true, value: { operations: [
+        { invoice_id: 'invoice-1', transaction_id: 'txn', currency: 'SRD', amount_cents: 1025 },
+      ], truncated: false } }),
+      inspectPreparedInvoice: async identity => {
+        checks++;
+        assert.equal(identity.invoice_id, 'invoice-1');
+        assert.equal(identity.transaction_id, 'txn');
+        if (state === 'error') return { ok: false, error: 'Controle niet bevestigd.' };
+        return { ok: true, value: { invoiceId: 'invoice-1', transactionId: 'txn', state } };
+      },
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  elements['prepared-invoices'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  const [, button, comparison] = elements['prepared-list'].children[0].children;
+  assert.equal(checks, 0);
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(comparison.textContent, /geen lokale blokkade of betaalregistratie.*Andere apparaten.*geen toestemming/);
+  state = 'recorded';
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(comparison.textContent, /blokkade is gevonden.*geen betaalbewijs.*start geen betaling/);
+  state = 'history_recorded';
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(comparison.textContent, /eerdere lokale betaalregistratie.*geen betaalbewijs.*start geen betaling/);
+  state = 'error';
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(comparison.textContent, /niet bevestigd.*start geen betaling/);
+  assert.equal(checks, 4);
+});
+
+test('opens the next prepared invoice page explicitly and checks against that same page', async () => {
+  const elements = makeElements();
+  const cursor = 'a'.repeat(64);
+  const calls = [];
+  let checked;
+  let legacy = false;
+  const rows = Array.from({ length: 50 }, (_, index) => ({
+    invoice_id: `invoice-${index}`, transaction_id: `txn-${index}`, currency: 'SRD', amount_cents: 1025,
+  }));
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id], createElement: makeNode },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: { registered: true, registrationState: 'ready', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: null }),
+      preparedInvoices: async after => {
+        calls.push(after);
+        return { ok: true, value: after === undefined
+          ? { operations: rows, truncated: true, next_cursor: legacy ? null : cursor }
+          : { operations: [{ invoice_id: 'later', transaction_id: 'later-txn', currency: 'SRD', amount_cents: 1 }],
+            truncated: false, next_cursor: null } };
+      },
+      inspectPreparedInvoice: async identity => {
+        checked = identity;
+        return { ok: true, value: { invoiceId: 'later', transactionId: 'later-txn', state: 'history_recorded' } };
+      },
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  elements['prepared-invoices'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [undefined]);
+  assert.equal(elements['prepared-next'].hidden, false);
+  elements['prepared-next'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [undefined, cursor]);
+  assert.equal(elements['prepared-next'].hidden, true);
+  const [, button, comparison] = elements['prepared-list'].children[0].children;
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checked.invoice_id, 'later');
+  assert.equal(checked.transaction_id, 'later-txn');
+  assert.equal(checked.after, cursor);
+  assert.match(comparison.textContent, /eerdere lokale betaalregistratie.*start geen betaling/);
+  legacy = true;
+  elements['prepared-invoices'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements['prepared-next'].hidden, true);
+  assert.match(elements['prepared-summary'].textContent, /onvolledig.*geen volgende pagina/);
+});
 
 test('loads and saves terminal settings only on request without contacting a terminal', async () => {
   const elements = makeElements();
@@ -285,12 +498,90 @@ test('starts and stops cloud presence only on request without suggesting payment
   elements['presence-start'].click();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['start']);
-  assert.match(elements['presence-status'].textContent, /actief.*geen betaalopdrachten/);
+  assert.match(elements['presence-status'].textContent, /actief/);
+  assert.match(elements['payments-status'].textContent, /uitgeschakeld/);
   assert.equal(elements['presence-stop'].disabled, false);
   elements['presence-stop'].click();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['start', 'stop']);
   assert.match(elements['presence-status'].textContent, /gestopt/);
+});
+
+test('cloud indicators reflect current presence, not a stored registration or old check', async () => {
+  const elements = makeElements();
+  let state = { registered: true, registrationState: 'ready', presencePhase: 'stopped',
+    presenceFresh: false, connectionChecked: true };
+  let refresh;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id] },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: state }),
+      terminalLoad: async () => ({ ok: true, value: null }),
+    } },
+    setInterval(callback) { refresh = callback; },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const check = (text, color) => {
+    for (const id of ['cloud-summary', 'cloud-info', 'side-status']) {
+      assert.equal(elements[id].textContent, text);
+      assert.equal(elements[id].dataset.state, color);
+    }
+  };
+  check('Niet verbonden', 'disconnected');
+  state = { ...state, presencePhase: 'connected', presenceFresh: true };
+  await refresh();
+  check('Verbonden', 'connected');
+  assert.match(elements['payments-status'].textContent, /uitgeschakeld/);
+  state = { ...state, presenceFresh: false };
+  await refresh();
+  check('Storing', 'warning');
+  state = { ...state, presencePhase: 'error' };
+  await refresh();
+  check('Storing', 'warning');
+  state = { ...state, presencePhase: 'starting' };
+  await refresh();
+  check('Verbinden…', 'warning');
+  state = { ...state, presencePhase: 'reconnecting' };
+  await refresh();
+  check('Verbinden…', 'warning');
+  assert.match(elements['presence-status'].textContent, /Opnieuw verbinden/);
+  assert.equal(elements['presence-start'].disabled, true);
+  assert.equal(elements['presence-stop'].disabled, false);
+  state = { ...state, registrationState: 'unreadable', presencePhase: 'connected', presenceFresh: true };
+  await refresh();
+  check('Storing', 'warning');
+  state = null;
+  await refresh();
+  check('Status onbekend', 'warning');
+});
+
+test('enables payment processing only through its separate action', async () => {
+  const elements = makeElements();
+  let paymentPhase = 'stopped';
+  const calls = [];
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id] },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: {
+        registered: true, registrationState: 'ready', busy: false, presencePhase: 'connected', paymentPhase,
+      } }),
+      terminalLoad: async () => ({ ok: true, value: null }),
+      startPayments: async () => { calls.push('start'); paymentPhase = 'waiting'; return { ok: true }; },
+      stopPayments: async () => { calls.push('stop'); paymentPhase = 'stopped'; return { ok: true }; },
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, []);
+  assert.equal(elements['payments-start'].disabled, false);
+  elements['payments-start'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements['payments-status'].textContent, /Wachten/);
+  assert.equal(elements['payments-start'].disabled, true);
+  elements['payments-stop'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['start', 'stop']);
+  assert.match(elements['payments-status'].textContent, /uitgeschakeld/);
 });
 
 test('does not send registration data if local status is unavailable', async () => {
@@ -418,13 +709,15 @@ test('exposes recovery listing only through its dedicated IPC action', async () 
   const calls = [];
   const electron = {
     contextBridge: { exposeInMainWorld: (name, value) => { assert.equal(name, 'posLiveSetup'); bridge = value; } },
-    ipcRenderer: { invoke: async (...args) => { calls.push(args); return { ok: true }; } },
+    ipcRenderer: { sendSync: () => 'production', invoke: async (...args) => { calls.push(args); return { ok: true }; } },
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-preload.js'), 'utf8'), {
     require: name => { assert.equal(name, 'electron'); return electron; },
   });
   assert.deepEqual(calls, []);
+  assert.equal(bridge.preview, false);
   await bridge.recoveryCandidates();
+  await bridge.inspectPreparedInvoice({ invoice_id: 'invoice-1', transaction_id: 'txn' });
   await bridge.inspectLocalRecovery({ transaction_id: 'txn' });
   await bridge.reportLocalRecovery({ transaction_id: 'txn' }, 'review');
   await bridge.reportLocalFollowUp({ transaction_id: 'txn' }, 'review');
@@ -432,10 +725,12 @@ test('exposes recovery listing only through its dedicated IPC action', async () 
   await bridge.terminalLoad();
   await bridge.terminalSave('10.0.0.1', '1234', 'Kassa');
   await bridge.terminalCheck();
+  await bridge.terminalAuthCheck();
   await bridge.startPresence();
   await bridge.stopPresence();
   assert.deepEqual(calls, [
     ['pos-live-setup:recovery-candidates'],
+    ['pos-live-setup:inspect-prepared-invoice', { invoice_id: 'invoice-1', transaction_id: 'txn' }],
     ['pos-live-setup:inspect-local-recovery', { transaction_id: 'txn' }],
     ['pos-live-setup:report-local-recovery', { transaction_id: 'txn' }, 'review'],
     ['pos-live-setup:report-local-follow-up', { transaction_id: 'txn' }, 'review'],
@@ -443,6 +738,7 @@ test('exposes recovery listing only through its dedicated IPC action', async () 
     ['pos-live-setup:terminal-load'],
     ['pos-live-setup:terminal-save', '10.0.0.1', '1234', 'Kassa'],
     ['pos-live-setup:terminal-check'],
+    ['pos-live-setup:terminal-auth-check'],
     ['pos-live-setup:start-presence'],
     ['pos-live-setup:stop-presence'],
   ]);
@@ -452,6 +748,7 @@ test('compares a selected recovery record only on request and treats the match a
   const elements = makeElements();
   let calls = 0;
   let outcome;
+  let localReferences;
   let amountCents = 102501;
   let currency = 'SRD';
   const row = { company_id: 'company', connector_id: 'connector', obligation_kind: 'invoice',
@@ -467,6 +764,7 @@ test('compares a selected recovery record only on request and treats the match a
         assert.equal(request.transaction_id, 'txn');
         return { ok: true, value: {
           transactionId: 'txn', localRegistration: 'matches', amountCents, currency, localOutcome: outcome,
+          ...(localReferences ? { localReferences } : {}),
         } };
       },
     } },
@@ -483,9 +781,16 @@ test('compares a selected recovery record only on request and treats the match a
   assert.match(comparison.textContent, /Opdrachtbedrag: SRD 1\.025,01/);
   assert.match(comparison.textContent, /geen betaalbewijs.*geen terminalresultaat/);
   outcome = 'unverified_terminal_success';
+  localReferences = { reference_no: 'REF-123', trace_no: '123456' };
   button.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(comparison.textContent, /eerste terminalantwoord meldde succes.*niet geverifieerd.*geen betaalbewijs/);
+  assert.match(comparison.textContent, /referentie REF-123.*trace 123456.*geen betaalbewijs/);
+  localReferences = { reference_no: '1234567890123456' };
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(comparison.textContent, /Vergelijking niet bevestigd/);
+  localReferences = undefined;
   outcome = 'not_recorded';
   button.click();
   await new Promise(resolve => setImmediate(resolve));
@@ -504,6 +809,38 @@ test('compares a selected recovery record only on request and treats the match a
   button.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(comparison.textContent, /Vergelijking niet bevestigd/);
+});
+
+test('shows a dispatch attempt without offering a terminal result or recovery action', async () => {
+  const elements = makeElements();
+  const row = { company_id: 'company', connector_id: 'connector', obligation_kind: 'invoice',
+    obligation_id: 'invoice-1', transaction_id: 'txn', state: 'dispatched' };
+  let value = { transactionId: 'txn', localRegistration: 'dispatch_attempt_only', amountCents: 1025, currency: 'SRD' };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'pos-live-setup-ui.js'), 'utf8'), {
+    document: { getElementById: id => elements[id], createElement: makeNode },
+    window: { posLiveSetup: {
+      status: async () => ({ ok: true, value: { registered: true, registrationState: 'ready', busy: false } }),
+      terminalLoad: async () => ({ ok: true, value: null }),
+      recoveryCandidates: async () => ({ ok: true, value: { operations: [row], truncated: false } }),
+      inspectLocalRecovery: async () => ({ ok: true, value }),
+    } },
+    setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  elements['recovery-candidates'].click();
+  await new Promise(resolve => setImmediate(resolve));
+  const [, compare, message, report, , followUp, , pending] = elements['recovery-list'].children[0].children;
+  compare.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(message.textContent, /uitgiftepoging.*bewijst niet.*controleer handmatig/i);
+  assert.equal(report.hidden, true);
+  assert.equal(followUp.hidden, true);
+  assert.equal(pending.hidden, true);
+  value = { ...value, localOutcome: 'unverified_terminal_success' };
+  compare.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(message.textContent, /Vergelijking niet bevestigd/);
+  assert.equal(report.hidden, true);
 });
 
 test('offers recovery reporting only after a recorded match and handles cancellation and uncertainty', async () => {

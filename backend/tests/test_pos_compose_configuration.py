@@ -51,6 +51,8 @@ def test_experimental_pos_compose_is_opt_in_and_defaults_off(tmp_path):
     assert config(False)["ENABLE_KIOSK_ONLINE_DEPOSIT"] == "1"
     configured = config(True)
     assert all(configured[flag] == "0" for flag in FLAGS)
-    env["ENABLE_POS_LIVE_OPERATION_INSPECTION"] = "1"
-    assert config(True)["ENABLE_POS_LIVE_OPERATION_INSPECTION"] == "1"
-    assert "ENABLE_POS_LIVE_OPERATION_INSPECTION" not in config(False)
+    env.update({flag: "1" for flag in FLAGS})
+    configured = config(True)
+    assert all(configured[flag] == "1" for flag in FLAGS)
+    base = config(False)
+    assert all(flag not in base for flag in FLAGS)

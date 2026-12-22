@@ -5,7 +5,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const test = require('node:test');
 const {
-  createTerminalHttpTransport, createTerminalPairingHttpTransport,
+  createTerminalHttpTransport, createTerminalAuthCheckHttpTransport, createTerminalPairingHttpTransport,
   createTerminalHealthHttpTransport, checkTerminalHealth, checkConfiguredTerminal,
 } = require('./pos-terminal-http');
 const { createPairBody } = require('./pos-terminal-pairing-store');
@@ -83,6 +83,24 @@ test('stops an unanswered request after its deadline', async () => {
   assert.equal(calls, 1);
 });
 
+test('allows the documented terminal SDK transaction window', async () => {
+  let calls = 0;
+  const transport = createTerminalHttpTransport({
+    address: '10.1.2.3', timeoutMs: 120000, transactionTimeoutMs: 1000,
+    requestImpl: () => {
+      calls++;
+      const req = new EventEmitter();
+      req.end = () => {};
+      req.destroy = error => req.emit('error', error);
+      return req;
+    },
+  });
+  await assert.rejects(transport.request({
+    method: 'POST', path: '/transaction', body: '{}', headers,
+  }), /reageert niet op tijd/);
+  assert.equal(calls, 1);
+});
+
 test('only sends an explicit local health GET and never returns unrelated response fields', async () => {
   let calls = 0;
   const transport = createTerminalHealthHttpTransport({
@@ -102,6 +120,28 @@ test('only sends an explicit local health GET and never returns unrelated respon
   assert.deepEqual(await checkTerminalHealth(transport), { state: 'busy' });
   assert.equal(calls, 1);
   assert.throws(() => createTerminalHealthHttpTransport({ address: '8.8.8.8' }), /configuratie/);
+});
+
+test('signed diagnostic transport allows only basket status and forwards no arbitrary headers', async () => {
+  let calls = 0;
+  const transport = createTerminalAuthCheckHttpTransport({
+    address: '192.168.10.20', port: 9089,
+    requestImpl: fakeRequest({ status: 200, body: '{"state":"CLEARED"}' }, (options, body) => {
+      calls++;
+      assert.equal(options.method, 'GET');
+      assert.equal(options.path, '/basket/status');
+      assert.deepEqual(options.headers, headers);
+      assert.equal(body, '');
+    }),
+  });
+  assert.equal(calls, 0);
+  assert.throws(() => transport.request({ method: 'POST', path: '/basket/status', body: '', headers }), /Ongeldig/);
+  assert.throws(() => transport.request({ method: 'GET', path: '/transaction', body: '', headers }), /Ongeldig/);
+  assert.throws(() => transport.request({ method: 'GET', path: '/basket/status', body: '', headers: {} }), /Ondertekening/);
+  assert.deepEqual(await transport.request({
+    method: 'GET', path: '/basket/status', body: '', headers: { ...headers, Authorization: 'not-forwarded' },
+  }), { statusCode: 200, body: { state: 'CLEARED' } });
+  assert.equal(calls, 1);
 });
 
 test('does not present malformed responses or redirects as a successful health check', async () => {

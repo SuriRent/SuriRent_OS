@@ -6,6 +6,18 @@ const { createPairBody } = require('./pos-terminal-pairing-store');
 
 const STATUS_PATH = /^\/transaction\/[A-Za-z0-9_-]{1,128}\/status$/;
 const MAX_RESPONSE_BYTES = 65536;
+const DEFAULT_STATUS_TIMEOUT_MS = 10000;
+const DEFAULT_TRANSACTION_TIMEOUT_MS = 100000;
+
+function copySignedHeaders(headers) {
+  if (!headers || typeof headers !== 'object') throw new Error('Ondertekening ontbreekt.');
+  const outgoing = {};
+  for (const key of ['X-Pos-Client', 'X-Pos-Ts', 'X-Pos-Nonce', 'X-Pos-Sig']) {
+    if (typeof headers[key] !== 'string' || !headers[key]) throw new Error('Ondertekening ontbreekt.');
+    outgoing[key] = headers[key];
+  }
+  return outgoing;
+}
 
 function createDirectJsonTransport({ address, port = 8080, timeoutMs = 30000, requestImpl = http.request }) {
   if (!isPrivateIPv4(address) || !Number.isInteger(port) || port < 1 || port > 65535
@@ -14,7 +26,10 @@ function createDirectJsonTransport({ address, port = 8080, timeoutMs = 30000, re
     throw new Error('Ongeldige lokale pinautomaatconfiguratie.');
   }
 
-  function send({ method, path, headers, body }) {
+  function send({ method, path, headers, body, timeoutMs: requestTimeoutMs = timeoutMs }) {
+    if (!Number.isInteger(requestTimeoutMs) || requestTimeoutMs < 1000 || requestTimeoutMs > 120000) {
+      throw new Error('Ongeldige time-out voor pinautomaatverzoek.');
+    }
     return new Promise((resolve, reject) => {
       let timer;
       let finished = false;
@@ -47,7 +62,7 @@ function createDirectJsonTransport({ address, port = 8080, timeoutMs = 30000, re
           }
         });
       });
-      timer = setTimeout(() => req.destroy(new Error('De pinautomaat reageert niet op tijd.')), timeoutMs);
+      timer = setTimeout(() => req.destroy(new Error('De pinautomaat reageert niet op tijd.')), requestTimeoutMs);
       req.on('error', error => finish(error));
       req.end(body, 'utf8');
     });
@@ -57,7 +72,9 @@ function createDirectJsonTransport({ address, port = 8080, timeoutMs = 30000, re
 }
 
 function createTerminalHttpTransport(options) {
-  const { endpoint, send } = createDirectJsonTransport(options);
+  const statusTimeoutMs = options.timeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS;
+  const transactionTimeoutMs = options.transactionTimeoutMs ?? DEFAULT_TRANSACTION_TIMEOUT_MS;
+  const { endpoint, send } = createDirectJsonTransport({ ...options, timeoutMs: statusTimeoutMs });
   function request({ method, path, headers, body }) {
     if (!((method === 'POST' && path === '/transaction')
         || (method === 'GET' && STATUS_PATH.test(path)))
@@ -65,17 +82,26 @@ function createTerminalHttpTransport(options) {
         || !headers || typeof headers !== 'object') {
       throw new Error('Ongeldig verzoek aan de pinautomaat.');
     }
-    const allowed = ['X-Pos-Client', 'X-Pos-Ts', 'X-Pos-Nonce', 'X-Pos-Sig'];
-    const outgoing = {};
-    for (const key of allowed) {
-      if (typeof headers[key] !== 'string' || !headers[key]) throw new Error('Ondertekening ontbreekt.');
-      outgoing[key] = headers[key];
-    }
+    const outgoing = copySignedHeaders(headers);
     if (method === 'POST') {
       outgoing['Content-Type'] = 'application/json';
       outgoing['Content-Length'] = String(Buffer.byteLength(body, 'utf8'));
     }
-    return send({ method, path, headers: outgoing, body });
+    return send({
+      method, path, headers: outgoing, body,
+      timeoutMs: method === 'POST' ? transactionTimeoutMs : statusTimeoutMs,
+    });
+  }
+  return Object.freeze({ endpoint, request });
+}
+
+function createTerminalAuthCheckHttpTransport(options) {
+  const { endpoint, send } = createDirectJsonTransport(options);
+  function request({ method, path, headers, body }) {
+    if (method !== 'GET' || path !== '/basket/status' || body !== '') {
+      throw new Error('Ongeldig verzoek aan de pinautomaat.');
+    }
+    return send({ method, path, headers: copySignedHeaders(headers), body });
   }
   return Object.freeze({ endpoint, request });
 }
@@ -140,6 +166,7 @@ async function checkConfiguredTerminal({ loadSettings, confirm, isClosing, creat
 }
 
 module.exports = {
-  createTerminalHttpTransport, createTerminalPairingHttpTransport, createTerminalHealthHttpTransport,
+  createTerminalHttpTransport, createTerminalAuthCheckHttpTransport,
+  createTerminalPairingHttpTransport, createTerminalHealthHttpTransport,
   checkTerminalHealth, checkConfiguredTerminal, validTerminalEndpoint,
 };

@@ -52,7 +52,7 @@ test('submits one sale and queries the same transaction with a fresh nonce', asy
   assert.equal(requests[1].body, '');
 });
 
-test('requires a matching successful transaction and amount without exposing card data', () => {
+test('requires a matching transaction, amount and any returned currency without exposing card data', () => {
   const success = {
     transaction_id: 'txn-123', status: 'SUCCESS',
     result: { transaction_id: 'txn-123', status: 'SUCCESS', rsp_code: '0', amount: 1025, masked_pan: 'private' },
@@ -61,7 +61,13 @@ test('requires a matching successful transaction and amount without exposing car
   for (const result of [
     { ...success.result, amount: 1026 }, { ...success.result, transaction_id: 'other' },
     { ...success.result, rsp_code: '1' }, { ...success.result, status: 'FAILED' },
+    { ...success.result, currency: 'USD' }, { ...success.result, currency: null },
   ]) assert.deepEqual(readStatus({ ...success, result }, payment), { state: 'review' });
+  assert.deepEqual(readStatus({ ...success, result: { ...success.result, currency: 'SRD' } }, payment),
+    { state: 'reported_success' });
+  assert.deepEqual(readStatus({ ...success, currency: 'EUR' }, payment), { state: 'review' });
+  assert.deepEqual(readStatus({ ...success, status: 'PENDING', currency: 'EUR' }, payment), { state: 'review' });
+  assert.throws(() => readStatus(success, { ...payment, currency: 'XXX' }), /verwacht bedrag/);
   for (const status of ['FAILED', 'TIMEOUT', 'UNKNOWN']) {
     assert.deepEqual(readStatus({ ...success, status }, payment), { state: 'review' });
   }
