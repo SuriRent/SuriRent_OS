@@ -2,16 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Wifi, WifiOff } from 'lucide-react';
 
 // Globaal offline-scherm (beheerder, kiosk, huurder; web, PWA, APK).
-// navigator.onLine is onbetrouwbaar → altijd bevestigen met een echte ping.
-const PING_URL = `${process.env.REACT_APP_BACKEND_URL}/api/health`;
+const PING_URL = `${process.env.REACT_APP_BACKEND_URL || ''}/api/health`;
 const POLL_MS = 5000;
+const RETRY_DELAY_MS = 2000;
 
 async function ping() {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 5000);
   try {
     // Unieke query → nooit uit de service-worker cache.
-    const r = await fetch(`${PING_URL}?t=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal });
+    const r = await fetch(`${PING_URL}?nocache=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal });
     return r.ok;
   } catch { return false; } finally { clearTimeout(t); }
 }
@@ -19,31 +19,58 @@ async function ping() {
 export function OfflineOverlay() {
   const [offline, setOffline] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [suspected, setSuspected] = useState(false);
   const [reconnected, setReconnected] = useState(false);
   const busy = useRef(false);
+  const offlineRef = useRef(false);
+  const failures = useRef(0);
+  const retryTimer = useRef(null);
+  const generation = useRef(0);
 
   const check = useCallback(async () => {
-    if (busy.current) return;
+    if (busy.current || retryTimer.current !== null) return;
+    const currentGeneration = generation.current;
     busy.current = true; setChecking(true);
     const ok = await ping();
+    if (currentGeneration !== generation.current) return;
     busy.current = false; setChecking(false);
-    setOffline((was) => {
-      if (was && ok) {
-        window.dispatchEvent(new CustomEvent('surirent:refresh')); // data verversen na herstel
+    if (ok) {
+      failures.current = 0;
+      setSuspected(false);
+      if (offlineRef.current) {
+        window.dispatchEvent(new CustomEvent('surirent:refresh'));
         setReconnected(true);
       }
-      return !ok;
-    });
+      offlineRef.current = false;
+      setOffline(false);
+      return;
+    }
+
+    failures.current += 1;
+    if (!offlineRef.current && failures.current < 2) {
+      setSuspected(true);
+      retryTimer.current = setTimeout(() => {
+        retryTimer.current = null;
+        check();
+      }, RETRY_DELAY_MS);
+      return;
+    }
+    setSuspected(false);
+    offlineRef.current = true;
+    setOffline(true);
   }, []);
 
   useEffect(() => {
-    const goOffline = () => setOffline(true);
-    window.addEventListener('offline', goOffline);
+    window.addEventListener('offline', check);
     window.addEventListener('online', check);
     window.addEventListener('surirent:network-error', check);
-    if (navigator.onLine === false) setOffline(true);
+    if (navigator.onLine === false) check();
     return () => {
-      window.removeEventListener('offline', goOffline);
+      generation.current += 1;
+      busy.current = false;
+      clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+      window.removeEventListener('offline', check);
       window.removeEventListener('online', check);
       window.removeEventListener('surirent:network-error', check);
     };
@@ -64,6 +91,15 @@ export function OfflineOverlay() {
   }, [reconnected]);
 
   if (!offline) {
+    if (suspected) {
+      return (
+        <div data-testid="connection-checking" role="status" aria-live="polite"
+          className="fixed left-1/2 -translate-x-1/2 z-[2147483000] flex items-center gap-2.5 bg-amber-400 text-slate-950 font-bold text-sm px-5 py-3 rounded-full shadow-[0_12px_30px_-8px_rgba(0,0,0,0.3)]"
+          style={{ top: 'max(calc(env(safe-area-inset-top) + 12px), 16px)', fontFamily: "'Outfit', system-ui, sans-serif" }}>
+          Verbinding controleren…
+        </div>
+      );
+    }
     if (!reconnected) return null;
     return (
       <div data-testid="online-toast" role="status" aria-live="polite"
@@ -83,7 +119,7 @@ export function OfflineOverlay() {
         </div>
         <h1 className="text-[clamp(22px,6vw,30px)] font-extrabold tracking-tight mb-2.5">Je bent offline</h1>
         <p className="text-[clamp(14px,3.6vw,16px)] font-medium opacity-95 leading-relaxed mb-6">
-          SuriRent heeft geen internetverbinding. Controleer je WiFi of mobiel data en probeer het opnieuw.
+          SuriRent kan de server niet bereiken. Controleer je verbinding en probeer het opnieuw.
         </p>
         <button type="button" onClick={check} disabled={checking} data-testid="offline-overlay-retry"
           className="w-full h-[52px] rounded-2xl bg-white text-[#FF5C00] font-extrabold text-[15px] flex items-center justify-center gap-2.5 shadow-[0_10px_25px_-5px_rgba(0,0,0,0.25)] active:scale-[0.97] transition-transform disabled:opacity-90">

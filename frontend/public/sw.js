@@ -153,8 +153,8 @@ self.addEventListener('fetch', (event) => {
       } catch {
         const cached = await cache.match(req);
         if (cached) return cached;
-        // Geen netwerk én geen cache → return 503 zodat frontend-code
-        // (axios error handler) netjes een "offline" toast kan tonen.
+        // Geen netwerk én geen cache → return 503. De frontend controleert
+        // daarna de backend opnieuw voordat zij de app als offline toont.
         return new Response(JSON.stringify({ detail: 'Offline — geen verbinding en geen cached data' }), {
           status: 503,
           statusText: 'Offline',
