@@ -1003,6 +1003,52 @@ async def authenticated_recovery_candidates(db, *, device_token, company_id, con
                                         device_token=device_token, operation=execute)
 
 
+async def authenticated_prepared_invoices(db, *, device_token, company_id, connector_id, after=None):
+    """List prepared invoice operations without authorizing or dispatching payment."""
+    if after is not None and (not isinstance(after, str) or not re.fullmatch(r"[0-9a-f]{64}", after)):
+        raise HTTPException(400, "De verwijzing naar de volgende pagina is ongeldig.")
+
+    async def execute(session):
+        query = {"company_id": company_id, "connector_id": connector_id, "mode": "live",
+                 "state": "coordinated_not_dispatchable"}
+        if after is not None:
+            query["_id"] = {"$gt": after}
+        rows = await _collection(db).find(
+            query,
+            {"_id": 1, "company_id": 1, "connector_id": 1, "mode": 1, "state": 1,
+             "obligation_kind": 1, "obligation_id": 1, "tenant_id": 1, "transaction_id": 1,
+             "amount_cents": 1, "currency": 1, "dispatched_at": 1, "terminal_report": 1},
+            session=session,
+        ).sort("_id", 1).limit(_RECOVERY_CANDIDATE_LIMIT + 1).to_list(_RECOVERY_CANDIDATE_LIMIT + 1)
+        operations = []
+        transactions = set()
+        for row in rows[:_RECOVERY_CANDIDATE_LIMIT]:
+            invoice_id, transaction_id, amount = (
+                row.get("obligation_id"), row.get("transaction_id"), row.get("amount_cents"),
+            )
+            if (row.get("company_id") != company_id or row.get("connector_id") != connector_id
+                    or row.get("mode") != "live" or row.get("state") != "coordinated_not_dispatchable"
+                    or row.get("obligation_kind") != "invoice" or not _identifier(invoice_id)
+                    or not _identifier(row.get("tenant_id")) or not _identifier(transaction_id)
+                    or transaction_id in transactions or row.get("_id") != _key(company_id, "invoice", invoice_id)
+                    or isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= _MAX_SAFE_INTEGER
+                    or not isinstance(row.get("currency"), str) or row.get("currency") not in _CURRENCIES
+                    or "dispatched_at" in row or "terminal_report" in row):
+                raise HTTPException(409, "Een POS-voorbereiding vereist controle. Start geen betaling.")
+            transactions.add(transaction_id)
+            operations.append({
+                "company_id": company_id, "connector_id": connector_id, "invoice_id": invoice_id,
+                "tenant_id": row["tenant_id"], "transaction_id": transaction_id, "amount_cents": amount,
+                "currency": row["currency"], "state": row["state"], "dispatch_allowed": False,
+            })
+        truncated = len(rows) > _RECOVERY_CANDIDATE_LIMIT
+        return {"operations": operations, "truncated": truncated,
+                "next_cursor": rows[_RECOVERY_CANDIDATE_LIMIT - 1]["_id"] if truncated else None}
+
+    return await _with_active_connector(db, company_id=company_id, connector_id=connector_id,
+                                        device_token=device_token, operation=execute)
+
+
 async def authenticated_report_unverified(db, *, device_token, company_id, connector_id, obligation_kind,
                                           obligation_id, transaction_id, report):
     async def execute(session):
