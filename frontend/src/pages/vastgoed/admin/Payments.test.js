@@ -63,7 +63,6 @@ test.each([['pin', true], ['contant', false]])('approval warns about unconfirmed
   try {
     await act(async () => root.render(<ApprovePaymentSheet
       payment={{ id: 'pending', tenant_name: 'Bo', amount: 25, currency: 'SRD', method,
-        pos_terminal_operation_id: method === 'pin' ? 'txn-123' : undefined,
         note: method === 'pin' ? 'Terminalmelding is niet onafhankelijk geverifieerd.' : undefined }}
       onCancel={() => {}} onApproved={() => {}} />));
     const alert = host.querySelector('[data-testid="approve-pin-warning"]');
@@ -73,7 +72,6 @@ test.each([['pin', true], ['contant', false]])('approval warns about unconfirmed
       expect(alert.textContent).toContain('voordat u goedkeurt');
       expect(host.querySelector('[data-testid="approve-payment-note"]').textContent)
         .toContain('niet onafhankelijk geverifieerd');
-      expect(host.textContent).toContain('txn-123');
     }
   } finally {
     await act(async () => root.unmount());

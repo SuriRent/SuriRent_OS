@@ -122,7 +122,6 @@ function PendingPaymentCard({ p, onApprove }) {
         </div>
         <p className="text-slate-500 font-semibold truncate text-[11px] mt-0.5">
           Door <span className="text-slate-700 font-bold">{p.kiosk_employee_name || 'Kiosk'}</span> · {METHOD_LABELS[p.method] || p.method}
-          {p.pos_terminal_operation_id && ` · POS ${p.pos_terminal_operation_id}`}
         </p>
         <p className="font-black text-amber-700 tracking-tight mt-0.5 text-[15px]">
           {p.currency} {fmtAmountWhole(p.amount)}
@@ -186,9 +185,6 @@ export function ApprovePaymentSheet({ payment, onCancel, onApproved, modalClassN
           <DetailRow label="Bedrag" value={<span className="font-bold text-slate-900">{payment.currency} {fmtAmountWhole(payment.amount)}</span>} />
           <DetailRow label="Methode" value={METHOD_LABELS[payment.method] || payment.method} />
           <DetailRow label="Ontvangen door" value={payment.received_by || payment.kiosk_employee_name || '—'} />
-          {payment.pos_terminal_operation_id && (
-            <DetailRow label="POS-transactiereferentie" value={payment.pos_terminal_operation_id} />
-          )}
           {payment.method === 'bank' && (
             <>
               <DetailRow label="Land"
