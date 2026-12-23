@@ -21,8 +21,6 @@ import {
   import PowerControl, { ApartmentPower } from './admin/PowerControl';
 import { api, formatError, fmtMoney, MONTHS_NL } from '../../lib/api';
 import { isUnconfirmedPin, unconfirmedPinLabel } from '../../lib/pin-payment';
-import PosInvoiceSnapshot from './PosInvoiceSnapshot';
-import PosConnectorStatus, { usePosConnectorPreference } from './PosConnectorStatus';
 import { useApiSWR } from '../../lib/swr';
 import { resolveLogoUrl } from '../../lib/branding';
 import { idOcrProviderLabel, postIdOcr } from '../../lib/idOcr';
@@ -337,10 +335,9 @@ function KioskSettingsMenu() {
   );
 }
 
-function HeaderLive({ connectorId }) {
+function HeaderLive() {
   const { isAdmin } = useContext(KioskThemeCtx);
-  return <KioskHeaderLiveButtons isAdmin={isAdmin} connectorIndicator={connectorId
-    ? <PosConnectorStatus key={connectorId} connectorId={connectorId} /> : null} />;
+  return <KioskHeaderLiveButtons isAdmin={isAdmin} />;
 }
 
 const STEP_TITLES = {
@@ -397,7 +394,6 @@ function DesktopKioskHeader({
   const logoUrl = compactBranding ? resolveLogoUrl(company?.branding?.logo_url || company?.logo_url) : '';
   const { isUi } = useContext(KioskThemeCtx);
   const { activeCompany } = useAuth();
-  const connectorId = usePosConnectorPreference(activeCompany?.id || company?.id);
   const [mobileViewport, setMobileViewport] = useState(() => window.innerWidth < 768);
   useEffect(() => {
     const update = () => setMobileViewport(window.innerWidth < 768);
@@ -475,13 +471,11 @@ function DesktopKioskHeader({
             </span>
           </button>
         )}
-        <HeaderLive connectorId={isUi && mobileViewport ? null : connectorId} />
+        <HeaderLive />
         <span className="hidden md:block w-px h-8 bg-white/40" />
         <KioskBell />
         <KioskEmployeePush />
         {isUi && <PrinterLamp className="md:!hidden !w-10 !h-10 !bg-white !text-[#1B2A5C] shadow-md" />}
-        {isUi && mobileViewport && connectorId && <PosConnectorStatus key={connectorId} connectorId={connectorId}
-          className="!w-10 !h-10 !bg-white !text-[#1B2A5C] shadow-md" />}
         <KioskSettingsMenu />
       </div>
     </div>
@@ -3561,26 +3555,11 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
   const [mopeOpen, setMopeOpen] = useState(false);
   const [uni5payMethod, setUni5PayMethod] = useState(null);
   const [customerInitiated, setCustomerInitiated] = useState(false);
-  const [posAuthorizationStarted, setPosAuthorizationStarted] = useState(false);
-  const [posPaymentOpen, setPosPaymentOpen] = useState(false);
-  const posAuthorizationStartedRef = useRef(false);
   const handledCommand = useRef(null);
   const { methods, loading: methodsLoading, error: methodsError, retry: retryMethods } = useKioskPaymentMethods(cur);
   const period = payload.period_month && payload.period_year
     ? `${MONTHS_NL[payload.period_month - 1]} ${payload.period_year}` : '';
   const description = payload.note || payload.category || 'Betaling';
-  const amountCents = typeof payload.amount === 'number' && Number.isFinite(payload.amount)
-    ? Math.round(payload.amount * 100) : null;
-  const expectedPosAmount = Number.isSafeInteger(amountCents) && amountCents > 0
-    && Math.abs(payload.amount * 100 - amountCents) < 0.000001 ? amountCents : null;
-  const invoiceSnapshot = typeof companyId === 'string' && typeof payload.tenant_id === 'string'
-    && Array.isArray(payload.invoice_ids) && payload.invoice_ids.length === 1
-    && typeof payload.invoice_ids[0] === 'string'
-    ? <PosInvoiceSnapshot key={`${companyId}:${payload.tenant_id}:${payload.invoice_ids[0]}`}
-        companyId={companyId} tenantId={payload.tenant_id} invoiceId={payload.invoice_ids[0]}
-        expectedAmountCents={expectedPosAmount} expectedCurrency={cur}
-        onAuthorizationStarted={() => { posAuthorizationStartedRef.current = true; setPosAuthorizationStarted(true); }} />
-    : null;
   const [pinChecking, setPinChecking] = useState(false);
   const [pinCheckError, setPinCheckError] = useState('');
   const pinCheckingRef = useRef(false);
@@ -3614,7 +3593,6 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
     }
   };
   const pick = (m) => {
-    if (posAuthorizationStartedRef.current) return;
     if (m.v !== 'contant') onPaymentView?.({ kind: 'loading', method: m.v });
     if (m.stripe) setStripeMethod(m.stripe);
     else if (m.v === 'mope') setMopeOpen(true);
@@ -3622,20 +3600,16 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
     else onConfirm({ ...payload, method: m.v });
   };
   const backFromMethod = () => {
-    if (posAuthorizationStartedRef.current && !window.confirm(
-      'De PIN-opdracht kan nog lopen of controle vereisen. Start geen andere betaling voor deze factuur. '
-      + 'Laat een beheerder eerst de terminal en de factuur controleren. Wilt u dit scherm toch verlaten?',
-    )) return;
     onBack();
   };
   useEffect(() => {
-    if (posAuthorizationStarted || !customerCommand || handledCommand.current === customerCommand.id || methodsLoading) return;
+    if (!customerCommand || handledCommand.current === customerCommand.id || methodsLoading) return;
     const method = methods.find((item) => item.v === customerCommand.method && item.v !== 'bank' && item.v !== 'pin');
     if (!method || stripeMethod || mopeOpen || uni5payMethod) return;
     handledCommand.current = customerCommand.id;
     setCustomerInitiated(true);
     pick(method);
-  }, [customerCommand, methodsLoading, methods, stripeMethod, mopeOpen, uni5payMethod, posAuthorizationStarted]);
+  }, [customerCommand, methodsLoading, methods, stripeMethod, mopeOpen, uni5payMethod]);
   const closePayment = (close) => {
     onPaymentView?.({
       kind: 'error', method: uni5payMethod ? `uni5pay_${uni5payMethod}` : mopeOpen ? 'mope' : stripeMethod === 'ideal' ? 'ideal' : 'creditcard',
@@ -3648,7 +3622,6 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
     const Icon = { contant: Banknote, creditcard: CreditCard, ideal: LandmarkIcon, mope: Wallet, uni5pay_qr: QrCode, uni5pay_link: Smartphone }[m.v];
     return (
       <button key={m.v} onClick={() => { setCustomerInitiated(false); pick(m); }} data-testid={`method-${m.v}`}
-        disabled={posAuthorizationStarted}
         className={posLayout ? 'kiosk-pos-method-card' : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] md:w-[calc(33.333%-0.7rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 hover:scale-[1.02] sm:hover:scale-[1.03] active:scale-[0.98] transition sm:aspect-[3/4] shadow-2xl'}>
         <div className={`w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 ${
           m.accent === 'red' ? 'bg-red-50 text-red-500' : m.accent === 'orange' ? 'bg-orange-50 text-[#FF5C00]' : m.accent === 'pink' ? 'bg-pink-50 text-[#CC0066]' : 'bg-emerald-50 text-emerald-500'
@@ -3726,21 +3699,16 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
               </div>
             </header>
             <div className="kiosk-pos-method-grid">{methodCards}{pinMethod}</div>
-            <div hidden={!posPaymentOpen && !posAuthorizationStarted}>{invoiceSnapshot}</div>
           </div>
         ) : (
           <div data-testid="kiosk-method-options" className="mx-auto flex min-h-full w-full max-w-6xl flex-wrap content-center justify-center gap-3 px-2 sm:gap-4">
             {methodCards}
             {pinMethod}
-            <div hidden={!posPaymentOpen && !posAuthorizationStarted}>{invoiceSnapshot}</div>
           </div>
         )}
       </div>
       {methodsLoading && <p className="p-3 text-sm text-slate-500">Betaalmethoden laden...</p>}
       {pinCheckError && <p role="alert" className="p-3 text-sm text-red-700">{pinCheckError}</p>}
-      {posAuthorizationStarted && <p role="status" className="p-3 text-sm text-slate-700">
-        De PIN-opdracht kan nog lopen of controle vereisen. Vraag een beheerder om hulp voordat u een andere betaling start.
-      </p>}
       {methodsError && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
         <p>Niet alle betaalmethoden konden worden geladen. {formatError(methodsError)}</p>
         <button type="button" onClick={retryMethods} className="mt-2 min-h-11 rounded-lg bg-white px-4 font-bold text-red-700">Betaalmethoden opnieuw ophalen</button>

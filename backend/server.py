@@ -1824,6 +1824,21 @@ app = FastAPI(title="Vastgoed Kiosk API", lifespan=lifespan)
 app.add_middleware(TrustedPosProxyMiddleware)
 
 @app.middleware("http")
+async def _disable_pos_connector_routes(request: Request, call_next):
+    path = request.url.path.lower()
+    if (
+        "/pos-live-connectors" in path
+        or "/pos-connectors" in path
+        or path.endswith("/pos-operation")
+        or path.endswith("/pos-operations")
+    ):
+        return JSONResponse(
+            status_code=410,
+            content={"detail": "De POS-connector is uitgeschakeld. Gebruik alleen handmatige PIN-meldingen."},
+        )
+    return await call_next(request)
+
+@app.middleware("http")
 async def _protect_budgetsms_callback_query(request: Request, call_next):
     if request.url.path == "/api/public/budgetsms/dlr":
         request.state.budgetsms_query = request.query_params
