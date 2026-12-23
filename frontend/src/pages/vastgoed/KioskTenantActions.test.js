@@ -136,6 +136,26 @@ test('lege factuurlijst geeft duidelijke instructies voor de juiste betaalstroom
   expect(el('pay-invoice-list').textContent).toContain('bedrag in voor de vooruitbetaling');
 });
 
+test.each([false, true])('deelbedrag blijft gekoppeld aan de gekozen factuur (posLayout=%s)', async (posLayout) => {
+  const onConfirm = jest.fn();
+  await act(async () => root.render(<PaySelect overview={overview} onBack={() => {}} onConfirm={onConfirm}
+    posLayout={posLayout} />));
+  await click('pay-inv-invoice-1');
+  await click('invoice-partial-toggle');
+  expect(el('payment-next-btn').disabled).toBe(true);
+  const prefix = posLayout ? 'kiosk-pos-key-' : 'mobile-key-';
+  await click(`${prefix}1`);
+  expect(el('payment-next-btn').disabled).toBe(false);
+  await click('payment-next-btn');
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
+    amount: 1, currency: 'SRD', tenant_id: 'tenant-1', invoice_ids: ['invoice-1'],
+  }));
+  await click(`${prefix}0`);
+  await click(`${prefix}0`);
+  await click(`${prefix}0`);
+  expect(el('payment-next-btn').disabled).toBe(true);
+});
+
 test('factuurselectie en handmatig bedrag blijven bewaard bij terugkeer uit de betaalmethode', async () => {
   function DraftHarness() {
     const [method, setMethod] = useState(false);

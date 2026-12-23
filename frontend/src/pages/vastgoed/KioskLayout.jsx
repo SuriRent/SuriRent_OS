@@ -2523,6 +2523,7 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
   // deze doorgeeft — huurder ziet direct het correcte bedrag en kan
   // desgewenst nog aanpassen.
   const [custom, setCustom] = useState(() => draftRef?.current?.custom ?? (prefillAdvance > 0 ? String(prefillAdvance.toFixed(2)) : ''));
+  const [partialInvoiceMode, setPartialInvoiceMode] = useState(() => draftRef?.current?.partialInvoiceMode ?? false);
   const [planInstallments, setPlanInstallments] = useState([]);
   const [planLoadStatus, setPlanLoadStatus] = useState('loading');
   const [planLoadError, setPlanLoadError] = useState('');
@@ -2537,8 +2538,8 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
   const [planSuccess, setPlanSuccess] = useState(null);  // {id, num_installments, total_amount}
   const [planMessage, setPlanMessage] = useState('');
   useEffect(() => {
-    if (draftRef) draftRef.current = { selected: [...selected], custom };
-  }, [selected, custom, draftRef]);
+    if (draftRef) draftRef.current = { selected: [...selected], custom, partialInvoiceMode };
+  }, [selected, custom, partialInvoiceMode, draftRef]);
 
   const loadPaymentPlans = useCallback((prefetched) => {
     const requestId = ++planRequestId.current;
@@ -2601,6 +2602,7 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
 
   const toggle = (id) => {
     setPlanMessage('');
+    setPartialInvoiceMode(false);
     setSelected((cur) => {
       const next = new Set(cur);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -2625,6 +2627,7 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
   const allSelected = allSelectableKeys.length > 0
     && allSelectableKeys.every((k) => selected.has(k));
   const selectAll = () => {
+    setPartialInvoiceMode(false);
     if (allSelected) setSelected(new Set());
     else setSelected(new Set(allSelectableKeys));
     setCustom('');
@@ -2666,9 +2669,14 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
   const selectedTotal = selectedPlainTotal + selectedPlanTotal + selectedInvTotal + selectedSynCurrent;
   const hasCustom = custom && parseFloat(custom) > 0;
   const activeAmount = hasCustom ? parseFloat(custom) : selectedTotal;
-  const canProceed = activeAmount > 0 && planLoadStatus === 'ready';
+  const partialAmountCents = Math.round(activeAmount * 100);
+  const partialInvoiceValid = partialInvoiceMode && hasCustom && selected.size === 1 && selectedInvItems.length === 1
+    && Number.isSafeInteger(partialAmountCents) && Math.abs(activeAmount * 100 - partialAmountCents) < 0.000001
+    && activeAmount <= selectedInvItems[0].outstanding;
+  const canProceed = activeAmount > 0 && planLoadStatus === 'ready' && (!partialInvoiceMode || partialInvoiceValid);
   const posSummaryItems = hasCustom
-    ? [{ key: 'custom', label: isAdvance ? 'Vooruitbetaling' : 'Handmatig bedrag', amount: activeAmount }]
+    ? [{ key: 'custom', label: partialInvoiceMode ? 'Deelbetaling geselecteerde factuur'
+      : isAdvance ? 'Vooruitbetaling' : 'Handmatig bedrag', amount: activeAmount }]
     : [
       ...selectedInvItems.map((inv) => ({
         key: invItemKey(inv),
@@ -2720,11 +2728,21 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
     if (k === 'DEL') setCustom((c) => c.slice(0, -1));
     else if (k === '.') setCustom((c) => c.includes('.') ? c : c + '.');
     else setCustom((c) => c + k);
-    setSelected(new Set());
+    if (!partialInvoiceMode) setSelected(new Set());
   };
 
   const handleNext = () => {
     if (!canProceed) return;
+    if (partialInvoiceMode) {
+      const invoice = selectedInvItems[0];
+      onConfirm({
+        tenant_id: tenant.id, apartment_id: apt.id, amount: activeAmount, currency: cur,
+        category: 'huur', method: 'contant', period_month: invoice.period_month || null,
+        period_year: invoice.period_year || null, note: `Gedeeltelijke betaling — ${fmt(activeAmount)}`,
+        plan_items: [], plain_amount: activeAmount, invoice_ids: [invoice.id],
+      });
+      return;
+    }
     // Vooruitbetaling: huurder heeft (bijna) niets openstaand maar betaalt
     // vooruit. We willen nu weten VOOR WELKE MAAND en direct verrekenen met
     // die factuur zodat het saldo van die maand meteen omlaag gaat.
@@ -2889,6 +2907,12 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
               <h3 className="text-base sm:text-lg font-black text-slate-900 truncate">{tenant.name}</h3>
               <p className="text-xs text-slate-500">Appt. {apt.number}</p>
             </div>
+            {selected.size === 1 && selectedInvItems.length === 1 && !isAdvance && <button type="button"
+              data-testid="invoice-partial-toggle" onClick={() => { setPartialInvoiceMode(!partialInvoiceMode); setCustom(''); }}
+              className="mb-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">
+              {partialInvoiceMode ? 'Volledig factuurbedrag kiezen' : 'Deelbedrag voor deze factuur invoeren'}
+            </button>}
+            {partialInvoiceMode && <p className="text-sm text-slate-700">Voer een bedrag in tot {fmt(selectedInvTotal)} voor de geselecteerde factuur.</p>}
           </div>
           {(enabled.length > 1 || planInstallments.length > 0) && (
             <button onClick={selectAll} data-testid="pay-select-all"
@@ -3237,7 +3261,7 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
               <input value={custom} onChange={(event) => {
                 const [whole, ...fraction] = event.target.value.replace(/[^\d.]/g, '').split('.');
                 setCustom(fraction.length ? `${whole}.${fraction.join('')}` : whole);
-                setSelected(new Set());
+                if (!partialInvoiceMode) setSelected(new Set());
               }} inputMode="decimal" aria-label="Handmatig bedrag" data-testid="kiosk-pos-custom-amount" />
             </label>
             <div className="kiosk-pos-touch-keypad" aria-label="Bedrag invoeren">

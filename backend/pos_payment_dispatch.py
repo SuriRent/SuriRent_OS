@@ -363,8 +363,20 @@ async def reserve(db, *, company_id, obligation_kind, obligation_id, connector_i
         raise HTTPException(409, "Deze betalingsreferentie vereist controle. Start geen nieuwe betaling.") from None
 
 
+def operation_matches_invoice_balance(operation, balance):
+    amount = operation.get("amount_cents")
+    original_balance = operation.get("invoice_balance_cents", amount)
+    return (
+        isinstance(amount, int) and not isinstance(amount, bool) and 0 < amount <= _MAX_SAFE_INTEGER
+        and isinstance(original_balance, int) and not isinstance(original_balance, bool)
+        and amount <= original_balance <= _MAX_SAFE_INTEGER and original_balance == balance["amount_cents"]
+        and operation.get("currency") == balance["currency"]
+    )
+
+
 async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, connector_id,
-                                      expected_amount_cents=None, expected_currency=None, authorization_id=None):
+                                      expected_amount_cents=None, expected_currency=None, authorization_id=None,
+                                      expected_balance_cents=None):
     """Reserve an invoice, optionally recording a separate, explicit payment authorization."""
     if not all(_identifier(value) for value in (company_id, tenant_id, invoice_id, connector_id)):
         raise HTTPException(400, "De factuur- of connectorreferentie is ongeldig.")
@@ -381,6 +393,11 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
     ):
         raise HTTPException(400, "De betaalautorisatie is ongeldig.")
     authorized = authorization_id is not None
+    if expected_balance_cents is not None and (
+        not authorized or isinstance(expected_balance_cents, bool) or not isinstance(expected_balance_cents, int)
+        or not 0 < expected_balance_cents <= _MAX_SAFE_INTEGER or expected_amount_cents > expected_balance_cents
+    ):
+        raise HTTPException(400, "Het verwachte factuursaldo is ongeldig.")
     target_state = "authorized_queued" if authorized else "coordinated_not_dispatchable"
     key = _key(company_id, "invoice", invoice_id)
     generation = await ensure_guard(db, company_id=company_id, obligation_id=invoice_id)
@@ -430,7 +447,8 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
             db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
         )
         if expected_amount_cents is not None and (
-            balance["amount_cents"] != expected_amount_cents or balance["currency"] != expected_currency
+            balance["amount_cents"] != (expected_balance_cents if expected_balance_cents is not None else expected_amount_cents)
+            or balance["currency"] != expected_currency
         ):
             raise HTTPException(409, "Het factuursaldo is gewijzigd. Controleer het bedrag opnieuw.")
         if existing is not None:
@@ -450,10 +468,8 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
                     or not _identifier(existing.get("transaction_id"))
                     or not _identifier(reservation) or not reservation.startswith("pos-coordinated:")
                     or invoices[0].get("rent_checkout_reservation") != reservation
-                    or not isinstance(existing.get("amount_cents"), int)
-                    or isinstance(existing.get("amount_cents"), bool)
-                    or existing.get("amount_cents") != balance["amount_cents"]
-                    or existing.get("currency") != balance["currency"]):
+                    or (expected_amount_cents is not None and existing.get("amount_cents") != expected_amount_cents)
+                    or not operation_matches_invoice_balance(existing, balance)):
                 raise HTTPException(409, "Deze POS-reservering vereist controle. Start geen betaling.")
             conflicts = await _known_conflicts(
                 db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
@@ -476,11 +492,13 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
         operation = {
             "_id": key, "company_id": company_id, "tenant_id": tenant_id, "obligation_kind": "invoice",
             "obligation_id": invoice_id, "connector_id": connector_id, "mode": "live",
-            "transaction_id": str(uuid.uuid4()), "amount_cents": balance["amount_cents"], "currency": balance["currency"],
+            "transaction_id": str(uuid.uuid4()),
+            "amount_cents": expected_amount_cents if authorized else balance["amount_cents"], "currency": balance["currency"],
             "state": target_state, "created_at": created_at.isoformat(), "guard_generation": generation,
             "invoice_reservation": reservation,
         }
         if authorized:
+            operation["invoice_balance_cents"] = balance["amount_cents"]
             operation["authorization_id"] = authorization_id
             operation["authorization_expires_at"] = (created_at + timedelta(minutes=2)).isoformat()
         await collection.insert_one(operation, session=session)
@@ -577,9 +595,7 @@ async def cancel_coordinated_invoice(
         balance = await invoice_balance_snapshot(
             db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
         )
-        amount = operation.get("amount_cents")
-        if (not isinstance(amount, int) or isinstance(amount, bool) or amount != balance["amount_cents"]
-                or operation.get("currency") != balance["currency"]):
+        if not operation_matches_invoice_balance(operation, balance):
             raise HTTPException(409, "Het factuursaldo is gewijzigd en vereist controle.")
         released = await db.invoices.update_one(
             {"_id": invoices[0]["_id"], "rent_checkout_reservation": reservation},
@@ -679,7 +695,7 @@ async def dispatch(db, *, company_id, obligation_kind, obligation_id, connector_
             conflicts = await _known_conflicts(
                 db, company_id=company_id, tenant_id=tenant_id, invoice_id=obligation_id, session=active_session,
             )
-            if (balance["amount_cents"] != expected_amount_cents or balance["currency"] != expected_currency
+            if (not operation_matches_invoice_balance(authorized, balance)
                     or conflicts["online_checkout"] or conflicts["unconfirmed_payment"] or conflicts["provider_history"]
                     or not _authorization_valid(authorized)):
                 raise HTTPException(409, "De factuur of betaalautorisatie is gewijzigd. Start geen betaling.")
@@ -1066,9 +1082,7 @@ async def inspect_invoice_coordination(db, *, company_id, invoice_id):
             currency = operation.get("currency")
             if isinstance(amount, int) and not isinstance(amount, bool) and 0 < amount <= _MAX_SAFE_INTEGER \
                     and isinstance(currency, str) and currency in _CURRENCIES:
-                result["balance_matches_operation"] = (
-                    amount == balance["amount_cents"] and currency == balance["currency"]
-                )
+                result["balance_matches_operation"] = operation_matches_invoice_balance(operation, balance)
         provider_history = await _inspect_provider_history(
             db, company_id=company_id, tenant_id=tenant_id, session=session,
         )

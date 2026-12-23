@@ -26,6 +26,7 @@ def test_kiosk_invoice_snapshot_is_scoped_read_only_and_cannot_authorize_payment
         monkeypatch.setenv("ENABLE_POS_LIVE_CONNECTOR", "1")
         monkeypatch.setenv("POS_LIVE_CONNECTOR_COMPANY_ID", "company")
         monkeypatch.delenv("ENABLE_POS_LIVE_KIOSK_RESERVATION", raising=False)
+        monkeypatch.delenv("ENABLE_POS_LIVE_SINGLE_TRIAL", raising=False)
         for flag in ("ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
                      "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT"):
             monkeypatch.delenv(flag, raising=False)
@@ -78,6 +79,7 @@ def test_kiosk_invoice_snapshot_is_scoped_read_only_and_cannot_authorize_payment
                     "invoice_id": "invoice", "connector_id": connector_id, "amount_cents": 10015,
                     "currency": "SRD", "state": "snapshot_only", "dispatch_allowed": False,
                     "reservation_available": False, "authorization_available": False,
+                    "partial_authorization_available": False,
                     "warnings": {
                         "invoice_reservation": False, "rent_claim": False, "online_checkout": False,
                         "unconfirmed_payment": False, "provider_history": False,

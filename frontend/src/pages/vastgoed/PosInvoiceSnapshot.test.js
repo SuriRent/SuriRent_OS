@@ -422,7 +422,7 @@ test('authorizes a PIN command once after confirmation without claiming payment'
     expect(confirm.mock.calls[1][0]).toContain('echte betaling');
     expect(api.post).toHaveBeenLastCalledWith(`/kiosk/pos-live-connectors/${connector}/invoice-authorization`, {
       tenant_id: 'tenant', invoice_id: 'invoice', confirmation: 'authorize_terminal_payment',
-      authorization_id: uuid, expected_amount_cents: 10015, expected_currency: 'SRD',
+      authorization_id: uuid, expected_amount_cents: 10015, expected_balance_cents: 10015, expected_currency: 'SRD',
     }, { timeout: 10000 });
     expect(host.textContent).toContain('PIN-opdracht toegestaan');
     expect(host.textContent).toContain('geen bevestiging van betaling of boeking');
@@ -432,6 +432,50 @@ test('authorizes a PIN command once after confirmation without claiming payment'
     if (original) Object.defineProperty(window, 'crypto', original);
     else delete window.crypto;
   }
+});
+
+test('authorizes a partial amount against the separately confirmed invoice balance', async () => {
+  window.localStorage.setItem(key, connector);
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const uuid = '3b4cf0de-03f5-4cce-a3ec-e23359a4c02c';
+  const original = Object.getOwnPropertyDescriptor(window, 'crypto');
+  Object.defineProperty(window, 'crypto', { configurable: true, value: { randomUUID: () => uuid } });
+  try {
+    api.post.mockResolvedValueOnce({ data: { ...valid, authorization_available: true, partial_authorization_available: true } })
+      .mockResolvedValueOnce({ data: {
+        state: 'authorized_queued', connector_id: connector, invoice_id: 'invoice',
+        amount_cents: 100, currency: 'SRD', transaction_id: 'transaction-1',
+        authorization_expires_at: '2030-01-01T00:02:00Z',
+      } });
+    await act(async () => root.render(<PosInvoiceSnapshot companyId="company" tenantId="tenant" invoiceId="invoice"
+      expectedAmountCents={100} expectedCurrency="SRD" />));
+    await act(async () => host.querySelector('button').click());
+    await act(async () => host.querySelector('[data-testid="pos-authorize-invoice"]').click());
+    expect(window.confirm.mock.calls[0][0]).toContain('SRD 1,00');
+    expect(api.post.mock.calls[1][1]).toMatchObject({
+      expected_amount_cents: 100, expected_balance_cents: 10015, expected_currency: 'SRD',
+    });
+  } finally {
+    if (original) Object.defineProperty(window, 'crypto', original);
+    else delete window.crypto;
+  }
+});
+
+test.each([
+  [undefined, 100, 'SRD'],
+  [false, 100, 'SRD'],
+  [true, 200, 'SRD'],
+  [true, 100, 'USD'],
+])('does not offer an unavailable or out-of-scope partial PIN payment', async (enabled, amount, currency) => {
+  window.localStorage.setItem(key, connector);
+  api.post.mockResolvedValueOnce({ data: { ...valid, currency, authorization_available: true,
+    partial_authorization_available: enabled } });
+  await act(async () => root.render(<PosInvoiceSnapshot companyId="company" tenantId="tenant" invoiceId="invoice"
+    expectedAmountCents={amount} expectedCurrency={currency} />));
+  await act(async () => host.querySelector('button').click());
+  expect(host.querySelector('[data-testid="pos-authorize-invoice"]')).toBeNull();
+  expect(host.textContent).toContain('Deze PIN-deelbetaling is niet beschikbaar');
+  expect(api.post).toHaveBeenCalledTimes(1);
 });
 
 test('recovers an uncertain authorization after remount without sending it again', async () => {
@@ -550,15 +594,15 @@ test.each(['timeout', 'invalid', 'preference'])('does not retry an uncertain PIN
   }
 });
 
-test.each([[5000, 'SRD'], [10015, 'USD'], [null, 'SRD']])(
-  'does not offer PIN for a different selected amount or currency', async (amount, currency) => {
+test.each([[10016, 'SRD'], [10015, 'USD'], [null, 'SRD'], [0, 'SRD']])(
+  'does not offer PIN for an invalid amount or currency', async (amount, currency) => {
     window.localStorage.setItem(key, connector);
     api.post.mockResolvedValueOnce({ data: { ...valid, authorization_available: true } });
     await act(async () => root.render(<PosInvoiceSnapshot companyId="company" tenantId="tenant" invoiceId="invoice"
       expectedAmountCents={amount} expectedCurrency={currency} />));
     await act(async () => host.querySelector('button').click());
     expect(host.querySelector('[data-testid="pos-authorize-invoice"]')).toBeNull();
-    expect(host.textContent).toContain('volledige openstaande factuursaldo');
+    expect(host.textContent).toContain('niet hoger dan het openstaande factuursaldo');
     expect(api.post).toHaveBeenCalledTimes(1);
   },
 );

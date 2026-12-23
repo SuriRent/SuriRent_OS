@@ -116,7 +116,7 @@ const registration = createLiveConnectorRegistration({
   credentialFile: process.env.POS_TEST_CREDENTIAL_FILE, safeStorage,
 });
 const payment = {
-  transactionId: process.env.POS_TEST_TRANSACTION, amountCents: 1025, currency: 'SRD',
+  transactionId: process.env.POS_TEST_TRANSACTION, amountCents: Number(process.env.POS_TEST_AMOUNT_CENTS || 1025), currency: 'SRD',
   companyId: 'company', connectorId: process.env.POS_TEST_ID, obligationKind: 'invoice',
   obligationId: process.env.POS_TEST_OBLIGATION || 'invoice-1',
   terminalEndpoint: 'http://192.168.10.20:8080',
@@ -137,7 +137,57 @@ const payment = {
     await assert.rejects(registration.listRecoveryCandidates(), /niet bevestigd/);
     return;
   }
-  if (['kiosk-success', 'kiosk-timeout'].includes(process.env.POS_TEST_ACTION)) {
+  if (process.env.POS_TEST_ACTION === 'kiosk-history-lost-blocked') {
+    let executed = 0;
+    const queued = await registration.nextAuthorization();
+    assert.equal(queued.blocked, false);
+    assert.ok(queued.operation);
+    const processor = createLivePaymentProcessor({
+      registration,
+      presence: { status: () => ({ phase: 'connected' }), matchesIdentity: id => id === payment.connectorId },
+      singleTrialGuard: require(process.env.POS_TEST_TRIAL_MODULE).createSingleTrialGuard({
+        directory: process.env.POS_TEST_TRIAL_DIRECTORY,
+      }),
+      executePayment: async () => { executed++; },
+    });
+    await assert.rejects(processor.start(), /handmatige controle/);
+    assert.equal(executed, 0);
+    await processor.stop();
+    return;
+  }
+  if (process.env.POS_TEST_ACTION === 'kiosk-restart-blocked') {
+    let executed = 0;
+    let tick;
+    const presence = {
+      status: () => ({ phase: 'connected' }),
+      matchesIdentity: id => id === payment.connectorId,
+    };
+    const processor = createLivePaymentProcessor({
+      registration, presence,
+      ...(process.env.POS_TEST_SINGLE_TRIAL === '1' ? {
+        singleTrialGuard: require(process.env.POS_TEST_TRIAL_MODULE).createSingleTrialGuard({
+          directory: process.env.POS_TEST_TRIAL_DIRECTORY,
+        }),
+      } : {}),
+      executePayment: async () => { executed++; },
+      setTimer: callback => { tick = callback; return 1; }, clearTimer: () => {},
+    });
+    if (process.env.POS_TEST_SINGLE_TRIAL === '1') {
+      await assert.rejects(processor.start(), /handmatige controle/);
+    } else {
+      await processor.start();
+      tick();
+      for (let i = 0; i < 500 && processor.status().phase === 'waiting'; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(processor.status().phase, 'review');
+    }
+    assert.equal(executed, 0);
+    await processor.stop();
+    assert.deepEqual(await registration.nextAuthorization(), { blocked: true, operation: null });
+    return;
+  }
+  if (['kiosk-success', 'kiosk-timeout', 'kiosk-partial'].includes(process.env.POS_TEST_ACTION)) {
     let calls = 0;
     let tick;
     let finish;
@@ -158,15 +208,24 @@ const payment = {
         request: async request => {
           calls++;
           assert.equal(request.method, 'POST');
+          const body = JSON.parse(request.body);
+          assert.equal(body.transaction_id, payment.transactionId);
+          assert.equal(body.amount, payment.amountCents / 100);
+          assert.equal(body.currency, payment.currency);
           if (process.env.POS_TEST_ACTION === 'kiosk-timeout') throw new Error('simulated timeout');
           return { statusCode: 200, body: {
-            transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0', amount: 1025,
+            transaction_id: payment.transactionId, status: 'SUCCESS', rsp_code: '0', amount: payment.amountCents,
           } };
         },
       }),
     });
     const processor = createLivePaymentProcessor({
       registration, presence,
+      ...(process.env.POS_TEST_SINGLE_TRIAL === '1' ? {
+        singleTrialGuard: require(process.env.POS_TEST_TRIAL_MODULE).createSingleTrialGuard({
+          directory: process.env.POS_TEST_TRIAL_DIRECTORY,
+        }),
+      } : {}),
       executePayment: async operation => {
         try {
           const result = await executor(operation);
@@ -529,7 +588,7 @@ def test_node_connector_and_server_exchange_only_simulation_jobs(monkeypatch, tm
     asyncio.run(scenario())
 
 
-def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeypatch, tmp_path):
+def test_node_connector_and_kiosk_over_local_https_require_manual_booking(monkeypatch, tmp_path):
     mongo_url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
     if not mongo_url:
         pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
@@ -548,6 +607,7 @@ def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeyp
         os.environ.setdefault("DB_NAME", "test_unused_pos_status_node")
         os.environ.setdefault("JWT_SECRET", "test-only-pos-status-node-secret")
         import server
+        from routes import _deps
         import pos_connector_registry as registry
         import pos_payment_dispatch as dispatch
 
@@ -572,6 +632,7 @@ def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeyp
         db_name = f"surirent_pos_status_node_{uuid.uuid4().hex}"
         db = client[db_name]
         monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(_deps, "db", db)
         monkeypatch.setenv("ENABLE_POS_LIVE_CONNECTOR", "1")
         monkeypatch.setenv("POS_LIVE_CONNECTOR_COMPANY_ID", "company")
         monkeypatch.setenv("ENABLE_POS_LIVE_OPERATION_INSPECTION", "1")
@@ -589,7 +650,7 @@ def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeyp
             server.app, log_level="error", lifespan="off", ssl_certfile=str(cert_path), ssl_keyfile=str(key_path),
         ))
         task = asyncio.create_task(runner.serve(sockets=[listener]))
-        desktop = Path(__file__).resolve().parents[2] / "desktop"
+        desktop = Path(os.environ.get("POS_TEST_DESKTOP_ASAR", Path(__file__).resolve().parents[2] / "desktop"))
         env = {
             **os.environ,
             "POS_TEST_REGISTRATION_MODULE": str(desktop / "pos-connector-registration.js"),
@@ -615,7 +676,7 @@ def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeyp
             if not trust_cert:
                 child_env.pop("NODE_EXTRA_CA_CERTS", None)
             process = await asyncio.create_subprocess_exec(
-                "node", "-e", NODE_LIVE_STATUS_RUNNER, env=child_env,
+                os.environ.get("POS_TEST_NODE_EXECUTABLE", "node"), "-e", NODE_LIVE_STATUS_RUNNER, env=child_env,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
             try:
@@ -791,7 +852,9 @@ def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeyp
             for flag in ("ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
                          "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT"):
                 monkeypatch.setenv(flag, "1")
-            for outcome in ("success", "timeout"):
+            single_trial = os.environ.get("POS_TEST_SINGLE_TRIAL") == "1"
+            for outcome in (("timeout", "partial") if single_trial else ("success", "timeout", "partial")):
+                payment_cents = 100 if outcome == "partial" or single_trial else 1025
                 tenant_id, invoice_id = f"kiosk-{outcome}", f"invoice-{outcome}"
                 await db.tenants.insert_one({"id": tenant_id, "company_id": "company"})
                 await db.invoices.insert_one({
@@ -804,19 +867,71 @@ def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeyp
                     POS_TEST_CREDENTIAL_FILE=str(tmp_path / f"connector-{outcome}.bin"),
                     POS_TEST_JOURNAL=str(tmp_path / f"journal-{outcome}"),
                     POS_TEST_OBLIGATION=invoice_id,
+                    POS_TEST_AMOUNT_CENTS=str(payment_cents),
                 )
+                if single_trial:
+                    trial_directory = tmp_path / f"trial-{outcome}"
+                    trial_directory.mkdir()
+                    env.update(
+                        POS_TEST_TRIAL_MODULE=str(desktop / "pos-single-trial.js"),
+                        POS_TEST_TRIAL_DIRECTORY=str(trial_directory),
+                    )
                 await run_node("enroll")
                 kiosk_path = f"/api/kiosk/pos-live-connectors/{new_connector['id']}"
                 body = {"tenant_id": tenant_id, "invoice_id": invoice_id}
+                monkeypatch.setenv("POS_LIVE_SINGLE_TRIAL_COMPANY_ID", "company")
+                monkeypatch.setenv("POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID", new_connector["id"])
+                monkeypatch.setenv("POS_LIVE_SINGLE_TRIAL_INVOICE_ID", invoice_id)
+                monkeypatch.delenv("ENABLE_POS_LIVE_SINGLE_TRIAL", raising=False)
                 async with AsyncClient(transport=ASGITransport(app=server.app), base_url="https://test") as api:
                     snapshot = await api.post(f"{kiosk_path}/invoice-snapshot", json=body, headers=kiosk_headers)
                     assert snapshot.status_code == 200 and snapshot.json()["amount_cents"] == 1025
+                    assert snapshot.json()["partial_authorization_available"] is False
+                    partial = {
+                        **body, "confirmation": "authorize_terminal_payment", "authorization_id": str(uuid.uuid4()),
+                        "expected_amount_cents": 100, "expected_balance_cents": 1025, "expected_currency": "SRD",
+                    }
+                    denied = await api.post(f"{kiosk_path}/invoice-authorization", json=partial, headers=kiosk_headers)
+                    assert denied.status_code == 403
+                    monkeypatch.setenv("ENABLE_POS_LIVE_SINGLE_TRIAL", "1")
+                    snapshot = await api.post(f"{kiosk_path}/invoice-snapshot", json=body, headers=kiosk_headers)
+                    assert snapshot.json()["partial_authorization_available"] is True
+                    for field in ("POS_LIVE_SINGLE_TRIAL_COMPANY_ID", "POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID",
+                                  "POS_LIVE_SINGLE_TRIAL_INVOICE_ID"):
+                        original = os.environ[field]
+                        monkeypatch.setenv(field, "different")
+                        denied = await api.post(f"{kiosk_path}/invoice-authorization", json=partial, headers=kiosk_headers)
+                        assert denied.status_code == 403
+                        monkeypatch.setenv(field, original)
+                    for override in ({"expected_amount_cents": 200}, {"expected_currency": "USD"},
+                                     {"invoice_id": "different"}):
+                        denied = await api.post(f"{kiosk_path}/invoice-authorization",
+                                                json={**partial, **override}, headers=kiosk_headers)
+                        assert denied.status_code == 403
+                    for forged in ({**partial, "expected_balance_cents": 100},
+                                   {key: value for key, value in partial.items() if key != "expected_balance_cents"}):
+                        denied = await api.post(f"{kiosk_path}/invoice-authorization", json=forged, headers=kiosk_headers)
+                        assert denied.status_code == 409
+                    assert await db.pos_terminal_operations.count_documents({"obligation_id": invoice_id}) == 0
+                    if outcome == "partial":
+                        for amount, balance, expected_status in ((1026, 1025, 400), (100, 1024, 409)):
+                            rejected = await api.post(f"{kiosk_path}/invoice-authorization", headers=kiosk_headers, json={
+                                **body, "confirmation": "authorize_terminal_payment",
+                                "authorization_id": str(uuid.uuid4()), "expected_amount_cents": amount,
+                                "expected_balance_cents": balance, "expected_currency": "SRD",
+                            })
+                            assert rejected.status_code == expected_status
+                            assert await db.pos_terminal_operations.count_documents({"obligation_id": invoice_id}) == 0
+                            assert await db.payments.count_documents({"tenant_id": tenant_id}) == 0
+                    if payment_cents == 1025:
+                        monkeypatch.delenv("ENABLE_POS_LIVE_SINGLE_TRIAL")
                     authorized = await api.post(f"{kiosk_path}/invoice-authorization", headers=kiosk_headers, json={
                         **body, "confirmation": "authorize_terminal_payment", "authorization_id": str(uuid.uuid4()),
-                        "expected_amount_cents": 1025, "expected_currency": "SRD",
+                        "expected_amount_cents": payment_cents, "expected_balance_cents": 1025, "expected_currency": "SRD",
                     })
                     assert authorized.status_code == 200, authorized.text
                     assert authorized.json()["state"] == "authorized_queued"
+                    assert authorized.json()["amount_cents"] == payment_cents
                     env["POS_TEST_TRANSACTION"] = authorized.json()["transaction_id"]
                     status_body = {**body, "transaction_id": env["POS_TEST_TRANSACTION"]}
                     waiting = await api.post(f"{kiosk_path}/invoice-authorization-status",
@@ -826,20 +941,96 @@ def test_node_connector_and_kiosk_over_local_https_do_not_book_a_payment(monkeyp
                     status = await api.post(f"{kiosk_path}/invoice-authorization-status",
                                             json=status_body, headers=kiosk_headers)
                     assert status.status_code == 200 and status.json()["status"] == "review"
+                    if outcome in ("partial", "timeout"):
+                        await run_node("kiosk-restart-blocked")
                     repeated = await api.post(f"{kiosk_path}/invoice-authorization", headers=kiosk_headers, json={
                         **body, "confirmation": "authorize_terminal_payment", "authorization_id": str(uuid.uuid4()),
-                        "expected_amount_cents": 1025, "expected_currency": "SRD",
+                        "expected_amount_cents": payment_cents, "expected_balance_cents": 1025, "expected_currency": "SRD",
                     })
                     assert repeated.status_code == 409
                 stored = await db.pos_terminal_operations.find_one({"transaction_id": env["POS_TEST_TRANSACTION"]})
                 assert stored["state"] == "review"
-                assert stored["terminal_report"] == ("unverified_terminal_success" if outcome == "success" else "review")
+                assert stored["terminal_report"] == ("review" if outcome == "timeout" else "unverified_terminal_success")
+                assert stored["amount_cents"] == payment_cents
+                assert stored["invoice_balance_cents"] == 1025
                 assert (await db.invoices.find_one({"id": invoice_id}))["paid_amount"] == 0
-                payments = await db.payments.find({}).to_list(None)
-                assert len(payments) == 1
-                assert payments[0]["status"] == "pending_approval"
-                assert payments[0]["tenant_id"] == "kiosk-success"
-                assert payments[0]["invoice_ids"] == ["invoice-success"]
+                payments = await db.payments.find({"tenant_id": tenant_id}).to_list(None)
+                assert len(payments) == (0 if outcome == "timeout" else 1)
+                if payments:
+                    assert payments[0]["status"] == "pending_approval"
+                    assert payments[0]["amount"] == payment_cents / 100
+                    assert payments[0]["invoice_ids"] == [invoice_id]
+                if outcome == "partial":
+                    if single_trial:
+                        await db.tenants.insert_one({"id": "other-trial-tenant", "company_id": "company"})
+                        await db.invoices.insert_one({
+                            "id": "other-trial-invoice", "company_id": "company", "tenant_id": "other-trial-tenant",
+                            "amount_due": 10.25, "paid_amount": 0, "currency": "SRD", "status": "open",
+                        })
+                        other = await dispatch.reserve_coordinated_invoice(
+                            db, company_id="company", tenant_id="other-trial-tenant", invoice_id="other-trial-invoice",
+                            connector_id=new_connector["id"], expected_amount_cents=100, expected_balance_cents=1025,
+                            expected_currency="SRD", authorization_id=str(uuid.uuid4()),
+                        )
+                        await db.pos_terminal_operations.delete_one({"_id": stored["_id"]})
+                        await run_node("kiosk-history-lost-blocked")
+                        await db.pos_terminal_operations.insert_one(stored)
+                        await db.pos_terminal_operations.delete_one({"transaction_id": other["transaction_id"]})
+                    async with AsyncClient(transport=ASGITransport(app=server.app), base_url="https://test") as api:
+                        approval_path = f"/api/payments/{payments[0]['id']}/approve"
+                        missing_signature = await api.post(approval_path, json={"signature_data_url": ""})
+                        assert missing_signature.status_code == 400
+                        signature = {"signature_data_url": "data:image/png;base64,dGVzdA=="}
+                        for field, altered in (("amount", 2), ("currency", "USD"),
+                                               ("pos_terminal_operation_id", "other-transaction")):
+                            await db.payments.update_one({"id": payments[0]["id"]}, {"$set": {field: altered}})
+                            rejected = await api.post(approval_path, json=signature)
+                            assert rejected.status_code == 409, (field, rejected.text)
+                            assert (await db.payments.find_one({"id": payments[0]["id"]}))["status"] == "pending_approval"
+                            assert (await db.invoices.find_one({"id": invoice_id}))["paid_amount"] == 0
+                            await db.payments.update_one(
+                                {"id": payments[0]["id"]}, {"$set": {field: payments[0][field]}},
+                            )
+                        await db.invoices.update_one({"id": invoice_id}, {"$set": {"paid_amount": 0.25}})
+                        rejected = await api.post(approval_path, json=signature)
+                        assert rejected.status_code == 409, rejected.text
+                        assert (await db.payments.find_one({"id": payments[0]["id"]}))["status"] == "pending_approval"
+                        await db.invoices.update_one({"id": invoice_id}, {"$set": {"paid_amount": 0}})
+
+                        await db.pos_terminal_operations.delete_one({"_id": stored["_id"]})
+                        rejected = await api.post(approval_path, json=signature)
+                        assert rejected.status_code == 409, rejected.text
+                        assert (await db.payments.find_one({"id": payments[0]["id"]}))["status"] == "pending_approval"
+                        assert (await db.invoices.find_one({"id": invoice_id}))["paid_amount"] == 0
+                        await db.pos_terminal_operations.insert_one(stored)
+
+                        await db.pos_terminal_operations.insert_one({
+                            "_id": "test-other-review", "company_id": "company", "tenant_id": tenant_id,
+                            "obligation_id": "other-invoice", "state": "review",
+                        })
+                        rejected = await api.post(approval_path, json=signature)
+                        assert rejected.status_code == 409, rejected.text
+                        assert (await db.payments.find_one({"id": payments[0]["id"]}))["status"] == "pending_approval"
+                        await db.pos_terminal_operations.delete_one({"_id": "test-other-review"})
+                        approved = await api.post(approval_path, json={
+                            "signature_data_url": "data:image/png;base64,dGVzdA==",
+                        })
+                        assert approved.status_code == 200, approved.text
+                        assert approved.json()["status"] == "approved"
+                        assert (await api.post(approval_path, json={
+                            "signature_data_url": "data:image/png;base64,dGVzdA==",
+                        })).status_code == 400
+                        assert (await api.post(f"{kiosk_path}/invoice-authorization", headers=kiosk_headers, json={
+                            **body, "confirmation": "authorize_terminal_payment", "authorization_id": str(uuid.uuid4()),
+                            "expected_amount_cents": 100, "expected_balance_cents": 925, "expected_currency": "SRD",
+                        })).status_code == 409
+                    invoice = await db.invoices.find_one({"id": invoice_id})
+                    assert invoice["paid_amount"] == 1
+                    assert invoice["amount_due"] - invoice["paid_amount"] == 9.25
+                    assert invoice["status"] != "paid"
+                    assert (await db.pos_terminal_operations.find_one({"_id": stored["_id"]}))["state"] == "review"
+                    await run_node("kiosk-restart-blocked")
+            assert await db.payments.count_documents({}) == (1 if single_trial else 2)
         finally:
             runner.should_exit = True
             await asyncio.wait_for(task, timeout=10)

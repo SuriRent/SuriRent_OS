@@ -17,6 +17,7 @@ module.exports = {
     'pos-live-presence.js',
     'pos-cloud-diagnostics.js',
     'pos-live-payment-processor.js',
+    'pos-single-trial.js',
     'pos-live-setup-ui.js',
     'pos-live-setup-navigation.js',
     'pos-live-setup.html',

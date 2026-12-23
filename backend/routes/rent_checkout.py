@@ -27,6 +27,7 @@ from mongo_transactions import transactions_available
 from . import _deps, company_mope as mope, company_stripe as cards, company_uni5pay as uni5pay
 from .online_rent_guard import (
     _archive_online_review,
+    _is_linked_pos_review,
     _online_rent_start_claim,
     _reject_coordinated_pos_operation,
     _reject_tenant_pos_history,
@@ -122,11 +123,14 @@ async def recover_cash_invoice_reservations(company_id: str, tenant_id: str, inv
             )
 
 
-async def cash_payment_reservations(body, company_id: str):
+async def cash_payment_reservations(body, company_id: str, *, review_payment=None):
     if body.method not in {"contant", "bank", "pin"} or body.category not in {"huur", "vooruitbetaling"}:
         return []
     await recover_cash_invoice_reservations(company_id, body.tenant_id, body.invoice_ids)
-    await _reject_coordinated_pos_operation(company_id, body.tenant_id, body.invoice_ids)
+    if review_payment is None:
+        await _reject_coordinated_pos_operation(company_id, body.tenant_id, body.invoice_ids)
+    else:
+        await _reject_coordinated_pos_operation(company_id, body.tenant_id, body.invoice_ids, review_payment=review_payment)
     query = {
         "company_id": company_id, "tenant_id": body.tenant_id,
         "rent_checkout_reservation": {"$exists": True, "$nin": [None, ""]},
@@ -194,14 +198,15 @@ def _cash_claimable(link: dict) -> bool:
 
 @asynccontextmanager
 async def _cash_checkout_claims(body, company_id: str, actor_id: str | None = None, *,
-                                record_only: bool = False, online_attempts: dict | None = None):
+                                record_only: bool = False, online_attempts: dict | None = None, review_payment=None):
     if body.method == "contant" and body.cash_request_id:
         existing = await _deps.db.payments.find_one({
             "company_id": company_id, "cash_request_id": body.cash_request_id,
         }, {"_id": 0, "id": 1})
         if existing:
             raise HTTPException(409, "Deze contante betaling is al geregistreerd of vereist controle. Registreer niet opnieuw.")
-    invoices = await cash_payment_reservations(body, company_id)
+    invoices = (await cash_payment_reservations(body, company_id) if review_payment is None
+                else await cash_payment_reservations(body, company_id, review_payment=review_payment))
     if not invoices:
         yield {}
         return
@@ -431,8 +436,50 @@ async def _archive_cash_review(company_id: str, tenant_id: str):
     return previous_id
 
 
+async def _validate_linked_pos_review(body, company_id, payment):
+    from direct_rent_attempts import _cents
+    from pos_invoice_quote import invoice_balance_snapshot
+    from pos_obligation_guard import inspect_guard
+    import pos_payment_dispatch
+
+    fields = ("id", "company_id", "tenant_id", "method", "category", "amount", "currency",
+              "invoice_ids", "status", "pos_terminal_operation_id")
+    current = await _deps.db.payments.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+        {"id": payment.get("id"), "company_id": company_id}, {"_id": 0},
+    )
+    if (not current or any(current.get(field) != payment.get(field) for field in fields)
+            or body.method != "pin" or body.category != "huur" or body.tenant_id != payment.get("tenant_id")
+            or body.invoice_ids != payment.get("invoice_ids") or body.currency != payment.get("currency")
+            or _cents(body.amount) != _cents(payment.get("amount"))
+            or not isinstance(body.invoice_ids, list) or len(body.invoice_ids) != 1):
+        raise HTTPException(409, "De PIN-controle is gewijzigd. Controleer de betaling handmatig.")
+    invoice_id = body.invoice_ids[0]
+    operation = await _deps.db.pos_terminal_operations.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+        {"_id": pos_payment_dispatch._key(company_id, "invoice", invoice_id)},
+    )
+    if not operation or not _is_linked_pos_review(operation, payment):
+        raise HTTPException(409, "De PIN-controle is niet eenduidig gekoppeld. Controleer de betaling handmatig.")
+    guard = await inspect_guard(
+        _deps.db, company_id=company_id, obligation_id=invoice_id,
+        expected_generation=operation.get("guard_generation"), session=None,
+    )
+    if guard != {"preparation_guard": "valid", "guard": "matches"}:
+        raise HTTPException(409, "De POS-beveiliging vereist controle.")
+    invoices = await _deps.db.invoices.with_options(read_preference=ReadPreference.PRIMARY).find(
+        {"id": invoice_id, "company_id": company_id, "tenant_id": body.tenant_id},
+        {"rent_checkout_reservation": 1},
+    ).limit(2).to_list(2)
+    if len(invoices) != 1 or "rent_checkout_reservation" in invoices[0]:
+        raise HTTPException(409, "De factuur is gewijzigd of wordt verwerkt. Controleer de betaling handmatig.")
+    balance = await invoice_balance_snapshot(
+        _deps.db, company_id=company_id, tenant_id=body.tenant_id, invoice_id=invoice_id,
+    )
+    if not pos_payment_dispatch.operation_matches_invoice_balance(operation, balance):
+        raise HTTPException(409, "Het factuursaldo is gewijzigd. Controleer de betaling handmatig.")
+
+
 @asynccontextmanager
-async def _cash_rent_tenant_claim(body, company_id: str):
+async def _cash_rent_tenant_claim(body, company_id: str, *, review_payment=None):
     # Offline rent registrations share the tenant guard used by POS preparation.
     if body.method not in {"contant", "bank", "pin"} or body.category not in {"huur", "vooruitbetaling"}:
         yield None
@@ -494,7 +541,11 @@ async def _cash_rent_tenant_claim(body, company_id: str):
         await release(require_match=False)
         raise
     try:
-        await _reject_tenant_pos_history(company_id, body.tenant_id)
+        if review_payment is not None:
+            await _validate_linked_pos_review(body, company_id, review_payment)
+            await _reject_tenant_pos_history(company_id, body.tenant_id, review_payment=review_payment)
+        else:
+            await _reject_tenant_pos_history(company_id, body.tenant_id)
         if manual:
             preparation = await _deps.db.pos_invoice_preparations.with_options(
                 read_preference=ReadPreference.PRIMARY,
@@ -529,10 +580,11 @@ async def _cash_rent_tenant_claim(body, company_id: str):
 
 @asynccontextmanager
 async def cash_payment_claims(body, company_id: str, actor_id: str | None = None, *,
-                              record_only: bool = False, online_attempts: dict | None = None):
-    async with _cash_rent_tenant_claim(body, company_id) as tenant_claim:
+                              record_only: bool = False, online_attempts: dict | None = None, review_payment=None):
+    async with _cash_rent_tenant_claim(body, company_id, review_payment=review_payment) as tenant_claim:
         async with _cash_checkout_claims(
             body, company_id, actor_id, record_only=record_only, online_attempts=online_attempts,
+            review_payment=review_payment,
         ) as existing:
             async with _cash_selected_invoice_claims(body, company_id, existing) as selected:
                 if tenant_claim is not None:

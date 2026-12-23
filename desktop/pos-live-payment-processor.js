@@ -1,11 +1,14 @@
 'use strict';
 
 function createLivePaymentProcessor({ registration, presence, executePayment, intervalMs = 5000,
-                                      setTimer = setTimeout, clearTimer = clearTimeout }) {
+                                      singleTrialGuard, setTimer = setTimeout, clearTimer = clearTimeout }) {
   if (!registration || typeof registration.localIdentity !== 'function'
       || typeof registration.nextAuthorization !== 'function'
       || !presence || typeof presence.status !== 'function' || typeof presence.matchesIdentity !== 'function'
-      || typeof executePayment !== 'function' || !Number.isInteger(intervalMs)
+      || typeof executePayment !== 'function'
+      || (singleTrialGuard !== undefined && (!singleTrialGuard || typeof singleTrialGuard.check !== 'function'
+        || typeof singleTrialGuard.claim !== 'function'))
+      || !Number.isInteger(intervalMs)
       || intervalMs < 1000 || intervalMs > 20000
       || typeof setTimer !== 'function' || typeof clearTimer !== 'function') {
     throw new Error('De verwerking van betaalopdrachten is niet beschikbaar.');
@@ -57,6 +60,21 @@ function createLivePaymentProcessor({ registration, presence, executePayment, in
           || !Number.isFinite(expiry) || expiry <= Date.now()) {
         throw new Error('De connectorverbinding of betaalautorisatie vereist controle.');
       }
+      if (singleTrialGuard) {
+        if (result.operation.amount_cents !== 100 || result.operation.currency !== 'SRD') {
+          throw new Error('Deze proefconnector accepteert uitsluitend één betaling van SRD 1.');
+        }
+        phase = 'processing';
+        await singleTrialGuard.claim();
+        if (current !== generation) return;
+        const currentIdentity = await registration.localIdentity();
+        if (current !== generation) return;
+        if (!currentIdentity || currentIdentity.incomplete !== false || currentIdentity.id !== connectorId
+            || presence.status().phase !== 'connected' || !presence.matchesIdentity(connectorId)
+            || expiry <= Date.now()) {
+          throw new Error('De proefregistratie vereist controle. Start geen nieuwe betaling.');
+        }
+      }
       phase = 'processing';
       await executePayment(result.operation);
       if (current === generation) phase = 'review';
@@ -77,6 +95,16 @@ function createLivePaymentProcessor({ registration, presence, executePayment, in
         throw new Error('Start eerst de cloudverbinding van deze connector.');
       }
       if (current !== generation) return;
+      if (singleTrialGuard) {
+        await singleTrialGuard.check();
+        if (current !== generation) return;
+        const currentIdentity = await registration.localIdentity();
+        if (current !== generation) return;
+        if (!currentIdentity || currentIdentity.incomplete !== false || currentIdentity.id !== identity.id
+            || presence.status().phase !== 'connected' || !presence.matchesIdentity(identity.id)) {
+          throw new Error('De connectorverbinding is gewijzigd tijdens de proefcontrole.');
+        }
+      }
       connectorId = identity.id;
       phase = 'waiting';
       schedule(current);

@@ -130,6 +130,7 @@ export default function PosInvoiceSnapshot({
           || !['SRD', 'USD', 'EUR'].includes(data.currency)
           || (data.reservation_available !== undefined && typeof data.reservation_available !== 'boolean')
           || (data.authorization_available !== undefined && typeof data.authorization_available !== 'boolean')
+          || (data.partial_authorization_available !== undefined && typeof data.partial_authorization_available !== 'boolean')
           || !warnings || typeof warnings !== 'object' || Array.isArray(warnings)
           || !['invoice_reservation', 'rent_claim', 'online_checkout', 'unconfirmed_payment', 'provider_history']
             .every(name => typeof warnings[name] === 'boolean')
@@ -217,9 +218,12 @@ export default function PosInvoiceSnapshot({
 
   async function authorize() {
     if (!connectorId || !snapshot?.authorization_available || inFlight.current || reservationStarted.current
-        || snapshot.amount_cents !== expectedAmountCents || snapshot.currency !== expectedCurrency
+        || !Number.isSafeInteger(expectedAmountCents) || expectedAmountCents <= 0
+        || expectedAmountCents > snapshot.amount_cents || snapshot.currency !== expectedCurrency
+        || (expectedAmountCents < snapshot.amount_cents && (
+          snapshot.partial_authorization_available !== true || expectedAmountCents !== 100 || expectedCurrency !== 'SRD'))
         || Object.keys(warningLabels).some(name => snapshot.warnings[name] !== false)) return;
-    const expectedAmount = snapshot.amount_cents;
+    const expectedAmount = expectedAmountCents;
     const paymentCurrency = snapshot.currency;
     const formattedAmount = `${paymentCurrency} ${Math.floor(expectedAmount / 100).toLocaleString('nl-NL')},${String(expectedAmount % 100).padStart(2, '0')}`;
     if (!window.confirm(
@@ -272,7 +276,8 @@ export default function PosInvoiceSnapshot({
     try {
       const { data } = await api.post(`/kiosk/pos-live-connectors/${connectorId}/invoice-authorization`, {
         tenant_id: tenantId, invoice_id: invoiceId, confirmation: 'authorize_terminal_payment',
-        authorization_id: authorizationId, expected_amount_cents: expectedAmount, expected_currency: paymentCurrency,
+        authorization_id: authorizationId, expected_amount_cents: expectedAmount,
+        expected_balance_cents: snapshot.amount_cents, expected_currency: paymentCurrency,
       }, { timeout: 10000 });
       if (!data || data.state !== 'authorized_queued' || data.connector_id !== connectorId
           || data.invoice_id !== invoiceId || data.amount_cents !== expectedAmount || data.currency !== paymentCurrency
@@ -412,10 +417,19 @@ export default function PosInvoiceSnapshot({
         </button>
       </div>}
     {snapshot?.authorization_available && !reservationStarted.current
-      && (snapshot.amount_cents !== expectedAmountCents || snapshot.currency !== expectedCurrency)
-      && <p className="mt-2">PIN is alleen beschikbaar als het gekozen bedrag en de valuta overeenkomen met het volledige openstaande factuursaldo.</p>}
+      && (!Number.isSafeInteger(expectedAmountCents) || expectedAmountCents <= 0
+        || expectedAmountCents > snapshot.amount_cents || snapshot.currency !== expectedCurrency)
+      && <p className="mt-2">Kies een bedrag groter dan nul en niet hoger dan het openstaande factuursaldo, in dezelfde valuta.</p>}
     {snapshot?.authorization_available && !reservationStarted.current
-      && snapshot.amount_cents === expectedAmountCents && snapshot.currency === expectedCurrency
+      && Number.isSafeInteger(expectedAmountCents) && expectedAmountCents > 0
+      && expectedAmountCents < snapshot.amount_cents && snapshot.currency === expectedCurrency
+      && (snapshot.partial_authorization_available !== true || expectedAmountCents !== 100 || expectedCurrency !== 'SRD')
+      && <p className="mt-2">Deze PIN-deelbetaling is niet beschikbaar. Er is geen betaalopdracht gestart.</p>}
+    {snapshot?.authorization_available && !reservationStarted.current
+      && Number.isSafeInteger(expectedAmountCents) && expectedAmountCents > 0
+      && expectedAmountCents <= snapshot.amount_cents && snapshot.currency === expectedCurrency
+      && (expectedAmountCents === snapshot.amount_cents
+        || (snapshot.partial_authorization_available === true && expectedAmountCents === 100 && expectedCurrency === 'SRD'))
       && Object.keys(warningLabels).every(name => snapshot.warnings[name] === false)
       && <div className="mt-2">
         <p>De opdracht kan een echte PIN-betaling starten. Een terminalmelding is geen betaalbewijs en wordt niet automatisch geboekt.</p>

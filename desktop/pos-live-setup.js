@@ -10,6 +10,7 @@ const { createLiveSetupController } = require('./pos-live-setup-controller');
 const { createLivePresence } = require('./pos-live-presence');
 const { createCloudDiagnostics } = require('./pos-cloud-diagnostics');
 const { createLivePaymentProcessor } = require('./pos-live-payment-processor');
+const { createSingleTrialGuard } = require('./pos-single-trial');
 const { createTerminalSettings } = require('./pos-terminal-settings');
 const { createTerminalPairingStore } = require('./pos-terminal-pairing-store');
 const { pairConfiguredTerminal } = require('./pos-live-terminal-pairing');
@@ -21,7 +22,11 @@ const { checkConfiguredTerminal } = require('./pos-terminal-http');
 const { checkConfiguredTerminalAuthentication } = require('./pos-live-terminal-auth-check');
 const { createBackgroundTray, installSafeQuit } = require('./pos-live-background');
 
-const environment = liveEnvironment(require('./package.json'));
+const metadata = require('./package.json');
+if (Object.hasOwn(metadata, 'posSingleTrial') && metadata.posSingleTrial !== true) {
+  throw new Error('De proefconnectorconfiguratie is ongeldig.');
+}
+const environment = liveEnvironment(metadata);
 app.setName(environment.name);
 if (process.platform === 'win32') app.setAppUserModelId(environment.appId);
 app.setPath('userData', path.join(app.getPath('appData'), environment.dataDirectory));
@@ -68,6 +73,8 @@ if (!app.requestSingleInstanceLock()) {
       } });
     paymentProcessor = createLivePaymentProcessor({
       registration, presence,
+      ...(metadata.posSingleTrial === true
+        ? { singleTrialGuard: createSingleTrialGuard({ directory: app.getPath('userData') }) } : {}),
       executePayment: createConfiguredPaymentExecutor({
         terminalSettings, terminalPairing, safeStorage, journalDirectory: recoveryOptions.journalDirectory,
         presence, registration, isClosing: () => quitting || !window,

@@ -14162,6 +14162,8 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
                                 ("tenant_id", "company_id", "method", "category", "amount", "currency", "invoice_ids",
                                  "invoice_id", "period_month", "period_year",
                                  "invoice_selection_source", "period_invoice_document_id")})
+            if expected.get("pos_terminal_operation_id") is not None:
+                claim_query["pos_terminal_operation_id"] = expected["pos_terminal_operation_id"]
         if via == "ocr":
             claim_query["method"] = "bank"
         elif via in ("notification", "automatic"):
@@ -14250,7 +14252,11 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
         body = PaymentIn(tenant_id=pending["tenant_id"], method=pending["method"],
                          amount=pending["amount"], currency=pending.get("currency") or "SRD",
                          category=pending["category"], invoice_ids=pending["invoice_ids"])
-        async with _rent_checkout_routes.cash_payment_claims(body, pending["company_id"], uid) as reservations:
+        review_payment = (pending if pending.get("pos_terminal_operation_id") and via is None
+                          and isinstance(signature, str) and signature.startswith("data:image/") else None)
+        async with _rent_checkout_routes.cash_payment_claims(
+            body, pending["company_id"], uid, review_payment=review_payment,
+        ) as reservations:
             return await approve(reservations, pending)
     if pending and pending.get("category") == "vooruitbetaling" and not pending.get("invoice_ids"):
         prepare_period = (
@@ -16209,7 +16215,17 @@ class PosLiveInvoiceAuthorizationIn(PosLiveInvoiceSnapshotIn):
     confirmation: Literal["authorize_terminal_payment"]
     authorization_id: str = Field(strict=True, pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
     expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
+    expected_balance_cents: int | None = Field(default=None, strict=True, gt=0, le=9007199254740991)
     expected_currency: Literal["SRD", "USD", "EUR"]
+
+
+def _pos_single_trial_available(company_id: str, connector_id: str, invoice_id: str) -> bool:
+    return (
+        os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
+        and bool(company_id) and os.environ.get("POS_LIVE_SINGLE_TRIAL_COMPANY_ID") == company_id
+        and bool(connector_id) and os.environ.get("POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID") == connector_id
+        and bool(invoice_id) and os.environ.get("POS_LIVE_SINGLE_TRIAL_INVOICE_ID") == invoice_id
+    )
 
 
 class PosLiveInvoiceAuthorizationStatusIn(PosLiveInvoiceSnapshotIn):
@@ -16463,6 +16479,7 @@ async def kiosk_pos_live_invoice_snapshot(
             "ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
             "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
         )),
+        "partial_authorization_available": _pos_single_trial_available(cid, connector_id, body.invoice_id),
     }
 
 
@@ -16503,10 +16520,15 @@ async def kiosk_pos_live_invoice_authorization(
         raise HTTPException(503, "Het autoriseren van kioskpinbetalingen is niet beschikbaar.")
     _pos_live_require_https(request)
     _pos_live_require_kiosk_origin(request)
+    if (body.expected_balance_cents is not None
+            and body.expected_amount_cents < body.expected_balance_cents
+            and (body.expected_amount_cents != 100 or body.expected_currency != "SRD"
+                 or not _pos_single_trial_available(cid, connector_id, body.invoice_id))):
+        raise HTTPException(403, "Deze PIN-deelbetaling is niet beschikbaar.")
     result = await pos_payment_dispatch.reserve_coordinated_invoice(
         db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
         expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
-        authorization_id=body.authorization_id,
+        authorization_id=body.authorization_id, expected_balance_cents=body.expected_balance_cents,
     )
     response.headers["Cache-Control"] = "no-store"
     return {
@@ -16775,7 +16797,7 @@ async def _record_pos_terminal_review_payment(*, company_id, connector_id, invoi
             balance = await invoice_balance_snapshot(
                 db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=active_session,
             )
-            if balance != {"invoice_id": invoice_id, "amount_cents": amount_cents, "currency": currency}:
+            if not pos_payment_dispatch.operation_matches_invoice_balance(operation, balance):
                 raise HTTPException(409, "Het factuursaldo is gewijzigd; controleer de terminalbon handmatig.")
 
             released = await db.invoices.update_one(

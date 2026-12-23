@@ -18,7 +18,39 @@ log = logging.getLogger("uvicorn.error")
 _DURABLE = WriteConcern(w="majority", j=True, wtimeout=5000)
 
 
-async def _reject_coordinated_pos_operation(company_id: str, tenant_id: str, invoice_ids=None):
+def _is_linked_pos_review(operation, payment):
+    from direct_rent_attempts import _cents
+
+    if not payment or payment.get("status") != "pending_approval" or payment.get("method") != "pin":
+        return False
+    invoice_ids = payment.get("invoice_ids")
+    if not isinstance(invoice_ids, list) or len(invoice_ids) != 1 or not valid_identifier(invoice_ids[0]):
+        return False
+    company_id, tenant_id, invoice_id = payment.get("company_id"), payment.get("tenant_id"), invoice_ids[0]
+    connector_id, transaction_id = operation.get("connector_id"), operation.get("transaction_id")
+    if not all(valid_identifier(value) for value in (company_id, tenant_id, connector_id, transaction_id)):
+        return False
+    expected_id = str(uuid.uuid5(
+        uuid.NAMESPACE_URL, f"surirent-pos-review:{company_id}:{connector_id}:{invoice_id}:{transaction_id}",
+    ))
+    amount = _cents(payment.get("amount"))
+    return (
+        operation.get("_id") == pos_payment_dispatch._key(company_id, "invoice", invoice_id)
+        and operation.get("company_id") == company_id and operation.get("tenant_id") == tenant_id
+        and operation.get("obligation_kind") == "invoice" and operation.get("obligation_id") == invoice_id
+        and operation.get("mode") == "live" and operation.get("state") == "review"
+        and operation.get("terminal_report") == "unverified_terminal_success"
+        and operation.get("manual_review_payment_id") == payment.get("id") == expected_id
+        and payment.get("pos_terminal_operation_id") == transaction_id
+        and payment.get("category") == "huur"
+        and payment.get("currency") == operation.get("currency")
+        and isinstance(amount, int) and not isinstance(amount, bool) and amount > 0
+        and isinstance(operation.get("amount_cents"), int) and not isinstance(operation.get("amount_cents"), bool)
+        and amount == operation["amount_cents"]
+    )
+
+
+async def _reject_coordinated_pos_operation(company_id: str, tenant_id: str, invoice_ids=None, *, review_payment=None):
     query = {
         "company_id": company_id, "tenant_id": tenant_id,
         "$or": [
@@ -28,14 +60,20 @@ async def _reject_coordinated_pos_operation(company_id: str, tenant_id: str, inv
     }
     if invoice_ids is not None:
         query["obligation_id"] = {"$in": invoice_ids}
-    operation = await _deps.db.pos_terminal_operations.with_options(read_preference=ReadPreference.PRIMARY).find_one(
-        query, {"_id": 1},
-    )
-    if operation is not None:
-        raise HTTPException(409, "Een POS-factuuropdracht vereist controle. Registreer of betaal niet opnieuw.")
+    if review_payment is None:
+        operation = await _deps.db.pos_terminal_operations.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+            query, {"_id": 1},
+        )
+        if operation is not None:
+            raise HTTPException(409, "Een POS-factuuropdracht vereist controle. Registreer of betaal niet opnieuw.")
+        return
+    operations = _deps.db.pos_terminal_operations.with_options(read_preference=ReadPreference.PRIMARY).find(query)
+    async for operation in operations:
+        if not _is_linked_pos_review(operation, review_payment):
+            raise HTTPException(409, "Een POS-factuuropdracht vereist controle. Registreer of betaal niet opnieuw.")
 
 
-async def _reject_tenant_pos_history(company_id: str, tenant_id: str, invoice_ids=None):
+async def _reject_tenant_pos_history(company_id: str, tenant_id: str, invoice_ids=None, *, review_payment=None):
     if invoice_ids is None:
         invoices = _deps.db.invoices.with_options(read_preference=ReadPreference.PRIMARY).find(
             {"company_id": company_id, "tenant_id": tenant_id}, {"_id": 0, "id": 1},
@@ -54,6 +92,8 @@ async def _reject_tenant_pos_history(company_id: str, tenant_id: str, invoice_id
         operation_query,
     )
     async for operation in operations:
+        if _is_linked_pos_review(operation, review_payment):
+            continue
         if not await pos_payment_dispatch.safely_cancelled_invoice_operation(
             _deps.db, operation=operation, company_id=company_id, tenant_id=tenant_id, invoice_ids=invoice_ids,
         ):

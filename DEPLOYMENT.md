@@ -42,6 +42,56 @@ the terminal receipt and provider record before approving it. If the result
 cannot be verified, leave it pending and investigate rather than retrying the
 payment.
 
+The local candidate is not approval to deploy. The server alone depends on the
+review operation remaining present to block further connector work; connector
+1.0.6 does not independently verify complete local history after restart. If
+operation history may have been lost or restored, stop and investigate rather
+than retrying.
+
+The separate `electron-builder.pos-trial.cjs` configuration enables a local
+single-attempt stop for the trial connector. It accepts only SRD 1, creates
+`single-srd1-trial.attempt` in its existing user-data directory before issuing
+the terminal request, and refuses another attempt or restart while that file
+exists. A failed or interrupted attempt also consumes the trial. It has no
+automatic reset or recovery; never remove, replace or restore the marker to
+retry. It is not tied to a specific invoice and does not limit the server, other
+devices, or an older connector. Lost or rolled-back local files, power-loss
+durability and pre-existing missing history remain unresolved risks.
+
+New kiosk PIN partial authorizations are disabled by default. In a separately
+approved test environment, the optional Compose overlay can pass
+`ENABLE_POS_LIVE_SINGLE_TRIAL=1` together with the exact nonempty
+`POS_LIVE_SINGLE_TRIAL_COMPANY_ID`, `POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID` and
+`POS_LIVE_SINGLE_TRIAL_INVOICE_ID`. Only that combination may authorize a
+partial amount, and only for SRD 1. The server verifies the complete invoice
+balance independently. Missing or mismatched settings deny partial
+authorization. These settings do not enable the other POS flags.
+
+This server restriction does not bind or stop other existing full-invoice or
+legacy payment paths, already queued work, another running connector, or
+configuration changes. It is not a durable one-attempt counter and cannot
+prove complete history. The local trial marker and the operating restrictions
+below remain necessary; do not assume they eliminate these risks.
+
+For the separately authorized single SRD 1 trial:
+
+1. Before deployment or payment, review the candidate and the history limitation.
+   Do not proceed if history completeness is uncertain. Choose one invoice and
+   operator, and confirm the invoice balance and currency independently.
+   Ensure no other queued authorization can be delivered to the connector.
+2. With separate payment approval, authorize SRD 1 once for that invoice.
+   Do not issue another payment while waiting, after an error, or after a restart.
+3. Stop after the result. Compare the terminal receipt, provider transaction and
+   administration for the same payment before manually approving its linked PIN
+   notification. If any evidence is missing or disagrees, leave it unapproved
+   and investigate; do not retry. Preserve connector credentials and journals.
+
+In an isolated test, deleting the simulated server review record caused the
+queue to offer another already-authorized invoice despite the unresolved
+earlier operation. A clear queue therefore does not prove complete history.
+The trial connector's local stop is not a safe recovery procedure after history
+loss; preserve its data and the terminal journals for manual investigation.
+
 The standard `docker-compose.yml` does not pass the experimental POS payment or
 recovery flags to the backend. A separately approved test environment may add
 `docker-compose.pos-experimental.yml` as a Compose override; all its flags
