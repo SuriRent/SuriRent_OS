@@ -7,8 +7,6 @@ from pathlib import Path
 os.environ["MONGO_URL"] = "mongodb://127.0.0.1:27150"
 os.environ["DB_NAME"] = "surirent_pos_local_lab"
 os.environ["JWT_SECRET"] = secrets.token_urlsafe(32)
-os.environ["ENABLE_POS_CONNECTOR"] = "1"
-os.environ["POS_CONNECTOR_COMPANY_ID"] = "fictief-proefbedrijf"
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse

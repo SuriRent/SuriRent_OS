@@ -14,11 +14,6 @@
     "test": "node --test",
     "build:windows": "node scripts/build-taskbar-helper.js && electron-builder --win nsis --x64 --publish never",
     "start:huurder": "electron tenant-main.js",
-    "start:pos-proef": "electron pos-simulation-app.js",
-    "start:pos-proeftuin": "electron pos-simulation-app.js --pos-lab",
-    "start:pos-instellen": "electron pos-live-setup.js",
-    "build:pos-instellen": "electron-builder --config electron-builder.pos-live.cjs --win nsis --x64 --publish never",
-    "build:pos-preview": "electron-builder --config electron-builder.pos-preview.cjs --win nsis --x64 --publish never",
     "build:huurder": "python assets/create-installer-art.py --tenant && electron-builder --config electron-builder.huurder.cjs --win nsis --x64 --publish never",
     "start:klantenscherm": "electron customer-display-main.js",
     "build:klantenscherm": "python assets/create-installer-art.py --customer-display && electron-builder --config electron-builder.klantenscherm.cjs --win nsis --x64 --publish never"
