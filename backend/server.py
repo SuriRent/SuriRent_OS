@@ -61,9 +61,6 @@ import cash_reconciliation
 import deposit_audit
 import payment_audit
 import direct_rent_attempts
-import pos_connector_registry
-import pos_payment_dispatch
-from pos_proxy_origin import TrustedPosProxyMiddleware
 
 # =====================================================================
 # Config
@@ -668,39 +665,6 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
          "amount_cents": 1, "currency": 1, "created_at": 1, "state": 1, "recorded_amount_cents": 1,
          "verification_state": 1, "transaction_id": 1, "unverified_paid_notification": 1},
     ).limit(101).to_list(101)
-    pos_preparations = []
-    pos_operations = []
-    if not user.get("staff") and user.get("role") in {"admin", "owner", "superadmin"}:
-        pos_preparations = await db.pos_invoice_preparations.find(
-            {"company_id": cid, "state": {"$ne": "cancelled_not_dispatchable"}},
-            {"_id": 1, "tenant_id": 1, "invoice_id": 1, "state": 1, "created_at": 1},
-        ).limit(101).to_list(101)
-        pos_operations = await db.pos_terminal_operations.find(
-            {"company_id": cid},
-            {"_id": 1, "mode": 1, "obligation_kind": 1, "obligation_id": 1,
-             "state": 1, "created_at": 1, "dispatched_at": 1, "amount_cents": 1, "currency": 1,
-             "allow_online_review": 1},
-        ).limit(101).to_list(101)
-    pos_invoice_ids = {
-        row["obligation_id"] for row in pos_operations[:100]
-        if row.get("obligation_kind") == "invoice" and isinstance(row.get("obligation_id"), str)
-        and 0 < len(row["obligation_id"]) <= 128 and "\x00" not in row["obligation_id"]
-    }
-    pos_invoice_matches = {}
-    if pos_invoice_ids:
-        matched_invoices = await db.invoices.find(
-            {"company_id": cid, "id": {"$in": list(pos_invoice_ids)}},
-            {"_id": 0, "id": 1, "invoice_number": 1, "tenant_id": 1},
-        ).limit(201).to_list(201)
-        if len(matched_invoices) <= 200:
-            for invoice in matched_invoices:
-                invoice_id = invoice.get("id")
-                if not isinstance(invoice_id, str) or invoice_id not in pos_invoice_ids:
-                    continue
-                if invoice_id in pos_invoice_matches:
-                    pos_invoice_matches[invoice_id] = None
-                else:
-                    pos_invoice_matches[invoice_id] = invoice
     plans = await db.payment_plans.find(
         {"company_id": cid, "$or": [
             {"payment_claim_state": "review"},
@@ -734,8 +698,7 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
                   if row.get("allocation_review_reason") == "advance_target_unallocated"
                   else "Online huurbetaling bevestigd terwijl een andere betaling dezelfde factuur gebruikt. Controleer beide betaalbewijzen en verwerk de factuurtoewijzing handmatig; SuriRent betaalt niet automatisch terug."
                   if row.get("allocation_review_reason") in {
-                      "rent_invoice_reserved_by_other_payment", "pos_payment_preparation_pending",
-                      "pos_payment_requires_review",
+                      "rent_invoice_reserved_by_other_payment",
                   }
                   else "Toewijzing aan facturen vereist controle.")
         item = {"kind": "betaling", "id": row["id"], "tenant_id": row.get("tenant_id"),
@@ -831,51 +794,6 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
             "amount_cents": row.get("amount_cents"), "currency": row.get("currency"),
             "recorded_amount_cents": row.get("recorded_amount_cents") if row.get("state") == "paid_unbooked" else None,
         })
-    for row in pos_preparations[:100]:
-        reason = ("Deze interne POS-voorbereiding kan zelf niet pinnen en blokkeert de factuur. "
-                  "Controleer andere betalingen voordat u opnieuw betaalt."
-                  if row.get("state") == "prepared_not_dispatchable"
-                  else "De status van deze POS-voorbereiding is onbekend en vereist controle.")
-        items.append({"kind": "pos-voorbereiding", "id": str(row["_id"]), "tenant_id": row.get("tenant_id"),
-                      "reference": f"Factuur {row['invoice_id']}" if row.get("invoice_id") else "Factuur onbekend",
-                      "reason": reason, "at": row.get("created_at")})
-    for row in pos_operations[:100]:
-        state = row.get("state") if row.get("mode") == "live" else None
-        if state == "queued":
-            reason = "Deze POS-opdracht wacht volgens de registratie op uitgifte. Controleer ook andere betalingen."
-        elif state == "coordinated_not_dispatchable":
-            reason = "Deze POS-factuuropdracht is gereserveerd maar kan niet worden uitgegeven. Controleer andere betalingen."
-        elif state == "cancelled_not_dispatchable":
-            reason = "Deze niet-uitgeefbare POS-factuuropdracht is intern geannuleerd; dit is geen betaalbevestiging."
-        elif state == "dispatched":
-            reason = "Deze POS-opdracht is uitgegeven; de uitkomst is onzeker. Controleer de pinautomaat en administratie."
-        elif state == "review":
-            reason = "Deze POS-opdracht vereist controle. Een eventuele terminalmelding is niet geverifieerd."
-        else:
-            reason = "De status van deze POS-opdracht is onbekend en vereist controle."
-        if row.get("allow_online_review") is True:
-            reason += (" Controleer ook bestaande online betaallinks bij de betaalprovider; "
-                       "een dubbele betaling is mogelijk en wordt niet automatisch terugbetaald.")
-        reference = (f"Opgegeven factuurreferentie {row['obligation_id']}"
-                     if row.get("obligation_kind") == "invoice"
-                     and isinstance(row.get("obligation_id"), str) and row["obligation_id"] else "POS-opdracht")
-        item = {"kind": "pos-opdracht", "id": str(row["_id"]), "reference": reference,
-                "reason": reason, "at": row.get("dispatched_at") or row.get("created_at")}
-        obligation_id = row.get("obligation_id")
-        invoice = pos_invoice_matches.get(obligation_id) if isinstance(obligation_id, str) \
-            and row.get("obligation_kind") == "invoice" else None
-        if invoice:
-            if isinstance(invoice.get("invoice_number"), str) and invoice["invoice_number"]:
-                item["possible_invoice_number"] = invoice["invoice_number"]
-            if isinstance(invoice.get("tenant_id"), str) and invoice["tenant_id"]:
-                item["possible_tenant_id"] = invoice["tenant_id"]
-        amount = row.get("amount_cents")
-        currency = row.get("currency")
-        if row.get("mode") == "live" and isinstance(amount, int) and not isinstance(amount, bool) \
-                and 0 < amount <= 9007199254740991 \
-                and isinstance(currency, str) and currency in ("SRD", "USD", "EUR"):
-            item.update({"amount_cents": amount, "currency": currency})
-        items.append(item)
     for row in plans[:100]:
         if row.get("payment_claim_id") in pending_ids and row.get("payment_claim_state") != "review":
             continue
@@ -884,33 +802,8 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
                       "reference": row["id"], "reason": reason, "at": row.get("payment_claim_started_at")})
     return {"items": items, "truncated": any(
         len(rows) > 100 for rows in (checkouts, payments, invoices, invoice_creation_tenants, cash_tenants, cash_history, online_tenants, online_history, provider_attempts,
-                                     pos_preparations, pos_operations, plans)
+                                     plans)
     )}
-
-
-async def pos_invoice_review_diagnostic(operation_id: str, response: Response, user=Depends(get_current_user)):
-    """Return a company-scoped, read-only snapshot, never authorization to pay."""
-    if user.get("staff") or user.get("role") not in ("admin", "owner", "superadmin"):
-        raise HTTPException(403, "Alleen een beheerder kan deze POS-controle bekijken.")
-    cid = company_id_of(user)
-    if not cid:
-        raise HTTPException(400, "Selecteer eerst een bedrijf.")
-    if not re.fullmatch(r"[a-f0-9]{64}", operation_id):
-        raise HTTPException(404, "POS-factuuropdracht niet gevonden.")
-    operation = await db.pos_terminal_operations.find_one(
-        {"_id": operation_id, "company_id": cid}, {"_id": 0, "company_id": 1,
-                                                     "obligation_kind": 1, "obligation_id": 1},
-    )
-    if (not operation or operation.get("company_id") != cid
-            or operation.get("obligation_kind") != "invoice"
-            or not pos_connector_registry.valid_identifier(operation.get("obligation_id"))):
-        raise HTTPException(404, "POS-factuuropdracht niet gevonden.")
-    invoice_id = operation["obligation_id"]
-    if pos_payment_dispatch._key(cid, "invoice", invoice_id) != operation_id:
-        raise HTTPException(409, "De POS-referentie vereist controle.")
-    result = await pos_payment_dispatch.inspect_invoice_coordination(db, company_id=cid, invoice_id=invoice_id)
-    response.headers["Cache-Control"] = "no-store"
-    return result
 
 
 async def invoice_creation_review_diagnostic(tenant_id: str, response: Response, user=Depends(get_current_user)):
@@ -920,7 +813,7 @@ async def invoice_creation_review_diagnostic(tenant_id: str, response: Response,
     cid = company_id_of(user)
     if not cid:
         raise HTTPException(400, "Selecteer eerst een bedrijf.")
-    if not pos_connector_registry.valid_identifier(tenant_id):
+    if not isinstance(tenant_id, str) or not tenant_id:
         raise HTTPException(404, "Factuuraanmaak niet gevonden.")
     tenants = await db.tenants.find(
         {"company_id": cid, "id": tenant_id},
@@ -939,7 +832,7 @@ async def invoice_creation_review_diagnostic(tenant_id: str, response: Response,
     invoice_id = claim.get("invoice_creation_invoice_id")
     identity = "unknown"
     invoice_number = None
-    if pos_connector_registry.valid_identifier(invoice_id):
+    if isinstance(invoice_id, str) and invoice_id:
         matches = await db.invoices.find(
             {"company_id": cid, "id": invoice_id},
             {"_id": 0, "tenant_id": 1, "invoice_number": 1},
@@ -1039,12 +932,6 @@ async def lifespan(app: FastAPI):
     await db.payments.create_index("paid_at")
     await db.payments.create_index("receipt_number", unique=True)
     await db.payments.create_index([("company_id", 1), ("paid_at", -1)])
-    await db.pos_terminal_operations.create_index([("company_id", 1), ("obligation_id", 1)])
-    await db.pos_terminal_operations.create_index([("company_id", 1), ("tenant_id", 1)])
-    await db.pos_terminal_operations.create_index([("company_id", 1), ("connector_id", 1), ("mode", 1), ("_id", 1)])
-    await db.pos_terminal_operations.create_index([("company_id", 1), ("connector_id", 1), ("mode", 1), ("state", 1), ("_id", 1)])
-    await db.pos_invoice_preparations.create_index([("company_id", 1), ("invoice_id", 1)])
-    await db.pos_invoice_preparations.create_index([("company_id", 1), ("tenant_id", 1)])
     await db.payment_audit.create_index([("company_id", 1), ("at", -1)])
     await db.deposit_audit.create_index([("company_id", 1), ("at", -1)])
     await db.sms_history.create_index([("company_id", 1), ("created_at", -1)])
@@ -1821,22 +1708,6 @@ async def _power_enforce_loop():
 
 
 app = FastAPI(title="Vastgoed Kiosk API", lifespan=lifespan)
-app.add_middleware(TrustedPosProxyMiddleware)
-
-@app.middleware("http")
-async def _disable_pos_connector_routes(request: Request, call_next):
-    path = request.url.path.lower()
-    if (
-        "/pos-live-connectors" in path
-        or "/pos-connectors" in path
-        or path.endswith("/pos-operation")
-        or path.endswith("/pos-operations")
-    ):
-        return JSONResponse(
-            status_code=410,
-            content={"detail": "De POS-connector is uitgeschakeld. Gebruik alleen handmatige PIN-meldingen."},
-        )
-    return await call_next(request)
 
 @app.middleware("http")
 async def _protect_budgetsms_callback_query(request: Request, call_next):
@@ -1981,7 +1852,6 @@ async def _live_sync_broadcast(request: Request, call_next):
 
 api = APIRouter(prefix="/api")
 api.add_api_route("/payments/review-needed", payment_review_needed, methods=["GET"])
-api.add_api_route("/payments/pos-operations/{operation_id}/diagnostic", pos_invoice_review_diagnostic, methods=["GET"])
 api.add_api_route("/payments/invoice-creations/{tenant_id}/diagnostic", invoice_creation_review_diagnostic, methods=["GET"])
 
 
@@ -13124,7 +12994,6 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
                               pending_online_attempts: Optional[dict] = None,
                               period_invoice_snapshot: Optional[dict] = None,
                               payment_id: Optional[str] = None,
-                              pos_terminal_operation_id: Optional[str] = None,
                               session=None) -> dict:
     q = {"id": body.tenant_id}
     if company_id:
@@ -13304,8 +13173,6 @@ async def _create_payment_doc(body: PaymentIn, company_id: Optional[str] = None,
         "approved_at": approved_at,
         "approved_by_user_id": approved_by_user_id,
     }
-    if pos_terminal_operation_id:
-        doc["pos_terminal_operation_id"] = pos_terminal_operation_id
     if explicit_invoice_ids:
         doc["invoice_ids"] = explicit_invoice_ids
         if period_invoice_snapshot:
@@ -13546,25 +13413,6 @@ async def _book_rent_checkout(checkout: dict) -> dict:
                and row["rent_checkout_reservation"] != owned_reservations.get(row["id"])
                for row in reserved_invoices):
             review_reason = "rent_invoice_reserved_by_other_payment"
-        else:
-            preparation = await db.pos_invoice_preparations.find_one({
-                "company_id": checkout["company_id"], "invoice_id": {"$in": invoice_ids},
-                "state": "prepared_not_dispatchable",
-            }, {"_id": 1})
-            if preparation is not None:
-                review_reason = "pos_payment_preparation_pending"
-            else:
-                operations = db.pos_terminal_operations.find({
-                    "company_id": checkout["company_id"], "obligation_kind": "invoice",
-                    "obligation_id": {"$in": invoice_ids},
-                })
-                async for operation in operations:
-                    if not await pos_payment_dispatch.safely_cancelled_invoice_operation(
-                        db, operation=operation, company_id=checkout["company_id"],
-                        tenant_id=checkout["tenant_id"], invoice_ids=invoice_ids,
-                    ):
-                        review_reason = "pos_payment_requires_review"
-                        break
     payment = await _create_payment_doc(
         body, company_id=checkout["company_id"], approved_by="Online huur-checkout",
         status="allocation_review" if review_reason else "approved",
@@ -14188,8 +14036,6 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
                                 ("tenant_id", "company_id", "method", "category", "amount", "currency", "invoice_ids",
                                  "invoice_id", "period_month", "period_year",
                                  "invoice_selection_source", "period_invoice_document_id")})
-            if expected.get("pos_terminal_operation_id") is not None:
-                claim_query["pos_terminal_operation_id"] = expected["pos_terminal_operation_id"]
         if via == "ocr":
             claim_query["method"] = "bank"
         elif via in ("notification", "automatic"):
@@ -14282,10 +14128,8 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
         body = PaymentIn(tenant_id=pending["tenant_id"], method=pending["method"],
                          amount=pending["amount"], currency=pending.get("currency") or "SRD",
                          category=pending["category"], invoice_ids=pending["invoice_ids"])
-        review_payment = (pending if pending.get("pos_terminal_operation_id") and via is None
-                          and isinstance(signature, str) and signature.startswith("data:image/") else None)
         async with _rent_checkout_routes.cash_payment_claims(
-            body, pending["company_id"], uid, review_payment=review_payment,
+            body, pending["company_id"], uid,
         ) as reservations:
             return await approve(reservations, pending)
     if pending and pending.get("category") == "vooruitbetaling" and not pending.get("invoice_ids"):
@@ -16206,1011 +16050,6 @@ class LinkKioskIdIn(BaseModel):
     kiosk_id: str = Field(min_length=3, max_length=64)
 
 
-class PosConnectorCreateIn(BaseModel):
-    name: str = Field(min_length=1, max_length=64)
-
-
-class PosConnectorSimulationResultIn(BaseModel):
-    status: Literal["simulated_success", "review"]
-
-
-class PosConnectorSimulationReviewIn(BaseModel):
-    confirmation: Literal["simulation_only"]
-
-
-class PosLiveConnectorRevokeIn(BaseModel):
-    confirmation: Literal["revoke_live_connector"]
-
-
-class PosLiveConnectorReleaseIn(BaseModel):
-    confirmation: Literal["release_live_connector"]
-
-
-class PosLiveProbeAckIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    probe_id: str = Field(min_length=36, max_length=36, strict=True)
-
-
-class PosLiveInvoiceSnapshotIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    tenant_id: str = Field(min_length=1, max_length=128, strict=True)
-    invoice_id: str = Field(min_length=1, max_length=128, strict=True)
-
-
-class PosLiveInvoiceReservationIn(PosLiveInvoiceSnapshotIn):
-    confirmation: Literal["prepare_without_payment"]
-    expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
-    expected_currency: Literal["SRD", "USD", "EUR"]
-
-
-class PosLiveInvoiceAuthorizationIn(PosLiveInvoiceSnapshotIn):
-    confirmation: Literal["authorize_terminal_payment"]
-    authorization_id: str = Field(strict=True, pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
-    expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
-    expected_balance_cents: int | None = Field(default=None, strict=True, gt=0, le=9007199254740991)
-    expected_currency: Literal["SRD", "USD", "EUR"]
-    acknowledge_online_review: bool = Field(default=False, strict=True)
-
-
-def _pos_single_trial_available(company_id: str, connector_id: str, invoice_id: str) -> bool:
-    return (
-        os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-        and bool(company_id) and os.environ.get("POS_LIVE_SINGLE_TRIAL_COMPANY_ID") == company_id
-        and bool(connector_id) and os.environ.get("POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID") == connector_id
-        and bool(invoice_id) and os.environ.get("POS_LIVE_SINGLE_TRIAL_INVOICE_ID") == invoice_id
-    )
-
-
-class PosLiveInvoiceAuthorizationStatusIn(PosLiveInvoiceSnapshotIn):
-    transaction_id: str = Field(min_length=1, max_length=128, strict=True)
-
-
-class PosLiveInvoiceAuthorizationRecoverIn(PosLiveInvoiceSnapshotIn):
-    authorization_id: str = Field(strict=True, pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-
-
-class PosLiveInvoiceReservationCancelIn(PosLiveInvoiceSnapshotIn):
-    confirmation: Literal["cancel_unissued_reservation"]
-    connector_id: str = Field(min_length=1, max_length=128, strict=True)
-    transaction_id: str = Field(min_length=1, max_length=128, strict=True)
-
-
-class PosLiveOperationInspectIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    obligation_kind: str = Field(min_length=1, max_length=32, strict=True)
-    obligation_id: str = Field(min_length=1, max_length=128, strict=True)
-    transaction_id: str = Field(min_length=1, max_length=128, strict=True)
-
-
-class PosLiveOperationReportIn(PosLiveOperationInspectIn):
-    report: Literal["unverified_terminal_pending", "unverified_terminal_success", "review"]
-
-
-class PosLiveOperationDispatchIn(PosLiveOperationInspectIn):
-    expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
-    expected_currency: Literal["SRD", "USD", "EUR"]
-
-
-def _pos_connector_company(user: dict) -> str:
-    cid = company_id_of(user)
-    if not cid or user.get("staff") or user.get("original_user_id"):
-        raise HTTPException(403, "Selecteer een bedrijf met beheerdersrechten.")
-    return cid
-
-
-def _pos_connector_require_enabled(cid: str) -> None:
-    allowed = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
-    if os.environ.get("ENABLE_POS_CONNECTOR") != "1" or not allowed or cid != allowed:
-        raise HTTPException(503, "De pinautomaatconnector is voor dit bedrijf niet beschikbaar.")
-
-
-def _pos_connector_bearer(request: Request) -> str:
-    auth = request.headers.get("authorization", "")
-    if not auth.startswith("Bearer "):
-        raise HTTPException(401, "Ongeldige connectorregistratie.")
-    token = auth[7:]
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
-        raise HTTPException(401, "Ongeldige connectorregistratie.")
-    return token
-
-
-def _pos_live_require_https(request: Request) -> None:
-    if request.url.scheme != "https":
-        raise HTTPException(400, "De productieconnector vereist een beveiligde HTTPS-verbinding.")
-
-
-def _pos_live_require_same_origin(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if origin and origin != str(request.base_url).rstrip("/"):
-        raise HTTPException(403, "Ongeldige oorsprong voor de productieconnector.")
-    if request.method != "GET" and not origin and (
-        request.cookies.get("access_token") or request.cookies.get("session_token")
-    ):
-        raise HTTPException(403, "De oorsprong van de beheersessie ontbreekt.")
-
-
-def _pos_live_require_kiosk_origin(request: Request) -> None:
-    _pos_live_require_same_origin(request)
-    if request.cookies.get("kiosk_token") and not request.headers.get("origin"):
-        raise HTTPException(403, "De oorsprong van de kiosksessie ontbreekt.")
-
-
-def _pos_live_is_enabled(cid: str) -> bool:
-    allowed = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    return os.environ.get("ENABLE_POS_LIVE_CONNECTOR") == "1" and bool(allowed) and cid == allowed
-
-
-def _pos_live_require_enabled(cid: str) -> None:
-    if not _pos_live_is_enabled(cid):
-        raise HTTPException(503, "De productieconnector is voor dit bedrijf niet beschikbaar.")
-
-
-@api.get("/settings/pos-live-connectors/availability")
-async def pos_live_connector_availability(
-    request: Request, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_same_origin(request)
-    enabled = _pos_live_is_enabled(cid)
-    has_connectors = bool(await db.pos_live_connectors.find_one(
-        {"company_id": cid, "mode": "live"}, {"_id": 1},
-    ))
-    if enabled or has_connectors:
-        _pos_live_require_https(request)
-    response.headers["Cache-Control"] = "no-store"
-    return {"enabled": enabled, "has_connectors": has_connectors}
-
-
-@api.post("/settings/pos-live-connectors")
-async def pos_live_connector_create(
-    body: PosConnectorCreateIn, request: Request, response: Response,
-    user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_connector_registry.create(db, company_id=cid, name=body.name, created_by=user.get("id"))
-    response.headers["Cache-Control"] = "no-store"
-    return {"mode": "live", **result}
-
-
-@api.get("/settings/pos-live-connectors")
-async def pos_live_connector_list(request: Request, response: Response, user=Depends(require_role("admin", "owner"))):
-    cid = _pos_connector_company(user)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    docs = await db.pos_live_connectors.find(
-        {"company_id": cid, "mode": "live"},
-        {"_id": 1, "name": 1, "status": 1, "created_at": 1, "enrolled_at": 1, "revoked_at": 1, "last_seen": 1},
-    ).sort("created_at", -1).to_list(100)
-    response.headers["Cache-Control"] = "no-store"
-    return [{"id": row["_id"], "name": row["name"], "status": row["status"],
-             "created_at": row["created_at"], "enrolled_at": row.get("enrolled_at"),
-             "revoked_at": row.get("revoked_at"), "last_seen": row.get("last_seen"),
-             "online": _pos_live_is_enabled(cid) and row["status"] == "active"
-                       and _is_online(row.get("last_seen"), threshold_seconds=30)} for row in docs]
-
-
-@api.get("/settings/pos-live-connectors/{connector_id}/operations")
-async def pos_live_connector_operations(
-    connector_id: str, request: Request, response: Response, after: str | None = None,
-    user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_payment_dispatch.admin_operation_snapshot(
-        db, company_id=cid, connector_id=connector_id, after=after,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/settings/pos-live-connectors/{connector_id}/connection-probe")
-async def pos_live_create_connection_probe(
-    connector_id: str, request: Request, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_connector_registry.create_connection_probe(db, company_id=cid, connector_id=connector_id)
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.get("/settings/pos-live-connectors/{connector_id}/connection-probe")
-async def pos_live_connection_probe_status(
-    connector_id: str, request: Request, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_connector_registry.connection_probe_status(db, company_id=cid, connector_id=connector_id)
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/kiosk/pos-live-connectors/{connector_id}/connection-probe")
-async def kiosk_pos_live_create_connection_probe(
-    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
-):
-    cid = session["company_id"]
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    _pos_live_require_kiosk_origin(request)
-    result = await pos_connector_registry.create_connection_probe(db, company_id=cid, connector_id=connector_id)
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.get("/kiosk/pos-live-connectors/{connector_id}/connection-probe")
-async def kiosk_pos_live_connection_probe_status(
-    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
-):
-    cid = session["company_id"]
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_connector_registry.connection_probe_status(db, company_id=cid, connector_id=connector_id)
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.get("/kiosk/pos-live-connectors/{connector_id}/status")
-async def kiosk_pos_live_connector_status(
-    connector_id: str, request: Request, response: Response, session=Depends(get_kiosk_session),
-):
-    cid = session["company_id"]
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    row = await db.pos_live_connectors.find_one(
-        {"_id": connector_id, "company_id": cid, "mode": "live"},
-        {"status": 1, "last_seen": 1},
-    )
-    if row is None:
-        raise HTTPException(404, "Productieconnector niet gevonden.")
-    if row.get("status") not in ("pending", "active", "revoked"):
-        raise HTTPException(409, "De connectorstatus kan niet worden vastgesteld.")
-    remaining_ms = 0
-    last_seen_value = row.get("last_seen")
-    if row.get("status") == "active" and last_seen_value is not None:
-        try:
-            if not isinstance(last_seen_value, str):
-                raise ValueError("Ongeldig tijdstip")
-            last_seen = datetime.fromisoformat(last_seen_value.replace("Z", "+00:00"))
-            age = (now_utc() - last_seen).total_seconds()
-            if age < 0:
-                raise ValueError("Tijdstip ligt in de toekomst")
-            if age < 30:
-                remaining_ms = int((30 - age) * 1000)
-        except (ValueError, TypeError, OverflowError):
-            raise HTTPException(409, "De connectorstatus kan niet worden vastgesteld.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"online": remaining_ms > 0, "fresh_for_ms": remaining_ms}
-
-
-@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-snapshot")
-async def kiosk_pos_live_invoice_snapshot(
-    connector_id: str, body: PosLiveInvoiceSnapshotIn, request: Request, response: Response,
-    session=Depends(get_kiosk_session),
-):
-    cid = session["company_id"]
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    _pos_live_require_kiosk_origin(request)
-    trial_available = _pos_single_trial_available(cid, connector_id, body.invoice_id)
-    online_review_available = (
-        trial_available and os.environ.get("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW") == "1"
-    )
-    result = await pos_payment_dispatch.kiosk_invoice_snapshot(
-        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
-        include_online_review_scope=online_review_available,
-    )
-    trial_only = os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-    response.headers["Cache-Control"] = "no-store"
-    return {
-        **result,
-        "reservation_available": os.environ.get("ENABLE_POS_LIVE_KIOSK_RESERVATION") == "1",
-        "authorization_available": (not trial_only or trial_available) and all(os.environ.get(name) == "1" for name in (
-            "ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
-            "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
-        )),
-        "partial_authorization_available": trial_available,
-        "trial_only": trial_only,
-        **({"online_review_authorization_available": True} if online_review_available else {}),
-    }
-
-
-@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-reservation")
-async def kiosk_pos_live_invoice_reservation(
-    connector_id: str, body: PosLiveInvoiceReservationIn, request: Request, response: Response,
-    session=Depends(get_kiosk_session),
-):
-    cid = session["company_id"]
-    _pos_live_require_enabled(cid)
-    if os.environ.get("ENABLE_POS_LIVE_KIOSK_RESERVATION") != "1":
-        raise HTTPException(503, "De voorbereiding van kioskpinbetalingen is niet beschikbaar.")
-    _pos_live_require_https(request)
-    _pos_live_require_kiosk_origin(request)
-    result = await pos_payment_dispatch.reserve_coordinated_invoice(
-        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
-        expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return {
-        "invoice_id": body.invoice_id, "connector_id": connector_id,
-        "amount_cents": result["amount_cents"], "currency": result["currency"],
-        "state": result["state"], "dispatch_allowed": False,
-    }
-
-
-@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-authorization")
-async def kiosk_pos_live_invoice_authorization(
-    connector_id: str, body: PosLiveInvoiceAuthorizationIn, request: Request, response: Response,
-    session=Depends(get_kiosk_session),
-):
-    cid = session["company_id"]
-    _pos_live_require_enabled(cid)
-    if any(os.environ.get(name) != "1" for name in (
-        "ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
-        "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
-    )):
-        raise HTTPException(503, "Het autoriseren van kioskpinbetalingen is niet beschikbaar.")
-    _pos_live_require_https(request)
-    _pos_live_require_kiosk_origin(request)
-    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-            and (body.expected_amount_cents != 100 or body.expected_currency != "SRD"
-                 or not _pos_single_trial_available(cid, connector_id, body.invoice_id))):
-        raise HTTPException(403, "Deze PIN-opdracht valt buiten de ingestelde proef.")
-    if (body.expected_balance_cents is not None
-            and body.expected_amount_cents < body.expected_balance_cents
-            and (body.expected_amount_cents != 100 or body.expected_currency != "SRD"
-                 or not _pos_single_trial_available(cid, connector_id, body.invoice_id))):
-        raise HTTPException(403, "Deze PIN-deelbetaling is niet beschikbaar.")
-    if body.acknowledge_online_review and not (
-        _pos_single_trial_available(cid, connector_id, body.invoice_id)
-        and os.environ.get("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW") == "1"
-    ):
-        raise HTTPException(403, "PIN met online betaalcontrole is niet beschikbaar.")
-    result = await pos_payment_dispatch.reserve_coordinated_invoice(
-        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
-        expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
-        authorization_id=body.authorization_id, expected_balance_cents=body.expected_balance_cents,
-        allow_online_review=body.acknowledge_online_review,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return {
-        "invoice_id": body.invoice_id, "connector_id": connector_id, "transaction_id": result["transaction_id"],
-        "amount_cents": result["amount_cents"], "currency": result["currency"], "state": result["state"],
-        "authorization_expires_at": result["authorization_expires_at"],
-    }
-
-
-@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-authorization-status")
-async def kiosk_pos_live_invoice_authorization_status(
-    connector_id: str, body: PosLiveInvoiceAuthorizationStatusIn, request: Request, response: Response,
-    session=Depends(get_kiosk_session),
-):
-    _pos_live_require_https(request)
-    _pos_live_require_kiosk_origin(request)
-    result = await pos_payment_dispatch.kiosk_authorization_status(
-        db, company_id=session["company_id"], tenant_id=body.tenant_id, invoice_id=body.invoice_id,
-        connector_id=connector_id, transaction_id=body.transaction_id,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/kiosk/pos-live-connectors/{connector_id}/invoice-authorization-recover")
-async def kiosk_pos_live_invoice_authorization_recover(
-    connector_id: str, body: PosLiveInvoiceAuthorizationRecoverIn, request: Request, response: Response,
-    session=Depends(get_kiosk_session),
-):
-    _pos_live_require_https(request)
-    _pos_live_require_kiosk_origin(request)
-    result = await pos_payment_dispatch.kiosk_authorization_status(
-        db, company_id=session["company_id"], tenant_id=body.tenant_id, invoice_id=body.invoice_id,
-        connector_id=connector_id, authorization_id=body.authorization_id,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/settings/pos-live-invoice-reservations/cancel")
-async def pos_live_invoice_reservation_cancel(
-    body: PosLiveInvoiceReservationCancelIn, request: Request, response: Response,
-    user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_payment_dispatch.cancel_coordinated_invoice(
-        db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, actor_id=user.get("id"),
-        expected_connector_id=body.connector_id, expected_transaction_id=body.transaction_id,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/settings/pos-live-connectors/{connector_id}/revoke")
-async def pos_live_connector_revoke(
-    connector_id: str, body: PosLiveConnectorRevokeIn, request: Request, response: Response,
-    user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_connector_registry.revoke(db, company_id=cid, connector_id=connector_id, revoked_by=user.get("id"))
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/enroll")
-async def pos_live_connector_enroll(connector_id: str, request: Request, response: Response):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    token = _pos_connector_bearer(request)
-    result = await pos_connector_registry.enroll(db, company_id=cid, connector_id=connector_id, enrollment_token=token)
-    response.headers["Cache-Control"] = "no-store"
-    return {"mode": "live", **result}
-
-
-@api.post("/pos-live-connectors/{connector_id}/heartbeat")
-async def pos_live_connector_heartbeat(connector_id: str, request: Request, response: Response):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    result = await pos_connector_registry.heartbeat(
-        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/connection-probe/ack")
-async def pos_live_acknowledge_connection_probe(
-    connector_id: str, body: PosLiveProbeAckIn, request: Request, response: Response,
-):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    _pos_live_require_https(request)
-    result = await pos_connector_registry.acknowledge_connection_probe(
-        db, company_id=cid, connector_id=connector_id,
-        device_token=_pos_connector_bearer(request), probe_id=body.probe_id,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/operations/inspect")
-async def pos_live_operation_inspect(
-    connector_id: str, body: PosLiveOperationInspectIn, request: Request, response: Response,
-):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    if os.environ.get("ENABLE_POS_LIVE_OPERATION_INSPECTION") != "1":
-        raise HTTPException(503, "De POS-statuscontrole is niet beschikbaar.")
-    _pos_live_require_https(request)
-    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-            and (body.obligation_kind != "invoice"
-                 or not _pos_single_trial_available(cid, connector_id, body.obligation_id))):
-        raise HTTPException(403, "Deze POS-opdracht valt buiten de ingestelde proef.")
-    result = await pos_payment_dispatch.authenticated_inspect(
-        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
-        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/operations/dispatch")
-async def pos_live_operation_dispatch(
-    connector_id: str, body: PosLiveOperationDispatchIn, request: Request, response: Response,
-):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    if (os.environ.get("ENABLE_POS_LIVE_OPERATION_DISPATCH") != "1"
-            or os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1"):
-        raise HTTPException(503, "De uitgifte van POS-opdrachten is niet beschikbaar.")
-    _pos_live_require_https(request)
-    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-            and (body.obligation_kind != "invoice" or body.expected_amount_cents != 100
-                 or body.expected_currency != "SRD"
-                 or not _pos_single_trial_available(cid, connector_id, body.obligation_id))):
-        raise HTTPException(403, "Deze POS-opdracht valt buiten de ingestelde proef.")
-    result = await pos_payment_dispatch.authenticated_dispatch(
-        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
-        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
-        expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
-        allow_online_review=(
-            os.environ.get("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW") == "1"
-            and body.obligation_kind == "invoice"
-            and _pos_single_trial_available(cid, connector_id, body.obligation_id)
-        ),
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/operations/next-authorization")
-async def pos_live_next_authorization(connector_id: str, request: Request, response: Response):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    if (os.environ.get("ENABLE_POS_LIVE_OPERATION_QUEUE") != "1"
-            or os.environ.get("ENABLE_POS_LIVE_OPERATION_DISPATCH") != "1"
-            or os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1"):
-        raise HTTPException(503, "De POS-opdrachtwachtrij is niet beschikbaar.")
-    _pos_live_require_https(request)
-    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-            and not _pos_single_trial_available(
-                cid, connector_id, os.environ.get("POS_LIVE_SINGLE_TRIAL_INVOICE_ID", ""),
-            )):
-        raise HTTPException(403, "Deze connector valt buiten de ingestelde proef.")
-    result = await pos_payment_dispatch.authenticated_next_authorization(
-        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
-    )
-    operation = result.get("operation")
-    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1" and operation is not None
-            and (operation.get("obligation_kind") != "invoice" or operation.get("amount_cents") != 100
-                 or operation.get("currency") != "SRD"
-                 or not _pos_single_trial_available(cid, connector_id, operation.get("obligation_id")))):
-        result = {"operation": None, "blocked": True}
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/operations/recovery-candidates")
-async def pos_live_recovery_candidates(connector_id: str, request: Request, response: Response):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    if (os.environ.get("ENABLE_POS_LIVE_OPERATION_INSPECTION") != "1"
-            or os.environ.get("ENABLE_POS_LIVE_RECOVERY_CANDIDATES") != "1"):
-        raise HTTPException(503, "De POS-herstelcontrole is niet beschikbaar.")
-    _pos_live_require_https(request)
-    result = await pos_payment_dispatch.authenticated_recovery_candidates(
-        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/operations/prepared-invoices")
-async def pos_live_prepared_invoices(connector_id: str, request: Request, response: Response, after: str = None):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    if os.environ.get("ENABLE_POS_LIVE_PREPARED_INVOICES") != "1":
-        raise HTTPException(503, "De POS-voorbereidingen zijn niet beschikbaar.")
-    _pos_live_require_https(request)
-    result = await pos_payment_dispatch.authenticated_prepared_invoices(
-        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request), after=after,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/operations/report")
-async def pos_live_operation_report(
-    connector_id: str, body: PosLiveOperationReportIn, request: Request, response: Response,
-):
-    cid = os.environ.get("POS_LIVE_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_live_require_enabled(cid)
-    if os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1":
-        raise HTTPException(503, "De POS-statusmelding is niet beschikbaar.")
-    _pos_live_require_https(request)
-    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-            and (body.obligation_kind != "invoice"
-                 or not _pos_single_trial_available(cid, connector_id, body.obligation_id))):
-        raise HTTPException(403, "Deze POS-opdracht valt buiten de ingestelde proef.")
-    result = await pos_payment_dispatch.authenticated_report_unverified(
-        db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
-        obligation_kind=body.obligation_kind, obligation_id=body.obligation_id,
-        transaction_id=body.transaction_id, report=body.report,
-    )
-    if body.report == "unverified_terminal_success" and body.obligation_kind == "invoice":
-        payment_id = await _record_pos_terminal_review_payment(
-            company_id=cid, connector_id=connector_id, invoice_id=body.obligation_id,
-            transaction_id=body.transaction_id,
-        )
-        if payment_id:
-            result["manual_review_payment_id"] = payment_id
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-async def _record_pos_terminal_review_payment(*, company_id, connector_id, invoice_id, transaction_id):
-    from pos_invoice_quote import invoice_balance_snapshot
-    from pymongo.write_concern import WriteConcern
-
-    operation_key = pos_payment_dispatch._key(company_id, "invoice", invoice_id)
-    operation_query = {
-        "_id": operation_key, "company_id": company_id, "connector_id": connector_id, "mode": "live",
-        "obligation_kind": "invoice", "obligation_id": invoice_id, "transaction_id": transaction_id,
-        "state": "review", "terminal_report": "unverified_terminal_success",
-    }
-    payment_id = str(uuid.uuid5(
-        uuid.NAMESPACE_URL, f"surirent-pos-review:{company_id}:{connector_id}:{invoice_id}:{transaction_id}",
-    ))
-
-    async with await db.client.start_session() as session:
-        async def record(active_session):
-            operation = await db.pos_terminal_operations.find_one(
-                operation_query, {"_id": 0}, session=active_session,
-            )
-            if not operation:
-                raise HTTPException(409, "De POS-melding is gewijzigd; controleer de factuur handmatig.")
-            tenant_id = operation.get("tenant_id")
-            reservation = operation.get("invoice_reservation")
-            amount_cents = operation.get("amount_cents")
-            currency = operation.get("currency")
-            if not tenant_id or not isinstance(reservation, str) or not reservation.startswith("pos-coordinated:"):
-                return None
-            if (isinstance(amount_cents, bool) or not isinstance(amount_cents, int) or amount_cents <= 0
-                    or currency not in {"SRD", "USD", "EUR"}
-                    or not isinstance(operation.get("guard_generation"), str)
-                    or not re.fullmatch(r"[a-f0-9]{32}", operation["guard_generation"])):
-                raise HTTPException(409, "De POS-opdracht vereist handmatige controle; boek niet opnieuw.")
-
-            linked_payment_id = operation.get("manual_review_payment_id")
-            if linked_payment_id:
-                payment = await db.payments.find_one(
-                    {"id": payment_id, "company_id": company_id}, {"_id": 0}, session=active_session,
-                )
-                if (linked_payment_id != payment_id or not payment
-                        or payment.get("pos_terminal_operation_id") != transaction_id
-                        or payment.get("method") != "pin" or payment.get("tenant_id") != tenant_id
-                        or payment.get("amount") != amount_cents / 100 or payment.get("currency") != currency
-                        or payment.get("invoice_ids") != [invoice_id]):
-                    raise HTTPException(409, "De bestaande PIN-controle wijkt af; laat een beheerder dit onderzoeken.")
-                return payment_id
-
-            invoice = await db.invoices.find_one(
-                {"id": invoice_id, "company_id": company_id, "tenant_id": tenant_id,
-                 "rent_checkout_reservation": reservation},
-                {"_id": 1}, session=active_session,
-            )
-            if not invoice:
-                raise HTTPException(409, "De factuurreservering is gewijzigd; controleer de factuur handmatig.")
-            balance = await invoice_balance_snapshot(
-                db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=active_session,
-            )
-            if not pos_payment_dispatch.operation_matches_invoice_balance(operation, balance):
-                raise HTTPException(409, "Het factuursaldo is gewijzigd; controleer de terminalbon handmatig.")
-
-            released = await db.invoices.update_one(
-                {"_id": invoice["_id"], "company_id": company_id, "tenant_id": tenant_id,
-                 "rent_checkout_reservation": reservation},
-                {"$unset": {"rent_checkout_reservation": ""}}, session=active_session,
-            )
-            if released.matched_count != 1:
-                raise HTTPException(409, "De factuurreservering is gewijzigd; betaal niet opnieuw.")
-
-            payment = await _create_payment_doc(
-                PaymentIn(
-                    tenant_id=tenant_id, amount=amount_cents / 100, currency=currency,
-                    method="pin", category="huur", invoice_ids=[invoice_id],
-                    note=("POS-terminal meldt succes; niet onafhankelijk geverifieerd. "
-                          f"Controleer de terminalbon en Uni5Pay-registratie vóór goedkeuring. "
-                          f"Transactiereferentie: {transaction_id}"),
-                    received_by="POS-terminal",
-                ),
-                company_id=company_id, approved_by="POS-terminalmelding (niet geverifieerd)",
-                status="pending_approval", payment_id=payment_id,
-                pos_terminal_operation_id=transaction_id, session=active_session,
-            )
-            linked = await db.pos_terminal_operations.update_one(
-                {**operation_query, "manual_review_payment_id": {"$exists": False}},
-                {"$set": {"manual_review_payment_id": payment["id"]}}, session=active_session,
-            )
-            if linked.matched_count != 1:
-                raise HTTPException(409, "De POS-controle is gewijzigd; controleer de factuur handmatig.")
-            return payment["id"]
-
-        return await session.with_transaction(
-            record, write_concern=WriteConcern(w="majority", j=True),
-        )
-
-
-@api.post("/settings/pos-live-connectors/{connector_id}/local-release-code")
-async def pos_live_connector_local_release_code(
-    connector_id: str, body: PosLiveConnectorReleaseIn, request: Request, response: Response,
-    user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_live_require_https(request)
-    _pos_live_require_same_origin(request)
-    result = await pos_connector_registry.issue_local_release(
-        db, company_id=cid, connector_id=connector_id, issued_by=user.get("id"),
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.post("/pos-live-connectors/{connector_id}/release-local")
-async def pos_live_connector_release_local(connector_id: str, request: Request, response: Response):
-    _pos_live_require_https(request)
-    token = _pos_connector_bearer(request)
-    result = await pos_connector_registry.consume_local_release(db, connector_id=connector_id, release_token=token)
-    response.headers["Cache-Control"] = "no-store"
-    return result
-
-
-@api.get("/settings/pos-connectors/availability")
-async def pos_connector_availability(response: Response, user=Depends(require_role("admin", "owner"))):
-    cid = _pos_connector_company(user)
-    allowed = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
-    response.headers["Cache-Control"] = "no-store"
-    return {"enabled": os.environ.get("ENABLE_POS_CONNECTOR") == "1" and bool(allowed) and cid == allowed}
-
-
-@api.post("/settings/pos-connectors")
-async def pos_connector_create(
-    body: PosConnectorCreateIn, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_connector_require_enabled(cid)
-    name = body.name.strip()
-    if not name:
-        raise HTTPException(400, "Geef de connector een naam.")
-    token = secrets.token_urlsafe(32)
-    connector_id = str(uuid.uuid4())
-    created = now_utc()
-    expires = created + timedelta(minutes=10)
-    await db.pos_connectors.insert_one({
-        "_id": connector_id, "company_id": cid, "name": name, "status": "pending",
-        "enrollment_hash": _hash_device_token(token), "enrollment_expires": expires,
-        "created_at": iso(created), "created_by": user.get("id"), "last_seen": None,
-    })
-    response.headers["Cache-Control"] = "no-store"
-    return {"id": connector_id, "name": name, "enrollment_token": token, "expires_at": iso(expires)}
-
-
-@api.get("/settings/pos-connectors")
-async def pos_connector_list(response: Response, user=Depends(require_role("admin", "owner"))):
-    cid = _pos_connector_company(user)
-    docs = await db.pos_connectors.find(
-        {"company_id": cid}, {"_id": 1, "name": 1, "status": 1, "created_at": 1, "last_seen": 1,
-                              "simulation_job.id": 1, "simulation_job.mode": 1, "simulation_job.state": 1},
-    ).sort("created_at", -1).to_list(100)
-    response.headers["Cache-Control"] = "no-store"
-    return [{"id": row["_id"], "name": row["name"], "status": row["status"],
-             "created_at": row["created_at"], "last_seen": row.get("last_seen"),
-             "online": row["status"] == "active" and _is_online(row.get("last_seen"), threshold_seconds=30),
-             "simulation_job": row.get("simulation_job")} for row in docs]
-
-
-@api.post("/pos-connectors/{connector_id}/enroll")
-async def pos_connector_enroll(connector_id: str, request: Request, response: Response):
-    from pymongo import ReturnDocument
-
-    token = _pos_connector_bearer(request)
-    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_connector_require_enabled(cid)
-    device_token = secrets.token_urlsafe(32)
-    doc = await db.pos_connectors.find_one_and_update(
-        {"_id": connector_id, "company_id": cid, "status": "pending",
-         "enrollment_hash": _hash_device_token(token), "enrollment_expires": {"$gt": now_utc()}},
-        {"$set": {"status": "active", "device_hash": _hash_device_token(device_token),
-                  "enrolled_at": iso(now_utc())},
-         "$unset": {"enrollment_hash": "", "enrollment_expires": ""}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not doc:
-        raise HTTPException(401, "De koppelcode is ongeldig, verlopen of al gebruikt.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"id": connector_id, "device_token": device_token}
-
-
-@api.post("/pos-connectors/{connector_id}/heartbeat")
-async def pos_connector_heartbeat(connector_id: str, request: Request, response: Response):
-    token = _pos_connector_bearer(request)
-    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_connector_require_enabled(cid)
-    result = await db.pos_connectors.update_one(
-        {"_id": connector_id, "company_id": cid, "status": "active",
-         "device_hash": _hash_device_token(token)},
-        {"$set": {"last_seen": iso(now_utc())}},
-    )
-    if not result.matched_count:
-        raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"status": "connected"}
-
-
-@api.post("/settings/pos-connectors/{connector_id}/simulation-jobs")
-async def pos_connector_create_simulation_job(
-    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    from pymongo import ReturnDocument
-
-    cid = _pos_connector_company(user)
-    _pos_connector_require_enabled(cid)
-    job = {"id": str(uuid.uuid4()), "state": "queued", "mode": "simulation",
-           "amount_cents": 1000, "currency": "SRD", "created_at": iso(now_utc())}
-    doc = await db.pos_connectors.find_one_and_update(
-        {"_id": connector_id, "company_id": cid, "status": "active",
-         "$or": [{"simulation_job": {"$exists": False}},
-                 {"simulation_job.mode": "simulation",
-                  "simulation_job.state": {"$in": ["simulated_success", "review_resolved"]}}]},
-        {"$set": {"simulation_job": job}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not doc:
-        raise HTTPException(409, "De connector is niet beschikbaar of de eerdere proefopdracht vereist controle.")
-    response.headers["Cache-Control"] = "no-store"
-    return job
-
-
-@api.get("/settings/pos-connectors/{connector_id}/simulation-job")
-async def pos_connector_get_simulation_job(
-    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    doc = await db.pos_connectors.find_one(
-        {"_id": connector_id, "company_id": cid}, {"_id": 0, "simulation_job": 1},
-    )
-    if not doc:
-        raise HTTPException(404, "Connector niet gevonden.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"job": doc.get("simulation_job")}
-
-
-@api.get("/settings/pos-connectors/{connector_id}/simulation-review-history")
-async def pos_connector_simulation_review_history(
-    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_connector_require_enabled(cid)
-    doc = await db.pos_connectors.find_one(
-        {"_id": connector_id, "company_id": cid}, {"_id": 0, "simulation_review_history": {"$slice": -100}},
-    )
-    if doc is None:
-        raise HTTPException(404, "Connector niet gevonden.")
-    history = doc.get("simulation_review_history", [])
-    entries = [{key: entry[key] for key in ("job_id", "resolved_at", "resolved_by", "outcome")}
-               for entry in reversed(history)]
-    response.headers["Cache-Control"] = "no-store"
-    return {"connector_id": connector_id, "entries": entries}
-
-
-@api.post("/settings/pos-connectors/{connector_id}/simulation-jobs/{job_id}/resolve-review")
-async def pos_connector_resolve_simulation_review(
-    connector_id: str, job_id: str, body: PosConnectorSimulationReviewIn,
-    response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_connector_require_enabled(cid)
-    identity = {"_id": connector_id, "company_id": cid, "status": "active",
-                "simulation_job.id": job_id, "simulation_job.mode": "simulation"}
-    resolved_at = iso(now_utc())
-    result = await db.pos_connectors.update_one(
-        {**identity, "simulation_job.state": "review"},
-        {"$set": {"simulation_job.state": "review_resolved",
-                  "simulation_job.resolved_at": resolved_at, "simulation_job.resolved_by": user.get("id")},
-         "$push": {"simulation_review_history": {"$each": [{
-             "job_id": job_id, "resolved_at": resolved_at, "resolved_by": user.get("id"),
-             "outcome": "closed_without_payment",
-         }], "$slice": -100}}},
-    )
-    if not result.matched_count:
-        existing = await db.pos_connectors.find_one({**identity, "simulation_job.state": "review_resolved"}, {"_id": 1})
-        if not existing:
-            raise HTTPException(409, "De proefopdracht is gewijzigd of kan niet worden afgesloten.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"status": "review_resolved"}
-
-
-@api.post("/pos-connectors/{connector_id}/simulation-jobs/claim")
-async def pos_connector_claim_simulation_job(connector_id: str, request: Request, response: Response):
-    from pymongo import ReturnDocument
-
-    token = _pos_connector_bearer(request)
-    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_connector_require_enabled(cid)
-    identity = {"_id": connector_id, "company_id": cid, "status": "active",
-                "device_hash": _hash_device_token(token)}
-    doc = await db.pos_connectors.find_one_and_update(
-        {**identity, "simulation_job.state": "queued", "simulation_job.mode": "simulation"},
-        {"$set": {"simulation_job.state": "dispatched", "simulation_job.dispatched_at": iso(now_utc())}},
-        projection={"simulation_job": 1}, return_document=ReturnDocument.AFTER,
-    )
-    if not doc:
-        current = await db.pos_connectors.find_one(identity, {"simulation_job.state": 1, "simulation_job.mode": 1})
-        if not current:
-            raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
-        previous_job = current.get("simulation_job")
-        blocked = previous_job is not None and (
-            previous_job.get("mode") != "simulation"
-            or previous_job.get("state") not in ("simulated_success", "review_resolved")
-        )
-    else:
-        blocked = False
-    response.headers["Cache-Control"] = "no-store"
-    return {"job": doc.get("simulation_job") if doc else None, "blocked": blocked}
-
-
-@api.post("/pos-connectors/{connector_id}/simulation-jobs/{job_id}/result")
-async def pos_connector_report_simulation_job(
-    connector_id: str, job_id: str, body: PosConnectorSimulationResultIn,
-    request: Request, response: Response,
-):
-    token = _pos_connector_bearer(request)
-    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_connector_require_enabled(cid)
-    identity = {"_id": connector_id, "company_id": cid, "status": "active",
-                "device_hash": _hash_device_token(token)}
-    result = await db.pos_connectors.update_one(
-        {**identity, "simulation_job.id": job_id, "simulation_job.mode": "simulation",
-         "simulation_job.state": "dispatched"},
-        {"$set": {"simulation_job.state": body.status, "simulation_job.reported_at": iso(now_utc())}},
-    )
-    if not result.matched_count:
-        doc = await db.pos_connectors.find_one(identity, {"simulation_job": 1})
-        if not doc:
-            raise HTTPException(401, "De connector is niet gekoppeld of is ingetrokken.")
-        job = doc.get("simulation_job") or {}
-        if job.get("id") != job_id or job.get("mode") != "simulation" or job.get("state") != body.status:
-            raise HTTPException(409, "De proefopdracht is gewijzigd of vereist controle.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"status": body.status}
-
-
-@api.post("/settings/pos-connectors/{connector_id}/revoke")
-async def pos_connector_revoke(
-    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    result = await db.pos_connectors.update_one(
-        {"_id": connector_id, "company_id": cid},
-        {"$set": {"status": "revoked", "revoked_at": iso(now_utc()), "revoked_by": user.get("id")},
-         "$unset": {"enrollment_hash": "", "enrollment_expires": "", "device_hash": "",
-                    "local_release_hash": "", "local_release_expires": ""}},
-    )
-    if not result.matched_count:
-        raise HTTPException(404, "Connector niet gevonden.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"status": "revoked"}
-
-
-@api.post("/settings/pos-connectors/{connector_id}/local-release-code")
-async def pos_connector_local_release_code(
-    connector_id: str, response: Response, user=Depends(require_role("admin", "owner")),
-):
-    cid = _pos_connector_company(user)
-    _pos_connector_require_enabled(cid)
-    token = secrets.token_urlsafe(32)
-    expires = now_utc() + timedelta(minutes=10)
-    result = await db.pos_connectors.update_one(
-        {"_id": connector_id, "company_id": cid, "status": "revoked"},
-        {"$set": {"local_release_hash": _hash_device_token(token), "local_release_expires": expires,
-                  "local_release_issued_by": user.get("id")}},
-    )
-    if not result.matched_count:
-        raise HTTPException(409, "Trek de proefconnector eerst in.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"id": connector_id, "release_token": token, "expires_at": iso(expires)}
-
-
-@api.post("/pos-connectors/{connector_id}/release-local")
-async def pos_connector_release_local(connector_id: str, request: Request, response: Response):
-    token = _pos_connector_bearer(request)
-    cid = os.environ.get("POS_CONNECTOR_COMPANY_ID", "").strip()
-    _pos_connector_require_enabled(cid)
-    result = await db.pos_connectors.update_one(
-        {"_id": connector_id, "company_id": cid, "status": "revoked",
-         "local_release_hash": _hash_device_token(token), "local_release_expires": {"$gt": now_utc()}},
-        {"$set": {"local_release_used_at": iso(now_utc())},
-         "$unset": {"local_release_hash": "", "local_release_expires": ""}},
-    )
-    if not result.matched_count:
-        raise HTTPException(401, "De ontkoppelcode is ongeldig, verlopen of al gebruikt.")
-    response.headers["Cache-Control"] = "no-store"
-    return {"status": "release_approved"}
-
-
 @api.get("/settings/kiosk-unbound-devices")
 async def kiosk_unbound_devices(user=Depends(require_role("admin", "superadmin"))):
     """Achtergrondservices (?device=KIOSK-ID) die zonder koppeling probeerden te verbinden (laatste 2 uur)."""
@@ -17651,7 +16490,6 @@ class _KioskPaymentIn(PaymentIn):
 
 @api.post("/kiosk/payments/manual-pin-check")
 async def kiosk_manual_pin_check(body: _KioskPaymentIn, _session=Depends(get_kiosk_session)):
-    from pos_invoice_quote import _cents
 
     cid = _session.get("company_id")
     if body.method != "pin" or _cents(body.amount) <= 0:
@@ -17673,7 +16511,6 @@ async def kiosk_manual_pin_check(body: _KioskPaymentIn, _session=Depends(get_kio
 
 
 async def _manual_pin_batch_invoice(invoice_id: str, payment: dict, *, session):
-    from pos_invoice_quote import _cents
 
     invoice = await db.invoices.find_one({
         "id": invoice_id, "company_id": payment["company_id"], "tenant_id": payment["tenant_id"],
@@ -17686,8 +16523,18 @@ async def _manual_pin_batch_invoice(invoice_id: str, payment: dict, *, session):
     return {"document": invoice, "remaining": max(0, total - paid), "paid": paid, "total": total}
 
 
+def _cents(value):
+    try:
+        amount = Decimal(str(value))
+        if (isinstance(value, bool) or value is None or not amount.is_finite() or amount < 0
+                or amount != amount.quantize(Decimal("0.01"))):
+            raise HTTPException(409, "Het bedrag kan niet veilig worden vastgelegd.")
+        return int(amount * 100)
+    except (InvalidOperation, ValueError, TypeError):
+        raise HTTPException(409, "Het bedrag kan niet veilig worden vastgelegd.") from None
+
+
 def _manual_pin_batch_plain_items(items, plain_cents: int, invoice_ids: list):
-    from pos_invoice_quote import _cents
 
     if items is None:
         return None
@@ -17777,7 +16624,6 @@ async def _write_kiosk_manual_pin_batch(
     session, tenant_claim_id: str, kiosk_employee_id=None, kiosk_employee_name=None,
     cash_reservations: Optional[dict] = None, pending_online_attempts: Optional[dict] = None,
 ):
-    from pos_invoice_quote import _cents
     from pymongo.write_concern import WriteConcern
 
     if not session.in_transaction or not tenant_claim_id:
@@ -17881,7 +16727,6 @@ async def _register_kiosk_manual_pin_batch(
     body: _KioskPaymentIn, company_id: str, *, kiosk_employee_id=None, kiosk_employee_name=None,
 ):
     from pymongo.write_concern import WriteConcern
-    from pos_invoice_quote import _cents
 
     items = body.plan_items
     if (body.method != "pin" or body.plain_amount is None or body.plain_items is None
@@ -17922,7 +16767,6 @@ async def _approve_kiosk_manual_pin_batch(
     q: dict, signature: str | None, uid: str, uname: str,
 ):
     from pymongo.write_concern import WriteConcern
-    from pos_invoice_quote import _cents
 
     if not isinstance(signature, str) or not signature.startswith("data:image/"):
         raise HTTPException(400, "Handtekening ontbreekt.")

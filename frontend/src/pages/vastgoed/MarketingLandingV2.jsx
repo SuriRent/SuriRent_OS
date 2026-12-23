@@ -426,64 +426,6 @@ export function KioskSection() {
   return <KioskShowcase screens={screens} />;
 }
 
-export function PosSection() {
-  return (
-    <section id="pos" aria-labelledby="pos-title" className="overflow-hidden bg-white py-16 lg:py-24" data-testid="pos-section">
-      <div className="mx-auto max-w-[1440px] px-5 lg:px-10 xl:max-w-[1340px] 2xl:max-w-[1480px] 2xl:px-[70px]">
-        <div className="max-w-3xl">
-          <EditableText path="marketing.pos.eyebrow" fallback="Slimme betaaloplossingen" as="p" label="Startpagina · POS label"
-            className="inline-block rounded-md bg-[#FCE9DC] px-3.5 py-1.5 text-xs font-black uppercase tracking-[0.14em] text-[#E65300]" />
-          <h2 id="pos-title" className="mt-5 text-4xl font-black leading-[1.05] tracking-[-0.03em] text-[#0B1B3F] lg:text-[52px]">
-            <EditableText path="marketing.pos.title" fallback="Betalen aan de balie." as="span" label="Startpagina · POS titel" />
-            <span className="block text-[#FF5C00]"><EditableText path="marketing.pos.title_highlight" fallback="Slim geregeld." as="span" label="Startpagina · POS titel accent" /></span>
-          </h2>
-          <EditableText path="marketing.pos.description" as="p" multiline label="Startpagina · POS toelichting"
-            fallback="Ontdek de draagbare Smart POS-terminal van Uni5Pay+ en de SuriRent POS Connector voor uw Windows-computer."
-            className="mt-5 max-w-[620px] text-lg font-semibold leading-snug text-slate-500" />
-        </div>
-        <div className="mt-10 grid gap-6 lg:grid-cols-2">
-          <article className="flex flex-col overflow-hidden rounded-2xl bg-[#FBF8F5]">
-            <figure data-testid="pos-terminal-image" className="flex h-64 items-center justify-center overflow-hidden bg-[#FFF2E6] sm:h-80">
-              <EditableImage path="marketing.pos.terminal_image" fallback="/marketing/uni5pay-smart-pos.png"
-                alt="Uni5Pay+ Smart POS-terminal met voorbeeldweergave op het scherm"
-                label="Startpagina · Foto Uni5Pay+ Smart POS" className="block h-64 w-auto object-contain sm:h-80" wrapperClassName="block h-full" />
-            </figure>
-            <div className="flex flex-1 flex-col p-6 sm:p-8">
-              <EditableText path="marketing.pos.terminal_title" fallback="Uni5Pay+ Smart POS" as="h3" label="Startpagina · POS terminaltitel" className="text-2xl font-black tracking-tight text-[#0B1B3F]" />
-              <EditableText path="marketing.pos.terminal_details" as="p" multiline label="Startpagina · POS terminalinformatie"
-                fallback="De Smart POS is de draagbare pinautomaat van Uni5Pay+ waarmee uw klanten met een betaalkaart of mobiele telefoon kunnen betalen, aan de balie of op locatie. Volgens Uni5Pay+ ondersteunt de terminal 2G, 3G, 4G, wifi en bluetooth."
-                className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base" />
-              <EditableText path="marketing.pos.requirements" as="p" multiline label="Startpagina · POS voorwaarden"
-                fallback="Vraag de Smart POS-terminal aan bij Uni5Pay+. Volgens Uni5Pay+ zijn een geldige bedrijfsvergunning en KKF-inschrijving vereist; plaatsing volgt na goedkeuring."
-                className="mt-4 text-xs leading-relaxed text-slate-500" />
-              <a href="https://uni5pay.sr/registratie" target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex items-center gap-2 self-start text-sm font-black text-[#E65300] hover:text-[#C74600]">
-                <EditableText path="marketing.pos.provider_link" fallback="Bekijk Uni5Pay+ Smart POS" as="span" label="Startpagina · Uni5Pay link" /> <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </a>
-              <p className="mt-3 text-xs font-semibold text-slate-400">Afbeelding: Uni5Pay+ · voorbeeldweergave</p>
-            </div>
-          </article>
-          <article className="flex flex-col overflow-hidden rounded-2xl bg-[#FBF8F5]">
-            <figure data-testid="pos-connector-image" className="flex h-64 flex-col items-center justify-center gap-3 bg-[#FFF2E6] p-5 sm:h-80 sm:p-8">
-              <EditableImage path="marketing.pos.connector_image" fallback="/marketing/surirent-pos-connector-cloud.png"
-                alt="Voorbeeld van de cloudstatus in de SuriRent POS Connector"
-                label="Startpagina · Schermafbeelding POS Connector" className="block max-h-44 max-w-full rounded-xl border border-orange-100 shadow-[0_12px_30px_-16px_rgba(80,45,20,0.3)] sm:max-h-56" wrapperClassName="block" />
-              <figcaption className="text-center text-xs font-semibold text-slate-500">Voorbeeldweergave van de cloudverbinding</figcaption>
-            </figure>
-            <div className="flex flex-1 flex-col p-6 sm:p-8">
-              <EditableText path="marketing.pos.connector_title" fallback="SuriRent POS Connector" as="h3" label="Startpagina · POS connectortitel" className="text-2xl font-black tracking-tight text-[#0B1B3F]" />
-              <EditableText path="marketing.pos.connector_details" as="p" multiline label="Startpagina · POS connectorinformatie"
-                fallback="De SuriRent POS Connector is bedoeld als schakel tussen de SuriRent-kiosk en een lokale betaalterminal, met als doel betaalopdrachten vanuit de kiosk naar de terminal te sturen. De Windows-app koppelt u aan SuriRent Cloud; u ziet de cloudstatus en kunt de connector op de achtergrond actief laten."
-                className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base" />
-              <a href="/contact" className="mt-5 inline-flex items-center gap-2 self-start text-sm font-black text-[#E65300] hover:text-[#C74600]">
-                <EditableText path="marketing.pos.contact" fallback="Vraag naar de mogelijkheden" as="span" label="Startpagina · POS contactknop" /> <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </a>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
-  );
-}
 
 // =============================================================================
 // Pricing
@@ -2291,7 +2233,6 @@ export default function MarketingLandingV2() {
               exe={exe} exeLoading={exeLoading} exeError={exeError} pwaInstall={pwaInstall} />
             <LandingFeatures />
             <KioskSection />
-            <PosSection />
             <PricingSection onDemo={onDemo} onWhatsApp={onWhatsApp} onRegister={onRegister} editMode={editMode} />
             <FAQSection />
             <InstallPwaSection

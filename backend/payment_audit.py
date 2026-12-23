@@ -11,7 +11,6 @@ def payment_snapshot(payment):
         "receipt_number", "category", "tenant_id", "invoice_id", "invoice_number", "invoice_ids",
         "allocations", "plan_items", "credit_remaining", "credit_origin", "credit_applied_at",
         "credit_application_state", "credit_application_started_at", "credit_application_invoice_id",
-        "pos_terminal_operation_id",
     )
     return {field: payment[field] for field in fields if field in payment}
 
