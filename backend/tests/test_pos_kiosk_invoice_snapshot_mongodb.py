@@ -2,10 +2,193 @@ import asyncio
 import os
 import re
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from motor.motor_asyncio import AsyncIOMotorClient
+from fastapi import Response
+
+
+def test_trial_online_review_requires_scoped_opt_in_and_explicit_confirmation(monkeypatch):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to an explicitly ported local MongoDB")
+
+    async def scenario():
+        import server
+        import pos_connector_registry as registry
+        from routes import _deps
+
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"pos_kiosk_online_review_{uuid.uuid4().hex}"
+        db = client[name]
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(server, "company_id_of", lambda user: user.get("company_id"))
+        monkeypatch.setattr(_deps, "db", db)
+        monkeypatch.setattr(_deps, "enrich_rent_invoices", AsyncMock(
+            side_effect=lambda rows: [{**row, "remaining_amount": row["amount"] - row["paid_amount"]} for row in rows],
+        ))
+        monkeypatch.setattr(server, "_next_receipt_number", AsyncMock(return_value="B001"))
+        monkeypatch.setenv("ENABLE_POS_LIVE_CONNECTOR", "1")
+        monkeypatch.setenv("POS_LIVE_CONNECTOR_COMPANY_ID", "company")
+        monkeypatch.setenv("ENABLE_POS_LIVE_SINGLE_TRIAL", "1")
+        monkeypatch.setenv("POS_LIVE_SINGLE_TRIAL_COMPANY_ID", "company")
+        monkeypatch.setenv("POS_LIVE_SINGLE_TRIAL_INVOICE_ID", "invoice")
+        monkeypatch.delenv("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW", raising=False)
+        for flag in ("ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
+                     "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT"):
+            monkeypatch.setenv(flag, "1")
+        monkeypatch.setattr(server, "_company_billing_access", lambda _: asyncio.sleep(
+            0, result={"access_restricted": False},
+        ))
+        try:
+            await db.tenants.insert_one({
+                "id": "tenant", "company_id": "company", "online_rent_claim_id": "online-rent:old",
+                "online_rent_claim_state": "review",
+            })
+            await db.invoices.insert_one({
+                "id": "invoice", "company_id": "company", "tenant_id": "tenant",
+                "status": "open", "amount": 100, "paid_amount": 0, "currency": "SRD",
+            })
+            await db.kiosk_uni5pay_payments.insert_one({
+                "company_id": "company", "tenant_id": "tenant", "status": "pending",
+            })
+            connector = await registry.create(db, company_id="company", name="Kassa", created_by="admin")
+            connector_id = connector["id"]
+            enrolled = await registry.enroll(
+                db, company_id="company", connector_id=connector_id, enrollment_token=connector["enrollment_token"],
+            )
+            monkeypatch.setenv("POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID", connector_id)
+            path = f"/api/kiosk/pos-live-connectors/{connector_id}"
+            token = server.create_token({"sub": "kiosk", "type": "kiosk", "company_id": "company"}, 60)
+            headers = {"Authorization": f"Bearer {token}", "Origin": "https://test"}
+            body = {
+                "tenant_id": "tenant", "invoice_id": "invoice", "confirmation": "authorize_terminal_payment",
+                "authorization_id": str(uuid.uuid4()), "expected_amount_cents": 100,
+                "expected_balance_cents": 10000, "expected_currency": "SRD",
+            }
+            async with AsyncClient(transport=ASGITransport(app=server.app), base_url="https://test") as api:
+                denied = await api.post(f"{path}/invoice-authorization",
+                                        json={**body, "acknowledge_online_review": True}, headers=headers)
+                assert denied.status_code == 403
+                monkeypatch.setenv("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW", "1")
+                invalid = await api.post(f"{path}/invoice-authorization",
+                                         json={**body, "acknowledge_online_review": "true"}, headers=headers)
+                assert invalid.status_code == 422
+                wrong_scope = await api.post(f"{path}/invoice-authorization", json={
+                    **body, "invoice_id": "other", "acknowledge_online_review": True,
+                }, headers=headers)
+                assert wrong_scope.status_code == 403
+                snapshot = await api.post(f"{path}/invoice-snapshot",
+                                          json={"tenant_id": "tenant", "invoice_id": "invoice"}, headers=headers)
+                assert snapshot.status_code == 200
+                assert snapshot.json()["online_review_authorization_available"] is True
+                assert snapshot.json()["online_review_claim_allowed"] is True
+                assert snapshot.json()["warnings"]["rent_claim"] is True
+                assert snapshot.json()["warnings"]["provider_history"] is True
+                denied = await api.post(f"{path}/invoice-authorization", json=body, headers=headers)
+                assert denied.status_code == 409
+                accepted = await api.post(f"{path}/invoice-authorization",
+                                          json={**body, "acknowledge_online_review": True}, headers=headers)
+                assert accepted.status_code == 200
+                transaction_id = accepted.json()["transaction_id"]
+                operation = await db.pos_terminal_operations.find_one({"transaction_id": transaction_id})
+                assert operation["allow_online_review"] is True
+                assert (await db.tenants.find_one({"id": "tenant"}))["online_rent_claim_id"] == "online-rent:old"
+                device_path = f"/api/pos-live-connectors/{connector_id}/operations/dispatch"
+                device_headers = {"Authorization": f"Bearer {enrolled['device_token']}"}
+                issue = {"obligation_kind": "invoice", "obligation_id": "invoice",
+                         "transaction_id": transaction_id, "expected_amount_cents": 100,
+                         "expected_currency": "SRD"}
+                monkeypatch.setenv("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW", "0")
+                assert (await api.post(device_path, json=issue, headers=device_headers)).status_code == 409
+                monkeypatch.setenv("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW", "1")
+                assert (await api.post(device_path, json=issue, headers=device_headers)).status_code == 200
+                assert await db.payments.count_documents({}) == 0
+                assert (await db.invoices.find_one({"id": "invoice"}))["paid_amount"] == 0
+                review = await server.payment_review_needed(Response(), {"company_id": "company", "role": "admin"})
+                pos_review = next(item for item in review["items"] if item["kind"] == "pos-opdracht")
+                assert "dubbele betaling is mogelijk" in pos_review["reason"]
+                online_payment = await server._book_rent_checkout({
+                    "id": "online-confirmed", "company_id": "company", "tenant_id": "tenant",
+                    "provider_id": "uni5pay-transaction", "method": "uni5pay_link",
+                    "amount_cents": 10000, "currency": "SRD", "invoice_ids": ["invoice"],
+                })
+                assert online_payment["status"] == "allocation_review"
+                assert online_payment["allocation_review_reason"] == "rent_invoice_reserved_by_other_payment"
+                assert not online_payment.get("allocations")
+                assert (await db.invoices.find_one({"id": "invoice"}))["paid_amount"] == 0
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
+def test_direct_paid_receipt_remains_in_review_after_pos_releases_invoice(monkeypatch):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to an explicitly ported local MongoDB")
+
+    async def scenario():
+        import direct_rent_attempts
+        import server
+        from routes import _deps
+
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"pos_late_direct_{uuid.uuid4().hex}"
+        db = client[name]
+        monkeypatch.setattr(server, "db", db)
+        monkeypatch.setattr(_deps, "db", db)
+        monkeypatch.setattr(_deps, "book_rent_checkout", server._book_rent_checkout)
+        monkeypatch.setattr(_deps, "enrich_rent_invoices", AsyncMock(
+            side_effect=lambda rows: [{**row, "remaining_amount": row["amount"] - row["paid_amount"]} for row in rows],
+        ))
+        monkeypatch.setattr(server, "_next_receipt_number", AsyncMock(return_value="B002"))
+        try:
+            await db.tenants.insert_one({"id": "tenant", "company_id": "company"})
+            await db.invoices.insert_one({
+                "id": "invoice", "company_id": "company", "tenant_id": "tenant",
+                "status": "open", "amount": 100, "paid_amount": 0, "currency": "SRD",
+            })
+            await db.pos_terminal_operations.insert_one({
+                "company_id": "company", "tenant_id": "tenant", "obligation_kind": "invoice",
+                "obligation_id": "invoice", "state": "review",
+            })
+            attempt = {
+                "_id": "direct", "company_id": "company", "tenant_id": "tenant", "state": "paid_unbooked",
+                "provider": "uni5pay", "transaction_id": "online", "method": "uni5pay_link",
+                "amount_cents": 10000, "currency": "SRD",
+                "booking_intent": {"category": "huur", "plain_amount_cents": 10000,
+                                   "invoice_ids": ["invoice"], "plan_items": []},
+            }
+            await db.direct_rent_provider_attempts.insert_one(attempt)
+            await db.kiosk_uni5pay_payments.insert_one({
+                "id": "online", "company_id": "company", "tenant_id": "tenant", "status": "paid",
+                "currency": "SRD", "method": "link", "amount_cents": 10000, "booked_amount_cents": 0,
+                "direct_rent_attempt_id": "direct",
+            })
+            await direct_rent_attempts.auto_book_invoice_attempt(db, attempt, "uni5pay_transaction_id")
+            stored = await db.direct_rent_provider_attempts.find_one({"_id": "direct"})
+            payment = await db.payments.find_one({"rent_checkout_id": "direct"})
+            invoice = await db.invoices.find_one({"id": "invoice"})
+            assert stored["state"] == "review"
+            assert stored["review_reason"] == "payment_requires_allocation_review"
+            assert payment["status"] == "allocation_review"
+            assert payment["allocation_review_reason"] == "pos_payment_requires_review"
+            assert not payment.get("allocations")
+            assert invoice["paid_amount"] == 0
+            assert "rent_checkout_reservation" not in invoice
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
 
 
 def test_kiosk_invoice_snapshot_is_scoped_read_only_and_cannot_authorize_payment(monkeypatch):

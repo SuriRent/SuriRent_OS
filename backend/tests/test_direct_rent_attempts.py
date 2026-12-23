@@ -199,6 +199,28 @@ def test_auto_booking_reserves_provider_amount_before_booking(store, monkeypatch
     asyncio.run(scenario())
 
 
+def test_auto_booking_keeps_review_receipt_uncompleted(store, monkeypatch):
+    attempt = _attempt("payment")
+    attempt.update({"state": "paid_unbooked", "booking_intent": {
+        "category": "huur", "plain_amount_cents": 10000, "invoice_ids": ["invoice-a"], "plan_items": [],
+    }})
+    store.direct_rent_provider_attempts.rows.append(attempt)
+    store.kiosk_uni5pay_payments = Collection([{
+        "id": "payment", "company_id": "company-a", "tenant_id": "tenant-a", "currency": "SRD",
+        "method": "link", "status": "paid", "amount_cents": 10000, "booked_amount_cents": 0,
+        "direct_rent_attempt_id": attempt["_id"],
+    }])
+    booking = AsyncMock(return_value={"status": "allocation_review"})
+    monkeypatch.setattr(_deps, "book_rent_checkout", booking)
+
+    asyncio.run(direct_rent_attempts.auto_book_invoice_attempt(store, copy.deepcopy(attempt), "uni5pay_transaction_id"))
+
+    booking.assert_awaited_once()
+    assert attempt["state"] == "review"
+    assert attempt["review_reason"] == "payment_requires_allocation_review"
+    assert "rent_checkout_reservation" not in store.invoices.rows[0]
+
+
 def test_auto_booking_does_not_race_a_previously_consumed_receipt(store, monkeypatch):
     attempt = _attempt("payment")
     attempt.update({"state": "paid_unbooked", "booking_intent": {
@@ -709,10 +731,14 @@ def test_invoice_receipts_are_booked_once_and_duplicate_is_held_for_refund(monke
             })
             monkeypatch.setattr(_deps, "db", db)
             monkeypatch.setattr(_deps, "enrich_rent_invoices", AsyncMock(side_effect=lambda rows: rows))
+            def next_receipt_number(*, session=None):
+                assert session is None
+                return uuid.uuid4().hex
+
             context = {
                 "db": db, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
                 "Optional": Optional, "List": List, "asyncio": asyncio, "payment_audit": payment_audit,
-                "_next_receipt_number": AsyncMock(side_effect=lambda: uuid.uuid4().hex),
+                "_next_receipt_number": AsyncMock(side_effect=next_receipt_number),
                 "new_id": lambda: uuid.uuid4().hex, "iso": lambda date: date.isoformat(),
                 "now_utc": checkout._now, "_notify_tenant_payment": AsyncMock(),
                 "_reconcile_power_after_payment": AsyncMock(), "_sync_plan_installments_with_invoice": AsyncMock(),

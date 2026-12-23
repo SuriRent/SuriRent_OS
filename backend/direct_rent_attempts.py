@@ -113,6 +113,14 @@ async def finish(db, *, attempt_id, company_id, tenant_id, transaction_id, updat
             raise HTTPException(502, "De registratie van het betaalverzoek kon niet worden bevestigd.")
 
 
+async def record_unverified_uni5pay_notice(db, reference):
+    await db.direct_rent_provider_attempts.with_options(write_concern=_DURABLE).update_one(
+        {"_id": f"uni5pay:{reference}", "provider": "uni5pay", "provider_reference": reference,
+         "state": "starting"},
+        {"$set": {"unverified_paid_notification": True}},
+    )
+
+
 async def store_transaction(collection, transaction, *, durable):
     if durable:
         collection = collection.with_options(write_concern=_DURABLE)
@@ -487,13 +495,24 @@ async def auto_book_invoice_attempt(db, attempt, reference_field):
                      "$unset": {"auto_booking_run_id": "", "auto_booking_started_at": ""}},
                 )
                 return
-        await _deps.book_rent_checkout({
+        payment = await _deps.book_rent_checkout({
             "id": attempt["_id"], "company_id": attempt["company_id"], "tenant_id": attempt["tenant_id"],
             "provider_id": attempt["transaction_id"], "method": attempt["method"],
             "amount_cents": attempt["amount_cents"], "currency": attempt["currency"],
             "invoice_ids": intent["invoice_ids"],
             "reservation_ids": {invoice_id: invoice_claim_id for invoice_id in claimed_invoices},
         })
+        if isinstance(payment, dict) and payment.get("status") == "allocation_review":
+            reviewed = await db.direct_rent_provider_attempts.with_options(write_concern=_DURABLE).update_one(
+                {**scope, "state": "paid_unbooked", "auto_booking_state": "processing",
+                 "auto_booking_run_id": run_id},
+                {"$set": {"state": "review", "auto_booking_state": "review",
+                          "review_reason": "payment_requires_allocation_review"}},
+            )
+            if not reviewed.matched_count:
+                raise RuntimeError("De directe betaling voor controle kon niet worden vastgelegd.")
+            await release_invoices()
+            return
         finalizing = await db.direct_rent_provider_attempts.with_options(write_concern=_DURABLE).update_one(
             {**scope, "auto_booking_state": "processing", "auto_booking_run_id": run_id,
              "$or": [{"state": "paid_unbooked"},

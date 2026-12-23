@@ -615,6 +615,229 @@ def test_coordinated_invoice_requires_an_active_company_connector_and_serializes
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("claim_state,claim_id,allowed", [
+    ("review", "online-rent:old", True),
+    ("processing", "online-rent:active", False),
+    ("review", "", False),
+    ("review", None, False),
+])
+def test_authorized_pos_can_preserve_an_acknowledged_online_review(claim_state, claim_id, allowed):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to an explicitly ported local MongoDB")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"pos_online_review_{uuid.uuid4().hex}"
+        db = client[name]
+        args = {
+            "company_id": "company", "tenant_id": "tenant", "invoice_id": "invoice",
+            "connector_id": "connector", "expected_amount_cents": 100,
+            "expected_balance_cents": 10000, "expected_currency": "SRD",
+            "authorization_id": str(uuid.uuid4()),
+        }
+        try:
+            await db.pos_live_connectors.insert_one({
+                "_id": "connector", "company_id": "company", "mode": "live",
+                "status": "active", "device_hash": "a" * 64,
+            })
+            await db.tenants.insert_one({
+                "id": "tenant", "company_id": "company", "online_rent_claim_id": claim_id,
+                "online_rent_claim_state": claim_state,
+            })
+            await db.invoices.insert_one({
+                "id": "invoice", "company_id": "company", "tenant_id": "tenant",
+                "status": "open", "amount": 100, "paid_amount": 0, "currency": "SRD",
+            })
+            await db.kiosk_uni5pay_payments.insert_one({
+                "company_id": "company", "tenant_id": "tenant", "status": "pending",
+            })
+            with pytest.raises(HTTPException):
+                await dispatch.reserve_coordinated_invoice(db, **args)
+            if not allowed:
+                with pytest.raises(HTTPException):
+                    await dispatch.reserve_coordinated_invoice(db, **args, allow_online_review=True)
+                assert await db.pos_terminal_operations.count_documents({}) == 0
+                return
+            result = await dispatch.reserve_coordinated_invoice(db, **args, allow_online_review=True)
+            operation = await db.pos_terminal_operations.find_one({"transaction_id": result["transaction_id"]})
+            assert operation["allow_online_review"] is True
+            assert (await db.tenants.find_one({"id": "tenant"}))["online_rent_claim_id"] == claim_id
+            assert await db.kiosk_uni5pay_payments.count_documents({}) == 1
+            issue_args = dict(
+                company_id="company", obligation_kind="invoice", obligation_id="invoice",
+                connector_id="connector", transaction_id=result["transaction_id"],
+                expected_amount_cents=100, expected_currency="SRD", require_authorization=True,
+            )
+            with pytest.raises(HTTPException):
+                await dispatch.dispatch(db, **issue_args)
+            issued = await dispatch.dispatch(db, **issue_args, allow_online_review=True)
+            assert issued["state"] == "dispatched"
+            assert await db.payments.count_documents({}) == 0
+            assert (await db.invoices.find_one({"id": "invoice"}))["paid_amount"] == 0
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("conflict", [
+    "processing_claim", "cash_claim", "checkout", "unconfirmed_payment", "direct_paid", "direct_paid_unbooked",
+    "uni5pay_paid", "uni5pay_paid_invalid", "mope_paid", "stripe_paid", "stripe_partial",
+])
+def test_online_review_opt_in_does_not_override_new_payment_conflicts(conflict):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to an explicitly ported local MongoDB")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"pos_online_conflict_{uuid.uuid4().hex}"
+        db = client[name]
+        try:
+            await db.pos_live_connectors.insert_one({
+                "_id": "connector", "company_id": "company", "mode": "live",
+                "status": "active", "device_hash": "a" * 64,
+            })
+            await db.tenants.insert_one({
+                "id": "tenant", "company_id": "company", "online_rent_claim_id": "online-rent:old",
+                "online_rent_claim_state": "review",
+            })
+            await db.invoices.insert_one({
+                "id": "invoice", "company_id": "company", "tenant_id": "tenant",
+                "status": "open", "amount": 100, "paid_amount": 0, "currency": "SRD",
+            })
+            await db.kiosk_uni5pay_payments.insert_one({
+                "company_id": "company", "tenant_id": "tenant", "status": "pending",
+            })
+            operation = await dispatch.reserve_coordinated_invoice(
+                db, company_id="company", tenant_id="tenant", invoice_id="invoice", connector_id="connector",
+                expected_amount_cents=100, expected_balance_cents=10000, expected_currency="SRD",
+                authorization_id=str(uuid.uuid4()), allow_online_review=True,
+            )
+            if conflict == "processing_claim":
+                await db.tenants.update_one({"id": "tenant"}, {"$set": {"online_rent_claim_state": "processing"}})
+            elif conflict == "cash_claim":
+                await db.tenants.update_one({"id": "tenant"}, {"$set": {"cash_rent_claim_id": "cash"}})
+            elif conflict == "checkout":
+                await db.rent_checkouts.insert_one({
+                    "id": "checkout", "company_id": "company", "tenant_id": "tenant", "status": "pending",
+                })
+            elif conflict == "unconfirmed_payment":
+                await db.payments.insert_one({
+                    "id": "payment", "company_id": "company", "tenant_id": "tenant", "status": "allocation_review",
+                })
+            elif conflict in ("direct_paid", "direct_paid_unbooked"):
+                await db.direct_rent_provider_attempts.insert_one({
+                    "company_id": "company", "tenant_id": "tenant",
+                    "state": "paid_unbooked" if conflict == "direct_paid_unbooked" else "created",
+                    "provider_status": "paid",
+                })
+            elif conflict in ("stripe_paid", "stripe_partial"):
+                await db.kiosk_stripe_payments.insert_one({
+                    "company_id": "company", "tenant_id": "tenant", "status": "paid",
+                    "consumed": conflict == "stripe_partial", "amount": 100, "booked_amount": 50,
+                })
+            else:
+                collection = db.kiosk_mope_payments if conflict == "mope_paid" else db.kiosk_uni5pay_payments
+                await collection.insert_one({
+                    "company_id": "company", "tenant_id": "tenant", "status": "paid",
+                    "amount_cents": None if conflict == "uni5pay_paid_invalid" else 10000,
+                    "booked_amount_cents": 0,
+                })
+            with pytest.raises(HTTPException):
+                await dispatch.dispatch(
+                    db, company_id="company", obligation_kind="invoice", obligation_id="invoice",
+                    connector_id="connector", transaction_id=operation["transaction_id"],
+                    expected_amount_cents=100, expected_currency="SRD", require_authorization=True,
+                    allow_online_review=True,
+                )
+            stored = await db.pos_terminal_operations.find_one({"transaction_id": operation["transaction_id"]})
+            assert stored["state"] == "authorized_queued"
+            assert "dispatched_at" not in stored
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("collection,record,blocked", [
+    ("direct_rent_provider_attempts", {"state": "paid_unbooked", "provider_status": "paid"}, True),
+    ("direct_rent_provider_attempts", {"state": "created", "provider_status": "paid"}, True),
+    ("direct_rent_provider_attempts", {"state": "completed", "provider_status": "paid"}, False),
+    ("kiosk_uni5pay_payments", {"status": "paid", "amount_cents": 100, "booked_amount_cents": 50}, True),
+    ("kiosk_uni5pay_payments", {"status": "paid", "amount_cents": 100}, True),
+    ("kiosk_uni5pay_payments", {"status": "paid", "amount_cents": 100, "booked_amount_cents": 100}, False),
+    ("kiosk_uni5pay_payments", {"status": "paid", "amount_cents": 100, "booked_amount_cents": 0,
+                                "deposit_checkout_id": "deposit"}, False),
+    ("kiosk_mope_payments", {"status": "paid", "amount_cents": 100, "booked_amount_cents": 50}, True),
+    ("kiosk_mope_payments", {"status": "paid", "amount_cents": 100, "booked_amount_cents": 100}, False),
+    ("kiosk_stripe_payments", {"status": "paid", "amount": 1, "booked_amount": 0.5, "consumed": True}, True),
+    ("kiosk_stripe_payments", {"status": "paid", "amount": 1, "consumed": True}, True),
+    ("kiosk_stripe_payments", {"status": "paid", "amount": 1, "booked_amount": 1, "consumed": True}, False),
+])
+def test_confirmed_online_receipts_block_authorization_until_booked(collection, record, blocked):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to an explicitly ported local MongoDB")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"pos_receipt_{uuid.uuid4().hex}"
+        db = client[name]
+        try:
+            await db.pos_live_connectors.insert_one({
+                "_id": "connector", "company_id": "company", "mode": "live",
+                "status": "active", "device_hash": "a" * 64,
+            })
+            await db.tenants.insert_one({"id": "tenant", "company_id": "company"})
+            await db.invoices.insert_one({
+                "id": "invoice", "company_id": "company", "tenant_id": "tenant",
+                "status": "open", "amount": 100, "paid_amount": 0, "currency": "SRD",
+            })
+            await db[collection].insert_one({**record, "company_id": "company", "tenant_id": "tenant"})
+            await db[collection].insert_one({
+                "company_id": "other", "tenant_id": "tenant", "state": "paid_unbooked", "status": "paid",
+            })
+            await db[collection].insert_one({
+                "company_id": "company", "tenant_id": "other", "state": "paid_unbooked", "status": "paid",
+            })
+            assert await dispatch._has_unbooked_confirmed_online_payment(
+                db, company_id="company", tenant_id="tenant", session=None,
+            ) is blocked
+            snapshot = await dispatch.kiosk_invoice_snapshot(
+                db, company_id="company", tenant_id="tenant", invoice_id="invoice",
+                connector_id="connector", include_online_review_scope=True,
+            )
+            assert snapshot["warnings"]["unconfirmed_payment"] is blocked
+            args = {
+                "company_id": "company", "tenant_id": "tenant", "invoice_id": "invoice",
+                "connector_id": "connector", "expected_amount_cents": 100,
+                "expected_balance_cents": 10000, "expected_currency": "SRD",
+                "authorization_id": str(uuid.uuid4()), "allow_online_review": True,
+            }
+            if blocked:
+                with pytest.raises(HTTPException):
+                    await dispatch.reserve_coordinated_invoice(db, **args)
+                assert await db.pos_terminal_operations.count_documents({}) == 0
+            else:
+                result = await dispatch.reserve_coordinated_invoice(db, **args)
+                assert result["state"] == "authorized_queued"
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
 def test_provider_history_blocks_coordinated_invoice_reservation_and_release():
     url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
     if not url:

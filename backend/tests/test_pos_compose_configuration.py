@@ -58,6 +58,7 @@ def test_experimental_pos_compose_is_opt_in_and_defaults_off(tmp_path):
 
     base = config(False)
     assert base["ENABLE_POS_LIVE_SINGLE_TRIAL"] == "0"
+    assert base["ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW"] == "0"
     assert all(base[flag] == "0" for flag in TRIAL_ROUTE_FLAGS)
     assert all(base[name] == "" for name in TRIAL_IDS)
     assert all(flag not in base for flag in FLAGS if flag not in TRIAL_ROUTE_FLAGS)
@@ -76,3 +77,6 @@ def test_experimental_pos_compose_is_opt_in_and_defaults_off(tmp_path):
     base = config(False)
     assert all(base[flag] == "1" for flag in TRIAL_ROUTE_FLAGS)
     assert all(base[name] == env[name] for name in TRIAL_IDS)
+    assert base["ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW"] == "0"
+    env["ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW"] = "1"
+    assert config(False)["ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW"] == "1"

@@ -119,7 +119,7 @@ def store(monkeypatch):
     hosted = AsyncMock(return_value=("000201fixture", "uni5pay+://payment?qrcode=000201fixture"))
     monkeypatch.setattr(payments.provider, "_hosted_payment_qr", hosted)
     return SimpleNamespace(db=db, configs=configs, transactions=transactions, provider=provider, hosted=hosted,
-                           cooldowns=cooldowns)
+                           cooldowns=cooldowns, attempts=attempts)
 
 
 def test_rate_limit_defers_only_company_status_checks_not_new_attempts(store):
@@ -426,6 +426,84 @@ def test_pending_callback_does_not_book_and_verification_uses_original_mode(stor
     assert store.transactions[0]["status"] == "pending"
     assert store.provider.call_args.args[1] == "company-a-test-api-key"
     assert store.provider.call_args.args[0] == "transaction_verify_link"
+
+
+def test_unmatched_paid_callback_marks_only_the_unconfirmed_attempt_for_review(store):
+    async def scenario():
+        attempt_id = await payments.direct_rent_attempts.start(
+            store.db, provider="uni5pay", reference="order-unknown", company_id="company-a",
+            tenant_id="company-a-tenant", method="uni5pay_link", amount_cents=1000,
+            currency="SRD", created_at="now",
+        )
+        request = SimpleNamespace(json=AsyncMock(return_value={
+            "mchtOrderNo": "order-unknown", "status": "PAID",
+        }))
+        assert await payments.notify(request) == {"ok": True}
+        assert await payments.notify(request) == {"ok": True}
+        attempt = store.attempts[attempt_id]
+        assert attempt["unverified_paid_notification"] is True
+        assert attempt["state"] == "starting"
+        assert not store.transactions
+        store.provider.assert_not_awaited()
+
+        await payments.notify(SimpleNamespace(json=AsyncMock(return_value={
+            "mchtOrderNo": "different-order", "status": "PAID",
+        })))
+        assert len(store.attempts) == 1
+        store.db.direct_rent_provider_attempts.update_one.reset_mock()
+        await payments.notify(SimpleNamespace(json=AsyncMock(return_value={
+            "mchtOrderNo": "order-unknown", "status": "PENDING",
+        })))
+        store.db.direct_rent_provider_attempts.update_one.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+def test_failed_unverified_callback_storage_is_not_acknowledged(store):
+    store.db.direct_rent_provider_attempts.update_one = AsyncMock(side_effect=RuntimeError("storage unavailable"))
+    request = SimpleNamespace(json=AsyncMock(return_value={"mchtOrderNo": "order", "status": "PAID"}))
+    with pytest.raises(RuntimeError, match="storage unavailable"):
+        asyncio.run(payments.notify(request))
+
+
+@pytest.mark.parametrize("initial_status", ["FAILED", "CANCELLED"])
+def test_direct_link_with_nonfinal_status_can_later_be_paid(store, initial_status):
+    async def scenario():
+        transaction = await payments._create_request(
+            payments.PaymentRequestIn(amount=10, method="link", tenant_id="company-a-tenant"),
+            "company-a", "company-a-tenant", before_provider_request=lambda: None,
+        )
+        order = store.transactions[0]["mcht_order_no"]
+        response = {"id": "link-id", "amount": "10.00", "currency": "968"}
+        store.provider.return_value = {**response, "status": initial_status}
+        assert (await payments._get_payment(transaction["id"], "company-a"))["status"] == initial_status.lower()
+        store.provider.return_value = {**response, "status": "PAID"}
+        await payments.notify(SimpleNamespace(json=AsyncMock(return_value={
+            "mchtOrderNo": order, "status": "PAID",
+        })))
+        assert store.transactions[0]["status"] == "paid"
+        assert store.transactions[0]["booked_amount_cents"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_refresh_does_not_overwrite_a_concurrently_paid_transaction(store):
+    async def scenario():
+        payment_id = (await payments._create_request(
+            payments.PaymentRequestIn(amount=10, tenant_id="company-a-tenant"),
+            "company-a", "company-a-tenant",
+        ))["id"]
+        stale = copy.deepcopy(store.transactions[0])
+        store.transactions[0]["status"] = "paid"
+        store.provider.return_value = {
+            "id": "link-id", "amount": "10.00", "currency": "968", "status": "FAILED",
+        }
+        result = await payments._refresh(stale)
+        assert result["id"] == payment_id
+        assert result["status"] == "paid"
+        assert store.transactions[0]["status"] == "paid"
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("change", [{"amount": "9.99"}, {"currency": "840"}, {"id": "other"}, {"amount": None}])

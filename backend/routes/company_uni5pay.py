@@ -208,7 +208,12 @@ def _summary(tx: dict) -> dict:
 
 
 async def _refresh(tx: dict) -> dict:
-    if tx["status"] != "pending":
+    previous_status = tx["status"]
+    retry_direct = (
+        tx.get("direct_rent_attempt_id")
+        and previous_status in {"failed", "cancelled"}
+    )
+    if previous_status != "pending" and not retry_direct:
         return tx
     config = await _config(tx["company_id"])
     key = config.get(f'{tx["mode"]}_api_key')
@@ -217,11 +222,18 @@ async def _refresh(tx: dict) -> dict:
     # Keep the cashier's QR booking method separate from provider verification.
     verification_tx = {**tx, "method": tx.get("provider_method", tx["method"])}
     status = await _verified_company_status(verification_tx, key)
-    if status != "pending":
-        await _deps.db.kiosk_uni5pay_payments.update_one(
-            {"id": tx["id"], "company_id": tx["company_id"], "status": "pending"},
+    if status != previous_status:
+        updated = await _deps.db.kiosk_uni5pay_payments.update_one(
+            {"id": tx["id"], "company_id": tx["company_id"], "status": previous_status},
             {"$set": {"status": status, "updated_at": _deps.iso(_deps.now_utc())}},
         )
+        if not updated.matched_count:
+            current = await _deps.db.kiosk_uni5pay_payments.find_one(
+                {"id": tx["id"], "company_id": tx["company_id"]}, {"_id": 0},
+            )
+            if not current:
+                raise HTTPException(502, "De Uni5Pay-betaalstatus vereist controle.")
+            return current
         tx["status"] = status
     return tx
 
@@ -348,8 +360,10 @@ async def notify(request: Request):
     order_no = str(payload.get("mchtOrderNo") or "")
     if order_no and str(payload.get("status", "")).upper() == "PAID":
         tx = await _deps.db.kiosk_uni5pay_payments.find_one(
-            {"mcht_order_no": order_no, "status": "pending"}, {"_id": 0},
+            {"mcht_order_no": order_no}, {"_id": 0},
         )
         if tx:
             await _refresh(tx)
+        else:
+            await direct_rent_attempts.record_unverified_uni5pay_notice(_deps.db, order_no)
     return {"ok": True}

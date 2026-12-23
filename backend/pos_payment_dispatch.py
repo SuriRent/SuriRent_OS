@@ -18,7 +18,7 @@ from pymongo.read_concern import ReadConcern
 
 from pos_connector_registry import DURABLE_WRITE_CONCERN, TOKEN_PATTERN, valid_identifier
 from pos_invoice_preparation import (
-    _inspect_provider_history, _known_conflicts, _reject_known_conflicts,
+    _inspect_provider_history, _known_conflicts,
     _reject_tenant_coordinated_operation, _tenant_invoice_scope,
 )
 from pos_invoice_quote import invoice_balance_snapshot
@@ -49,7 +49,8 @@ def _snapshot_timestamp(value):
         return None
 
 
-async def kiosk_invoice_snapshot(db, *, company_id, tenant_id, invoice_id, connector_id):
+async def kiosk_invoice_snapshot(db, *, company_id, tenant_id, invoice_id, connector_id,
+                                 include_online_review_scope=False):
     """Inspect an invoice and known history without reserving or authorizing payment."""
     if not all(_identifier(value) for value in (company_id, tenant_id, invoice_id, connector_id)):
         raise HTTPException(400, "De factuur- of connectorreferentie is ongeldig.")
@@ -71,7 +72,8 @@ async def kiosk_invoice_snapshot(db, *, company_id, tenant_id, invoice_id, conne
             raise HTTPException(409, "De factuurkoppeling is niet eenduidig.")
         tenants = await db.tenants.find(
             {"id": tenant_id, "company_id": company_id},
-            {"_id": 1, "cash_rent_claim_id": 1, "online_rent_claim_id": 1}, session=session,
+            {"_id": 1, "cash_rent_claim_id": 1, "online_rent_claim_id": 1,
+             "online_rent_claim_state": 1}, session=session,
         ).limit(2).to_list(2)
         if len(tenants) != 1:
             raise HTTPException(409, "De huurderkoppeling is niet eenduidig.")
@@ -99,8 +101,21 @@ async def kiosk_invoice_snapshot(db, *, company_id, tenant_id, invoice_id, conne
             "pos_operation": True if operation is not None or conflicts["terminal_operation"] else False if complete else None,
             "pos_preparation": True if preparation is not None else False if complete else None,
         }
-        return {**balance, "connector_id": connector_id, "state": "snapshot_only",
-                "dispatch_allowed": False, "warnings": warnings}
+        if include_online_review_scope and await _has_unbooked_confirmed_online_payment(
+            db, company_id=company_id, tenant_id=tenant_id, session=session,
+        ):
+            warnings["unconfirmed_payment"] = True
+        result = {**balance, "connector_id": connector_id, "state": "snapshot_only",
+                  "dispatch_allowed": False, "warnings": warnings}
+        if include_online_review_scope:
+            tenant = tenants[0]
+            claim = tenant.get("online_rent_claim_id")
+            result["online_review_claim_allowed"] = (
+                "cash_rent_claim_id" not in tenant
+                and ("online_rent_claim_id" not in tenant
+                     or (isinstance(claim, str) and bool(claim) and tenant.get("online_rent_claim_state") == "review"))
+            )
+        return result
 
     async with await db.client.start_session() as session:
         return await session.with_transaction(inspect, read_concern=ReadConcern("snapshot"))
@@ -253,6 +268,63 @@ def _authorization_valid(operation):
         return False
 
 
+def _tenant_payment_filter(tenant_id, *, allow_online_review):
+    query = {"_id": tenant_id, "cash_rent_claim_id": {"$exists": False}}
+    if allow_online_review:
+        query["$or"] = [
+            {"online_rent_claim_id": {"$exists": False}},
+            {"online_rent_claim_id": {"$type": "string", "$ne": ""},
+             "online_rent_claim_state": "review"},
+        ]
+    else:
+        query["online_rent_claim_id"] = {"$exists": False}
+    return query
+
+
+def _blocking_invoice_conflicts(conflicts, *, allow_online_review, include_terminal_operation=True):
+    return any(
+        value for name, value in conflicts.items()
+        if (include_terminal_operation or name != "terminal_operation")
+        and (not allow_online_review or name != "provider_history")
+    )
+
+
+async def _has_unbooked_confirmed_online_payment(db, *, company_id, tenant_id, session):
+    scope = {"company_id": company_id, "tenant_id": tenant_id}
+    if await db.direct_rent_provider_attempts.find_one({
+        **scope, "state": {"$ne": "completed"},
+        "$or": [{"state": "paid_unbooked"}, {"provider_status": "paid"}],
+    }, {"_id": 1}, session=session):
+        return True
+    for collection in (db.kiosk_uni5pay_payments, db.kiosk_mope_payments):
+        if await collection.find_one({
+            **scope, "status": "paid",
+            "$nor": [{"deposit_checkout_id": {"$type": "string", "$ne": ""}}],
+            "$expr": {"$or": [
+                {"$not": [{"$in": [{"$type": "$amount_cents"}, ["int", "long"]]}]},
+                {"$not": [{"$in": [{"$type": "$booked_amount_cents"}, ["int", "long"]]}]},
+                {"$lte": ["$amount_cents", 0]},
+                {"$gt": ["$amount_cents", _MAX_SAFE_INTEGER]},
+                {"$ne": ["$booked_amount_cents", "$amount_cents"]},
+            ]},
+        }, {"_id": 1}, session=session):
+            return True
+    return await db.kiosk_stripe_payments.find_one({
+        **scope, "status": "paid",
+        "$nor": [{"deposit_checkout_id": {"$type": "string", "$ne": ""}}],
+        "$or": [
+            {"consumed": {"$ne": True}},
+            {"$expr": {"$or": [
+                {"$not": [{"$isNumber": "$amount"}]},
+                {"$not": [{"$isNumber": "$booked_amount"}]},
+                {"$lte": ["$amount", 0]},
+                {"$gt": ["$amount", _MAX_SAFE_INTEGER / 100]},
+                {"$ne": ["$booked_amount", "$amount"]},
+            ]}},
+        ],
+    }, {"_id": 1}, session=session) is not None
+
+
 async def _reject_preparation(db, *, company_id, obligation_id, session):
     preparation = await db.pos_invoice_preparations.find_one(
         {"company_id": company_id, "invoice_id": obligation_id}, {"_id": 1}, session=session,
@@ -376,7 +448,7 @@ def operation_matches_invoice_balance(operation, balance):
 
 async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, connector_id,
                                       expected_amount_cents=None, expected_currency=None, authorization_id=None,
-                                      expected_balance_cents=None):
+                                      expected_balance_cents=None, allow_online_review=False):
     """Reserve an invoice, optionally recording a separate, explicit payment authorization."""
     if not all(_identifier(value) for value in (company_id, tenant_id, invoice_id, connector_id)):
         raise HTTPException(400, "De factuur- of connectorreferentie is ongeldig.")
@@ -393,6 +465,8 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
     ):
         raise HTTPException(400, "De betaalautorisatie is ongeldig.")
     authorized = authorization_id is not None
+    if not isinstance(allow_online_review, bool) or (allow_online_review and not authorized):
+        raise HTTPException(400, "De toestemming voor online betaalcontrole is ongeldig.")
     if expected_balance_cents is not None and (
         not authorized or isinstance(expected_balance_cents, bool) or not isinstance(expected_balance_cents, int)
         or not 0 < expected_balance_cents <= _MAX_SAFE_INTEGER or expected_amount_cents > expected_balance_cents
@@ -434,12 +508,15 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
                 or tenants[0].get("company_id") != company_id or tenants[0].get("id") != tenant_id):
             raise HTTPException(409, "De factuur of huurder is niet eenduidig. Start geen betaling.")
         tenant = await db.tenants.update_one(
-            {"_id": tenants[0]["_id"], "cash_rent_claim_id": {"$exists": False},
-             "online_rent_claim_id": {"$exists": False}},
+            _tenant_payment_filter(tenants[0]["_id"], allow_online_review=allow_online_review),
             {"$set": {"pos_cash_coordination_nonce": uuid.uuid4().hex}}, session=session,
         )
         if not tenant.matched_count:
             raise HTTPException(409, "Een huurbetaling loopt of vereist controle.")
+        if allow_online_review and await _has_unbooked_confirmed_online_payment(
+            db, company_id=company_id, tenant_id=tenant_id, session=session,
+        ):
+            raise HTTPException(409, "Een bevestigde online betaling vereist controle. Start geen nieuwe betaling.")
         await _reject_tenant_pos_history(
             db, company_id=company_id, tenant_id=tenant_id, operation_key=key, session=session,
         )
@@ -457,6 +534,7 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
                     or existing.get("obligation_kind") != "invoice" or existing.get("obligation_id") != invoice_id
                     or existing.get("connector_id") != connector_id or existing.get("mode") != "live"
                     or existing.get("state") != target_state
+                    or (existing.get("allow_online_review") is True) != allow_online_review
                     or (authorized and existing.get("authorization_id") != authorization_id)
                     or (authorized and not _authorization_valid(existing))
                     or (not authorized and ("authorization_id" in existing or "authorization_expires_at" in existing))
@@ -474,13 +552,17 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
             conflicts = await _known_conflicts(
                 db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
             )
-            if conflicts["online_checkout"] or conflicts["unconfirmed_payment"] or conflicts["provider_history"]:
+            if _blocking_invoice_conflicts(
+                conflicts, allow_online_review=allow_online_review, include_terminal_operation=False,
+            ):
                 raise HTTPException(409, "Een eerdere betaling loopt of vereist controle. Start geen nieuwe betaling.")
             return _summary(existing)
 
-        await _reject_known_conflicts(
+        conflicts = await _known_conflicts(
             db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
         )
+        if _blocking_invoice_conflicts(conflicts, allow_online_review=allow_online_review):
+            raise HTTPException(409, "Een eerdere betaling loopt of vereist controle. Start geen nieuwe betaling.")
         reservation = f"pos-coordinated:{uuid.uuid4()}"
         locked = await db.invoices.update_one(
             {"_id": invoices[0]["_id"], "rent_checkout_reservation": {"$exists": False}},
@@ -501,6 +583,8 @@ async def reserve_coordinated_invoice(db, *, company_id, tenant_id, invoice_id, 
             operation["invoice_balance_cents"] = balance["amount_cents"]
             operation["authorization_id"] = authorization_id
             operation["authorization_expires_at"] = (created_at + timedelta(minutes=2)).isoformat()
+            if allow_online_review:
+                operation["allow_online_review"] = True
         await collection.insert_one(operation, session=session)
         return _summary(operation)
 
@@ -576,12 +660,15 @@ async def cancel_coordinated_invoice(
         if "cancelled_invoice_reservation" in operation or "cancelled_at" in operation or "cancelled_by" in operation:
             raise HTTPException(409, "Deze POS-reservering vereist controle en kan niet worden vrijgegeven.")
         tenant = await db.tenants.update_one(
-            {"_id": tenants[0]["_id"], "cash_rent_claim_id": {"$exists": False},
-             "online_rent_claim_id": {"$exists": False}},
+            _tenant_payment_filter(tenants[0]["_id"], allow_online_review=operation.get("allow_online_review") is True),
             {"$set": {"pos_cash_coordination_nonce": uuid.uuid4().hex}}, session=session,
         )
         if not tenant.matched_count:
             raise HTTPException(409, "Een huurbetaling loopt of vereist controle.")
+        if operation.get("allow_online_review") is True and await _has_unbooked_confirmed_online_payment(
+            db, company_id=company_id, tenant_id=tenant_id, session=session,
+        ):
+            raise HTTPException(409, "Een bevestigde online betaling vereist controle. Start geen nieuwe betaling.")
         await _reject_tenant_pos_history(
             db, company_id=company_id, tenant_id=tenant_id, operation_key=key, session=session,
         )
@@ -590,7 +677,9 @@ async def cancel_coordinated_invoice(
         conflicts = await _known_conflicts(
             db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
         )
-        if conflicts["online_checkout"] or conflicts["unconfirmed_payment"] or conflicts["provider_history"]:
+        if _blocking_invoice_conflicts(
+            conflicts, allow_online_review=operation.get("allow_online_review") is True, include_terminal_operation=False,
+        ):
             raise HTTPException(409, "Een eerdere betaling loopt of vereist controle. De reservering blijft staan.")
         balance = await invoice_balance_snapshot(
             db, company_id=company_id, tenant_id=tenant_id, invoice_id=invoice_id, session=session,
@@ -626,7 +715,8 @@ def _validate_dispatch_expectation(amount, currency):
 
 
 async def dispatch(db, *, company_id, obligation_kind, obligation_id, connector_id, transaction_id,
-                   expected_amount_cents=None, expected_currency=None, session=None, require_authorization=False):
+                   expected_amount_cents=None, expected_currency=None, session=None, require_authorization=False,
+                   allow_online_review=False):
     key = _key(company_id, obligation_kind, obligation_id)
     if not _identifier(connector_id) or not _identifier(transaction_id):
         raise HTTPException(400, "De connector- of transactiereferentie is ongeldig.")
@@ -641,6 +731,8 @@ async def dispatch(db, *, company_id, obligation_kind, obligation_id, connector_
         }
         authorized = await _collection(db).find_one(authorized_identity, session=active_session)
         if authorized is not None:
+            if authorized.get("allow_online_review") is True and allow_online_review is not True:
+                raise HTTPException(409, "PIN met online betaalcontrole is niet beschikbaar.")
             if expected_amount_cents is None or obligation_kind != "invoice" or not _authorization_valid(authorized):
                 raise HTTPException(409, "De betaalautorisatie is verlopen of vereist controle. Start geen betaling.")
             if await _collection(db).find_one({
@@ -676,12 +768,15 @@ async def dispatch(db, *, company_id, obligation_kind, obligation_id, connector_
                     or invoices[0].get("rent_checkout_reservation") != reservation):
                 raise HTTPException(409, "De factuurreservering vereist controle. Start geen betaling.")
             tenant = await db.tenants.update_one(
-                {"_id": tenants[0]["_id"], "cash_rent_claim_id": {"$exists": False},
-                 "online_rent_claim_id": {"$exists": False}},
+                _tenant_payment_filter(tenants[0]["_id"], allow_online_review=authorized.get("allow_online_review") is True),
                 {"$set": {"pos_cash_coordination_nonce": uuid.uuid4().hex}}, session=active_session,
             )
             if not tenant.matched_count:
                 raise HTTPException(409, "Een huurbetaling loopt of vereist controle.")
+            if authorized.get("allow_online_review") is True and await _has_unbooked_confirmed_online_payment(
+                db, company_id=company_id, tenant_id=tenant_id, session=active_session,
+            ):
+                raise HTTPException(409, "Een bevestigde online betaling vereist controle. Start geen nieuwe betaling.")
             await _reject_tenant_pos_history(
                 db, company_id=company_id, tenant_id=tenant_id, operation_key=key, session=active_session,
             )
@@ -696,7 +791,10 @@ async def dispatch(db, *, company_id, obligation_kind, obligation_id, connector_
                 db, company_id=company_id, tenant_id=tenant_id, invoice_id=obligation_id, session=active_session,
             )
             if (not operation_matches_invoice_balance(authorized, balance)
-                    or conflicts["online_checkout"] or conflicts["unconfirmed_payment"] or conflicts["provider_history"]
+                    or _blocking_invoice_conflicts(
+                        conflicts, allow_online_review=authorized.get("allow_online_review") is True,
+                        include_terminal_operation=False,
+                    )
                     or not _authorization_valid(authorized)):
                 raise HTTPException(409, "De factuur of betaalautorisatie is gewijzigd. Start geen betaling.")
             doc = await _collection(db).find_one_and_update(
@@ -1159,14 +1257,16 @@ async def _with_active_connector(db, *, company_id, connector_id, device_token, 
 
 
 async def authenticated_dispatch(db, *, device_token, company_id, connector_id, obligation_kind,
-                                 obligation_id, transaction_id, expected_amount_cents=None, expected_currency=None):
+                                 obligation_id, transaction_id, expected_amount_cents=None, expected_currency=None,
+                                 allow_online_review=False):
     _validate_dispatch_expectation(expected_amount_cents, expected_currency)
 
     async def execute(session):
         return await dispatch(db, company_id=company_id, connector_id=connector_id,
                               obligation_kind=obligation_kind, obligation_id=obligation_id,
                               transaction_id=transaction_id, expected_amount_cents=expected_amount_cents,
-                              expected_currency=expected_currency, session=session, require_authorization=True)
+                              expected_currency=expected_currency, session=session, require_authorization=True,
+                              allow_online_review=allow_online_review)
 
     return await _with_active_connector(db, company_id=company_id, connector_id=connector_id,
                                         device_token=device_token, operation=execute)

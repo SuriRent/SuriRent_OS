@@ -21,6 +21,11 @@ from routes.online_rent_guard import _archive_online_review, _online_rent_start_
 from test_rent_checkout import server_function
 
 
+def _next_test_receipt_number(*, session=None):
+    assert session is None
+    return uuid.uuid4().hex
+
+
 def test_uni5pay_cooldown_is_shared_and_does_not_cross_company_or_mode(monkeypatch):
     url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
     if not url:
@@ -96,6 +101,13 @@ def test_timed_out_direct_start_remains_visible_after_new_start(monkeypatch):
             old = await db.direct_rent_provider_attempts.find_one({"company_id": "company"})
             assert old["state"] == "starting"
             assert await db.kiosk_uni5pay_payments.count_documents({}) == 0
+            response = await company_uni5pay.notify(SimpleNamespace(json=AsyncMock(return_value={
+                "mchtOrderNo": old["provider_reference"], "status": "PAID",
+            })))
+            assert response == {"ok": True}
+            old = await db.direct_rent_provider_attempts.find_one({"_id": old["_id"]})
+            assert old["state"] == "starting" and old["unverified_paid_notification"] is True
+            assert await db.payments.count_documents({}) == 0
 
             monkeypatch.setattr(_deps, "now_utc", lambda: now)
             result = await company_uni5pay.kiosk_request(body, {"company_id": "company"})
@@ -116,9 +128,56 @@ def test_timed_out_direct_start_remains_visible_after_new_start(monkeypatch):
             attempts = [item for item in data["items"] if item["kind"] == "online-betaalpoging"]
             assert len(attempts) == 1 and attempts[0]["id"] == old["_id"]
             assert attempts[0]["provider"] == "uni5pay"
-            assert "niet bevestigd" in attempts[0]["reason"]
+            assert "niet-geverifieerde" in attempts[0]["reason"]
+            assert "bevestigt geen betaling" in attempts[0]["reason"]
             other = await overview(Response(), {"company_id": "other-company", "role": "admin"})
             assert not any(item["kind"] == "online-betaalpoging" for item in other["items"])
+        finally:
+            await client.drop_database(name)
+            client.close()
+
+    asyncio.run(scenario())
+
+
+def test_direct_failed_uni5pay_link_can_later_reach_payment_review(monkeypatch):
+    url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
+    if not url:
+        pytest.skip("TEST_MONGO_REPLICA_URL is not configured")
+    if not re.fullmatch(r"mongodb://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/?", url):
+        pytest.fail("TEST_MONGO_REPLICA_URL must point to a local test database")
+
+    async def scenario():
+        client = AsyncIOMotorClient(url, directConnection=True, serverSelectionTimeoutMS=3000)
+        name = f"surirent_direct_nonfinal_{uuid.uuid4().hex}"
+        db = client[name]
+        monkeypatch.setattr(_deps, "db", db)
+        monkeypatch.setattr(_deps, "now_utc", lambda: datetime.now(timezone.utc))
+        monkeypatch.setattr(_deps, "iso", lambda value: value.isoformat())
+        monkeypatch.setattr(company_uni5pay, "_config", AsyncMock(return_value={"live_api_key": "test-key"}))
+        verify = AsyncMock(side_effect=["failed", "paid"])
+        monkeypatch.setattr(company_uni5pay, "_verified_company_status", verify)
+        try:
+            await db.direct_rent_provider_attempts.insert_one({
+                "_id": "uni5pay:order", "id": "uni5pay:order", "company_id": "company", "tenant_id": "tenant",
+                "provider": "uni5pay", "provider_reference": "order", "method": "uni5pay_link",
+                "amount_cents": 1000, "currency": "SRD", "mode": "live", "state": "created",
+                "transaction_id": "tx",
+            })
+            await db.kiosk_uni5pay_payments.insert_one({
+                "id": "tx", "company_id": "company", "tenant_id": "tenant", "method": "link",
+                "provider_method": "link", "currency": "SRD", "amount_cents": 1000, "mode": "live",
+                "status": "pending", "booked_amount_cents": 0, "direct_rent_attempt_id": "uni5pay:order",
+            })
+            for _ in range(3):
+                attempt = await db.direct_rent_provider_attempts.find_one({"_id": "uni5pay:order"})
+                await direct_rent_attempts.check_created(db, attempt)
+            attempt = await db.direct_rent_provider_attempts.find_one({"_id": "uni5pay:order"})
+            transaction = await db.kiosk_uni5pay_payments.find_one({"id": "tx"})
+            assert verify.await_count == 2
+            assert transaction["status"] == "paid"
+            assert transaction["booked_amount_cents"] == 0
+            assert attempt["state"] == "paid_unbooked"
+            assert await db.payments.count_documents({}) == 0
         finally:
             await client.drop_database(name)
             client.close()
@@ -240,7 +299,7 @@ def test_manual_payment_and_pending_online_receipt_are_recorded_separately(monke
             context = {
                 "db": db, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
                 "Optional": Optional, "List": List, "asyncio": asyncio, "payment_audit": payment_audit,
-                "_next_receipt_number": AsyncMock(side_effect=lambda: uuid.uuid4().hex),
+                "_next_receipt_number": AsyncMock(side_effect=_next_test_receipt_number),
                 "new_id": lambda: uuid.uuid4().hex, "iso": lambda date: date.isoformat(),
                 "now_utc": lambda: datetime.now(timezone.utc), "_notify_tenant_payment": AsyncMock(),
                 "_reconcile_power_after_payment": AsyncMock(), "_sync_plan_installments_with_invoice": AsyncMock(),
@@ -353,7 +412,7 @@ def test_direct_online_receipt_and_pending_manual_payment(
             context = {
                 "db": db, "HTTPException": HTTPException, "PaymentIn": PaymentIn,
                 "Optional": Optional, "List": List, "asyncio": asyncio, "payment_audit": payment_audit,
-                "_next_receipt_number": AsyncMock(side_effect=lambda: uuid.uuid4().hex),
+                "_next_receipt_number": AsyncMock(side_effect=_next_test_receipt_number),
                 "new_id": lambda: uuid.uuid4().hex, "iso": lambda date: date.isoformat(),
                 "now_utc": lambda: datetime.now(timezone.utc), "_notify_tenant_payment": AsyncMock(),
                 "_reconcile_power_after_payment": AsyncMock(), "_sync_plan_installments_with_invoice": AsyncMock(),

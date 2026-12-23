@@ -40,6 +40,54 @@ afterEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
 });
 
+test('requires explicit acknowledgement before PIN beside online payment history', async () => {
+  window.localStorage.setItem(key, connector);
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const original = Object.getOwnPropertyDescriptor(window, 'crypto');
+  Object.defineProperty(window, 'crypto', { configurable: true, value: {
+    randomUUID: () => '3b4cf0de-03f5-4cce-a3ec-e23359a4c02c',
+  } });
+  try {
+    api.post.mockResolvedValueOnce({ data: {
+      ...valid, authorization_available: true, trial_only: true, partial_authorization_available: true,
+      online_review_authorization_available: true, online_review_claim_allowed: true,
+      warnings: { ...valid.warnings, rent_claim: true, provider_history: true },
+    } }).mockResolvedValueOnce({ data: {
+      state: 'authorized_queued', connector_id: connector, invoice_id: 'invoice',
+      amount_cents: 100, currency: 'SRD', transaction_id: 'transaction-1',
+      authorization_expires_at: '2030-01-01T00:02:00Z',
+    } });
+    await act(async () => root.render(<PosInvoiceSnapshot companyId="company" tenantId="tenant" invoiceId="invoice"
+      expectedAmountCents={100} expectedCurrency="SRD" />));
+    await act(async () => host.querySelector('button').click());
+    await act(async () => host.querySelector('[data-testid="pos-authorize-invoice"]').click());
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toContain('dubbele betaling');
+    await act(async () => host.querySelector('[data-testid="pos-authorize-invoice"]').click());
+    expect(api.post.mock.calls[1][1].acknowledge_online_review).toBe(true);
+  } finally {
+    if (original) Object.defineProperty(window, 'crypto', original);
+    else delete window.crypto;
+  }
+});
+
+test.each([
+  { online_review_claim_allowed: false, warnings: { rent_claim: true, provider_history: true } },
+  { online_review_claim_allowed: true, warnings: { unconfirmed_payment: true, provider_history: true } },
+  { online_review_claim_allowed: true, warnings: { online_checkout: true, provider_history: true } },
+])('keeps unresolved payment conflicts blocked even with online review enabled', async changes => {
+  window.localStorage.setItem(key, connector);
+  api.post.mockResolvedValueOnce({ data: {
+    ...valid, authorization_available: true, trial_only: true, partial_authorization_available: true,
+    online_review_authorization_available: true, online_review_claim_allowed: changes.online_review_claim_allowed,
+    warnings: { ...valid.warnings, ...changes.warnings },
+  } });
+  await act(async () => root.render(<PosInvoiceSnapshot companyId="company" tenantId="tenant" invoiceId="invoice"
+    expectedAmountCents={100} expectedCurrency="SRD" />));
+  await act(async () => host.querySelector('button').click());
+  expect(host.querySelector('[data-testid="pos-authorize-invoice"]')).toBeNull();
+});
+
 test('automatically follows an authorized command without sending another payment', async () => {
   jest.useFakeTimers();
   window.localStorage.setItem(key, connector);

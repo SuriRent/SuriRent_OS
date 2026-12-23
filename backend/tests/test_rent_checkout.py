@@ -124,7 +124,9 @@ class Collection:
     def with_options(self, **kwargs):
         return self
 
-    def find(self, query, *args):
+    def find(self, query, *args, session=None):
+        if session is not None:
+            raise RuntimeError("The test collection does not implement MongoDB sessions")
         rows = [copy.deepcopy(row) for row in self.rows if matches(row, query)]
         return Cursor(rows)
 
@@ -139,7 +141,9 @@ class Collection:
             return {key: row[key] for key in included if key in row}
         return row
 
-    async def insert_one(self, row):
+    async def insert_one(self, row, session=None):
+        if session is not None:
+            raise RuntimeError("The test collection does not implement MongoDB sessions")
         self.rows.append(copy.deepcopy(row))
 
     async def insert_many(self, rows):
@@ -4496,6 +4500,12 @@ def test_review_overview_is_company_scoped_and_excludes_normal_pending_checkout(
          "amount_cents": 10000, "currency": "SRD", "created_at": "2000-01-01T00:00:00+00:00"},
         {"id": "attempt-recent", "company_id": "company-a", "state": "starting",
          "created_at": "2999-01-01T00:00:00+00:00"},
+        {"id": "attempt-notified", "company_id": "company-a", "tenant_id": "tenant-a",
+         "provider": "uni5pay", "provider_reference": "order-notified", "state": "starting",
+         "unverified_paid_notification": True, "created_at": "2999-01-01T00:00:00+00:00"},
+        {"id": "attempt-notified-created", "company_id": "company-a", "tenant_id": "tenant-a",
+         "provider": "uni5pay", "provider_reference": "order-created", "state": "created",
+         "unverified_paid_notification": True, "created_at": "2999-01-01T00:00:00+00:00"},
         {"id": "attempt-created", "company_id": "company-a", "state": "created",
          "created_at": "2000-01-01T00:00:00+00:00"},
         {"id": "attempt-paid", "company_id": "company-a", "tenant_id": "tenant-a",
@@ -4581,6 +4591,7 @@ def test_review_overview_is_company_scoped_and_excludes_normal_pending_checkout(
         "checkout-review", "payment-review", "payment-duplicate", "invoice-a", "plan-review",
         "interrupted-invoice", "interrupted-plan", "checkout-interrupted", "checkout-creating", "legacy-lock",
         "tenant-a", "attempt-review", "attempt-paid", "attempt-unavailable", "history-review", "advance-review",
+        "attempt-notified", "attempt-notified-created",
     }
     assert "secret" not in str(result) and "other-" not in str(result)
     advance = next(row for row in result["items"] if row["id"] == "advance-review")
@@ -4609,6 +4620,10 @@ def test_review_overview_is_company_scoped_and_excludes_normal_pending_checkout(
     assert paid_attempt["recorded_amount_cents"] == 4000
     unavailable = next(row for row in result["items"] if row["id"] == "attempt-unavailable")
     assert "status kon niet worden bevestigd" in unavailable["reason"]
+    for notified_id in ("attempt-notified", "attempt-notified-created"):
+        notified = next(row for row in result["items"] if row["id"] == notified_id)
+        assert "niet-geverifieerde" in notified["reason"]
+        assert "bevestigt geen betaling" in notified["reason"]
     assert response.headers["Cache-Control"] == "no-store"
     assert result["truncated"] is False
 

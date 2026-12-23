@@ -662,10 +662,11 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
             {"state": "starting", "created_at": {"$lt": cutoff}},
             {"state": {"$in": ["paid_unbooked", "review"]}},
             {"state": "created", "verification_state": "unavailable"},
+            {"state": {"$in": ["starting", "created"]}, "unverified_paid_notification": True},
         ]},
         {"_id": 0, "id": 1, "tenant_id": 1, "provider": 1, "provider_reference": 1, "method": 1,
          "amount_cents": 1, "currency": 1, "created_at": 1, "state": 1, "recorded_amount_cents": 1,
-         "verification_state": 1, "transaction_id": 1},
+         "verification_state": 1, "transaction_id": 1, "unverified_paid_notification": 1},
     ).limit(101).to_list(101)
     pos_preparations = []
     pos_operations = []
@@ -677,7 +678,8 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
         pos_operations = await db.pos_terminal_operations.find(
             {"company_id": cid},
             {"_id": 1, "mode": 1, "obligation_kind": 1, "obligation_id": 1,
-             "state": 1, "created_at": 1, "dispatched_at": 1, "amount_cents": 1, "currency": 1},
+             "state": 1, "created_at": 1, "dispatched_at": 1, "amount_cents": 1, "currency": 1,
+             "allow_online_review": 1},
         ).limit(101).to_list(101)
     pos_invoice_ids = {
         row["obligation_id"] for row in pos_operations[:100]
@@ -816,6 +818,9 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
                        if row.get("state") == "paid_unbooked"
                        else "De registratie van deze betaalpoging vereist controle."
                        if row.get("state") == "review"
+                       else "Een niet-geverifieerde betaalmelding is ontvangen. Controleer de betaling bij Uni5Pay; "
+                            "de melding bevestigt geen betaling."
+                       if row.get("unverified_paid_notification") is True
                        else f"De betaalstatus kon niet worden bevestigd bij {provider_name}."
                        if row.get("verification_state") == "unavailable"
                        else f"De start van deze betaalpoging is niet bevestigd. Controleer {provider_name}."),
@@ -848,6 +853,9 @@ async def payment_review_needed(response: Response, user=Depends(get_current_use
             reason = "Deze POS-opdracht vereist controle. Een eventuele terminalmelding is niet geverifieerd."
         else:
             reason = "De status van deze POS-opdracht is onbekend en vereist controle."
+        if row.get("allow_online_review") is True:
+            reason += (" Controleer ook bestaande online betaallinks bij de betaalprovider; "
+                       "een dubbele betaling is mogelijk en wordt niet automatisch terugbetaald.")
         reference = (f"Opgegeven factuurreferentie {row['obligation_id']}"
                      if row.get("obligation_kind") == "invoice"
                      and isinstance(row.get("obligation_id"), str) and row["obligation_id"] else "POS-opdracht")
@@ -13517,8 +13525,11 @@ async def _book_rent_checkout(checkout: dict) -> dict:
             {**scope, "id": {"$in": invoice_ids}},
             {"_id": 0, "id": 1, "rent_checkout_reservation": 1},
         ).to_list(None)
+        owned_reservations = checkout.get("reservation_ids") or {}
         if any(row.get("rent_checkout_reservation")
-               and row["rent_checkout_reservation"] not in allowed_reservations for row in reserved_invoices):
+               and row["rent_checkout_reservation"] not in allowed_reservations
+               and row["rent_checkout_reservation"] != owned_reservations.get(row["id"])
+               for row in reserved_invoices):
             review_reason = "rent_invoice_reserved_by_other_payment"
         else:
             preparation = await db.pos_invoice_preparations.find_one({
@@ -16217,6 +16228,7 @@ class PosLiveInvoiceAuthorizationIn(PosLiveInvoiceSnapshotIn):
     expected_amount_cents: int = Field(strict=True, gt=0, le=9007199254740991)
     expected_balance_cents: int | None = Field(default=None, strict=True, gt=0, le=9007199254740991)
     expected_currency: Literal["SRD", "USD", "EUR"]
+    acknowledge_online_review: bool = Field(default=False, strict=True)
 
 
 def _pos_single_trial_available(company_id: str, connector_id: str, invoice_id: str) -> bool:
@@ -16468,11 +16480,15 @@ async def kiosk_pos_live_invoice_snapshot(
     _pos_live_require_enabled(cid)
     _pos_live_require_https(request)
     _pos_live_require_kiosk_origin(request)
+    trial_available = _pos_single_trial_available(cid, connector_id, body.invoice_id)
+    online_review_available = (
+        trial_available and os.environ.get("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW") == "1"
+    )
     result = await pos_payment_dispatch.kiosk_invoice_snapshot(
         db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
+        include_online_review_scope=online_review_available,
     )
     trial_only = os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
-    trial_available = _pos_single_trial_available(cid, connector_id, body.invoice_id)
     response.headers["Cache-Control"] = "no-store"
     return {
         **result,
@@ -16483,6 +16499,7 @@ async def kiosk_pos_live_invoice_snapshot(
         )),
         "partial_authorization_available": trial_available,
         "trial_only": trial_only,
+        **({"online_review_authorization_available": True} if online_review_available else {}),
     }
 
 
@@ -16532,10 +16549,16 @@ async def kiosk_pos_live_invoice_authorization(
             and (body.expected_amount_cents != 100 or body.expected_currency != "SRD"
                  or not _pos_single_trial_available(cid, connector_id, body.invoice_id))):
         raise HTTPException(403, "Deze PIN-deelbetaling is niet beschikbaar.")
+    if body.acknowledge_online_review and not (
+        _pos_single_trial_available(cid, connector_id, body.invoice_id)
+        and os.environ.get("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW") == "1"
+    ):
+        raise HTTPException(403, "PIN met online betaalcontrole is niet beschikbaar.")
     result = await pos_payment_dispatch.reserve_coordinated_invoice(
         db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
         expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
         authorization_id=body.authorization_id, expected_balance_cents=body.expected_balance_cents,
+        allow_online_review=body.acknowledge_online_review,
     )
     response.headers["Cache-Control"] = "no-store"
     return {
@@ -16682,6 +16705,11 @@ async def pos_live_operation_dispatch(
         db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
         obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
         expected_amount_cents=body.expected_amount_cents, expected_currency=body.expected_currency,
+        allow_online_review=(
+            os.environ.get("ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW") == "1"
+            and body.obligation_kind == "invoice"
+            and _pos_single_trial_available(cid, connector_id, body.obligation_id)
+        ),
     )
     response.headers["Cache-Control"] = "no-store"
     return result

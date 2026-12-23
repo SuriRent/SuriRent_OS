@@ -15,6 +15,19 @@ const authorizationIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9
 const statusPollIntervalMs = 5000;
 const statusPollLimitMs = 120000;
 
+function onlineReviewRisk(snapshot) {
+  return snapshot?.online_review_authorization_available === true
+    && snapshot.online_review_claim_allowed === true
+    && (snapshot.warnings.provider_history === true || snapshot.warnings.rent_claim === true);
+}
+
+function hasBlockingAuthorizationWarning(snapshot) {
+  const allowOnlineReview = onlineReviewRisk(snapshot);
+  return Object.keys(warningLabels).some(name =>
+    snapshot.warnings[name] !== false
+      && !(allowOnlineReview && ['rent_claim', 'provider_history'].includes(name)));
+}
+
 function validRecovery(value) {
   return value && value.version === 1 && posConnectorIdPattern.test(value.connector_id)
     && typeof value.authorization_id === 'string' && authorizationIdPattern.test(value.authorization_id)
@@ -132,6 +145,10 @@ export default function PosInvoiceSnapshot({
           || (data.authorization_available !== undefined && typeof data.authorization_available !== 'boolean')
           || (data.partial_authorization_available !== undefined && typeof data.partial_authorization_available !== 'boolean')
           || (data.trial_only !== undefined && typeof data.trial_only !== 'boolean')
+          || (data.online_review_authorization_available !== undefined
+            && typeof data.online_review_authorization_available !== 'boolean')
+          || (data.online_review_authorization_available === true
+            && typeof data.online_review_claim_allowed !== 'boolean')
           || !warnings || typeof warnings !== 'object' || Array.isArray(warnings)
           || !['invoice_reservation', 'rent_claim', 'online_checkout', 'unconfirmed_payment', 'provider_history']
             .every(name => typeof warnings[name] === 'boolean')
@@ -224,14 +241,18 @@ export default function PosInvoiceSnapshot({
         || (snapshot.trial_only === true && (expectedAmountCents !== 100 || expectedCurrency !== 'SRD'))
         || (expectedAmountCents < snapshot.amount_cents && (
           snapshot.partial_authorization_available !== true || expectedAmountCents !== 100 || expectedCurrency !== 'SRD'))
-        || Object.keys(warningLabels).some(name => snapshot.warnings[name] !== false)) return;
+        || hasBlockingAuthorizationWarning(snapshot)) return;
     const expectedAmount = expectedAmountCents;
     const paymentCurrency = snapshot.currency;
     const formattedAmount = `${paymentCurrency} ${Math.floor(expectedAmount / 100).toLocaleString('nl-NL')},${String(expectedAmount % 100).padStart(2, '0')}`;
     if (!window.confirm(
       `Een PIN-opdracht voor ${formattedAmount} naar de gekoppelde pinautomaat toestaan? `
       + 'Dit kan een echte betaling starten. Een terminalmelding is geen betaalbewijs en wordt niet automatisch geboekt. '
-      + 'Niet alle andere betaalmethoden zijn geblokkeerd. Start geen andere betaling; vraag bij twijfel een beheerder om controle.',
+      + (onlineReviewRisk(snapshot)
+        ? 'Een bestaande online betaallink kan alsnog worden betaald. Een dubbele betaling is mogelijk; '
+          + 'een beheerder moet dit handmatig controleren en zo nodig terugbetalen. '
+        : 'Niet alle andere betaalmethoden zijn geblokkeerd. ')
+      + 'Start geen andere betaling; vraag bij twijfel een beheerder om controle.',
     )) return;
     let authorizationId;
     try {
@@ -280,6 +301,7 @@ export default function PosInvoiceSnapshot({
         tenant_id: tenantId, invoice_id: invoiceId, confirmation: 'authorize_terminal_payment',
         authorization_id: authorizationId, expected_amount_cents: expectedAmount,
         expected_balance_cents: snapshot.amount_cents, expected_currency: paymentCurrency,
+        ...(onlineReviewRisk(snapshot) ? { acknowledge_online_review: true } : {}),
       }, { timeout: 10000 });
       if (!data || data.state !== 'authorized_queued' || data.connector_id !== connectorId
           || data.invoice_id !== invoiceId || data.amount_cents !== expectedAmount || data.currency !== paymentCurrency
@@ -435,7 +457,7 @@ export default function PosInvoiceSnapshot({
       && (snapshot.trial_only !== true || (expectedAmountCents === 100 && expectedCurrency === 'SRD'))
       && (expectedAmountCents === snapshot.amount_cents
         || (snapshot.partial_authorization_available === true && expectedAmountCents === 100 && expectedCurrency === 'SRD'))
-      && Object.keys(warningLabels).every(name => snapshot.warnings[name] === false)
+      && !hasBlockingAuthorizationWarning(snapshot)
       && <div className="mt-2">
         <p>De opdracht kan een echte PIN-betaling starten. Een terminalmelding is geen betaalbewijs en wordt niet automatisch geboekt.</p>
         <button type="button" onClick={authorize} disabled={busy} data-testid="pos-authorize-invoice"

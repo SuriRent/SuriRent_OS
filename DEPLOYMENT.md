@@ -69,6 +69,20 @@ balance independently. Missing or mismatched settings deny partial
 authorization. This switch also enables only the POS route flags required for
 the trial, with server-side scope checks for authorization, queue and dispatch.
 
+`ENABLE_POS_LIVE_TRIAL_ONLINE_REVIEW` is separately disabled by default. When
+explicitly enabled for the scoped trial, the kiosk can authorize PIN despite
+provider history or a valid online claim in review, only after the operator
+acknowledges the risk. Processing claims, invoice reservations, online checkout
+conflicts, unconfirmed payment records and known confirmed online payments that
+are not fully booked remain blocking. The existing claim and provider history
+are retained. The administrator must check the provider
+and arrange any refund manually: an open link can still be paid, and missing
+provider responses or notifications can prevent automatic detection. Turning
+off this switch also prevents dispatch of an authorization that used it.
+The checks are snapshots, not an atomic lock with the provider: a link may be
+paid while authorization or dispatch is being processed, so review remains
+necessary even when the checks pass.
+
 The trial switch blocks out-of-scope queued work from delivery during the trial,
 but does not prove complete history or stop an older connector using the same
 registration from receiving the one allowed command. It does not guard other
