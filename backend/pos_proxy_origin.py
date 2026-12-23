@@ -13,6 +13,9 @@ _POS_PATHS = (
     "/api/kiosk/pos-live-connectors",
     "/api/pos-live-connectors",
 )
+_POS_EXACT_PATHS = frozenset({
+    "/api/settings/pos-live-invoice-reservations/cancel",
+})
 
 
 async def public_origin(request):
@@ -62,7 +65,8 @@ class TrustedPosProxyMiddleware:
 
     async def __call__(self, scope, receive, send):
         if (scope["type"] == "http" and scope["scheme"] == "http"
-                and any(scope["path"] == path or scope["path"].startswith(path + "/") for path in _POS_PATHS)
+                and (scope["path"] in _POS_EXACT_PATHS
+                     or any(scope["path"] == path or scope["path"].startswith(path + "/") for path in _POS_PATHS))
                 and await public_origin(Request(scope))):
             scope = {**scope, "scheme": "https"}
         await self.app(scope, receive, send)
