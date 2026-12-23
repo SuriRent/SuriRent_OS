@@ -151,6 +151,29 @@ class PaymentIn(BaseModel):
     invoice_ids: Optional[List[str]] = None
 
 
+class ManualPinBatchItemOut(BaseModel):
+    plan_id: str
+    sequence: int
+    amount: float
+    already_settled: bool = False
+
+
+class ManualPinPlainItemOut(BaseModel):
+    kind: Literal["invoice", "charge", "advance"]
+    amount: float
+    invoice_id: Optional[str] = None
+    invoice_number: Optional[str] = None
+    period_month: Optional[int] = None
+    period_year: Optional[int] = None
+    category: Optional[Literal["servicekosten", "borg", "boete", "internet", "overig", "vooruitbetaling"]] = None
+
+
+class ManualPinBatchOut(BaseModel):
+    plain_amount: float
+    plan_items: List[ManualPinBatchItemOut]
+    plain_items: Optional[List[ManualPinPlainItemOut]] = None
+
+
 class PaymentOut(BaseModel):
     id: str
     tenant_id: str
@@ -201,6 +224,7 @@ class PaymentOut(BaseModel):
     ocr_mismatch_reasons: Optional[list] = None
     auto_approved: Optional[bool] = None
     pos_terminal_operation_id: Optional[str] = None
+    manual_pin_batch: Optional[ManualPinBatchOut] = None
 
 
 class PaymentApproveIn(BaseModel):

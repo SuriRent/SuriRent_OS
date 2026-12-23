@@ -1824,6 +1824,21 @@ app = FastAPI(title="Vastgoed Kiosk API", lifespan=lifespan)
 app.add_middleware(TrustedPosProxyMiddleware)
 
 @app.middleware("http")
+async def _disable_pos_connector_routes(request: Request, call_next):
+    path = request.url.path.lower()
+    if (
+        "/pos-live-connectors" in path
+        or "/pos-connectors" in path
+        or path.endswith("/pos-operation")
+        or path.endswith("/pos-operations")
+    ):
+        return JSONResponse(
+            status_code=410,
+            content={"detail": "De POS-connector is uitgeschakeld. Gebruik alleen handmatige PIN-meldingen."},
+        )
+    return await call_next(request)
+
+@app.middleware("http")
 async def _protect_budgetsms_callback_query(request: Request, call_next):
     if request.url.path == "/api/public/budgetsms/dlr":
         request.state.budgetsms_query = request.query_params
@@ -14258,6 +14273,10 @@ async def _approve_payment_core(q: dict, signature: str | None, uid: str, uname:
             raise
 
     pending = await db.payments.find_one({**q, "status": "pending_approval"}, {"_id": 0})
+    if pending and "manual_pin_batch" in pending:
+        return await _approve_kiosk_manual_pin_batch(
+            q, signature, uid, uname,
+        )
     if (pending and pending.get("method") in {"bank", "pin"} and pending.get("category") in {"huur", "vooruitbetaling"}
             and pending.get("invoice_ids") and not (via in ("notification", "automatic", "ocr") and pending["method"] == "pin")):
         body = PaymentIn(tenant_id=pending["tenant_id"], method=pending["method"],
@@ -14575,6 +14594,8 @@ async def _reject_payment_core(q: dict, reason: str, uid: str, uname: str = "Beh
         raise HTTPException(status_code=404, detail="Betaling niet gevonden")
     if p.get("status") != "pending_approval":
         raise HTTPException(status_code=400, detail="Deze betaling is geen pending betaling")
+    if "manual_pin_batch" in p:
+        return await _reject_kiosk_manual_pin_batch(q, reason, uid, uname)
     pid = p["id"]
     update = {"status": "rejected", "rejected_reason": (reason or "").strip(),
               "approved_at": iso(now_utc()),
@@ -17622,9 +17643,472 @@ async def kiosk_cash_payment_risk(body: PaymentIn, _session=Depends(get_kiosk_se
     return {"acknowledged": bool(invoices and body.acknowledge_online_payment_risk)}
 
 
+class _KioskPaymentIn(PaymentIn):
+    plan_items: Optional[List[dict]] = None
+    plain_amount: Optional[float] = None
+    plain_items: Optional[List[dict]] = None
+
+
+@api.post("/kiosk/payments/manual-pin-check")
+async def kiosk_manual_pin_check(body: _KioskPaymentIn, _session=Depends(get_kiosk_session)):
+    from pos_invoice_quote import _cents
+
+    cid = _session.get("company_id")
+    if body.method != "pin" or _cents(body.amount) <= 0:
+        raise HTTPException(400, "Het bedrag van de PIN-melding is ongeldig.")
+    tenant = await db.tenants.find_one({"id": body.tenant_id, "company_id": cid}, {"_id": 1})
+    if not tenant:
+        raise HTTPException(404, "Huurder niet gevonden.")
+    pending = await db.payments.find_one({
+        "company_id": cid, "tenant_id": body.tenant_id, "method": "pin",
+        "status": {"$in": ["pending_approval", "approving", "allocation_review"]},
+    }, {"_id": 1})
+    if pending:
+        raise HTTPException(409, "Een eerdere PIN-melding vereist controle. Registreer niet opnieuw.")
+    if body.plan_items:
+        if body.plain_items is None or body.plain_amount is None:
+            raise HTTPException(400, "De uitsplitsing van de PIN-melding ontbreekt.")
+        _manual_pin_batch_plain_items(body.plain_items, _cents(body.plain_amount), body.invoice_ids or [])
+    return {"checked": True}
+
+
+async def _manual_pin_batch_invoice(invoice_id: str, payment: dict, *, session):
+    from pos_invoice_quote import _cents
+
+    invoice = await db.invoices.find_one({
+        "id": invoice_id, "company_id": payment["company_id"], "tenant_id": payment["tenant_id"],
+        "archived": {"$ne": True}, "status": {"$in": ["open", "partial", "paid"]},
+    }, session=session)
+    if not invoice or (invoice.get("currency") or "SRD") != payment["currency"]:
+        raise HTTPException(409, "Een factuur is gewijzigd; controleer de betaling.")
+    total = _cents(invoice.get("amount_due") if invoice.get("amount_due") is not None else invoice.get("amount"))
+    paid = _cents(invoice.get("paid_amount"))
+    return {"document": invoice, "remaining": max(0, total - paid), "paid": paid, "total": total}
+
+
+def _manual_pin_batch_plain_items(items, plain_cents: int, invoice_ids: list):
+    from pos_invoice_quote import _cents
+
+    if items is None:
+        return None
+    if not isinstance(items, list) or len(items) > 100:
+        raise HTTPException(400, "De geselecteerde posten zijn ongeldig.")
+    normalized, seen_invoices, total = [], set(), 0
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "Een geselecteerde post is ongeldig.")
+        amount = _cents(item.get("amount"))
+        if amount <= 0:
+            raise HTTPException(400, "Het bedrag van een geselecteerde post is ongeldig.")
+        kind = item.get("kind")
+        if kind == "invoice":
+            invoice_id = item.get("invoice_id")
+            if not isinstance(invoice_id, str) or not invoice_id or invoice_id in seen_invoices:
+                raise HTTPException(400, "De factuurselectie is ongeldig.")
+            seen_invoices.add(invoice_id)
+            normalized.append({"kind": kind, "invoice_id": invoice_id, "amount": amount / 100})
+        elif kind == "charge" and item.get("category") in {"servicekosten", "borg", "boete", "internet", "overig"}:
+            normalized.append({"kind": kind, "category": item["category"], "amount": amount / 100})
+        else:
+            raise HTTPException(400, "Een geselecteerde post wordt niet ondersteund.")
+        total += amount
+    if total != plain_cents or seen_invoices != set(invoice_ids):
+        raise HTTPException(400, "De geselecteerde posten komen niet overeen met het totaal.")
+    return normalized
+
+
+def _allocate_manual_pin_plan_amounts(plans: dict, demands: dict, invoices: dict, *, allow_partial: bool = False) -> dict:
+    from collections import deque
+
+    source, sink = ("source",), ("sink",)
+    edges = {}
+    adjacency = {}
+
+    def add_edge(left, right, capacity):
+        adjacency.setdefault(left, []).append(right)
+        adjacency.setdefault(right, []).append(left)
+        edges[(left, right)] = capacity
+        edges[(right, left)] = 0
+
+    total = sum(demands.values())
+    for plan_id, plan in plans.items():
+        amount = demands[plan_id]
+        if not amount or not plan.get("invoice_ids"):
+            continue
+        node = ("plan", plan_id)
+        add_edge(source, node, amount)
+        for invoice_id in plan["invoice_ids"]:
+            add_edge(node, ("invoice", invoice_id), amount)
+    for invoice_id, invoice in invoices.items():
+        add_edge(("invoice", invoice_id), sink, invoice["remaining"])
+
+    allocated = 0
+    while True:
+        previous = {source: None}
+        queue = deque([source])
+        while queue and sink not in previous:
+            current = queue.popleft()
+            for other in adjacency.get(current, []):
+                if other not in previous and edges[(current, other)] > 0:
+                    previous[other] = current
+                    queue.append(other)
+        if sink not in previous:
+            break
+        path, node = [], sink
+        while node != source:
+            parent = previous[node]
+            path.append((parent, node))
+            node = parent
+        amount = min(edges[edge] for edge in path)
+        for left, right in path:
+            edges[(left, right)] -= amount
+            edges[(right, left)] += amount
+        allocated += amount
+    if allocated != total and not allow_partial:
+        raise HTTPException(409, "Het openstaande factuursaldo is gewijzigd. Controleer de betaling.")
+    return {
+        invoice_id: edges[(sink, ("invoice", invoice_id))]
+        for invoice_id in invoices if ("invoice", invoice_id) in edges and edges[(sink, ("invoice", invoice_id))]
+    }
+
+
+async def _write_kiosk_manual_pin_batch(
+    body: _KioskPaymentIn, company_id: str, plan_items: list, plain_amount: float, *,
+    session, tenant_claim_id: str, kiosk_employee_id=None, kiosk_employee_name=None,
+    cash_reservations: Optional[dict] = None, pending_online_attempts: Optional[dict] = None,
+):
+    from pos_invoice_quote import _cents
+    from pymongo.write_concern import WriteConcern
+
+    if not session.in_transaction or not tenant_claim_id:
+        raise RuntimeError("PIN batch requires a transaction and tenant claim")
+    total_cents, plain_cents = _cents(body.amount), _cents(plain_amount)
+    if total_cents <= 0 or plain_cents > total_cents or not plan_items:
+        raise HTTPException(400, "Het bedrag van de PIN-melding is ongeldig.")
+    tenant = await db.tenants.find_one({
+        "id": body.tenant_id, "company_id": company_id,
+        "cash_rent_claim_id": tenant_claim_id, "cash_rent_claim_state": "processing",
+    }, {"_id": 1}, session=session)
+    if not tenant:
+        raise HTTPException(409, "De betaalreservering is gewijzigd. Controleer de betaling.")
+    pending = await db.payments.find_one({
+        "company_id": company_id, "tenant_id": body.tenant_id, "method": "pin",
+        "status": {"$in": ["pending_approval", "approving", "allocation_review"]},
+    }, {"_id": 1}, session=session)
+    if pending:
+        raise HTTPException(409, "Een eerdere PIN-melding vereist controle. Registreer niet opnieuw.")
+
+    selections, seen, plans = [], set(), {}
+    for item in plan_items:
+        plan_id, seq = item.get("plan_id"), item.get("seq")
+        if (not isinstance(plan_id, str) or not plan_id or isinstance(seq, bool)
+                or not isinstance(seq, int) or seq < 1 or (plan_id, seq) in seen):
+            raise HTTPException(400, "Een geselecteerde termijn is ongeldig.")
+        seen.add((plan_id, seq))
+        amount_cents = _cents(item.get("amount"))
+        if amount_cents <= 0:
+            raise HTTPException(400, "Het termijnbedrag is ongeldig.")
+        if plan_id not in plans:
+            plan = await db.payment_plans.find_one({
+                "id": plan_id, "company_id": company_id, "tenant_id": body.tenant_id,
+                "status": "active",
+            }, {"_id": 0}, session=session)
+            if not plan or (plan.get("currency") or "SRD") != body.currency:
+                raise HTTPException(409, "Een regeling is gewijzigd. Controleer de betaling.")
+            plans[plan_id] = plan
+        installment = await db.payment_plan_installments.find_one({
+            "plan_id": plan_id, "sequence": seq, "status": "pending",
+        }, {"_id": 0}, session=session)
+        if not installment or _cents(installment.get("amount")) != amount_cents:
+            raise HTTPException(409, "Een termijn is gewijzigd. Controleer de betaling.")
+        selections.append({"plan_id": plan_id, "sequence": seq, "amount": amount_cents / 100})
+    if plain_cents + sum(_cents(item["amount"]) for item in selections) != total_cents:
+        raise HTTPException(409, "Het totaal van de geselecteerde posten is gewijzigd.")
+
+    plain_ids = body.invoice_ids or []
+    plain_items = _manual_pin_batch_plain_items(getattr(body, "plain_items", None), plain_cents, plain_ids)
+    if set(plain_ids).intersection({iid for plan in plans.values() for iid in (plan.get("invoice_ids") or [])}):
+        raise HTTPException(409, "Een factuur is ook onderdeel van een regeling.")
+
+    for plan_id, plan in plans.items():
+        claimed = await db.payment_plans.update_one({
+            "id": plan_id, "company_id": company_id, "tenant_id": body.tenant_id,
+            "status": "active",
+        }, {"$inc": {"manual_pin_batch_revision": 1}}, session=session)
+        if claimed.matched_count != 1:
+            raise HTTPException(409, "Een regeling is gewijzigd. Controleer de betaling.")
+
+    payment = await _create_payment_doc(
+        body, company_id, status="pending_approval", kiosk_employee_id=kiosk_employee_id,
+        kiosk_employee_name=kiosk_employee_name, cash_reservations=cash_reservations,
+        pending_online_attempts=pending_online_attempts, session=session,
+    )
+    batch = {
+        "plain_amount": plain_cents / 100,
+        "plan_items": selections,
+        "plans": [{"id": pid, "invoice_ids": plans[pid].get("invoice_ids") or [],
+                   "currency": plans[pid].get("currency") or "SRD"} for pid in plans],
+    }
+    if plain_items is not None:
+        batch["plain_items"] = plain_items
+    changes = {"manual_pin_batch": batch}
+    if cash_reservations:
+        changes["pending_online_reservations"] = cash_reservations
+    if pending_online_attempts:
+        changes["pending_online_attempts"] = pending_online_attempts
+    if not plain_cents:
+        changes["category"] = "betalingsregeling"
+    saved = await db.payments.update_one(
+        {"id": payment["id"], "company_id": company_id, "status": "pending_approval"},
+        {"$set": changes}, session=session,
+    )
+    if saved.modified_count != 1:
+        raise HTTPException(409, "De PIN-melding is gewijzigd. Controleer de betaling.")
+    for item in selections:
+        changed = await db.payment_plan_installments.update_one(
+            {"plan_id": item["plan_id"], "sequence": item["sequence"], "status": "pending",
+             "amount": item["amount"]},
+            {"$set": {"status": "pending_payment", "payment_id": payment["id"],
+                      "paid_at": payment["paid_at"]}}, session=session,
+        )
+        if changed.modified_count != 1:
+            raise HTTPException(409, "Een termijn is gewijzigd. Controleer de betaling.")
+    payment.update(changes)
+    return payment
+
+
+async def _register_kiosk_manual_pin_batch(
+    body: _KioskPaymentIn, company_id: str, *, kiosk_employee_id=None, kiosk_employee_name=None,
+):
+    from pymongo.write_concern import WriteConcern
+    from pos_invoice_quote import _cents
+
+    items = body.plan_items
+    if (body.method != "pin" or body.plain_amount is None or body.plain_items is None
+            or not isinstance(items, list) or not items or len(items) > 100):
+        raise HTTPException(400, "De selectie voor de PIN-melding is ongeldig.")
+    _manual_pin_batch_plain_items(body.plain_items, _cents(body.plain_amount), body.invoice_ids or [])
+    plan_ids = {item.get("plan_id") for item in items if isinstance(item, dict)}
+    if len(plan_ids) != len(items) or None in plan_ids:
+        plans = await db.payment_plans.find({
+            "id": {"$in": list(plan_ids)}, "company_id": company_id, "tenant_id": body.tenant_id,
+            "status": "active",
+        }, {"_id": 0, "id": 1}).to_list(None)
+        if len(plans) != len(plan_ids):
+            raise HTTPException(409, "Een regeling is gewijzigd. Controleer de selectie.")
+
+    tenant_claim, online_attempts = {}, {}
+    scope_body = PaymentIn(
+        tenant_id=body.tenant_id, method="pin", amount=body.amount, currency=body.currency,
+        category="huur" if body.invoice_ids else "overig", invoice_ids=body.invoice_ids,
+    )
+    async with _rent_checkout_routes.cash_payment_claims(
+        scope_body, company_id, kiosk_employee_id, record_only=True,
+        online_attempts=online_attempts, tenant_claim_out=tenant_claim,
+    ) as reservations:
+        async def write(session):
+            return await _write_kiosk_manual_pin_batch(
+                body, company_id, items, body.plain_amount, session=session,
+                tenant_claim_id=tenant_claim["id"], kiosk_employee_id=kiosk_employee_id,
+                kiosk_employee_name=kiosk_employee_name, cash_reservations=reservations,
+                pending_online_attempts=online_attempts,
+            )
+
+        async with await db.client.start_session() as session:
+            return await session.with_transaction(write, write_concern=WriteConcern(w="majority", j=True))
+
+
+async def _approve_kiosk_manual_pin_batch(
+    q: dict, signature: str | None, uid: str, uname: str,
+):
+    from pymongo.write_concern import WriteConcern
+    from pos_invoice_quote import _cents
+
+    if not isinstance(signature, str) or not signature.startswith("data:image/"):
+        raise HTTPException(400, "Handtekening ontbreekt.")
+
+    async def approve(session):
+        payment = await db.payments.find_one(
+            {**q, "status": "pending_approval", "method": "pin"}, {"_id": 0}, session=session,
+        )
+        if not payment:
+            raise HTTPException(409, "De betaling is gewijzigd. Vernieuw het overzicht.")
+        batch = payment.get("manual_pin_batch")
+        items = batch.get("plan_items") if isinstance(batch, dict) else None
+        snapshots = batch.get("plans") if isinstance(batch, dict) else None
+        if not isinstance(items, list) or not items or not isinstance(snapshots, list):
+            raise HTTPException(409, "De PIN-melding vereist controle.")
+
+        plans = {}
+        for snapshot in snapshots:
+            plan_id = snapshot.get("id")
+            plan = await db.payment_plans.find_one({
+                "id": plan_id, "company_id": payment["company_id"],
+                "tenant_id": payment["tenant_id"], "status": "active",
+            }, {"_id": 0}, session=session)
+            if not plan or plan.get("invoice_ids") != snapshot.get("invoice_ids"):
+                raise HTTPException(409, "Een regeling is gewijzigd. Controleer de betaling.")
+            plans[plan_id] = plan
+
+        invoices = {}
+        allocations = []
+
+        async def allocate_invoice(invoice_id, amount_cents):
+            if invoice_id not in invoices:
+                invoice = await db.invoices.find_one({
+                    "id": invoice_id, "company_id": payment["company_id"],
+                    "tenant_id": payment["tenant_id"], "archived": {"$ne": True},
+                }, {"_id": 0}, session=session)
+                if not invoice:
+                    raise HTTPException(409, "Een factuur is gewijzigd. Controleer de betaling.")
+                total = _cents(invoice.get("amount_due") if invoice.get("amount_due") is not None else invoice.get("amount"))
+                paid = _cents(invoice.get("paid_amount"))
+                invoices[invoice_id] = {"document": invoice, "remaining": max(0, total - paid), "paid": paid, "total": total}
+            applied = min(amount_cents, invoices[invoice_id]["remaining"])
+            if applied:
+                allocations.append({"invoice_id": invoice_id, "amount": applied / 100})
+                invoices[invoice_id]["remaining"] -= applied
+            return amount_cents - applied
+
+        seen, installment_total = set(), 0
+        demands = {plan_id: 0 for plan_id in plans}
+        for item in items:
+            plan_id, seq = item.get("plan_id"), item.get("sequence")
+            amount = _cents(item.get("amount"))
+            if (plan_id not in plans or isinstance(seq, bool) or not isinstance(seq, int)
+                    or seq < 1 or (plan_id, seq) in seen or amount <= 0):
+                raise HTTPException(409, "De PIN-melding vereist controle.")
+            seen.add((plan_id, seq))
+            installment = await db.payment_plan_installments.find_one({
+                "plan_id": plan_id, "sequence": seq, "status": "pending_payment",
+                "payment_id": payment["id"], "amount": item["amount"],
+            }, {"_id": 1}, session=session)
+            if not installment:
+                raise HTTPException(409, "Een termijn is gewijzigd. Controleer de betaling.")
+            demands[plan_id] += amount
+            installment_total += amount
+
+        for plan_id, plan in plans.items():
+            for invoice_id in plan.get("invoice_ids") or []:
+                await allocate_invoice(invoice_id, 0)
+        plain_cents = _cents(batch.get("plain_amount"))
+        if installment_total + plain_cents != _cents(payment["amount"]):
+            raise HTTPException(409, "Het totaal is gewijzigd. Controleer de betaling.")
+
+        for plan_id, plan in plans.items():
+            remaining = demands[plan_id]
+            for invoice_id in plan.get("invoice_ids") or []:
+                remaining = await allocate_invoice(invoice_id, remaining)
+
+        plain_ids = payment.get("invoice_ids") or []
+        plain_items = _manual_pin_batch_plain_items(batch.get("plain_items"), plain_cents, plain_ids)
+        if plain_items is not None:
+            for item in plain_items:
+                if item["kind"] == "invoice":
+                    await allocate_invoice(item["invoice_id"], _cents(item["amount"]))
+
+        approved_at = iso(now_utc())
+        for allocation in allocations:
+            invoice_id = allocation["invoice_id"]
+            row = invoices[invoice_id]
+            new_paid = row["paid"] + _cents(allocation["amount"])
+            update = {
+                "paid_amount": new_paid / 100, "payment_id": payment["id"],
+                "paid_method": "pin", "receipt_number": payment.get("receipt_number"),
+                "status": "paid" if new_paid >= row["total"] else "partial",
+            }
+            if update["status"] == "paid":
+                update["paid_at"] = approved_at
+            changed = await db.invoices.update_one({
+                "_id": row["document"]["_id"],
+                "paid_amount": row["document"].get("paid_amount"),
+                "status": row["document"].get("status"),
+            }, {"$set": update}, session=session)
+            if changed.modified_count != 1:
+                raise HTTPException(409, "Een factuur is gewijzigd. Controleer de betaling.")
+
+        for item in items:
+            changed = await db.payment_plan_installments.update_one({
+                "plan_id": item["plan_id"], "sequence": item["sequence"], "status": "pending_payment",
+                "payment_id": payment["id"], "amount": item["amount"],
+            }, {"$set": {"status": "paid"}}, session=session)
+            if changed.modified_count != 1:
+                raise HTTPException(409, "Een termijn is gewijzigd. Controleer de betaling.")
+        for plan_id in plans:
+            remaining = await db.payment_plan_installments.count_documents({
+                "plan_id": plan_id, "status": {"$in": ["pending", "pending_payment"]},
+            }, session=session)
+            paid_count = await db.payment_plan_installments.count_documents(
+                {"plan_id": plan_id, "status": "paid"}, session=session,
+            )
+            changes = {"paid_installments": paid_count}
+            if not remaining:
+                changes.update({"status": "completed", "completed_at": approved_at})
+            changed = await db.payment_plans.update_one({
+                "id": plan_id, "company_id": payment["company_id"],
+                "tenant_id": payment["tenant_id"], "status": "active",
+            }, {"$set": changes}, session=session)
+            if changed.modified_count != 1:
+                raise HTTPException(409, "Een regeling is gewijzigd. Controleer de betaling.")
+
+        changes = {
+            "status": "approved", "signature_data_url": signature,
+            "approved_at": approved_at, "approved_by_user_id": uid,
+            "approved_by": uname, "allocations": allocations,
+        }
+        changed = await db.payments.update_one({
+            "id": payment["id"], "company_id": payment["company_id"],
+            "status": "pending_approval", "manual_pin_batch": batch,
+        }, {"$set": changes}, session=session)
+        if changed.modified_count != 1:
+            raise HTTPException(409, "De betaling is gewijzigd. Controleer de goedkeuring.")
+        for invoice_id in {a["invoice_id"] for a in allocations}:
+            await _sync_plan_installments_with_invoice(invoice_id)
+        payment.update(changes)
+        return payment
+
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(approve, write_concern=WriteConcern(w="majority", j=True))
+
+
+async def _reject_kiosk_manual_pin_batch(q: dict, reason: str, uid: str, uname: str):
+    from pymongo.write_concern import WriteConcern
+
+    async def reject(session):
+        payment = await db.payments.find_one({**q, "status": "pending_approval"}, {"_id": 0}, session=session)
+        if not payment:
+            raise HTTPException(409, "De betaling is gewijzigd. Vernieuw het overzicht.")
+        batch = payment.get("manual_pin_batch")
+        items = batch.get("plan_items") if isinstance(batch, dict) else None
+        if not isinstance(items, list) or not items:
+            raise HTTPException(409, "De PIN-melding vereist controle.")
+        for item in items:
+            changed = await db.payment_plan_installments.update_one({
+                "plan_id": item["plan_id"], "sequence": item["sequence"],
+                "status": "pending_payment", "payment_id": payment["id"],
+            }, {"$set": {"status": "pending", "paid_at": None, "payment_id": None}}, session=session)
+            if changed.modified_count != 1:
+                raise HTTPException(409, "Een termijn is gewijzigd. Controleer de afwijzing.")
+        changes = {
+            "status": "rejected", "rejected_reason": (reason or "").strip(),
+            "approved_at": iso(now_utc()), "approved_by_user_id": uid,
+        }
+        changed = await db.payments.update_one({
+            "id": payment["id"], "company_id": payment["company_id"],
+            "status": "pending_approval", "manual_pin_batch": batch,
+        }, {"$set": changes}, session=session)
+        if changed.modified_count != 1:
+            raise HTTPException(409, "De betaling is gewijzigd. Vernieuw het overzicht.")
+        payment.update(changes)
+        return payment
+
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(reject, write_concern=WriteConcern(w="majority", j=True))
+
+
 @api.post("/kiosk/payments", response_model=PaymentOut)
 async def kiosk_create_payment(
-    body: PaymentIn,
+    body: _KioskPaymentIn,
     _session=Depends(get_kiosk_session),
     employee_id: Optional[str] = Query(None, description="Kiosk-medewerker ID voor pending workflow"),
     employee_pin: Optional[str] = Query(None, description="PIN ter dubbele bevestiging"),
@@ -17670,7 +18154,29 @@ async def kiosk_create_payment(
         # Geen goedkeuringsstap meer: betaling van een medewerker telt direct mee.
         kiosk_emp_id, kiosk_emp_name = emp["id"], emp.get("name", "")
 
-    async with _rent_checkout_routes.cash_payment_claims(body, cid, kiosk_emp_id) as reservations:
+    if body.method == "pin":
+        status = "pending_approval"
+    if body.method == "pin" and getattr(body, "plan_items", None):
+        await kiosk_manual_pin_check(body, {"company_id": cid})
+        doc = await _register_kiosk_manual_pin_batch(
+            body, cid, kiosk_employee_id=kiosk_emp_id, kiosk_employee_name=kiosk_emp_name,
+        )
+        enriched = await _enrich_payment(doc)
+        try:
+            await _notify_company_admins(
+                cid,
+                f"Goedkeuring nodig · {enriched.get('currency', '')} {float(enriched.get('amount', 0)):,.2f}",
+                f"Door {kiosk_emp_name or 'Medewerker'} · {enriched.get('tenant_name') or 'Onbekend'}",
+                {"kind": "payment_pending_approval", "url": "/admin/payments?filter=pending",
+                 "payment_id": enriched.get("id"), "require_approval": True},
+            )
+        except Exception as error:
+            print(f"[push] combined PIN notification failed: {error}")
+        return enriched
+
+    async with _rent_checkout_routes.cash_payment_claims(
+        body, cid, kiosk_emp_id, record_only=body.method == "pin",
+    ) as reservations:
         doc = await _create_payment_doc(
             body, cid,
             status=status,

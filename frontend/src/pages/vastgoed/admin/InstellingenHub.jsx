@@ -12,8 +12,6 @@ import SettingsPage from './Settings';
 import StripeCompanySettings from './StripeCompanySettings';
 import MopeCompanySettings from './MopeCompanySettings';
 import Uni5PayCompanySettings from './Uni5PayCompanySettings';
-import PosConnectorSettings from './PosConnectorSettings';
-import PosLiveConnectorSettings from './PosLiveConnectorSettings';
 import PowerSettings from './PowerSettings';
 import KioskDevices from './KioskDevices';
 import BonPrinter from './BonPrinter';
@@ -96,14 +94,6 @@ export function PaymentMethodsSettings({ kiosk = false, kioskContext = false }) 
           <h2 className={kiosk ? 'text-sm font-extrabold text-slate-900' : 'text-lg font-black text-slate-900'}>Mopé betalingen</h2>
           <MopeCompanySettings ref={mopeRef} kiosk={kiosk} />
         </section>
-      )}
-      {['admin', 'owner'].includes(user?.role) && !user?.staff && !user?.original_user_id && (
-        <>
-          <PosConnectorSettings key={`simulation-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`} />
-          <PosLiveConnectorSettings key={`live-${user.id}-${activeCompanyId || ''}-${activeCompany?.id || ''}`}
-            showWhenUnavailable kiosk={kiosk || kioskContext}
-            companyId={activeCompanyId && activeCompanyId !== activeCompany?.id ? null : activeCompany?.id} />
-        </>
       )}
     </>
   );
