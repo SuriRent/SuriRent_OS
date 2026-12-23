@@ -131,6 +131,7 @@ export default function PosInvoiceSnapshot({
           || (data.reservation_available !== undefined && typeof data.reservation_available !== 'boolean')
           || (data.authorization_available !== undefined && typeof data.authorization_available !== 'boolean')
           || (data.partial_authorization_available !== undefined && typeof data.partial_authorization_available !== 'boolean')
+          || (data.trial_only !== undefined && typeof data.trial_only !== 'boolean')
           || !warnings || typeof warnings !== 'object' || Array.isArray(warnings)
           || !['invoice_reservation', 'rent_claim', 'online_checkout', 'unconfirmed_payment', 'provider_history']
             .every(name => typeof warnings[name] === 'boolean')
@@ -220,6 +221,7 @@ export default function PosInvoiceSnapshot({
     if (!connectorId || !snapshot?.authorization_available || inFlight.current || reservationStarted.current
         || !Number.isSafeInteger(expectedAmountCents) || expectedAmountCents <= 0
         || expectedAmountCents > snapshot.amount_cents || snapshot.currency !== expectedCurrency
+        || (snapshot.trial_only === true && (expectedAmountCents !== 100 || expectedCurrency !== 'SRD'))
         || (expectedAmountCents < snapshot.amount_cents && (
           snapshot.partial_authorization_available !== true || expectedAmountCents !== 100 || expectedCurrency !== 'SRD'))
         || Object.keys(warningLabels).some(name => snapshot.warnings[name] !== false)) return;
@@ -422,12 +424,15 @@ export default function PosInvoiceSnapshot({
       && <p className="mt-2">Kies een bedrag groter dan nul en niet hoger dan het openstaande factuursaldo, in dezelfde valuta.</p>}
     {snapshot?.authorization_available && !reservationStarted.current
       && Number.isSafeInteger(expectedAmountCents) && expectedAmountCents > 0
-      && expectedAmountCents < snapshot.amount_cents && snapshot.currency === expectedCurrency
-      && (snapshot.partial_authorization_available !== true || expectedAmountCents !== 100 || expectedCurrency !== 'SRD')
+      && expectedAmountCents <= snapshot.amount_cents && snapshot.currency === expectedCurrency
+      && ((snapshot.trial_only === true && (expectedAmountCents !== 100 || expectedCurrency !== 'SRD'))
+        || (expectedAmountCents < snapshot.amount_cents
+          && (snapshot.partial_authorization_available !== true || expectedAmountCents !== 100 || expectedCurrency !== 'SRD')))
       && <p className="mt-2">Deze PIN-deelbetaling is niet beschikbaar. Er is geen betaalopdracht gestart.</p>}
     {snapshot?.authorization_available && !reservationStarted.current
       && Number.isSafeInteger(expectedAmountCents) && expectedAmountCents > 0
       && expectedAmountCents <= snapshot.amount_cents && snapshot.currency === expectedCurrency
+      && (snapshot.trial_only !== true || (expectedAmountCents === 100 && expectedCurrency === 'SRD'))
       && (expectedAmountCents === snapshot.amount_cents
         || (snapshot.partial_authorization_available === true && expectedAmountCents === 100 && expectedCurrency === 'SRD'))
       && Object.keys(warningLabels).every(name => snapshot.warnings[name] === false)

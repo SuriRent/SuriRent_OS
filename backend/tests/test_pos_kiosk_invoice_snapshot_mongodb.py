@@ -80,6 +80,7 @@ def test_kiosk_invoice_snapshot_is_scoped_read_only_and_cannot_authorize_payment
                     "currency": "SRD", "state": "snapshot_only", "dispatch_allowed": False,
                     "reservation_available": False, "authorization_available": False,
                     "partial_authorization_available": False,
+                    "trial_only": False,
                     "warnings": {
                         "invoice_reservation": False, "rent_claim": False, "online_checkout": False,
                         "unconfirmed_payment": False, "provider_history": False,

@@ -18,6 +18,18 @@ FLAGS = (
     "ENABLE_POS_LIVE_PREPARED_INVOICES",
     "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
 )
+TRIAL_ROUTE_FLAGS = (
+    "ENABLE_POS_LIVE_KIOSK_AUTHORIZATION",
+    "ENABLE_POS_LIVE_OPERATION_DISPATCH",
+    "ENABLE_POS_LIVE_OPERATION_QUEUE",
+    "ENABLE_POS_LIVE_OPERATION_INSPECTION",
+    "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
+)
+TRIAL_IDS = (
+    "POS_LIVE_SINGLE_TRIAL_COMPANY_ID",
+    "POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID",
+    "POS_LIVE_SINGLE_TRIAL_INVOICE_ID",
+)
 
 
 def test_experimental_pos_compose_is_opt_in_and_defaults_off(tmp_path):
@@ -45,7 +57,10 @@ def test_experimental_pos_compose_is_opt_in_and_defaults_off(tmp_path):
         return json.loads(result.stdout)["services"]["app"]["environment"]
 
     base = config(False)
-    assert all(flag not in base for flag in FLAGS)
+    assert base["ENABLE_POS_LIVE_SINGLE_TRIAL"] == "0"
+    assert all(base[flag] == "0" for flag in TRIAL_ROUTE_FLAGS)
+    assert all(base[name] == "" for name in TRIAL_IDS)
+    assert all(flag not in base for flag in FLAGS if flag not in TRIAL_ROUTE_FLAGS)
     assert base["ENABLE_KIOSK_ONLINE_DEPOSIT"] == "0"
     env["ENABLE_KIOSK_ONLINE_DEPOSIT"] = "1"
     assert config(False)["ENABLE_KIOSK_ONLINE_DEPOSIT"] == "1"
@@ -55,4 +70,9 @@ def test_experimental_pos_compose_is_opt_in_and_defaults_off(tmp_path):
     configured = config(True)
     assert all(configured[flag] == "1" for flag in FLAGS)
     base = config(False)
-    assert all(flag not in base for flag in FLAGS)
+    assert all(base[flag] == "0" for flag in TRIAL_ROUTE_FLAGS)
+    assert all(flag not in base for flag in FLAGS if flag not in TRIAL_ROUTE_FLAGS)
+    env.update({"ENABLE_POS_LIVE_SINGLE_TRIAL": "1", **{name: f"test-{index}" for index, name in enumerate(TRIAL_IDS)}})
+    base = config(False)
+    assert all(base[flag] == "1" for flag in TRIAL_ROUTE_FLAGS)
+    assert all(base[name] == env[name] for name in TRIAL_IDS)

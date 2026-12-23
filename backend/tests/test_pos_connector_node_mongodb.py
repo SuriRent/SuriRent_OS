@@ -140,8 +140,7 @@ const payment = {
   if (process.env.POS_TEST_ACTION === 'kiosk-history-lost-blocked') {
     let executed = 0;
     const queued = await registration.nextAuthorization();
-    assert.equal(queued.blocked, false);
-    assert.ok(queued.operation);
+    assert.deepEqual(queued, { blocked: true, operation: null });
     const processor = createLivePaymentProcessor({
       registration,
       presence: { status: () => ({ phase: 'connected' }), matchesIdentity: id => id === payment.connectorId },
@@ -896,25 +895,34 @@ def test_node_connector_and_kiosk_over_local_https_require_manual_booking(monkey
                     monkeypatch.setenv("ENABLE_POS_LIVE_SINGLE_TRIAL", "1")
                     snapshot = await api.post(f"{kiosk_path}/invoice-snapshot", json=body, headers=kiosk_headers)
                     assert snapshot.json()["partial_authorization_available"] is True
+                    assert snapshot.json()["trial_only"] is True
                     for field in ("POS_LIVE_SINGLE_TRIAL_COMPANY_ID", "POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID",
                                   "POS_LIVE_SINGLE_TRIAL_INVOICE_ID"):
                         original = os.environ[field]
                         monkeypatch.setenv(field, "different")
+                        unavailable = await api.post(f"{kiosk_path}/invoice-snapshot", json=body, headers=kiosk_headers)
+                        assert unavailable.json()["authorization_available"] is False
                         denied = await api.post(f"{kiosk_path}/invoice-authorization", json=partial, headers=kiosk_headers)
                         assert denied.status_code == 403
                         monkeypatch.setenv(field, original)
-                    for override in ({"expected_amount_cents": 200}, {"expected_currency": "USD"},
+                    for override in ({"expected_amount_cents": 200}, {"expected_amount_cents": 1025},
+                                     {"expected_currency": "USD"},
                                      {"invoice_id": "different"}):
                         denied = await api.post(f"{kiosk_path}/invoice-authorization",
                                                 json={**partial, **override}, headers=kiosk_headers)
                         assert denied.status_code == 403
+                    dispatch_path = f"/api/pos-live-connectors/{new_connector['id']}/operations/dispatch"
+                    denied_dispatch = await api.post(dispatch_path, headers={"Authorization": f"Bearer {'a' * 43}"},
+                        json={"obligation_kind": "invoice", "obligation_id": "different",
+                              "transaction_id": "other", "expected_amount_cents": 100, "expected_currency": "SRD"})
+                    assert denied_dispatch.status_code == 403
                     for forged in ({**partial, "expected_balance_cents": 100},
                                    {key: value for key, value in partial.items() if key != "expected_balance_cents"}):
                         denied = await api.post(f"{kiosk_path}/invoice-authorization", json=forged, headers=kiosk_headers)
                         assert denied.status_code == 409
                     assert await db.pos_terminal_operations.count_documents({"obligation_id": invoice_id}) == 0
                     if outcome == "partial":
-                        for amount, balance, expected_status in ((1026, 1025, 400), (100, 1024, 409)):
+                        for amount, balance, expected_status in ((1026, 1025, 403), (100, 1024, 409)):
                             rejected = await api.post(f"{kiosk_path}/invoice-authorization", headers=kiosk_headers, json={
                                 **body, "confirmation": "authorize_terminal_payment",
                                 "authorization_id": str(uuid.uuid4()), "expected_amount_cents": amount,

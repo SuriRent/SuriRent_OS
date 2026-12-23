@@ -217,6 +217,7 @@ test.each([
   { ...valid, warnings: { ...valid.warnings, pos_operation: 'onbekend' } },
   { ...valid, reservation_available: 'true' },
   { ...valid, authorization_available: 'true' },
+  { ...valid, trial_only: 'true' },
 ])('rejects an invalid or mismatched response', async data => {
   window.localStorage.setItem(key, connector);
   api.post.mockResolvedValue({ data });
@@ -476,6 +477,17 @@ test.each([
   expect(host.querySelector('[data-testid="pos-authorize-invoice"]')).toBeNull();
   expect(host.textContent).toContain('Deze PIN-deelbetaling is niet beschikbaar');
   expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+test('does not offer a full invoice payment when trial-only mode is active', async () => {
+  window.localStorage.setItem(key, connector);
+  api.post.mockResolvedValueOnce({ data: { ...valid, authorization_available: true,
+    partial_authorization_available: true, trial_only: true } });
+  await act(async () => root.render(<PosInvoiceSnapshot companyId="company" tenantId="tenant" invoiceId="invoice"
+    expectedAmountCents={10015} expectedCurrency="SRD" />));
+  await act(async () => host.querySelector('button').click());
+  expect(host.querySelector('[data-testid="pos-authorize-invoice"]')).toBeNull();
+  expect(host.textContent).toContain('Deze PIN-deelbetaling is niet beschikbaar');
 });
 
 test('recovers an uncertain authorization after remount without sending it again', async () => {

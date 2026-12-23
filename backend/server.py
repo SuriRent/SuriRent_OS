@@ -16471,15 +16471,18 @@ async def kiosk_pos_live_invoice_snapshot(
     result = await pos_payment_dispatch.kiosk_invoice_snapshot(
         db, company_id=cid, tenant_id=body.tenant_id, invoice_id=body.invoice_id, connector_id=connector_id,
     )
+    trial_only = os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
+    trial_available = _pos_single_trial_available(cid, connector_id, body.invoice_id)
     response.headers["Cache-Control"] = "no-store"
     return {
         **result,
         "reservation_available": os.environ.get("ENABLE_POS_LIVE_KIOSK_RESERVATION") == "1",
-        "authorization_available": all(os.environ.get(name) == "1" for name in (
+        "authorization_available": (not trial_only or trial_available) and all(os.environ.get(name) == "1" for name in (
             "ENABLE_POS_LIVE_KIOSK_AUTHORIZATION", "ENABLE_POS_LIVE_OPERATION_QUEUE",
             "ENABLE_POS_LIVE_OPERATION_DISPATCH", "ENABLE_POS_LIVE_UNVERIFIED_REPORT",
         )),
-        "partial_authorization_available": _pos_single_trial_available(cid, connector_id, body.invoice_id),
+        "partial_authorization_available": trial_available,
+        "trial_only": trial_only,
     }
 
 
@@ -16520,6 +16523,10 @@ async def kiosk_pos_live_invoice_authorization(
         raise HTTPException(503, "Het autoriseren van kioskpinbetalingen is niet beschikbaar.")
     _pos_live_require_https(request)
     _pos_live_require_kiosk_origin(request)
+    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
+            and (body.expected_amount_cents != 100 or body.expected_currency != "SRD"
+                 or not _pos_single_trial_available(cid, connector_id, body.invoice_id))):
+        raise HTTPException(403, "Deze PIN-opdracht valt buiten de ingestelde proef.")
     if (body.expected_balance_cents is not None
             and body.expected_amount_cents < body.expected_balance_cents
             and (body.expected_amount_cents != 100 or body.expected_currency != "SRD"
@@ -16644,6 +16651,10 @@ async def pos_live_operation_inspect(
     if os.environ.get("ENABLE_POS_LIVE_OPERATION_INSPECTION") != "1":
         raise HTTPException(503, "De POS-statuscontrole is niet beschikbaar.")
     _pos_live_require_https(request)
+    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
+            and (body.obligation_kind != "invoice"
+                 or not _pos_single_trial_available(cid, connector_id, body.obligation_id))):
+        raise HTTPException(403, "Deze POS-opdracht valt buiten de ingestelde proef.")
     result = await pos_payment_dispatch.authenticated_inspect(
         db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
         obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
@@ -16662,6 +16673,11 @@ async def pos_live_operation_dispatch(
             or os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1"):
         raise HTTPException(503, "De uitgifte van POS-opdrachten is niet beschikbaar.")
     _pos_live_require_https(request)
+    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
+            and (body.obligation_kind != "invoice" or body.expected_amount_cents != 100
+                 or body.expected_currency != "SRD"
+                 or not _pos_single_trial_available(cid, connector_id, body.obligation_id))):
+        raise HTTPException(403, "Deze POS-opdracht valt buiten de ingestelde proef.")
     result = await pos_payment_dispatch.authenticated_dispatch(
         db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
         obligation_kind=body.obligation_kind, obligation_id=body.obligation_id, transaction_id=body.transaction_id,
@@ -16680,9 +16696,20 @@ async def pos_live_next_authorization(connector_id: str, request: Request, respo
             or os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1"):
         raise HTTPException(503, "De POS-opdrachtwachtrij is niet beschikbaar.")
     _pos_live_require_https(request)
+    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
+            and not _pos_single_trial_available(
+                cid, connector_id, os.environ.get("POS_LIVE_SINGLE_TRIAL_INVOICE_ID", ""),
+            )):
+        raise HTTPException(403, "Deze connector valt buiten de ingestelde proef.")
     result = await pos_payment_dispatch.authenticated_next_authorization(
         db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
     )
+    operation = result.get("operation")
+    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1" and operation is not None
+            and (operation.get("obligation_kind") != "invoice" or operation.get("amount_cents") != 100
+                 or operation.get("currency") != "SRD"
+                 or not _pos_single_trial_available(cid, connector_id, operation.get("obligation_id")))):
+        result = {"operation": None, "blocked": True}
     response.headers["Cache-Control"] = "no-store"
     return result
 
@@ -16725,6 +16752,10 @@ async def pos_live_operation_report(
     if os.environ.get("ENABLE_POS_LIVE_UNVERIFIED_REPORT") != "1":
         raise HTTPException(503, "De POS-statusmelding is niet beschikbaar.")
     _pos_live_require_https(request)
+    if (os.environ.get("ENABLE_POS_LIVE_SINGLE_TRIAL") == "1"
+            and (body.obligation_kind != "invoice"
+                 or not _pos_single_trial_available(cid, connector_id, body.obligation_id))):
+        raise HTTPException(403, "Deze POS-opdracht valt buiten de ingestelde proef.")
     result = await pos_payment_dispatch.authenticated_report_unverified(
         db, company_id=cid, connector_id=connector_id, device_token=_pos_connector_bearer(request),
         obligation_kind=body.obligation_kind, obligation_id=body.obligation_id,

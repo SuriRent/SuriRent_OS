@@ -58,20 +58,24 @@ retry. It is not tied to a specific invoice and does not limit the server, other
 devices, or an older connector. Lost or rolled-back local files, power-loss
 durability and pre-existing missing history remain unresolved risks.
 
-New kiosk PIN partial authorizations are disabled by default. In a separately
-approved test environment, the optional Compose overlay can pass
-`ENABLE_POS_LIVE_SINGLE_TRIAL=1` together with the exact nonempty
+New kiosk PIN partial authorizations are disabled by default. The standard
+Compose file passes the following trial configuration, but enables no trial
+unless separately configured and deployed: `ENABLE_POS_LIVE_SINGLE_TRIAL=1`
+together with the exact nonempty
 `POS_LIVE_SINGLE_TRIAL_COMPANY_ID`, `POS_LIVE_SINGLE_TRIAL_CONNECTOR_ID` and
 `POS_LIVE_SINGLE_TRIAL_INVOICE_ID`. Only that combination may authorize a
-partial amount, and only for SRD 1. The server verifies the complete invoice
+payment, and only for SRD 1 while trial mode is active. The server verifies the complete invoice
 balance independently. Missing or mismatched settings deny partial
-authorization. These settings do not enable the other POS flags.
+authorization. This switch also enables only the POS route flags required for
+the trial, with server-side scope checks for authorization, queue and dispatch.
 
-This server restriction does not bind or stop other existing full-invoice or
-legacy payment paths, already queued work, another running connector, or
-configuration changes. It is not a durable one-attempt counter and cannot
-prove complete history. The local trial marker and the operating restrictions
-below remain necessary; do not assume they eliminate these risks.
+The trial switch blocks out-of-scope queued work from delivery during the trial,
+but does not prove complete history or stop an older connector using the same
+registration from receiving the one allowed command. It does not guard other
+payment methods or configuration changes and is not a durable one-attempt
+counter. Stop the old connector before running the trial and preserve its data.
+The local trial marker and the operating restrictions below remain necessary;
+do not assume they eliminate these risks.
 
 For the separately authorized single SRD 1 trial:
 
@@ -92,8 +96,9 @@ earlier operation. A clear queue therefore does not prove complete history.
 The trial connector's local stop is not a safe recovery procedure after history
 loss; preserve its data and the terminal journals for manual investigation.
 
-The standard `docker-compose.yml` does not pass the experimental POS payment or
-recovery flags to the backend. A separately approved test environment may add
+The standard `docker-compose.yml` enables the scoped trial routes only through
+the default-off trial switch; it does not pass the experimental recovery flags.
+A separately approved test environment may add
 `docker-compose.pos-experimental.yml` as a Compose override; all its flags
 default to `0`, so selecting the override alone does not enable payments.
 Do not use it to enable terminal payments without separate approval and a
