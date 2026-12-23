@@ -93,7 +93,8 @@ test.each([false, true])('shows only Uni5Pay QR in the operator payment choices 
   }
 });
 
-test.each([false, true])('PIN stays unavailable in the operator kiosk (posLayout=%s)', async (posLayout) => {
+test.each([false, true])('manual PIN is available for the operator kiosk (posLayout=%s)', async (posLayout) => {
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { checked: true } });
   useKioskPaymentMethods.mockReturnValue({
     loading: false,
     methods: [
@@ -110,16 +111,18 @@ test.each([false, true])('PIN stays unavailable in the operator kiosk (posLayout
   const onPaymentView = jest.fn();
   try {
     await act(async () => root.render(<MethodSelect posLayout={posLayout}
-      payload={{ amount: 100, currency: 'SRD' }}
+      payload={{ tenant_id: 'tenant', amount: 100, plain_amount: 100, currency: 'SRD', plan_items: [] }}
       overview={{ tenant: { name: 'Voorbeeld' }, apartment: { number: '1' } }}
       customerCommand={{ id: 'command-1', method: 'pin' }}
       onBack={() => {}} onConfirm={onConfirm} onPaymentView={onPaymentView} />));
-    const pin = host.querySelector('[data-testid="method-pin-unavailable"]');
-    expect(pin.disabled).toBe(true);
-    expect(pin.textContent).toContain('één geselecteerde factuur');
-    expect(host.querySelector('[data-testid="method-pin"]')).toBeNull();
+    const pin = host.querySelector('[data-testid="method-pin"]');
+    expect(pin.disabled).toBe(false);
+    expect(pin.textContent).toContain('Handmatig');
     await act(async () => pin.click());
-    expect(onConfirm).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith('/kiosk/payments/manual-pin-check', expect.objectContaining({
+      tenant_id: 'tenant', amount: 100, method: 'pin',
+    }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ method: 'pin' }));
     expect(onPaymentView).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="method-contant"]')).not.toBeNull();
   } finally {
@@ -129,19 +132,9 @@ test.each([false, true])('PIN stays unavailable in the operator kiosk (posLayout
   }
 });
 
-test('PIN opens invoice inspection without starting a payment', async () => {
-  const connector = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
-  const key = 'surirent.pos.connectorPreference:company';
+test('manual PIN submits no terminal authorization', async () => {
   useKioskPaymentMethods.mockReturnValue({ loading: false, methods: [{ v: 'contant', l: 'Contant', accent: 'emerald' }] });
-  window.localStorage.setItem(key, connector);
-  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: {
-    invoice_id: 'invoice', connector_id: connector, amount_cents: 5000,
-    currency: 'SRD', state: 'snapshot_only', dispatch_allowed: false,
-    warnings: {
-      invoice_reservation: false, rent_claim: false, online_checkout: false, unconfirmed_payment: false,
-      provider_history: false, pos_operation: false, pos_preparation: false,
-    },
-  } });
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { checked: true } });
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -156,71 +149,56 @@ test('PIN opens invoice inspection without starting a payment', async () => {
     expect(post).not.toHaveBeenCalled();
     expect(api.get).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="method-pin"]').disabled).toBe(false);
-    expect(host.querySelector('[data-testid="pos-invoice-snapshot"]').parentElement.hidden).toBe(true);
     await act(async () => host.querySelector('[data-testid="method-pin"]').click());
-    expect(host.querySelector('[data-testid="pos-invoice-snapshot"]').parentElement.hidden).toBe(false);
-    expect(post).not.toHaveBeenCalled();
-    await act(async () => host.querySelector('[data-testid="pos-invoice-snapshot"] button').click());
-    expect(post).toHaveBeenCalledWith(`/kiosk/pos-live-connectors/${connector}/invoice-snapshot`,
-      { tenant_id: 'tenant', invoice_id: 'invoice' }, { timeout: 10000 });
-    expect(api.get).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('SRD 50,00');
-    expect(host.textContent).toContain('PIN-betalingen zijn voor deze omgeving nog niet beschikbaar');
+    expect(post).toHaveBeenCalledWith('/kiosk/payments/manual-pin-check', expect.objectContaining({
+      tenant_id: 'tenant', invoice_ids: ['invoice'], amount: 50, method: 'pin',
+    }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ method: 'pin' }));
     expect(host.querySelector('[data-testid="pos-authorize-invoice"]')).toBeNull();
-    expect(onConfirm).not.toHaveBeenCalled();
-    await act(async () => root.render(<MethodSelect companyId="company" overview={overview}
-      payload={{ tenant_id: 'tenant', invoice_ids: ['invoice', 'other'], amount: 50, currency: 'SRD' }}
-      onBack={() => {}} onConfirm={onConfirm} />));
-    expect(host.querySelector('[data-testid="pos-invoice-snapshot"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
     post.mockRestore();
-    window.localStorage.removeItem(key);
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
 
-test('PIN explains when a connector has not been selected', async () => {
+test('manual PIN does not require a connector selection', async () => {
   useKioskPaymentMethods.mockReturnValue({ loading: false, methods: [] });
   window.localStorage.removeItem('surirent.pos.connectorPreference:company');
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { checked: true } });
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const onConfirm = jest.fn();
   try {
     await act(async () => root.render(<MethodSelect companyId="company"
       overview={{ tenant: { name: 'Voorbeeld' }, apartment: { number: '1' } }}
       payload={{ tenant_id: 'tenant', invoice_ids: ['invoice'], amount: 50, currency: 'SRD' }}
-      onBack={() => {}} onConfirm={() => {}} />));
+      onBack={() => {}} onConfirm={onConfirm} />));
     await act(async () => host.querySelector('[data-testid="method-pin"]').click());
-    expect(host.textContent).toContain('Kies eerst een POS-connector');
+    expect(post).toHaveBeenCalledWith('/kiosk/payments/manual-pin-check', expect.objectContaining({ method: 'pin' }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ method: 'pin' }));
     expect(host.querySelector('[data-testid="pos-authorize-invoice"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    post.mockRestore();
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
   }
 });
 
-test.each([false, true])('guards navigation and other methods after an uncertain PIN authorization (posLayout=%s)', async (posLayout) => {
-  const connector = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
-  const key = 'surirent.pos.connectorPreference:company';
+test.each([false, true])('manual PIN leaves no uncertain terminal authorization (posLayout=%s)', async (posLayout) => {
   window.sessionStorage.clear();
   useKioskPaymentMethods.mockReturnValue({ loading: false, methods: [{ v: 'contant', l: 'Contant', accent: 'emerald' }] });
-  window.localStorage.setItem(key, connector);
   const cryptoDescriptor = Object.getOwnPropertyDescriptor(window, 'crypto');
   Object.defineProperty(window, 'crypto', { configurable: true, value: {
     randomUUID: () => '3b4cf0de-03f5-4cce-a3ec-e23359a4c02c',
   } });
   const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
-  const post = jest.spyOn(api, 'post').mockResolvedValueOnce({ data: {
-    invoice_id: 'invoice', connector_id: connector, amount_cents: 5000,
-    currency: 'SRD', state: 'snapshot_only', dispatch_allowed: false, authorization_available: true,
-    warnings: { invoice_reservation: false, rent_claim: false, online_checkout: false,
-      unconfirmed_payment: false, provider_history: false, pos_operation: false, pos_preparation: false },
-  } }).mockRejectedValueOnce(new Error('timeout'));
+  const post = jest.spyOn(api, 'post').mockResolvedValue({ data: { checked: true } });
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -237,33 +215,25 @@ test.each([false, true])('guards navigation and other methods after an uncertain
   try {
     await act(async () => root.render(<MethodSelect {...props} />));
     await act(async () => host.querySelector('[data-testid="method-pin"]').click());
-    await act(async () => host.querySelector('[data-testid="pos-invoice-snapshot"] button').click());
+    expect(post).toHaveBeenCalledWith('/kiosk/payments/manual-pin-check', expect.objectContaining({
+      tenant_id: 'tenant', method: 'pin',
+    }));
     expect(post).toHaveBeenCalledTimes(1);
-    await act(async () => host.querySelector('[data-testid="pos-authorize-invoice"]').click());
-    expect(post).toHaveBeenCalledTimes(2);
-    expect(post.mock.calls[1][0]).toBe(`/kiosk/pos-live-connectors/${connector}/invoice-authorization`);
-    expect(host.querySelector('[data-testid="method-contant"]').disabled).toBe(true);
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ method: 'pin' }));
+    expect(host.querySelector('[data-testid="method-contant"]').disabled).toBe(false);
+    onConfirm.mockClear();
     await act(async () => root.render(<MethodSelect {...props} customerCommand={{ id: 'later', method: 'contant' }} />));
-    expect(onConfirm).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('kan zijn aangemaakt of gestart');
-    const backButtons = posLayout
-      ? [host.querySelector('[data-testid="pos-method-back"]')]
-      : [host.querySelector('[data-testid="method-back"]'), host.querySelector('[data-testid="method-edit-selection"]')];
-    confirm.mockReturnValue(false);
-    for (const button of backButtons) {
-      await act(async () => button.click());
-      expect(onBack).not.toHaveBeenCalled();
-    }
-    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Start geen andere betaling'));
-    confirm.mockReturnValue(true);
-    await act(async () => backButtons[0].click());
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ method: 'contant' }));
+    const backButton = posLayout
+      ? host.querySelector('[data-testid="pos-method-back"]')
+      : host.querySelector('[data-testid="method-back"]');
+    await act(async () => backButton.click());
     expect(onBack).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();
     confirm.mockRestore();
     post.mockRestore();
-    window.localStorage.removeItem(key);
     window.sessionStorage.clear();
     if (cryptoDescriptor) Object.defineProperty(window, 'crypto', cryptoDescriptor);
     else delete window.crypto;

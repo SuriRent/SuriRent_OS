@@ -226,6 +226,27 @@ export function ApprovePaymentSheet({ payment, onCancel, onApproved, modalClassN
             Deze PIN-melding is geen betaalbevestiging. Controleer zelfstandig of het geld is ontvangen voordat u goedkeurt.
           </div>
         )}
+        {payment.manual_pin_batch && (
+          <div data-testid="approve-pin-batch" className="rounded-2xl p-3 mb-4 border border-slate-200 bg-slate-50 text-sm text-slate-700">
+            <p className="font-bold mb-2">Eén goedkeuring voor alle geselecteerde posten</p>
+            {payment.manual_pin_batch.plain_items?.map((item, index) => (
+              <DetailRow key={`${item.kind}-${item.invoice_id || item.category}-${index}`}
+                label={item.kind === 'invoice'
+                  ? `Huur · ${item.invoice_number || item.invoice_id}`
+                  : CATEGORY_LABELS[item.category] || item.category}
+                value={fmtMoney(item.amount, payment.currency)} />
+            ))}
+            {!payment.manual_pin_batch.plain_items && payment.manual_pin_batch.plain_amount > 0 && (
+              <DetailRow label="Overige posten" value={fmtMoney(payment.manual_pin_batch.plain_amount, payment.currency)} />
+            )}
+            {payment.manual_pin_batch.plan_items.map((item) => (
+              <DetailRow key={`${item.plan_id}-${item.sequence}`}
+                label={`Regeling ${item.plan_id.slice(0, 8)} · termijn ${item.sequence}`}
+                value={fmtMoney(item.amount, payment.currency)} />
+            ))}
+            <DetailRow label="Totaal" value={<strong>{fmtMoney(payment.amount, payment.currency)}</strong>} />
+          </div>
+        )}
         {payment.note && (
           <div data-testid="approve-payment-note" className="rounded-2xl p-3 mb-4 border border-slate-200 bg-slate-50 text-sm text-slate-700">
             {payment.note}

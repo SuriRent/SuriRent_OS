@@ -2863,10 +2863,23 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
     } else {
       noteOut = buildDescription();
     }
+    const plainItems = [
+      ...selectedInvItems.map((invoice) => ({
+        kind: 'invoice', invoice_id: invoice.id, amount: Number(invoice.outstanding || 0),
+      })),
+      ...selectedPlainKeys.map((key) => ({
+        kind: 'charge', category: key, amount: Number(amounts[key] || 0),
+      })),
+    ];
+    const batchPlainAmount = (plainItems.reduce((sum, item) => sum + Math.round(item.amount * 100), 0)
+      + Math.round(selectedSynCurrent * 100)) / 100;
+    const batchAmount = (Math.round(batchPlainAmount * 100)
+      + selectedPlanItems.reduce((sum, item) => sum + Math.round(item.amount * 100), 0)) / 100;
     onConfirm({
       tenant_id: tenant.id, apartment_id: apt.id,
-      amount: selectedTotal,  // totaal incl. plan items (voor display)
-      plain_amount: selectedPlainTotal + selectedInvTotal + selectedSynCurrent,  // alleen plain + invoice + synth current
+      amount: selectedPlanItems.length ? batchAmount : selectedTotal,
+      plain_amount: selectedPlanItems.length ? batchPlainAmount : selectedPlainTotal + selectedInvTotal + selectedSynCurrent,
+      ...(selectedPlanItems.length ? { plain_items: plainItems } : {}),
       currency: cur, category, method: 'contant',
       period_month: periodMonthOut,
       period_year: periodYearOut,
@@ -3568,6 +3581,38 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
         expectedAmountCents={expectedPosAmount} expectedCurrency={cur}
         onAuthorizationStarted={() => { posAuthorizationStartedRef.current = true; setPosAuthorizationStarted(true); }} />
     : null;
+  const [pinChecking, setPinChecking] = useState(false);
+  const [pinCheckError, setPinCheckError] = useState('');
+  const pinCheckingRef = useRef(false);
+  const chooseManualPin = async () => {
+    if (pinCheckingRef.current) return;
+    pinCheckingRef.current = true;
+    setPinChecking(true);
+    setPinCheckError('');
+    try {
+      const { data } = await api.post('/kiosk/payments/manual-pin-check', {
+        tenant_id: payload.tenant_id,
+        apartment_id: payload.apartment_id,
+        invoice_ids: payload.invoice_ids || [],
+        amount: payload.amount,
+        plain_amount: payload.plain_amount != null ? payload.plain_amount : payload.amount,
+        plain_items: payload.plain_items || [],
+        plan_items: payload.plan_items || [],
+        currency: cur,
+        category: payload.category,
+        method: 'pin',
+        period_month: payload.period_month,
+        period_year: payload.period_year,
+      });
+      if (data?.checked !== true) throw new Error('Controle niet bevestigd.');
+      onConfirm({ ...payload, method: 'pin' });
+    } catch (error) {
+      setPinCheckError(formatError(error, 'Controle mislukt. Betaal niet opnieuw.'));
+    } finally {
+      pinCheckingRef.current = false;
+      setPinChecking(false);
+    }
+  };
   const pick = (m) => {
     if (posAuthorizationStartedRef.current) return;
     if (m.v !== 'contant') onPaymentView?.({ kind: 'loading', method: m.v });
@@ -3619,8 +3664,8 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
     );
   });
   const pinMethod = (
-    <button type="button" disabled={!invoiceSnapshot} onClick={() => setPosPaymentOpen(true)}
-      data-testid={invoiceSnapshot ? 'method-pin' : 'method-pin-unavailable'}
+    <button type="button" disabled={pinChecking} onClick={chooseManualPin}
+      data-testid="method-pin"
       className={posLayout ? 'kiosk-pos-method-card disabled:opacity-60 disabled:cursor-not-allowed'
         : 'w-full min-w-0 sm:w-[calc(50%-0.5rem)] md:w-[calc(33.333%-0.7rem)] lg:w-64 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 flex sm:flex-col items-center sm:justify-center text-left sm:text-center gap-4 sm:gap-0 sm:aspect-[3/4] shadow-2xl disabled:opacity-60 disabled:cursor-not-allowed'}>
       <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shrink-0 sm:mb-4 bg-orange-50 text-[#FF5C00]">
@@ -3629,7 +3674,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
       <div className="min-w-0 flex-1 sm:flex-none">
         <p className="break-words text-lg sm:text-2xl font-extrabold text-slate-900">PIN</p>
         <p className="text-xs sm:text-sm text-slate-600 mt-0.5 sm:mt-1">
-          {invoiceSnapshot ? 'Controleer of PIN beschikbaar is' : 'PIN is alleen beschikbaar voor één geselecteerde factuur'}
+          Handmatig via pinautomaat, daarna ter controle
         </p>
       </div>
     </button>
@@ -3692,6 +3737,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
         )}
       </div>
       {methodsLoading && <p className="p-3 text-sm text-slate-500">Betaalmethoden laden...</p>}
+      {pinCheckError && <p role="alert" className="p-3 text-sm text-red-700">{pinCheckError}</p>}
       {posAuthorizationStarted && <p role="status" className="p-3 text-sm text-slate-700">
         De PIN-opdracht kan nog lopen of controle vereisen. Vraag een beheerder om hulp voordat u een andere betaling start.
       </p>}
@@ -3759,17 +3805,32 @@ export function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout
   const [showAmountEditor, setShowAmountEditor] = useState(false);
   const [amountDraft, setAmountDraft] = useState(String(payload.amount || ''));
   const [amountErr, setAmountErr] = useState('');
+  const [pinChecked, setPinChecked] = useState(false);
   const canEditAmount = canChangeConfirmAmount(payload);
   const confirmPayload = buildConfirmPayment(payload, amount);
 
   useEffect(() => { if (payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid) submit(); }, []);
   const submit = async () => {
-    if (submitting.current) return;
+    if (submitting.current || (confirmPayload.method === 'pin' && !pinChecked)) return;
     submitting.current = true;
     setLoading(true); setErr('');
     try {
       const planItems = confirmPayload.plan_items || [];
       const plainAmount = confirmPayload.plain_amount != null ? confirmPayload.plain_amount : confirmPayload.amount;
+      if (confirmPayload.method === 'pin' && planItems.length) {
+        const batchPayload = {
+          ...confirmPayload,
+          plain_amount: plainAmount,
+          plain_items: confirmPayload.plain_items || [],
+        };
+        delete batchPayload.stripe_paid;
+        const { data } = await api.post(withKioskEmployee('/kiosk/payments'), batchPayload);
+        if (data?.status !== 'pending_approval') {
+          throw new Error('De status van de PIN-melding is niet bevestigd.');
+        }
+        onSuccess(data);
+        return;
+      }
       const plainPayload = { ...confirmPayload, amount: plainAmount };
       delete plainPayload.plan_items; delete plainPayload.plain_amount; delete plainPayload.stripe_paid;
       if (plainPayload.method === 'contant') {
@@ -3891,10 +3952,17 @@ export function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout
           {err && <div role="alert" className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm">
             {err} Controleer de betalingsgeschiedenis voordat u opnieuw probeert als u niet zeker weet of de betaling is verwerkt.
           </div>}
-          <button onClick={submit} disabled={loading} data-testid="confirm-submit"
+          {confirmPayload.method === 'pin' && (
+            <label className="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <input type="checkbox" checked={pinChecked} onChange={(event) => setPinChecked(event.target.checked)}
+                data-testid="confirm-pin-checked" className="mt-0.5 h-5 w-5" />
+              <span>Ik heb de betaling handmatig op de pinautomaat uitgevoerd en de terminalbon gecontroleerd. De beheerder moet de ontvangst nog goedkeuren.</span>
+            </label>
+          )}
+          <button onClick={submit} disabled={loading || (confirmPayload.method === 'pin' && !pinChecked)} data-testid="confirm-submit"
             className="w-full h-14 bg-emerald-500 hover:bg-emerald-600 text-white text-lg font-extrabold rounded-xl flex items-center justify-center gap-2 transition disabled:opacity-50">
             {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ShieldCheck className="w-5 h-5" />}
-            Bevestig betaling
+            {confirmPayload.method === 'pin' ? 'Verstuur ter controle' : 'Bevestig betaling'}
           </button>
         </div>
       </div>

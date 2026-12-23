@@ -72,6 +72,19 @@ def test_terminal_success_creates_one_pending_pin_review_without_booking(monkeyp
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("items,plain_cents,invoice_ids", [
+    ([{"kind": "invoice", "invoice_id": "invoice-a", "amount": 20}], 1900, ["invoice-a"]),
+    ([{"kind": "charge", "category": "boete", "amount": 20}], 1900, []),
+    ([{"kind": "charge", "category": "huur", "amount": 20}], 2000, []),
+])
+def test_manual_pin_plain_items_requires_exact_split(items, plain_cents, invoice_ids):
+    from fastapi import HTTPException
+    import server
+
+    with pytest.raises(HTTPException):
+        server._manual_pin_batch_plain_items(items, plain_cents, invoice_ids)
+
+
 def test_direct_paid_receipt_without_invoice_selection_stays_visible(monkeypatch):
     url = os.environ.get("TEST_MONGO_REPLICA_URL", "")
     if not url:
