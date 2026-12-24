@@ -13436,6 +13436,34 @@ async def _book_rent_checkout(checkout: dict) -> dict:
     return payment
 
 
+async def _book_pos_sale(tx: dict) -> dict:
+    """Boek een door de PIN-terminal bevestigde betaling als goedgekeurde PIN-betaling."""
+    existing = await db.payments.find_one(
+        {"company_id": tx["company_id"], "pos_transaction_id": tx["transaction_id"]}, {"_id": 0, "id": 1},
+    )
+    if existing:
+        return existing
+    fields = tx.get("provider_fields") or {}
+    body = PaymentIn(
+        tenant_id=tx["tenant_id"], amount=tx["amount_minor"] / 100, currency=tx["currency"], method="pin",
+        invoice_ids=tx["invoice_ids"], category="huur", received_by=tx.get("created_by_name") or "PIN-terminal",
+        note=f"PIN-terminal {fields.get('reference_no') or tx['transaction_id']}",
+    )
+    payment = await _create_payment_doc(
+        body, company_id=tx["company_id"], approved_by="PIN-terminal", status="approved",
+        bank_statement_metadata={"pos_transaction_id": tx["transaction_id"], "pos_reference_no": fields.get("reference_no")},
+    )
+    await db.payments.update_one(
+        {"id": payment["id"], "company_id": tx["company_id"]}, {"$set": {"pos_transaction_id": tx["transaction_id"]}},
+    )
+    stored = await db.payments.find_one({"id": payment["id"], "company_id": tx["company_id"]}, {"_id": 0})
+    allocated = sum(float(item["amount"]) for item in (stored or {}).get("allocations", []))
+    duplicate = float((stored or {}).get("duplicate_receipt_amount") or 0)
+    if abs(allocated + duplicate - tx["amount_minor"] / 100) >= 0.005:
+        raise HTTPException(502, "De PIN-betaling is nog niet volledig aan de facturen toegewezen.")
+    return payment
+
+
 @api.get("/payments", response_model=List[PaymentOut])
 async def list_payments(
     user=Depends(get_current_user),
@@ -29677,6 +29705,7 @@ _route_deps.require_plan_feature = _require_plan_feature
 _route_deps.company_has_plan_feature = _company_has_plan_feature
 _route_deps.enrich_rent_invoices = _enrich_invoices_batch
 _route_deps.book_rent_checkout = _book_rent_checkout
+_route_deps.book_pos_sale = _book_pos_sale
 _route_deps.book_debt_checkout = _book_debt_checkout
 _route_deps.broadcast_company_event = _sse_broadcast
 _route_deps.send_company_sms = _send_company_sms
@@ -29700,6 +29729,8 @@ from routes import company_mope as _company_mope_routes  # noqa: E402
 app.include_router(_company_mope_routes.router, prefix="/api")
 from routes import company_uni5pay as _company_uni5pay_routes  # noqa: E402
 app.include_router(_company_uni5pay_routes.router, prefix="/api")
+from routes import pos_connector as _pos_connector_routes  # noqa: E402
+app.include_router(_pos_connector_routes.router, prefix="/api")
 from routes import customer_displays as _customer_display_routes  # noqa: E402
 app.include_router(_customer_display_routes.router, prefix="/api")
 from routes import rent_checkout as _rent_checkout_routes  # noqa: E402

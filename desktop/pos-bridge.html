@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>SuriRent POS Bridge</title>
+<style>
+  body { font-family: Segoe UI, sans-serif; margin: 0; padding: 24px; color: #1f2937; background: #fff; }
+  h1 { font-size: 20px; margin: 0 0 4px; color: #b91c1c; }
+  h2 { font-size: 15px; margin: 20px 0 6px; }
+  p { color: #4b5563; font-size: 13px; margin: 0 0 16px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; }
+  .row { display: flex; gap: 8px; margin-top: 16px; }
+  button { padding: 9px 16px; border-radius: 8px; border: 0; font-size: 14px; cursor: pointer; background: #b91c1c; color: #fff; }
+  button.ghost { background: #e5e7eb; color: #111827; }
+  #status { margin-top: 18px; padding: 10px 12px; border-radius: 8px; font-weight: 600; background: #f3f4f6; }
+  #status.online { background: #d1fae5; color: #065f46; }
+  #status.offline, #status.invalid-key { background: #fee2e2; color: #991b1b; }
+  #err { color: #b91c1c; font-size: 13px; margin-top: 8px; }
+  pre { background: #111827; color: #d1d5db; font-size: 11px; padding: 10px; border-radius: 8px; height: 150px; overflow: auto; margin-top: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>SuriRent POS Bridge</h1>
+  <p>Verbindt de pinterminal in dit netwerk met de SuriRent webapp. Laat dit programma draaien; het blijft rechtsonder in de taakbalk actief.</p>
+  <h2>1. Verbinden met SuriRent (kiosk &amp; webapp)</h2>
+  <label for="server">Adres van de SuriRent webapp</label>
+  <input id="server" placeholder="https://app.voorbeeld.nl">
+  <label for="key">Bridge-sleutel (Instellingen &gt; PIN-terminal)</label>
+  <input id="key" type="password" placeholder="srb_...">
+  <div class="row">
+    <button id="save">Opslaan en verbinden</button>
+    <button id="stop" class="ghost">Stoppen</button>
+  </div>
+  <div id="err"></div>
+  <div id="status">Gestopt</div>
+  <h2>2. Terminal koppelen met pairingcode</h2>
+  <p>Open op de terminal het koppelvenster en vul hier het adres en de 6 cijfers in.</p>
+  <label for="tname">Naam</label>
+  <input id="tname" value="Pinterminal">
+  <label for="taddr">Terminaladres (lokaal)</label>
+  <input id="taddr" placeholder="192.168.1.50:8080">
+  <label for="tcode">Pairingcode</label>
+  <input id="tcode" maxlength="6" inputmode="numeric" placeholder="123456">
+  <div class="row"><button id="pair">Terminal koppelen</button></div>
+  <div id="pairMsg" style="font-size:13px;margin-top:8px"></div>
+  <pre id="log"></pre>
+  <script src="pos-bridge.js"></script>
+</body>
+</html>
