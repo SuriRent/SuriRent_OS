@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Het scherm komt uit de Windows-connector (desktop\); alleen index.html krijgt het Android-adapterscript.
+def webAssets = layout.buildDirectory.dir('generated/webassets')
+def desktopDir = file('../../desktop')
+
+tasks.register('copyWebAssets', Copy) {
+    from(desktopDir) {
+        include 'pos-bridge.js', 'qrcode-vendor.js'
+    }
+    from(desktopDir) {
+        include 'pos-bridge.html'
+        rename 'pos-bridge.html', 'index.html'
+        filter { line ->
+            line.contains('<script src="pos-bridge.js">')
+                ? '  <script src="android-bridge-api.js"></script>\n' + line
+                : line
+        }
+    }
+    from(desktopDir) {
+        include 'assets/pos-bridge-logo.png', 'assets/pax-a920.png'
+    }
+    from('src/web') { include 'android-bridge-api.js' }
+    into webAssets
+}
+
+android {
+    namespace 'sr.surirent.posbridge'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'sr.surirent.posbridge'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    sourceSets {
+        main.assets.srcDir webAssets
+    }
+
+    signingConfigs {
+        release {
+            def keyPath = System.getenv('SURIRENT_ANDROID_KEYSTORE')
+            def releaseKeyPassword = System.getenv('SURIRENT_ANDROID_KEY_PASSWORD')
+            if (keyPath && releaseKeyPassword) {
+                storeFile file(keyPath)
+                storePassword releaseKeyPassword
+                keyAlias System.getenv('SURIRENT_ANDROID_KEY_ALIAS') ?: 'surirent-tenant'
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            debuggable false
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name.startsWith('merge') && name.endsWith('Assets')) dependsOn 'copyWebAssets'
+    if (name.startsWith('lintVital') || name.startsWith('lintAnalyze') || name.startsWith('generate') && name.endsWith('LintReportModel')) dependsOn 'copyWebAssets'
+}

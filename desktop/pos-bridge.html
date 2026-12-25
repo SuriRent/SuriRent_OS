@@ -2,6 +2,7 @@
 <html lang="nl">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
 <title>SuriRent N.V.</title>
 <style>
@@ -92,6 +93,14 @@
   .big { text-align: center; font-size: 17px; font-weight: 600; margin: 8px 0; }
   .failbox { background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; padding: 14px; color: #b91c1c; }
   tr.click { cursor: pointer; } tr.click:hover td { background: #fff7ed; }
+  @media (max-width: 760px) {
+    body { flex-direction: column; height: 100dvh; }
+    aside { width: 100%; flex-direction: row; align-items: center; padding: 6px 8px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    .brand { padding: 0 10px 0 0; } .brand-name, .side-status, .ver { display: none; }
+    nav { display: flex; gap: 4px; } nav button { width: auto; white-space: nowrap; margin: 0; padding: 8px 12px; }
+    header { padding: 8px 12px; } header h1 { font-size: 18px; } header .logo, header .bell, header .user { display: none; }
+    main { padding: 12px; } .stat { border-left: 0; padding-left: 0; } .info { flex-wrap: wrap; }
+  }
 </style>
 </head>
 <body>
