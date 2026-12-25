@@ -886,6 +886,168 @@ async def bridge_overview(bridge: dict = Depends(_bridge_company)):
     return {"terminals": [_public_terminal(t) for t in terminals], "transactions": transactions}
 
 
+async def _bridge_terminal(bridge: dict, terminal_id: Optional[str]) -> dict:
+    query = {"company_id": bridge["company_id"], "client_id": {"$ne": None}, "encrypted_secret": {"$ne": None}}
+    if terminal_id:
+        query["id"] = terminal_id
+    doc = await _deps.db.pos_terminals.find_one(query, {"_id": 0}, sort=[("created_at", 1)])
+    if not doc:
+        raise HTTPException(404, "Geen gekoppelde terminal gevonden")
+    return doc
+
+
+class BridgeSaleIn(BaseModel):
+    terminal_id: Optional[str] = None
+    amount: str
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+    reference: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/bridge/sale")
+async def bridge_sale(body: BridgeSaleIn, request: Request, bridge: dict = Depends(_bridge_company)):
+    """Losse PIN-betaling vanuit de Windows-app (niet aan een factuur gekoppeld; wordt niet automatisch geboekt)."""
+    await _ensure_indexes()
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    raw = body.amount.strip().replace(",", ".")
+    if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", raw) or float(raw) <= 0:
+        raise HTTPException(422, "Bedrag ongeldig. Gebruik bijvoorbeeld 25.00")
+    tx = {
+        "id": uuid.uuid4().hex, "company_id": bridge["company_id"], "terminal_id": terminal["id"],
+        "transaction_id": f"srp-{uuid.uuid4().hex[:20]}", "category": "sale", "amount_minor": pos_agent.to_cents(float(raw)),
+        "currency": body.currency, "status": "PENDING", "tenant_id": None, "invoice_ids": [], "purpose": "bridge",
+        "reason": (body.reference or "").strip() or None, "created_by_name": "POS Bridge",
+        "booked": True, "created_at": _now(), "updated_at": _now(),
+    }
+    await _deps.db.pos_transactions.insert_one(dict(tx))
+    _spawn(_run_transaction(tx, terminal))
+    return _public_tx(tx)
+
+
+@router.get("/bridge/transactions/{transaction_id}")
+async def bridge_transaction(transaction_id: str, bridge: dict = Depends(_bridge_company)):
+    return await _transaction_status(bridge["company_id"], transaction_id)
+
+
+class BridgeAdminTxIn(BaseModel):
+    terminal_id: Optional[str] = None
+    category: Literal["refund", "settle"]
+    amount: Optional[str] = None
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+    original_ref_no: Optional[str] = Field(default=None, max_length=64)
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@router.post("/bridge/admin-tx")
+async def bridge_admin_tx(body: BridgeAdminTxIn, request: Request, bridge: dict = Depends(_bridge_company)):
+    """Terugbetaling of dagafsluiting vanuit de Windows-app (de pc is met de bridge-sleutel van de beheerder gekoppeld)."""
+    await _ensure_indexes()
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    extra: dict[str, Any] = {}
+    amount_minor = 0
+    if body.category == "refund":
+        raw = (body.amount or "").strip().replace(",", ".")
+        if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", raw) or float(raw) <= 0 or not body.original_ref_no:
+            raise HTTPException(422, "Bedrag en originele referentie zijn verplicht")
+        amount_minor = pos_agent.to_cents(float(raw))
+        extra["original_ref_no"] = body.original_ref_no
+    tx = {
+        "id": uuid.uuid4().hex, "company_id": bridge["company_id"], "terminal_id": terminal["id"],
+        "transaction_id": f"srp-{body.category[:3]}-{uuid.uuid4().hex[:16]}", "category": body.category,
+        "amount_minor": amount_minor, "currency": body.currency, "status": "PENDING", "reason": body.reason.strip(),
+        "created_by_name": "POS Bridge", "booked": False, "created_at": _now(), "updated_at": _now(),
+    }
+    await _deps.db.pos_transactions.insert_one(dict(tx))
+    _spawn(_run_transaction(tx, terminal, extra))
+    return _public_tx(tx)
+
+
+@router.get("/bridge/basket/images")
+async def bridge_basket_images(terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "GET", "/basket/images")
+    _agent_failure(code, payload)
+    return payload
+
+
+@router.post("/bridge/basket/images/clear")
+async def bridge_basket_images_clear(terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "POST", "/basket/images/clear", body={})
+    _agent_failure(code, payload)
+    return payload
+
+
+class BridgeQrIn(BaseModel):
+    terminal_id: Optional[str] = None
+    qr_content: str = Field(min_length=1, max_length=2000)
+    title: Optional[str] = Field(default=None, max_length=60)
+    amount: Optional[str] = None
+    currency: Optional[Literal["SRD", "USD", "EUR"]] = None
+    timeout_sec: int = Field(default=180, ge=10, le=900)
+
+
+@router.post("/bridge/qr")
+async def bridge_qr_show(body: BridgeQrIn, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    data = body.model_dump(exclude_none=True, exclude={"terminal_id"})
+    data["qr_content"] = data["qr_content"].strip()
+    if "amount" in data:
+        raw = str(data["amount"]).strip().replace(",", ".")
+        if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", raw):
+            raise HTTPException(422, "Bedrag ongeldig. Gebruik bijvoorbeeld 25.00")
+        data["amount"] = raw
+    qr_id = f"srq-{uuid.uuid4().hex[:20]}"
+    code, payload = await _agent(terminal, "POST", "/qr/show", body={"transaction_id": qr_id, **data})
+    _agent_failure(code, payload)
+    return {"qr_id": qr_id, "terminal_id": terminal["id"], **payload}
+
+
+@router.get("/bridge/qr/{qr_id}")
+async def bridge_qr_status(qr_id: str, terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    if not re.fullmatch(r"[\w-]{4,64}", qr_id):
+        raise HTTPException(400, "Ongeldig QR-id")
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "GET", f"/qr/{qr_id}/status")
+    _agent_failure(code, payload)
+    return payload
+
+
+@router.post("/bridge/qr/{qr_id}/dismiss")
+async def bridge_qr_dismiss(qr_id: str, terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    if not re.fullmatch(r"[\w-]{4,64}", qr_id):
+        raise HTTPException(400, "Ongeldig QR-id")
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "POST", f"/qr/{qr_id}/dismiss", body={"outcome": "CANCELLED"})
+    _agent_failure(code, payload)
+    return payload
+
+
+class BridgeBasketIn(BaseModel):
+    terminal_id: Optional[str] = None
+    basket_id: str = Field(min_length=1, max_length=64)
+    title: Optional[str] = Field(default=None, max_length=60)
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+    items: list[dict] = Field(max_length=200)
+    total: str = Field(pattern=r"^-?\d{1,9}(\.\d{1,2})?$")
+    footer: Optional[str] = Field(default=None, max_length=120)
+
+
+@router.post("/bridge/basket")
+async def bridge_basket_show(body: BridgeBasketIn, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    code, payload = await _agent(terminal, "POST", "/basket/show", body=body.model_dump(exclude_none=True, exclude={"terminal_id"}))
+    _agent_failure(code, payload)
+    return payload
+
+
+@router.post("/bridge/basket/clear")
+async def bridge_basket_clear(body: BasketClearIn, terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "POST", "/basket/clear", body={"basket_id": body.basket_id})
+    _agent_failure(code, payload)
+    return payload
+
+
 class BridgeResultIn(BaseModel):
     job_id: str
     http_status: Optional[int] = None

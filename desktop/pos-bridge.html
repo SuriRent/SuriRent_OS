@@ -43,11 +43,10 @@
   .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
   .two .card { margin-bottom: 0; }
   .ch { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .ch h2 { font-size: 18px; margin: 0; } .ch .ci { color: var(--o); font-size: 22px; }
+  .ch h2 { font-size: 18px; margin: 0; } .ch .ci { color: var(--o); display: flex; } .ch .ci svg { width: 24px; height: 24px; }
   .ch button.lnk { margin-left: auto; color: var(--od); font-weight: 600; background: none; border: 0; cursor: pointer; font-size: 14px; }
   .info { display: flex; gap: 16px; align-items: center; }
-  .phone { width: 96px; height: 170px; border-radius: 16px; background: linear-gradient(160deg, #fb923c, #ea580c); padding: 12px 8px 22px; flex-shrink: 0; box-shadow: 0 4px 10px rgba(0,0,0,.2); }
-  .phone div { background: #fff; height: 100%; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--od); font-weight: 800; font-size: 13px; }
+  .phone { width: 110px; flex-shrink: 0; } .phone img { width: 100%; height: auto; display: block; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   .kv td { padding: 7px 4px; border-bottom: 1px solid #f3f4f6; } .kv td:first-child { color: #374151; width: 45%; } .kv td:last-child { font-weight: 600; }
   th { text-align: left; background: #f3f4f6; color: #374151; font-weight: 600; padding: 9px 10px; font-size: 13px; }
@@ -64,18 +63,51 @@
   pre { background: #111827; color: #d1d5db; font-size: 12px; padding: 12px; border-radius: 8px; height: 360px; overflow: auto; margin: 0; white-space: pre-wrap; }
   .logline { font-size: 13px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; font-family: Consolas, monospace; }
   ol { margin: 0; padding-left: 20px; font-size: 14px; color: #374151; line-height: 1.8; }
+  nav .ic svg { width: 20px; height: 20px; } header .logo svg { width: 38px; height: 38px; } .bell { color: #374151; } .bell svg { width: 24px; height: 24px; }
+  .stat .si svg { width: 34px; height: 34px; } .phone img { width: 100%; }
+  .two { grid-template-columns: 4fr 5fr 3fr !important; }
+  @media (max-width: 1200px) { .two { grid-template-columns: 1fr !important; } }
+  .quick { grid-template-columns: 1fr; gap: 10px; }
+  .qa { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 12px 14px; }
+  .qa svg { width: 24px; height: 24px; }
+  .banner { padding: 12px 18px; gap: 16px; flex-wrap: wrap; }
+  .tick { width: 48px; height: 48px; font-size: 26px; } .state b { font-size: 20px; }
+  .stat { padding-left: 16px; } .stat strong { font-size: 16px; }
+  aside { width: 236px; } nav button { padding: 10px 12px; font-size: 14px; margin-bottom: 3px; }
+  .tbl th, .tbl td { padding: 8px 8px; font-size: 13px; }
   .sub { color: var(--mut); font-size: 13px; margin: 0 0 10px; }
+  .tile { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; }
+  .tile small { display: block; color: var(--mut); font-size: 11px; } .tile b { font-size: 13px; }
+  .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+  .qa { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 8px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; font-size: 14px; font-weight: 600; color: #1f2937; }
+  .qa span { color: var(--o); display: flex; } .qa svg { width: 30px; height: 30px; } .qa:hover { background: #fff3e8; border-color: var(--o); }
+  .modal { position: fixed; inset: 0; background: rgba(17,24,39,.5); display: none; align-items: center; justify-content: center; z-index: 10; }
+  .modal.open { display: flex; }
+  .dlg { background: #fff; border-radius: 16px; width: min(460px, 92vw); max-height: 90vh; overflow-y: auto; padding: 20px 22px; }
+  .dlg h2 { margin: 0 0 10px; font-size: 20px; }
+  .qrbox { display: flex; justify-content: center; padding: 12px; } .qrbox svg { width: 240px; height: 240px; }
+  .code { font-size: 34px; letter-spacing: 8px; text-align: center; font-weight: 700; color: var(--od); padding: 10px 0; }
+  .big { text-align: center; font-size: 17px; font-weight: 600; margin: 8px 0; }
+  .failbox { background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; padding: 14px; color: #b91c1c; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: #fff7ed; }
 </style>
 </head>
 <body>
   <aside>
     <div class="brand"><img src="assets/surirent-logo.png" alt="SuriRent"></div>
     <nav>
-      <button data-page="dashboard" class="active"><span class="ic">&#9638;</span>Dashboard</button>
-      <button data-page="settings"><span class="ic">&#9881;</span>Instellingen</button>
-      <button data-page="pairing"><span class="ic">&#128268;</span>POS Koppeling</button>
-      <button data-page="log"><span class="ic">&#9776;</span>Logboek</button>
-      <button data-page="about"><span class="ic">&#9432;</span>Over</button>
+      <button data-page="dashboard" class="active"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>Dashboard</button>
+      <button data-page="terminals"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></span>Terminalbeheer</button>
+      <button data-page="pairdlg"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg></span>Pairing</button>
+      <button data-page="payments"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></span>Betalingen</button>
+      <button data-page="refunds"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></span>Terugbetalingen</button>
+      <button data-page="daily"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>Dagafsluiting</button>
+      <button data-page="history"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>Transactiegeschiedenis</button>
+      <button data-page="images"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg></span>Afbeeldingen</button>
+      <button data-page="security"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>Beveiliging</button>
+      <button data-page="settings"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></span>Instellingen</button>
+      <button data-page="log"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span>Logboek</button>
+      <button data-page="about"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-5M12 8h.01"/></svg></span>Over</button>
     </nav>
     <div class="side-status"><span id="sdot" class="dot"></span><span>Connector<br><span id="stext">Gestopt</span></span></div>
     <div class="ver" id="sver"></div>
@@ -83,11 +115,11 @@
 
   <div class="col">
     <header>
-      <span class="logo">&#128279;</span>
+      <span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg></span>
       <div><h1>POS Connector</h1><p>Betaalterminalbeheer</p></div>
       <div class="right">
-        <span class="live"><span class="dot" id="ldot"></span><span id="ltext">Niet verbonden</span></span>
-        <span class="user"><span class="avatar">&#128100;</span>Beheerder</span>
+        <span class="live"><span class="dot" id="ldot"></span><span id="ltext">Niet verbonden</span></span><span class="bell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg></span>
+        <span class="user"><span class="avatar"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><span>Beheerder<small style="display:block;font-weight:400;color:var(--mut)">Administrator</small></span></span>
       </div>
     </header>
 
@@ -96,16 +128,20 @@
         <div class="banner" id="banner">
           <div class="tick" id="b-tick">&#10003;</div>
           <div class="state"><b id="b-state">Gestopt</b><span id="b-sub">Verbind de connector bij Instellingen.</span></div>
-          <div class="stat"><span class="si">&#128421;</span><div><small>Terminal IP</small><strong id="b-ip">-</strong></div></div>
-          <div class="stat"><span class="si">&#128268;</span><div><small>Poort</small><strong id="b-port">-</strong></div></div>
-          <div class="stat"><span class="si">&#8635;</span><div><small>Online sinds</small><strong id="b-up">00:00:00</strong></div></div>
+          <div class="stat"><div><small>Agent Versie</small><strong id="s-agent">-</strong></div></div>
+          <div class="stat"><div><small>IP-adres</small><strong id="b-ip">-</strong></div></div>
+          <div class="stat"><div><small>Poort</small><strong id="b-port">-</strong></div></div>
+          <div class="stat"><div><small>Busy Status</small><strong id="s-busy">-</strong></div></div>
+          <div class="stat"><div><small>QR Display</small><strong id="qr-tile">-</strong></div></div>
+          <div class="stat"><div><small>Basket Display</small><strong id="bk-tile">-</strong></div></div>
+          <span id="b-up" hidden></span><span id="qr-dot" hidden></span><span id="bk-dot" hidden></span>
         </div>
 
         <div class="two">
           <div class="card">
-            <div class="ch"><span class="ci">&#128421;</span><h2>Terminal Informatie</h2></div>
+            <div class="ch"><span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><h2>Terminal Informatie</h2></div>
             <div class="info">
-              <div class="phone"><div>SuriRent</div></div>
+              <div class="phone"><img src="assets/pax-a920.png" alt="PAX A920"></div>
               <table class="kv">
                 <tr><td>Terminalnaam</td><td id="t-name">-</td></tr>
                 <tr><td>IP-adres</td><td id="t-ip">-</td></tr>
@@ -119,19 +155,29 @@
             <div class="row"><button class="btn ghost" id="dash-test">Verbinding testen</button><span id="dash-test-msg" class="msg"></span></div>
           </div>
           <div class="card">
-            <div class="ch"><span class="ci">&#128196;</span><h2>Recente Transacties</h2><button class="lnk" id="all-tx">Bekijk alles &rarr;</button></div>
+            <div class="ch"><span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span><h2>Recente Transacties</h2><button class="lnk" id="all-tx">Bekijk alles &rarr;</button></div>
             <div id="dash-tx"></div>
+          </div>
+
+          <div class="card">
+            <div class="ch"><span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></span><h2>Snelle Acties</h2></div>
+            <div class="quick">
+              <button class="qa" data-act="pair"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg></span>Terminal Koppelen</button>
+              <button class="qa" data-act="pin"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></span>PIN Betaling</button>
+              <button class="qa" data-act="qr"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3M21 14v1M14 21h1M18 18h3v3"/></svg></span>QR Betaling</button>
+              <button class="qa" data-act="tx"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span>Transacties</button>
+            </div>
           </div>
         </div>
 
         <div class="card">
-          <div class="ch"><span class="ci">&#9889;</span><h2>Activiteit Logboek</h2><button class="lnk" id="more-log">Toon meer &#8964;</button></div>
+          <div class="ch"><span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span><h2>Activiteit Logboek</h2><button class="lnk" id="more-log">Toon meer &#8964;</button></div>
           <div id="dash-log"></div>
         </div>
       </section>
 
       <section id="page-settings" class="page">
-        <div class="card"><div class="ch"><span class="ci">&#128279;</span><h2>Verbinding met SuriRent</h2></div>
+        <div class="card"><div class="ch"><span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg></span><h2>Verbinding met SuriRent</h2></div>
           <p class="sub">Verbind deze connector met de SuriRent webapp (kiosk en beheer).</p>
           <label for="server">Adres van de SuriRent webapp (API)</label><input id="server" placeholder="https://app.voorbeeld.nl">
           <label for="key">Bridge-sleutel (Instellingen &gt; PIN-terminal)</label><input id="key" type="password" placeholder="srb_...">
@@ -143,7 +189,7 @@
       </section>
 
       <section id="page-pairing" class="page">
-        <div class="card"><div class="ch"><span class="ci">&#128268;</span><h2>Gekoppelde terminals</h2><button class="lnk" id="term-refresh">Vernieuwen</button></div><div id="term-list"></div></div>
+        <div class="card"><div class="ch"><span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg></span><h2>Gekoppelde terminals</h2><button class="lnk" id="term-refresh">Vernieuwen</button></div><div id="term-list"></div></div>
         <div class="card"><div class="ch"><span class="ci">&#10010;</span><h2>Nieuwe terminal koppelen</h2></div>
           <p class="sub">Open op de terminal (bank-app) het koppelvenster en vul hier het adres en de 6 cijfers in. De code is 5 minuten geldig.</p>
           <label for="tname">Naam</label><input id="tname" value="Pinterminal">
@@ -155,9 +201,10 @@
 
       <section id="page-log" class="page">
         <div class="card"><div class="ch"><span class="ci">&#9776;</span><h2>Logboek</h2></div><pre id="log"></pre></div>
-        <div class="card"><div class="ch"><span class="ci">&#128196;</span><h2>Transacties</h2><button class="lnk" id="tx-refresh">Vernieuwen</button></div><div id="tx-list"></div></div>
+        <div class="card"><div class="ch"><span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span><h2>Transacties</h2><button class="lnk" id="tx-refresh">Vernieuwen</button></div><div id="tx-list"></div></div>
       </section>
 
+      <section id="page-soon" class="page"><div class="card"><div class="ch"><h2 id="soon-title"></h2></div><div id="soon-body"></div></div></section>
       <section id="page-about" class="page">
         <div class="card"><div class="ch"><span class="ci">&#9432;</span><h2>Over</h2></div>
           <table class="kv"><tr><td>Versie</td><td id="i-ver"></td></tr><tr><td>Computer</td><td id="i-host"></td></tr><tr><td>Webapp</td><td id="i-server"></td></tr></table></div>
@@ -170,6 +217,11 @@
       </section>
     </main>
   </div>
+  <div class="modal" id="modal"><div class="dlg" id="dlg"></div></div>
+  <script src="qrcode-vendor.js"></script>
   <script src="pos-bridge.js"></script>
 </body>
 </html>
+
+
+

@@ -125,6 +125,27 @@ if (!app.requestSingleInstanceLock()) {
         return { ok: false, error: 'Geen verbinding met SuriRent.' };
       }
     });
+    ipcMain.handle('bridge-call', async (_event, { method, path: apiPath, body }) => {
+      const { server, key } = loadConfig();
+      if (!server || !key) return { ok: false, error: 'Nog niet verbonden met SuriRent.' };
+      if (!/^\/(qr|basket|sale|transactions|admin-tx)(\/[\w-]+)*(\/dismiss|\/clear|\/images)?$/.test(String(apiPath)) || !['GET', 'POST'].includes(method)) {
+        return { ok: false, error: 'Niet toegestaan.' };
+      }
+      try {
+        const response = await fetch(`${server}/api/pos/bridge${apiPath}`, {
+          method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: method === 'POST' ? JSON.stringify(body || {}) : undefined, signal: AbortSignal.timeout(30000),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join('; ') : data.detail;
+          return { ok: false, error: detail || `SuriRent gaf HTTP ${response.status}.` };
+        }
+        return { ok: true, data };
+      } catch {
+        return { ok: false, error: 'Geen verbinding met SuriRent.' };
+      }
+    });
     ipcMain.handle('test-terminal', async (_event, address) => {
       let baseUrl = String(address || '').trim().replace(/\/+$/, '');
       if (baseUrl && !/^https?:\/\//i.test(baseUrl)) baseUrl = `http://${baseUrl}`;
