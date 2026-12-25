@@ -697,3 +697,13 @@ vijf checkouts tegelijk, zodat een trage provider niet alle andere controles blo
 ├── .env.example         Voorbeeld van deployment-omgevingsvariabelen
 └── DEPLOYMENT.md        Beknopte Coolify-deployhandleiding
 ```
+
+## PIN-terminal (POS Connector)
+
+Instellingen → **PIN-terminal**: terminal toevoegen (`http://<ip>:<poort>`), koppelen met de 6-cijferige code (5 minuten geldig), verbinding testen en huurfacturen met pinpas betalen. Het bedrag komt altijd uit de openstaande facturen op de server; alleen status `SUCCESS` boekt een goedgekeurde PIN-betaling (idempotent). Bij `TIMEOUT` nooit opnieuw afrekenen: eerst de status controleren. Void/refund/dagafsluiting vereisen een beheerder (dagafsluiting: eigenaar), bevestiging en reden. Alles wordt gelogd in `pos_audit_logs`.
+
+- De terminal is alleen via het lokale netwerk bereikbaar. Daarom draait in de winkel de **SuriRent POS Bridge** (Windows-installer) op een PC in hetzelfde netwerk als de terminal. De bridge verbindt uitgaand met de webapp (geen open poorten/VPN), haalt opdrachten op en stuurt ze naar de terminal-agent. Bouwen: `cd desktop; npm install; npm run build:posbridge` → `desktop\dist-posbridge\SuriRent-POS-Bridge-Setup-1.0.0-x64.exe`.
+- Instellen: Instellingen → PIN-terminal → *Sleutel maken* (wordt één keer getoond) → app installeren, openen en webapp-adres + sleutel invullen (de sleutel wordt versleuteld bewaard). De app draait in de taakbalk en start automatisch met Windows. Een terminal met "Via lokale bridge" gebruikt als adres het LAN-adres van de agent gezien vanaf de bridge-PC. Is de bridge offline, dan faalt een opdracht na 20 seconden en wordt er nooit later alsnog afgerekend. De bridge weigert niet-lokale adressen.
+- Kiosk: staat er een gekoppelde, bereikbare terminal (bij een bridge-terminal: bridge online), dan start de PIN-kaart in de kiosk direct de pinbetaling (`/api/pos/kiosk/*`). Alleen `SUCCESS` boekt de betaling; bij een afwijkend bedrag valt de kiosk terug op de handmatige PIN-flow. Alleen voor facturen zonder afbetalingsplan; de huurders-kiosk is nog niet aangesloten.
+- Lokaal testen zonder terminal: `python backend/pos_mock_agent.py 8081`, voeg terminal `http://127.0.0.1:8081` toe, koppelcode `123456`. Bedrag eindigend op `.99` = mislukt, `.98` = blijft hangen.
+- Terminalmodel en agent-compatibiliteit (PAX/SUNMI) moeten door de leverancier worden bevestigd. Callbacks en bonprint zijn niet gebouwd (er wordt gepolld).

@@ -13,6 +13,7 @@ import StripeCompanySettings from './StripeCompanySettings';
 import MopeCompanySettings from './MopeCompanySettings';
 import Uni5PayCompanySettings from './Uni5PayCompanySettings';
 import PowerSettings from './PowerSettings';
+import PosConnector from './PosConnector';
 import KioskDevices from './KioskDevices';
 import BonPrinter from './BonPrinter';
 import TenantSiteEditor from './TenantSiteEditor';
@@ -135,6 +136,7 @@ export const RENDER = {
   invoicing: () => <SettingsPage initialSection="invoicing" hideSubNav />,
   deposit: () => <SettingsPage initialSection="deposit" hideSubNav />,
   betaalmethoden: (_visible, options) => <PaymentMethodsSettings kiosk={options?.kiosk} kioskContext={options?.kioskContext} />,
+  'pin-terminal': () => <PosConnector />,
   stroom: (_visible, options) => <PowerSettings kiosk={options?.kiosk} />,
   bon: () => <SettingsPage initialSection="receipts" hideSubNav />,
   'bon-printer': () => <BonPrinter />,

@@ -16,6 +16,8 @@
     "start:huurder": "electron tenant-main.js",
     "build:huurder": "python assets/create-installer-art.py --tenant && electron-builder --config electron-builder.huurder.cjs --win nsis --x64 --publish never",
     "start:klantenscherm": "electron customer-display-main.js",
+    "start:posbridge": "electron pos-bridge-main.js",
+    "build:posbridge": "electron-builder --config electron-builder.posbridge.cjs --win nsis --x64 --publish never",
     "build:klantenscherm": "python assets/create-installer-art.py --customer-display && electron-builder --config electron-builder.klantenscherm.cjs --win nsis --x64 --publish never"
   },
   "dependencies": {
