@@ -2,7 +2,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, safeStorage, nativeImage } = re
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { Bridge, isLocalTarget } = require('./pos-bridge-core');
+const { Bridge, isLocalTarget, VERSION } = require('./pos-bridge-core');
 
 const STATUS_TEXT = {
   stopped: 'Gestopt',
@@ -62,7 +62,7 @@ function normalizeServer(value) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 520, height: 860, resizable: true, title: 'SuriRent POS Bridge',
+    width: 1040, height: 720, minWidth: 880, minHeight: 600, resizable: true, title: 'SuriRent POS Bridge',
     icon: path.join(__dirname, 'assets', 'surirent.ico'), autoHideMenuBar: true,
     show: !process.argv.includes('--hidden'),
     webPreferences: { preload: path.join(__dirname, 'pos-bridge-preload.js'), contextIsolation: true, sandbox: true },
@@ -103,6 +103,42 @@ if (!app.requestSingleInstanceLock()) {
       return { ok: true };
     });
     ipcMain.handle('stop', () => { bridge.stop(); });
+    ipcMain.handle('get-info', () => ({
+      version: VERSION, hostname: os.hostname(), autostart: app.getLoginItemSettings().openAtLogin,
+      server: loadConfig().server, status, text: STATUS_TEXT[status],
+    }));
+    ipcMain.handle('set-autostart', (_event, enabled) => {
+      app.setLoginItemSettings({ openAtLogin: !!enabled, args: ['--hidden'] });
+      return { ok: true };
+    });
+    ipcMain.handle('get-overview', async () => {
+      const { server, key } = loadConfig();
+      if (!server || !key) return { ok: false, error: 'Nog niet verbonden met SuriRent.' };
+      try {
+        const response = await fetch(`${server}/api/pos/bridge/overview`, {
+          headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000),
+        });
+        if (response.status === 401) return { ok: false, error: 'Bridge-sleutel ongeldig.' };
+        if (!response.ok) return { ok: false, error: `SuriRent gaf HTTP ${response.status}.` };
+        return { ok: true, ...(await response.json()) };
+      } catch {
+        return { ok: false, error: 'Geen verbinding met SuriRent.' };
+      }
+    });
+    ipcMain.handle('test-terminal', async (_event, address) => {
+      let baseUrl = String(address || '').trim().replace(/\/+$/, '');
+      if (baseUrl && !/^https?:\/\//i.test(baseUrl)) baseUrl = `http://${baseUrl}`;
+      if (!(await isLocalTarget(baseUrl))) return { ok: false, error: 'Dit is geen lokaal netwerkadres.' };
+      const started = Date.now();
+      try {
+        const response = await fetch(`${baseUrl}/health`, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) return { ok: false, error: `Terminal antwoordde met HTTP ${response.status}.` };
+        return { ok: true, ms: Date.now() - started, health: data };
+      } catch {
+        return { ok: false, error: 'Terminal niet bereikbaar. Controleer adres, poort en netwerk.' };
+      }
+    });
     ipcMain.handle('pair-terminal', async (_event, input) => {
       const { server, key } = loadConfig();
       if (!server || !key) return { ok: false, error: 'Verbind eerst met SuriRent (stap 1).' };

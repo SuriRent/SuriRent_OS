@@ -4,7 +4,7 @@ module.exports = {
   executableName: 'SuriRentPosBridge',
   directories: { output: 'dist-posbridge' },
   extraMetadata: { name: 'surirent-pos-bridge', main: 'pos-bridge-main.js', version: '1.0.0' },
-  files: ['pos-bridge-main.js', 'pos-bridge-core.js', 'pos-bridge-preload.js', 'pos-bridge.html', 'pos-bridge.js', 'package.json'],
+  files: ['pos-bridge-main.js', 'pos-bridge-core.js', 'pos-bridge-preload.js', 'pos-bridge.html', 'pos-bridge.js', 'assets/surirent-logo.png', 'package.json'],
   extraResources: [{ from: 'assets/surirent.ico', to: 'surirent.ico' }],
   extraFiles: [],
   win: { icon: 'assets/surirent.ico', target: 'nsis' },

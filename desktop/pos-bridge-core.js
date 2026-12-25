@@ -49,7 +49,8 @@ async function runJob(job) {
       signal: AbortSignal.timeout((Number(job.timeout) || 15) * 1000),
     });
     let payload = {};
-    try { payload = await response.json(); } catch { payload = {}; }
+    const raw = await response.text().catch(() => '');
+    try { payload = JSON.parse(raw); } catch { payload = raw ? { raw: raw.slice(0, 300) } : {}; }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = { data: payload };
     return { job_id: job.id, http_status: response.status, payload };
   } catch {
@@ -114,6 +115,9 @@ class Bridge {
         if (!job) continue;
         const result = await runJob(job);
         this.onLog(`${job.method} ${job.path} -> ${result.http_status || result.error}`);
+        if (result.http_status >= 400) {
+          this.onLog(`  antwoord terminal: ${JSON.stringify(result.payload).slice(0, 300)}`);
+        }
         await this.post('result', result, 20000);
       } catch (error) {
         if (!this.running) break;

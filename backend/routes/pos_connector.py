@@ -370,7 +370,7 @@ async def _apply_response(tx: dict, http_status: int, payload: dict):
     if http_status in (401, 403, 409) or (http_status >= 400 and http_status != 408):
         messages = {401: "Terminal weigerde de handtekening.", 403: "Deze functie is niet ingeschakeld op de terminal.",
                     409: "Terminal is momenteel bezig."}
-        await _save(tx, status="FAILED", message=messages.get(http_status) or str(payload.get("error") or "Terminal wees de opdracht af."))
+        await _save(tx, status="FAILED", message=messages.get(http_status) or str(payload.get("message") or payload.get("error") or "Terminal wees de opdracht af."))
         return
     status = pos_agent.normalize_status(payload, http_status)
     fields = pos_agent.provider_fields(payload)
@@ -780,6 +780,25 @@ async def bridge_register_terminal(body: BridgePairIn, bridge: dict = Depends(_b
                                                  "created_at": _now(), **fields})
     await _audit(None, "pair_via_bridge", "ok", terminal_id, company_id=company_id)
     return {"ok": True, "terminal_id": terminal_id}
+
+
+@router.get("/bridge/overview")
+async def bridge_overview(bridge: dict = Depends(_bridge_company)):
+    """Overzicht voor het dashboard van de Windows-app: terminals en recente transacties van dit bedrijf."""
+    company_id = bridge["company_id"]
+    terminals = await _deps.db.pos_terminals.find({"company_id": company_id}, {"_id": 0}).to_list(50)
+    rows = await _deps.db.pos_transactions.find({"company_id": company_id}, {"_id": 0}).sort("created_at", -1).to_list(15)
+    invoice_ids = list({i for row in rows for i in (row.get("invoice_ids") or [])})
+    numbers = {}
+    if invoice_ids:
+        async for inv in _deps.db.invoices.find({"company_id": company_id, "id": {"$in": invoice_ids}}, {"_id": 0, "id": 1, "invoice_number": 1}):
+            numbers[inv["id"]] = inv.get("invoice_number")
+    transactions = []
+    for row in rows:
+        item = _public_tx(row)
+        item["invoice_numbers"] = [numbers[i] for i in (row.get("invoice_ids") or []) if numbers.get(i)]
+        transactions.append(item)
+    return {"terminals": [_public_terminal(t) for t in terminals], "transactions": transactions}
 
 
 class BridgeResultIn(BaseModel):
