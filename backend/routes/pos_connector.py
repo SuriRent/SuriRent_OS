@@ -264,6 +264,7 @@ def _public_tx(doc: dict) -> dict:
     return {key: doc.get(key) for key in (
         "id", "transaction_id", "terminal_id", "category", "amount_minor", "currency", "status", "tenant_id",
         "invoice_ids", "provider_fields", "message", "booked", "payment_id", "needs_review", "created_at", "updated_at",
+        "purpose", "extra",
     )}
 
 
@@ -290,12 +291,15 @@ class SaleIn(BaseModel):
     terminal_id: str
     tenant_id: str
     invoice_ids: list[str] = Field(min_length=1, max_length=24)
+    amount: Optional[float] = Field(default=None, gt=0)
 
 
 @router.post("/sales")
 async def start_sale(body: SaleIn, request: Request, user: dict = Depends(staff)):
     terminal = await _terminal(user, body.terminal_id)
-    return await _start_sale(_deps.company_id_of(user), user, terminal, body.tenant_id, body.invoice_ids, request)
+    expected = pos_agent.to_cents(body.amount) if body.amount else None
+    return await _start_sale(_deps.company_id_of(user), user, terminal, body.tenant_id, body.invoice_ids, request,
+                             expected_minor=expected)
 
 
 async def _start_sale(company_id: str, actor: dict, terminal: dict, tenant_id: str, invoice_ids: list[str],
@@ -306,7 +310,10 @@ async def _start_sale(company_id: str, actor: dict, terminal: dict, tenant_id: s
     invoice_ids = list(dict.fromkeys(invoice_ids))
     amount_minor, currency = await _invoice_totals(company_id, tenant_id, invoice_ids)
     if expected_minor is not None and expected_minor != amount_minor:
-        raise HTTPException(409, "Het bedrag wijkt af van wat openstaat op de facturen.")
+        if expected_minor <= 0:
+            raise HTTPException(409, "Ongeldig bedrag.")
+        # Meer dan openstaand: het teveel wordt als vooruitbetaling (krediet) geboekt.
+        amount_minor = expected_minor
     busy = await _deps.db.pos_transactions.find_one({
         "company_id": company_id, "category": "sale", "invoice_ids": {"$in": invoice_ids},
         "$or": [{"status": {"$in": list(OPEN_STATES)}}, {"status": "SUCCESS", "booked": {"$ne": True}}],
@@ -420,7 +427,10 @@ async def _book_sale(tx: dict):
             "booking_error": str(error)[:300],
         }})
         return
-    await db.pos_transactions.update_one(key, {"$set": {"booked": True, "payment_id": payment.get("id"), "updated_at": _now()}})
+    await db.pos_transactions.update_one(key, {"$set": {
+        "booked": True, "payment_id": payment.get("id"), "updated_at": _now(),
+        **({"extra": payment["extra"]} if payment.get("extra") else {}),
+    }})
     tx["booked"] = True
 
 
@@ -484,13 +494,86 @@ async def kiosk_start_sale(body: KioskSaleIn, request: Request, session: dict = 
                              expected_minor=pos_agent.to_cents(body.amount))
 
 
+class KioskDepositSaleIn(BaseModel):
+    tenant_id: str
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+
+
+@router.get("/tenant-kiosk/terminal")
+async def tenant_kiosk_terminal(tenant: dict = Depends(_deps.get_tenant_session)):
+    terminal = await _kiosk_terminal(tenant["company_id"])
+    return {"available": bool(terminal), "name": terminal["name"] if terminal else None}
+
+
+class TenantSaleIn(BaseModel):
+    invoice_ids: list[str] = Field(min_length=1, max_length=24)
+    amount: float
+
+
+@router.post("/tenant-kiosk/sales")
+async def tenant_kiosk_start_sale(body: TenantSaleIn, request: Request, tenant: dict = Depends(_deps.get_tenant_session)):
+    company_id = tenant["company_id"]
+    terminal = await _kiosk_terminal(company_id)
+    if not terminal:
+        raise HTTPException(409, "Er is geen pinterminal beschikbaar.")
+    actor = {"id": tenant["id"], "name": tenant.get("name") or "Huurderkiosk"}
+    return await _start_sale(company_id, actor, terminal, tenant["id"], body.invoice_ids, request,
+                             expected_minor=pos_agent.to_cents(body.amount))
+
+
+@router.get("/tenant-kiosk/transactions/{transaction_id}")
+async def tenant_kiosk_transaction(transaction_id: str, tenant: dict = Depends(_deps.get_tenant_session)):
+    company_id = tenant["company_id"]
+    result = await _transaction_status(company_id, transaction_id)
+    if result.get("tenant_id") != tenant["id"]:
+        raise HTTPException(404, "Transactie niet gevonden")
+    return result
+
+
+@router.post("/kiosk/deposit-sales")
+async def kiosk_start_deposit_sale(body: KioskDepositSaleIn, request: Request,
+                                   session: dict = Depends(_deps.get_kiosk_session)):
+    company_id = session["company_id"]
+    terminal = await _kiosk_terminal(company_id)
+    if not terminal:
+        raise HTTPException(409, "Er is geen pinterminal beschikbaar.")
+    tenant = await _deps.db.tenants.find_one({"id": body.tenant_id, "company_id": company_id}, {"_id": 0, "deposit_status": 1})
+    if tenant is None:
+        raise HTTPException(404, "Huurder niet gevonden")
+    if tenant.get("deposit_status") == "paid":
+        raise HTTPException(400, "Borg is al betaald")
+    busy = await _deps.db.pos_transactions.find_one({
+        "company_id": company_id, "purpose": "deposit", "tenant_id": body.tenant_id,
+        "$or": [{"status": {"$in": list(OPEN_STATES)}}, {"status": "SUCCESS", "booked": {"$ne": True}}],
+    }, {"_id": 0, "transaction_id": 1})
+    if busy:
+        raise HTTPException(409, "Voor deze borg loopt al een PIN-betaling. Controleer eerst de status; betaal niet opnieuw.")
+    await _ensure_indexes()
+    if not _creds(terminal):
+        raise HTTPException(409, "Koppel eerst de terminal")
+    actor = {"id": session.get("account_id"), "name": session.get("employee_name") or "Kiosk"}
+    tx = {
+        "id": uuid.uuid4().hex, "company_id": company_id, "terminal_id": terminal["id"],
+        "transaction_id": f"srp-{uuid.uuid4().hex[:20]}", "category": "sale", "purpose": "deposit",
+        "amount_minor": pos_agent.to_cents(body.amount), "currency": body.currency, "status": "PENDING",
+        "tenant_id": body.tenant_id, "invoice_ids": [], "created_by": actor["id"], "created_by_name": actor["name"],
+        "booked": False, "created_at": _now(), "updated_at": _now(),
+    }
+    await _deps.db.pos_transactions.insert_one(dict(tx))
+    await _audit(actor, "sale_started", "pending", terminal["id"], tx["transaction_id"], request, company_id=company_id)
+    _spawn(_run_transaction(tx, terminal))
+    return _public_tx(tx)
+
+
 @router.get("/kiosk/transactions/{transaction_id}")
 async def kiosk_transaction(transaction_id: str, session: dict = Depends(_deps.get_kiosk_session)):
     company_id = session["company_id"]
     result = await _transaction_status(company_id, transaction_id)
-    if result.get("booked") and result.get("payment_id"):
-        payment = await _deps.db.payments.find_one({"id": result["payment_id"], "company_id": company_id}, {"_id": 0})
-        result["payment"] = payment
+    if result.get("booked") and result.get("purpose") == "deposit":
+        result["payment"] = result.get("extra") or {"deposit": {"id": result.get("payment_id")}}
+    elif result.get("booked") and result.get("payment_id"):
+        result["payment"] = await _deps.db.payments.find_one({"id": result["payment_id"], "company_id": company_id}, {"_id": 0})
     return result
 
 

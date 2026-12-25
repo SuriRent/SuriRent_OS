@@ -3,141 +3,173 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
-<title>SuriRent POS Bridge</title>
+<title>SuriRent POS Connector</title>
 <style>
   * { box-sizing: border-box; }
-  body { font-family: Segoe UI, sans-serif; margin: 0; color: #1f2937; background: #f3f4f6; display: flex; height: 100vh; overflow: hidden; }
-  aside { width: 230px; background: #111827; color: #d1d5db; display: flex; flex-direction: column; padding: 16px 12px; flex-shrink: 0; }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; }
-  .brand img { width: 34px; height: 34px; border-radius: 8px; background: #fff; object-fit: contain; }
-  .brand b { color: #fff; font-size: 15px; display: block; line-height: 1.1; }
-  .brand span { font-size: 11px; color: #9ca3af; }
-  nav button { display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit; padding: 10px 12px; border-radius: 8px; font-size: 14px; cursor: pointer; margin-bottom: 2px; }
-  nav button:hover { background: #1f2937; }
-  nav button.active { background: #b91c1c; color: #fff; font-weight: 600; }
-  .side-status { margin-top: auto; padding: 10px; border-radius: 8px; background: #1f2937; font-size: 12px; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #6b7280; margin-right: 6px; }
-  .dot.online { background: #10b981; } .dot.offline, .dot.invalid-key { background: #ef4444; } .dot.connecting { background: #f59e0b; }
-  main { flex: 1; overflow-y: auto; padding: 24px 28px; }
-  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 10px; }
-  .sub { color: #6b7280; font-size: 13px; margin: 0 0 18px; }
+  :root { --o: #f97316; --od: #ea580c; --g: #16a34a; --bg: #f4f6f8; --line: #e5e7eb; --mut: #6b7280; }
+  body { font-family: Segoe UI, sans-serif; margin: 0; color: #111827; background: var(--bg); display: flex; height: 100vh; overflow: hidden; }
+  aside { width: 228px; background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 16px 12px; flex-shrink: 0; }
+  .brand { text-align: center; padding: 6px 0 18px; }
+  .brand img { height: 52px; max-width: 100%; object-fit: contain; }
+  nav button { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; color: #1f2937; padding: 12px 14px; border-radius: 10px; font-size: 15px; cursor: pointer; margin-bottom: 6px; }
+  nav button:hover { background: #fff3e8; }
+  nav button.active { background: var(--o); color: #fff; font-weight: 600; }
+  nav .ic { width: 20px; text-align: center; font-size: 17px; }
+  .side-status { margin-top: auto; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; display: flex; gap: 10px; align-items: center; }
+  .ver { text-align: center; font-size: 12px; color: var(--mut); margin-top: 10px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #9ca3af; flex-shrink: 0; }
+  .dot.online { background: var(--g); } .dot.offline, .dot.invalid-key { background: #ef4444; } .dot.connecting { background: #f59e0b; }
+  .col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { background: #fff; border-bottom: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: center; gap: 14px; }
+  header .logo { font-size: 30px; color: var(--o); }
+  header h1 { font-size: 24px; margin: 0; line-height: 1.1; } header p { margin: 2px 0 0; color: var(--mut); }
+  header .right { margin-left: auto; display: flex; align-items: center; gap: 18px; font-size: 14px; }
+  .live { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .user { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--o); color: #fff; display: flex; align-items: center; justify-content: center; }
+  main { flex: 1; overflow-y: auto; padding: 18px 24px 24px; }
   .page { display: none; } .page.active { display: block; }
-  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 16px; }
-  .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.06); margin-bottom: 16px; }
-  .grid .card { margin-bottom: 0; }
-  .kpi { font-size: 12px; color: #6b7280; } .kpi-v { font-size: 20px; font-weight: 700; margin-top: 4px; }
-  .ok { color: #047857; } .bad { color: #b91c1c; } .warn { color: #b45309; }
+  .banner { display: flex; align-items: center; background: #ecfdf3; border: 1px solid #bbf7d0; border-radius: 14px; padding: 14px 22px; margin-bottom: 16px; gap: 22px; }
+  .banner.warn { background: #fffbeb; border-color: #fde68a; } .banner.bad { background: #fef2f2; border-color: #fecaca; }
+  .tick { width: 60px; height: 60px; border-radius: 50%; background: var(--g); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 32px; flex-shrink: 0; }
+  .banner.warn .tick { background: #f59e0b; } .banner.bad .tick { background: #ef4444; }
+  .state b { font-size: 28px; color: #15803d; display: block; line-height: 1.1; }
+  .banner.warn .state b { color: #b45309; } .banner.bad .state b { color: #b91c1c; }
+  .state span { color: #374151; font-size: 14px; }
+  .stat { border-left: 1px solid #d1d5db; padding-left: 22px; display: flex; gap: 12px; align-items: center; }
+  .stat .si { font-size: 26px; color: var(--o); } .stat small { display: block; color: #374151; font-size: 13px; } .stat strong { font-size: 19px; }
+  .two { display: grid; grid-template-columns: 5fr 7fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 1000px) { .two { grid-template-columns: 1fr; } .banner { flex-wrap: wrap; } }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
+  .two .card { margin-bottom: 0; }
+  .ch { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .ch h2 { font-size: 18px; margin: 0; } .ch .ci { color: var(--o); font-size: 22px; }
+  .ch button.lnk { margin-left: auto; color: var(--od); font-weight: 600; background: none; border: 0; cursor: pointer; font-size: 14px; }
+  .info { display: flex; gap: 16px; align-items: center; }
+  .phone { width: 96px; height: 170px; border-radius: 16px; background: linear-gradient(160deg, #fb923c, #ea580c); padding: 12px 8px 22px; flex-shrink: 0; box-shadow: 0 4px 10px rgba(0,0,0,.2); }
+  .phone div { background: #fff; height: 100%; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--od); font-weight: 800; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .kv td { padding: 7px 4px; border-bottom: 1px solid #f3f4f6; } .kv td:first-child { color: #374151; width: 45%; } .kv td:last-child { font-weight: 600; }
+  th { text-align: left; background: #f3f4f6; color: #374151; font-weight: 600; padding: 9px 10px; font-size: 13px; }
+  .tbl td { padding: 10px; border-bottom: 1px solid #f3f4f6; }
+  .ok { color: #16a34a; font-weight: 600; } .bad { color: #b91c1c; font-weight: 600; } .warn { color: #b45309; font-weight: 600; }
+  .pill { display: inline-block; padding: 2px 12px; border-radius: 99px; font-weight: 600; font-size: 13px; background: #dcfce7; color: #15803d; }
+  .pill.bad { background: #fee2e2; color: #b91c1c; } .pill.warn { background: #fef3c7; color: #92400e; }
   label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
-  input[type=text], input[type=password], input:not([type]) { width: 100%; padding: 9px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; }
+  input[type=text], input[type=password], input:not([type]) { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; }
   .row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
-  button.btn { padding: 9px 16px; border-radius: 8px; border: 0; font-size: 14px; cursor: pointer; background: #b91c1c; color: #fff; }
-  button.btn.ghost { background: #e5e7eb; color: #111827; }
-  button.btn:disabled { opacity: .5; cursor: default; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { text-align: left; color: #6b7280; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid #e5e7eb; }
-  td { padding: 8px; border-bottom: 1px solid #f3f4f6; }
-  .badge { padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; background: #e5e7eb; }
-  .badge.SUCCESS { background: #d1fae5; color: #065f46; } .badge.FAILED { background: #fee2e2; color: #991b1b; }
-  .badge.PENDING { background: #fef3c7; color: #92400e; } .badge.TIMEOUT { background: #ffedd5; color: #9a3412; }
-  pre { background: #111827; color: #d1d5db; font-size: 12px; padding: 12px; border-radius: 8px; height: 420px; overflow: auto; margin: 0; white-space: pre-wrap; }
+  button.btn { padding: 10px 18px; border-radius: 8px; border: 0; font-size: 14px; cursor: pointer; background: var(--o); color: #fff; font-weight: 600; }
+  button.btn.ghost { background: #e5e7eb; color: #111827; } button.btn:disabled { opacity: .5; }
   .msg { font-size: 13px; margin-top: 8px; } .empty { color: #9ca3af; font-size: 13px; padding: 8px 0; }
-  ol { margin: 0; padding-left: 20px; font-size: 13px; color: #4b5563; line-height: 1.7; }
-  .term-actions { display: flex; gap: 6px; }
+  pre { background: #111827; color: #d1d5db; font-size: 12px; padding: 12px; border-radius: 8px; height: 360px; overflow: auto; margin: 0; white-space: pre-wrap; }
+  .logline { font-size: 13px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; font-family: Consolas, monospace; }
+  ol { margin: 0; padding-left: 20px; font-size: 14px; color: #374151; line-height: 1.8; }
+  .sub { color: var(--mut); font-size: 13px; margin: 0 0 10px; }
 </style>
 </head>
 <body>
   <aside>
-    <div class="brand"><img src="assets/surirent-logo.png" alt=""><div><b>SuriRent</b><span>POS Bridge</span></div></div>
+    <div class="brand"><img src="assets/surirent-logo.png" alt="SuriRent"></div>
     <nav>
-      <button data-page="dashboard" class="active">Overzicht</button>
-      <button data-page="terminals">Terminals</button>
-      <button data-page="transactions">Transacties</button>
-      <button data-page="connection">Verbinding</button>
-      <button data-page="settings">Instellingen</button>
-      <button data-page="log">Logboek</button>
-      <button data-page="help">Hulp</button>
+      <button data-page="dashboard" class="active"><span class="ic">&#9638;</span>Dashboard</button>
+      <button data-page="settings"><span class="ic">&#9881;</span>Instellingen</button>
+      <button data-page="pairing"><span class="ic">&#128268;</span>POS Koppeling</button>
+      <button data-page="log"><span class="ic">&#9776;</span>Logboek</button>
+      <button data-page="about"><span class="ic">&#9432;</span>Over</button>
     </nav>
-    <div class="side-status"><span id="sdot" class="dot"></span><span id="stext">Gestopt</span><div id="sver" style="color:#9ca3af;margin-top:4px"></div></div>
+    <div class="side-status"><span id="sdot" class="dot"></span><span>Connector<br><span id="stext">Gestopt</span></span></div>
+    <div class="ver" id="sver"></div>
   </aside>
 
-  <main>
-    <section id="page-dashboard" class="page active">
-      <h1>Overzicht</h1>
-      <p class="sub">Status van de verbinding tussen de pinterminal in dit netwerk en SuriRent.</p>
-      <div class="grid">
-        <div class="card"><div class="kpi">Verbinding met SuriRent</div><div class="kpi-v" id="k-conn">-</div></div>
-        <div class="card"><div class="kpi">Gekoppelde terminals</div><div class="kpi-v" id="k-term">-</div></div>
-        <div class="card"><div class="kpi">Transacties vandaag</div><div class="kpi-v" id="k-today">-</div></div>
-        <div class="card"><div class="kpi">Geslaagd vandaag</div><div class="kpi-v" id="k-sum">-</div></div>
+  <div class="col">
+    <header>
+      <span class="logo">&#128279;</span>
+      <div><h1>POS Connector</h1><p>Betaalterminalbeheer</p></div>
+      <div class="right">
+        <span class="live"><span class="dot" id="ldot"></span><span id="ltext">Niet verbonden</span></span>
+        <span class="user"><span class="avatar">&#128100;</span>Beheerder</span>
       </div>
-      <div class="card"><h2>Recente transacties</h2><div id="dash-tx"></div></div>
-      <div class="card"><h2>Eerste keer instellen</h2>
-        <ol><li>Maak in SuriRent onder Instellingen → PIN-terminal een bridge-sleutel.</li>
-          <li>Vul bij <b>Verbinding</b> het adres en de sleutel in.</li>
-          <li>Koppel bij <b>Terminals</b> de pinterminal met de pairingcode.</li>
-          <li>Laat dit programma draaien; het start mee met Windows.</li></ol></div>
-    </section>
+    </header>
 
-    <section id="page-terminals" class="page">
-      <h1>Terminals</h1>
-      <p class="sub">Terminals die bij uw SuriRent-account horen en testen vanaf deze pc.</p>
-      <div class="card"><h2>Gekoppelde terminals</h2><div id="term-list"></div>
-        <div class="row"><button class="btn ghost" id="term-refresh">Vernieuwen</button></div></div>
-      <div class="card"><h2>Nieuwe terminal koppelen</h2>
-        <p class="sub" style="margin-bottom:0">Open op de terminal (bank-app) het koppelvenster en vul hier het adres en de 6 cijfers in. De code is 5 minuten geldig.</p>
-        <label for="tname">Naam</label><input id="tname" value="Pinterminal">
-        <label for="taddr">Terminaladres (lokaal, bijvoorbeeld 192.168.1.50:8080)</label><input id="taddr" placeholder="192.168.1.50:8080">
-        <label for="tcode">Pairingcode</label><input id="tcode" maxlength="6" inputmode="numeric" placeholder="123456">
-        <div class="row"><button class="btn ghost" id="ttest">Verbinding testen</button><button class="btn" id="pair">Terminal koppelen</button></div>
-        <div id="pairMsg" class="msg"></div></div>
-    </section>
+    <main>
+      <section id="page-dashboard" class="page active">
+        <div class="banner" id="banner">
+          <div class="tick" id="b-tick">&#10003;</div>
+          <div class="state"><b id="b-state">Gestopt</b><span id="b-sub">Verbind de connector bij Instellingen.</span></div>
+          <div class="stat"><span class="si">&#128421;</span><div><small>Terminal IP</small><strong id="b-ip">-</strong></div></div>
+          <div class="stat"><span class="si">&#128268;</span><div><small>Poort</small><strong id="b-port">-</strong></div></div>
+          <div class="stat"><span class="si">&#8635;</span><div><small>Online sinds</small><strong id="b-up">00:00:00</strong></div></div>
+        </div>
 
-    <section id="page-transactions" class="page">
-      <h1>Transacties</h1>
-      <p class="sub">De laatste 15 pinbetalingen en acties van uw bedrijf.</p>
-      <div class="card"><div id="tx-list"></div><div class="row"><button class="btn ghost" id="tx-refresh">Vernieuwen</button></div></div>
-    </section>
+        <div class="two">
+          <div class="card">
+            <div class="ch"><span class="ci">&#128421;</span><h2>Terminal Informatie</h2></div>
+            <div class="info">
+              <div class="phone"><div>SuriRent</div></div>
+              <table class="kv">
+                <tr><td>Terminalnaam</td><td id="t-name">-</td></tr>
+                <tr><td>IP-adres</td><td id="t-ip">-</td></tr>
+                <tr><td>Poort</td><td id="t-port">-</td></tr>
+                <tr><td>Agent versie</td><td id="t-agent">-</td></tr>
+                <tr><td>SDK versie</td><td id="t-sdk">-</td></tr>
+                <tr><td>Authenticatie</td><td id="t-auth">-</td></tr>
+                <tr><td>Gekoppeld</td><td id="t-clients">-</td></tr>
+              </table>
+            </div>
+            <div class="row"><button class="btn ghost" id="dash-test">Verbinding testen</button><span id="dash-test-msg" class="msg"></span></div>
+          </div>
+          <div class="card">
+            <div class="ch"><span class="ci">&#128196;</span><h2>Recente Transacties</h2><button class="lnk" id="all-tx">Bekijk alles &rarr;</button></div>
+            <div id="dash-tx"></div>
+          </div>
+        </div>
 
-    <section id="page-connection" class="page">
-      <h1>Verbinding</h1>
-      <p class="sub">Verbind deze bridge met de SuriRent webapp (kiosk en beheer).</p>
-      <div class="card">
-        <label for="server">Adres van de SuriRent webapp (API)</label><input id="server" placeholder="https://app.voorbeeld.nl">
-        <label for="key">Bridge-sleutel (Instellingen &gt; PIN-terminal)</label><input id="key" type="password" placeholder="srb_...">
-        <div class="row"><button class="btn" id="save">Opslaan en verbinden</button><button class="btn ghost" id="stop">Verbinding stoppen</button></div>
-        <div id="err" class="msg bad"></div>
-      </div>
-    </section>
+        <div class="card">
+          <div class="ch"><span class="ci">&#9889;</span><h2>Activiteit Logboek</h2><button class="lnk" id="more-log">Toon meer &#8964;</button></div>
+          <div id="dash-log"></div>
+        </div>
+      </section>
 
-    <section id="page-settings" class="page">
-      <h1>Instellingen</h1>
-      <p class="sub">Gedrag van het programma op deze pc.</p>
-      <div class="card">
-        <label style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" id="autostart" style="width:auto"> Start automatisch met Windows (op de achtergrond)</label>
-        <p class="sub" style="margin:10px 0 0">Sluiten van het venster houdt de bridge actief in het systeemvak. Afsluiten kan via het systeemvak-icoon.</p>
-      </div>
-      <div class="card"><h2>Informatie</h2>
-        <table><tr><td>Versie</td><td id="i-ver"></td></tr><tr><td>Computer</td><td id="i-host"></td></tr><tr><td>Webapp</td><td id="i-server"></td></tr></table></div>
-    </section>
+      <section id="page-settings" class="page">
+        <div class="card"><div class="ch"><span class="ci">&#128279;</span><h2>Verbinding met SuriRent</h2></div>
+          <p class="sub">Verbind deze connector met de SuriRent webapp (kiosk en beheer).</p>
+          <label for="server">Adres van de SuriRent webapp (API)</label><input id="server" placeholder="https://app.voorbeeld.nl">
+          <label for="key">Bridge-sleutel (Instellingen &gt; PIN-terminal)</label><input id="key" type="password" placeholder="srb_...">
+          <div class="row"><button class="btn" id="save">Opslaan en verbinden</button><button class="btn ghost" id="stop">Verbinding stoppen</button></div>
+          <div id="err" class="msg bad"></div></div>
+        <div class="card"><div class="ch"><span class="ci">&#9881;</span><h2>Programma</h2></div>
+          <label style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" id="autostart" style="width:auto"> Start automatisch met Windows (op de achtergrond)</label>
+          <p class="sub" style="margin-top:10px">Het venster sluiten houdt de connector actief in het systeemvak. Afsluiten kan via het systeemvak-icoon.</p></div>
+      </section>
 
-    <section id="page-log" class="page">
-      <h1>Logboek</h1>
-      <p class="sub">Alle opdrachten die via de bridge naar de terminal gaan.</p>
-      <pre id="log"></pre>
-    </section>
+      <section id="page-pairing" class="page">
+        <div class="card"><div class="ch"><span class="ci">&#128268;</span><h2>Gekoppelde terminals</h2><button class="lnk" id="term-refresh">Vernieuwen</button></div><div id="term-list"></div></div>
+        <div class="card"><div class="ch"><span class="ci">&#10010;</span><h2>Nieuwe terminal koppelen</h2></div>
+          <p class="sub">Open op de terminal (bank-app) het koppelvenster en vul hier het adres en de 6 cijfers in. De code is 5 minuten geldig.</p>
+          <label for="tname">Naam</label><input id="tname" value="Pinterminal">
+          <label for="taddr">Terminaladres (lokaal, bijvoorbeeld 192.168.100.28:9089)</label><input id="taddr" placeholder="192.168.100.28:9089">
+          <label for="tcode">Pairingcode</label><input id="tcode" maxlength="6" inputmode="numeric" placeholder="123456">
+          <div class="row"><button class="btn ghost" id="ttest">Verbinding testen</button><button class="btn" id="pair">Terminal koppelen</button></div>
+          <div id="pairMsg" class="msg"></div></div>
+      </section>
 
-    <section id="page-help" class="page">
-      <h1>Hulp</h1>
-      <p class="sub">Veelvoorkomende problemen.</p>
-      <div class="card"><ol>
-        <li><b>Sleutel ongeldig:</b> maak in SuriRent een nieuwe bridge-sleutel; een nieuwe sleutel maakt de oude ongeldig.</li>
-        <li><b>Geen verbinding met SuriRent:</b> gebruik het API-adres (niet het adres van de website op poort 3000) en controleer internet.</li>
-        <li><b>Terminal niet bereikbaar:</b> de pc en de terminal moeten in hetzelfde netwerk zitten; test het adres bij Terminals.</li>
-        <li><b>Koppelen mislukt:</b> open op de terminal een nieuw koppelvenster; de code is 5 minuten geldig.</li>
-        <li><b>Onzeker resultaat (TIMEOUT):</b> laat de klant nooit opnieuw betalen voordat de status in SuriRent is gecontroleerd.</li>
-      </ol></div>
-    </section>
-  </main>
+      <section id="page-log" class="page">
+        <div class="card"><div class="ch"><span class="ci">&#9776;</span><h2>Logboek</h2></div><pre id="log"></pre></div>
+        <div class="card"><div class="ch"><span class="ci">&#128196;</span><h2>Transacties</h2><button class="lnk" id="tx-refresh">Vernieuwen</button></div><div id="tx-list"></div></div>
+      </section>
+
+      <section id="page-about" class="page">
+        <div class="card"><div class="ch"><span class="ci">&#9432;</span><h2>Over</h2></div>
+          <table class="kv"><tr><td>Versie</td><td id="i-ver"></td></tr><tr><td>Computer</td><td id="i-host"></td></tr><tr><td>Webapp</td><td id="i-server"></td></tr></table></div>
+        <div class="card"><div class="ch"><span class="ci">?</span><h2>Hulp</h2></div><ol>
+          <li><b>Sleutel ongeldig:</b> maak in SuriRent een nieuwe bridge-sleutel; een nieuwe sleutel maakt de oude ongeldig.</li>
+          <li><b>Geen verbinding:</b> gebruik het API-adres (niet de website op poort 3000) en controleer internet.</li>
+          <li><b>Terminal niet bereikbaar:</b> pc en terminal moeten in hetzelfde netwerk zitten.</li>
+          <li><b>Koppelen mislukt:</b> open op de terminal een nieuw koppelvenster; de code is 5 minuten geldig.</li>
+          <li><b>TIMEOUT:</b> laat de klant nooit opnieuw betalen voordat de status in SuriRent is gecontroleerd.</li></ol></div>
+      </section>
+    </main>
+  </div>
   <script src="pos-bridge.js"></script>
 </body>
 </html>
