@@ -11,8 +11,9 @@ module.exports = {
   nsis: {
     oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true, createStartMenuShortcut: true, installerLanguages: ['nl_NL'],
-    installerSidebar: 'assets/installer-sidebar.bmp',
-    installerHeader: 'assets/installer-header.bmp',
+    installerSidebar: 'assets/pos-bridge-installer-sidebar.bmp',
+    installerIcon: 'assets/pos-bridge.ico', uninstallerIcon: 'assets/pos-bridge.ico', installerHeaderIcon: 'assets/pos-bridge.ico',
+    installerHeader: 'assets/pos-bridge-installer-header.bmp',
     runAfterFinish: true,
     artifactName: 'SuriRent-POS-Bridge-Setup-${version}-${arch}.${ext}',
   },
