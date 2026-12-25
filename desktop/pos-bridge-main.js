@@ -63,7 +63,7 @@ function normalizeServer(value) {
 function createWindow() {
   win = new BrowserWindow({
     width: 1040, height: 720, minWidth: 880, minHeight: 600, resizable: true, title: 'SuriRent POS Bridge',
-    icon: path.join(__dirname, 'assets', 'surirent.ico'), autoHideMenuBar: true,
+    icon: path.join(__dirname, 'assets', 'pos-bridge.ico'), autoHideMenuBar: true,
     show: !process.argv.includes('--hidden'),
     webPreferences: { preload: path.join(__dirname, 'pos-bridge-preload.js'), contextIsolation: true, sandbox: true },
   });
@@ -84,7 +84,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
   app.whenReady().then(() => {
     createWindow();
-    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'surirent.ico')));
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'pos-bridge.ico')));
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Openen', click: showWindow },
       { label: 'Afsluiten', click: () => { quitting = true; app.quit(); } },
