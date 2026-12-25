@@ -325,6 +325,7 @@ $('term-list').addEventListener('click', async (event) => {
   out.className = `msg ${result.ok ? 'ok' : 'bad'}`;
   out.textContent = result.ok ? `Bereikbaar (${result.ms} ms)` : result.error;
 });
+$('dash-pin').addEventListener('click', pinDlg);
 $('dash-test').addEventListener('click', async () => {
   const t = terminals.find((x) => x.paired) || terminals[0];
   if (!t) { $('dash-test-msg').textContent = 'Geen terminal.'; return; }
