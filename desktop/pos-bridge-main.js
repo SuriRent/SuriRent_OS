@@ -62,7 +62,7 @@ function normalizeServer(value) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1040, height: 720, minWidth: 880, minHeight: 600, resizable: true, title: 'SuriRent POS Bridge',
+    width: 1040, height: 720, minWidth: 880, minHeight: 600, resizable: true, title: 'SuriRent N.V.',
     icon: path.join(__dirname, 'assets', 'pos-bridge.ico'), autoHideMenuBar: true,
     show: !process.argv.includes('--hidden'),
     webPreferences: { preload: path.join(__dirname, 'pos-bridge-preload.js'), contextIsolation: true, sandbox: true },
