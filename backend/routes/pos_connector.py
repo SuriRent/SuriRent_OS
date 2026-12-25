@@ -394,6 +394,8 @@ async def _refresh(tx: dict, terminal: dict) -> str:
     except pos_agent.AgentError:
         return tx["status"]
     if status == 404:
+        if tx["status"] == "TIMEOUT" and payload.get("code") == "UNKNOWN_TRANSACTION" and tx["category"] == "sale":
+            await _save(tx, status="FAILED", message="De terminal heeft deze betaling nooit ontvangen; er is niets afgeschreven. Controleer de terminal en probeer opnieuw.")
         return tx["status"]
     await _apply_response(tx, status, payload)
     return tx["status"]
