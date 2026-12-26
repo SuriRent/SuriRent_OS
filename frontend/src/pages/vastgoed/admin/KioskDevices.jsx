@@ -16,6 +16,9 @@ function PrinterList() {
     if (!name?.trim()) return;
     try { await api.patch(`/settings/kiosk-printers/${p.id}`, { name }); load(); } catch (e) { window.alert(formatError(e)); }
   };
+  const toggleDefault = async (p) => {
+    try { await api.post(`/settings/kiosk-printers/${p.id}/default`, { default: !p.is_default }); load(); } catch (e) { window.alert(formatError(e)); }
+  };
   const remove = async (p) => {
     if (!window.confirm(`${p.name} ontkoppelen? Het toestel moet daarna opnieuw gekoppeld worden.`)) return;
     try { await api.delete(`/settings/kiosk-printers/${p.id}`); load(); } catch (e) { window.alert(formatError(e)); }
@@ -24,7 +27,7 @@ function PrinterList() {
   return (
     <div className="bg-white rounded-2xl border border-orange-100 p-5" data-testid="kiosk-printers">
       <p className="font-black text-slate-900">Gekoppelde printer-toestellen</p>
-      <p className="text-sm text-slate-500 mt-0.5">Een KT-V520 of SUNTEK SM6 koppelt zichzelf zodra iemand er één keer op de kiosk inlogt. Daarna print hij ook als niemand is ingelogd. Het printertype stel je in de APK in.</p>
+      <p className="text-sm text-slate-500 mt-0.5">Een KT-V520 of SUNTEK SM1 koppelt zichzelf zodra iemand er één keer op de kiosk inlogt. Daarna print hij ook als niemand is ingelogd. Het printertype stel je in de APK in.</p>
       {list === null ? <Loader2 className="w-4 h-4 animate-spin text-slate-400 mt-3" /> : list.length === 0 ? (
         <p className="text-sm text-slate-400 mt-3" data-testid="kiosk-printers-empty">Nog geen printer gekoppeld.</p>
       ) : (
@@ -39,6 +42,11 @@ function PrinterList() {
                   <span className="block text-[11px] text-slate-400 truncate" data-testid={`kiosk-printer-ids-${p.id}`}>Achtergrondservice: {p.kiosk_ids.join(', ')}</span>
                 )}
               </span>
+              <button onClick={() => toggleDefault(p)} data-testid={`kiosk-printer-default-${p.id}`}
+                title={p.is_default ? 'Standaardprinter (klik om te wissen)' : 'Als standaardprinter instellen'}
+                className={`h-9 px-2.5 rounded-lg border text-xs font-bold ${p.is_default ? 'bg-orange-500 border-orange-500 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                {p.is_default ? 'Standaard' : 'Maak standaard'}
+              </button>
               <button onClick={() => rename(p)} data-testid={`kiosk-printer-rename-${p.id}`} title="Hernoemen"
                 className="h-9 w-9 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 flex items-center justify-center"><Pencil className="w-4 h-4" /></button>
               <button onClick={() => remove(p)} data-testid={`kiosk-printer-remove-${p.id}`} title="Ontkoppelen"
