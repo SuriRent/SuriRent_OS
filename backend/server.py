@@ -16003,6 +16003,9 @@ def _primary_conn(pid_: str):
 _APP_FRESH_S = 70
 
 
+_PRINTER_MODELS = ("kt-v520", "suntek-sm1", "suntek-sm6", "escpos-net", "escpos-usb", "bluetooth")
+
+
 async def _kiosk_ws_printer(ws: WebSocket, prn: dict, service: bool = False):
     cid, pid_ = prn["company_id"], prn["id"]
     channel = _kiosk_admin_channel(cid)
@@ -16021,7 +16024,7 @@ async def _kiosk_ws_printer(ws: WebSocket, prn: dict, service: bool = False):
                 if service:
                     d = ev.get("data") or {}
                     # Ook top-level velden zoals PRINT_RECEIPT ze heeft, voor de achtergrondservice.
-                    ev = {**ev, "printer": "kt-v520", "lines": d.get("lines"), "remote": True,
+                    ev = {**ev, "printer": me.get("model") or prn.get("model") or "kt-v520", "lines": d.get("lines"), "remote": True,
                           **({"template": d["template"], "receipt_type": d.get("receipt_type")} if d.get("template") else {})}
                 _logging.getLogger("uvicorn.error").info("[ktp] REMOTE_PRINT job=%s printer=%s via=%s", ev.get("job_id"), pid_, "service" if service else "app")
                 await ws.send_json(ev)
@@ -16039,6 +16042,12 @@ async def _kiosk_ws_printer(ws: WebSocket, prn: dict, service: bool = False):
                 ):
                     await ws.close(code=4401)
                     return
+                model = str(msg.get("model") or "")
+                new_model = model in _PRINTER_MODELS and model != me.get("model") and model != prn.get("model")
+                if new_model:
+                    me["model"] = model
+                    await db.kiosk_printers.update_one({"id": pid_}, {"$set": {"model": model}})
+                    await _kb_publish(channel, {"type": "presence_changed"})
                 if time.time() - last_ping["t"] > 25:
                     last_ping["t"] = time.time()
                     await db.kiosk_printers.update_one({"id": pid_}, {"$set": {"last_seen": last_ping["t"]}})
@@ -16149,9 +16158,10 @@ async def kiosk_wifi_printer_register(body: PrinterRegisterIn, response: Respons
 async def kiosk_printers_list(user=Depends(require_role("admin", "superadmin"))):
     cid = company_id_of(user)
     docs = await db.kiosk_printers.find({"company_id": cid, "revoked": {"$ne": True}},
-                                        {"_id": 0, "id": 1, "name": 1, "created_at": 1, "last_seen": 1, "kiosk_ids": 1}).sort("created_at", 1).to_list(100)
+                                        {"_id": 0, "id": 1, "name": 1, "created_at": 1, "last_seen": 1, "kiosk_ids": 1, "model": 1}).sort("created_at", 1).to_list(100)
     now = time.time()
     return [{"id": d["id"], "name": d["name"], "created_at": d["created_at"], "kiosk_ids": d.get("kiosk_ids") or [],
+             "model": d.get("model") or "kt-v520",
              "online": (d.get("last_seen") or 0) > now - _PRESENCE_TTL_S} for d in docs]
 
 

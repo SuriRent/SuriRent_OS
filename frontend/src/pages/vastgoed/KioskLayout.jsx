@@ -3872,6 +3872,14 @@ export function PaymentConfirm({ payload, overview, onBack, onSuccess, posLayout
   const canEditAmount = canChangeConfirmAmount(payload);
   const confirmPayload = buildConfirmPayment(payload, amount);
 
+  // Tweede scherm (o.a. SUNTEK SM1): toon het te betalen bedrag zolang deze stap open is.
+  useEffect(() => {
+    const show = window.SURIRENT_DISPLAY;
+    if (typeof show !== 'function') return undefined;
+    show(['Te betalen', fmtMoney(amount, payload.currency || 'SRD')]);
+    return () => show([]);
+  }, [amount, payload.currency]);
+
   useEffect(() => { if (payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid) submit(); }, []);
   useEffect(() => { if (payload.pos_paid && payload.pos_payment) { playSuccessPing(); onSuccess(payload.pos_payment); } }, []);
   const submit = async () => {
