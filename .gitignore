@@ -26,3 +26,4 @@ __pycache__/
 *.log
 *.err
 desktop/assets/*.jpeg
+desktop/firebase.config.env
