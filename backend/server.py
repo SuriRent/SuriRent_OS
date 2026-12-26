@@ -13436,6 +13436,48 @@ async def _book_rent_checkout(checkout: dict) -> dict:
     return payment
 
 
+async def _book_pos_sale(tx: dict) -> dict:
+    """Boek een door de PIN-terminal bevestigde betaling als goedgekeurde PIN-betaling."""
+    if tx.get("purpose") == "deposit":
+        existing_deposit = await db.deposits.find_one(
+            {"company_id": tx["company_id"], "pos_transaction_id": tx["transaction_id"]}, {"_id": 0, "id": 1},
+        )
+        if existing_deposit:
+            return {"id": existing_deposit["id"]}
+        result = await _register_deposit(
+            {"company_id": tx["company_id"], "employee_name": tx.get("created_by_name") or "PIN-terminal"},
+            tx["tenant_id"], tx["amount_minor"] / 100, tx["currency"], "pin",
+            f"PIN-terminal {(tx.get('provider_fields') or {}).get('reference_no') or tx['transaction_id']}",
+            pos_transaction_id=tx["transaction_id"],
+        )
+        return {"id": result["deposit"]["id"], "extra": result}
+    existing = await db.payments.find_one(
+        {"company_id": tx["company_id"], "pos_transaction_id": tx["transaction_id"]}, {"_id": 0, "id": 1},
+    )
+    if existing:
+        return existing
+    fields = tx.get("provider_fields") or {}
+    body = PaymentIn(
+        tenant_id=tx["tenant_id"], amount=tx["amount_minor"] / 100, currency=tx["currency"], method="pin",
+        invoice_ids=tx["invoice_ids"], category="huur", received_by=tx.get("created_by_name") or "PIN-terminal",
+        note=f"PIN-terminal {fields.get('reference_no') or tx['transaction_id']}",
+    )
+    payment = await _create_payment_doc(
+        body, company_id=tx["company_id"], approved_by="PIN-terminal", status="approved",
+        bank_statement_metadata={"pos_transaction_id": tx["transaction_id"], "pos_reference_no": fields.get("reference_no")},
+    )
+    await db.payments.update_one(
+        {"id": payment["id"], "company_id": tx["company_id"]}, {"$set": {"pos_transaction_id": tx["transaction_id"]}},
+    )
+    stored = await db.payments.find_one({"id": payment["id"], "company_id": tx["company_id"]}, {"_id": 0})
+    allocated = sum(float(item["amount"]) for item in (stored or {}).get("allocations", []))
+    duplicate = float((stored or {}).get("duplicate_receipt_amount") or 0)
+    credit = float((stored or {}).get("credit_remaining") or 0)
+    if abs(allocated + duplicate + credit - tx["amount_minor"] / 100) >= 0.005:
+        raise HTTPException(502, "De PIN-betaling is nog niet volledig aan de facturen toegewezen.")
+    return payment
+
+
 @api.get("/payments", response_model=List[PaymentOut])
 async def list_payments(
     user=Depends(get_current_user),
@@ -25929,14 +25971,34 @@ async def kiosk_book_online_deposit(
             "checkout": await status(db, company_id=cid, tenant_id=tenant_id)}
 
 
+@api.post("/kiosk/tenants/{tenant_id}/online-deposit/cancel")
+async def kiosk_cancel_online_deposit(
+    tenant_id: str, body: KioskOnlineDepositBookIn, response: Response,
+    session=Depends(get_kiosk_session),
+):
+    from deposit_checkout import cancel_unpaid
+
+    response.headers["Cache-Control"] = "no-store"
+    return await cancel_unpaid(
+        db, company_id=session["company_id"], tenant_id=tenant_id, checkout_id=str(body.checkout_id),
+    )
+
+
 @api.post("/kiosk/tenants/{tenant_id}/deposit-payment")
 async def kiosk_deposit_payment(tenant_id: str, body: KioskDepositPayIn, _session=Depends(get_kiosk_session)):
     """Verplichte eerste stap nieuwe huurder: borg registreren → contract actief → facturen starten."""
+    return await _register_deposit(
+        _session, tenant_id, body.amount, body.currency, body.method or "cash", body.note or "",
+    )
+
+
+async def _register_deposit(_session: dict, tenant_id: str, amount: float, currency: str, method: str,
+                            note: str = "", pos_transaction_id: Optional[str] = None) -> dict:
     cid = _session.get("company_id")
     t = await db.tenants.find_one({"id": tenant_id, "company_id": cid}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Huurder niet gevonden")
-    if body.amount <= 0:
+    if amount <= 0:
         raise HTTPException(status_code=400, detail="Bedrag moet groter dan 0 zijn")
     # Atomair: voorkomt dubbele borg bij dubbel tikken.
     lock = await db.tenants.update_one(
@@ -25952,10 +26014,11 @@ async def kiosk_deposit_payment(tenant_id: str, body: KioskDepositPayIn, _sessio
     seq = await _next_seq(f"deposit_{now_utc().year}")
     doc = {
         "id": new_id(), "company_id": cid, "tenant_id": tenant_id, "apartment_id": t.get("apartment_id"),
-        "amount": float(body.amount), "currency": body.currency or "SRD",
-        "method": body.method or "cash", "receipt_no": f"BB{now_utc().year}-{seq:04d}",
+        "amount": float(amount), "currency": currency or "SRD",
+        "method": method or "cash", "receipt_no": f"BB{now_utc().year}-{seq:04d}",
         "status": "held", "deduction": 0, "deduction_damage": 0, "deduction_arrears": 0,
-        "refund_amount": 0, "refund_note": "", "note": body.note or "",
+        "refund_amount": 0, "refund_note": "", "note": note or "",
+        **({"pos_transaction_id": pos_transaction_id} if pos_transaction_id else {}),
         "created_by_name": _session.get("employee_name") or _session.get("name") or "",
         "created_at": iso(now_utc()), "refunded_at": None,
     }
@@ -29677,6 +29740,7 @@ _route_deps.require_plan_feature = _require_plan_feature
 _route_deps.company_has_plan_feature = _company_has_plan_feature
 _route_deps.enrich_rent_invoices = _enrich_invoices_batch
 _route_deps.book_rent_checkout = _book_rent_checkout
+_route_deps.book_pos_sale = _book_pos_sale
 _route_deps.book_debt_checkout = _book_debt_checkout
 _route_deps.broadcast_company_event = _sse_broadcast
 _route_deps.send_company_sms = _send_company_sms
@@ -29700,6 +29764,8 @@ from routes import company_mope as _company_mope_routes  # noqa: E402
 app.include_router(_company_mope_routes.router, prefix="/api")
 from routes import company_uni5pay as _company_uni5pay_routes  # noqa: E402
 app.include_router(_company_uni5pay_routes.router, prefix="/api")
+from routes import pos_connector as _pos_connector_routes  # noqa: E402
+app.include_router(_pos_connector_routes.router, prefix="/api")
 from routes import customer_displays as _customer_display_routes  # noqa: E402
 app.include_router(_customer_display_routes.router, prefix="/api")
 from routes import rent_checkout as _rent_checkout_routes  # noqa: E402

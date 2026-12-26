@@ -151,6 +151,7 @@ def main():
     variants.add_argument("--tenant", action="store_true")
     variants.add_argument("--customer-display", action="store_true")
     variants.add_argument("--pos-connector", action="store_true")
+    variants.add_argument("--pos-bridge", action="store_true")
     args = parser.parse_args()
     logo = transparent_logo(Image.open(HERE / "surirent-logo.png"))
     if args.pos_connector:
@@ -158,13 +159,15 @@ def main():
         logo.save(HERE / "pos-connector-logo.png")
         save_icon(logo, "pos-connector.ico")
         return
+    if args.pos_bridge:
+        logo = pos_connector_logo(logo)
     if args.tenant:
         logo = tenant_logo(logo)
         logo.save(HERE / "tenant-logo.png")
     if args.customer_display:
         logo = customer_display_logo(logo)
         logo.save(HERE / "customer-display-logo.png")
-    prefix = "customer-display-" if args.customer_display else "tenant-" if args.tenant else ""
+    prefix = "pos-bridge-" if args.pos_bridge else "customer-display-" if args.customer_display else "tenant-" if args.tenant else ""
     sidebar = Image.new("RGB", (164 * SCALE, 314 * SCALE))
     draw_gradient(sidebar, (8, 29, 66), (15, 54, 100))
     draw = ImageDraw.Draw(sidebar)
@@ -174,6 +177,8 @@ def main():
     draw.text((20 * SCALE, 101 * SCALE), "SuriRent", font=font(23, True), fill="white")
     draw.rounded_rectangle((20 * SCALE, 143 * SCALE, 52 * SCALE, 146 * SCALE), radius=2 * SCALE, fill=(255, 111, 21))
     subtitle = "Huurderskiosk.\nBetalen en beheren." if args.tenant else "Slim huurbeheer.\nMeer controle."
+    if args.pos_bridge:
+        subtitle = "POS Koppeling.\nPinbetalingen via PAX."
     if args.customer_display:
         subtitle = "Klantenscherm.\nDuidelijk en direct."
     draw.text((20 * SCALE, 159 * SCALE), subtitle, font=font(11), fill=(222, 232, 244), spacing=5 * SCALE)
@@ -184,10 +189,12 @@ def main():
     draw = ImageDraw.Draw(header)
     draw.text((50 * SCALE, 14 * SCALE), "Suri", font=font(15, True), fill=(10, 35, 75))
     draw.text((79 * SCALE, 14 * SCALE), "Rent", font=font(15, True), fill=(255, 91, 0))
-    label = "KLANTENSCHERM" if args.customer_display else "HUURDERSKIOSK" if args.tenant else "WINDOWS APP"
+    label = "POS KOPPELING" if args.pos_bridge else "KLANTENSCHERM" if args.customer_display else "HUURDERSKIOSK" if args.tenant else "WINDOWS APP"
     draw.text((50 * SCALE, 36 * SCALE), label, font=font(7, True), fill=(104, 119, 138))
     header.resize((150, 57), Image.Resampling.LANCZOS).save(HERE / f"{prefix}installer-header.bmp")
 
+    if args.pos_bridge:
+        return
     icon_name = "customer-display.ico" if args.customer_display else "tenant.ico" if args.tenant else "surirent.ico"
     save_icon(logo, icon_name)
 

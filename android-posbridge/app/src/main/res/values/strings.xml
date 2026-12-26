@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SuriRent POS Bridge</string>
+    <string name="notif_title">SuriRent POS Bridge</string>
+    <string name="notif_text">Verbonden met de pinterminal en SuriRent</string>
+</resources>

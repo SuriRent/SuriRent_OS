@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+﻿import { useState, useEffect, useCallback, useRef } from 'react';
 import { subscribeNfc } from '../../lib/nfc-bus';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -908,11 +908,15 @@ export function TenantPaySelect({ overview, onBack, onConfirm }) {
     if (!canProceed) return;
     if (hasCustom) {
       // Bij vrij bedrag — geen plan items mogelijk; route via normale flow.
+      const customAmount = parseFloat(custom);
+      const openInvoices = selectableAllItems.filter((item) => item.invoice)
+        .sort((a, b) => String(a.invoice.due_date || '').localeCompare(String(b.invoice.due_date || '')));
+      const posIds = openInvoices.map((item) => item.invoice.id);
       onConfirm({
-        amount: parseFloat(custom), currency: cur, category: 'huur', method: 'contant',
-        note: `Huurder Kiosk — gedeeltelijke betaling — ${fmt(parseFloat(custom))}`,
+        amount: customAmount, currency: cur, category: 'huur', method: 'contant',
+        note: `Huurder Kiosk — gedeeltelijke betaling — ${fmt(customAmount)}`,
         plan_items: [],
-        plain_items: [{ category: 'huur', amount: parseFloat(custom) }],
+        plain_items: [{ category: 'huur', amount: customAmount, ...(posIds.length ? { pos_invoice_ids: posIds } : {}) }],
       });
       return;
     }
@@ -1245,9 +1249,82 @@ function TenantMopeQr({ payload, onPaid, onClose }) {
   );
 }
 
+function TenantPosPanel({ payload, terminalName, onClose, onPaid }) {
+  const [phase, setPhase] = useState('starting');
+  const [message, setMessage] = useState('');
+  const [canLeave, setCanLeave] = useState(false);
+  const started = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setCanLeave(true), 30000);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    alive.current = true;
+    if (started.current) return () => { alive.current = false; };
+    started.current = true;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    (async () => {
+      let tx;
+      try {
+        tx = (await api.post('/pos/tenant-kiosk/sales', { invoice_ids: payload.invoice_ids, amount: payload.amount })).data;
+      } catch (error) {
+        if (alive.current) { setPhase('failed'); setMessage(formatError(error)); }
+        return;
+      }
+      setPhase('waiting');
+      const startedAt = Date.now();
+      while (alive.current) {
+        await wait(2500);
+        try { tx = (await api.get(`/pos/tenant-kiosk/transactions/${tx.transaction_id}`)).data; } catch { continue; }
+        if (!alive.current) return;
+        if (tx.status === 'SUCCESS' && tx.booked) { onPaid(tx); return; }
+        if (tx.status === 'SUCCESS' && (tx.needs_review || Date.now() - startedAt > 60000)) {
+          setPhase('unsure'); setMessage('De betaling is gelukt maar nog niet verwerkt. Betaal niet opnieuw; meld dit bij de beheerder.'); return;
+        }
+        if (tx.status === 'FAILED') { setPhase('failed'); setMessage(tx.message || 'Betaling mislukt.'); return; }
+        if (tx.status === 'TIMEOUT' && Date.now() - startedAt > 180000) {
+          setPhase('unsure'); setMessage('Het resultaat is nog niet bevestigd. Betaal niet opnieuw; meld dit bij de beheerder.'); return;
+        }
+      }
+    })();
+    return () => { alive.current = false; };
+  }, []);
+  const busy = phase === 'starting' || phase === 'waiting';
+  return (
+    <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-950/70 p-4" data-testid="tk-pos-panel">
+      <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl">
+        <CreditCard className="mx-auto h-12 w-12 text-[#FF5C00]" />
+        <p className="mt-3 text-2xl font-black text-slate-900">{fmtMoney(payload.amount, payload.currency || 'SRD')}</p>
+        {busy ? (
+          <>
+            <Loader2 className="mx-auto mt-4 h-8 w-8 animate-spin text-orange-500" />
+            <p className="mt-3 font-bold text-slate-900">Volg de instructies op de pinautomaat{terminalName ? ` (${terminalName})` : ''}</p>
+            <p className="mt-1 text-sm text-slate-500">Sluit dit venster niet. Betaal niet opnieuw.</p>
+            {canLeave && <button type="button" onClick={onClose}
+              className="mt-4 min-h-11 w-full rounded-xl border border-slate-300 text-sm font-bold text-slate-700">Stop met wachten</button>}
+          </>
+        ) : (
+          <>
+            <p role="alert" className={`mt-4 text-sm font-semibold ${phase === 'failed' ? 'text-red-700' : 'text-amber-700'}`}>{message}</p>
+            <button type="button" onClick={onClose} className="mt-5 min-h-12 w-full rounded-xl bg-slate-900 font-bold text-white">Sluiten</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function TenantPayMethod({ payload, onConfirm }) {
   const cur = payload.currency || 'SRD';
   const [methods, setMethods] = useState([PIN_METHOD]);
+  const [posTerminal, setPosTerminal] = useState(null);
+  const [posOpen, setPosOpen] = useState(false);
+  useEffect(() => {
+    api.get('/pos/tenant-kiosk/terminal').then((r) => { if (r?.data?.available) setPosTerminal(r.data); }).catch(() => {});
+  }, []);
+  const posInvoiceIds = (payload.plain_items || []).flatMap((item) => item.invoice_ids || item.pos_invoice_ids || []);
+  const posEligible = !!posTerminal && posInvoiceIds.length > 0 && !(payload.plan_items || []).length;
   const [qrOpen, setQrOpen] = useState(false);
   const [mopeOpen, setMopeOpen] = useState(false);
   const [uni5payMethod, setUni5PayMethod] = useState(null);
@@ -1278,6 +1355,18 @@ export function TenantPayMethod({ payload, onConfirm }) {
       </div>
       <div className="flex-1 min-h-0 flex items-center justify-center pb-6 overflow-auto">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-3xl w-full px-2">
+          {posEligible && (
+            <button onClick={() => setPosOpen(true)} data-testid="tk-method-pos"
+              className="bg-white rounded-3xl p-5 sm:p-8 flex items-center gap-5 text-left hover:scale-[1.02] active:scale-[0.98] transition shadow-lg">
+              <div className="w-16 h-16 sm:w-24 sm:h-24 shrink-0 rounded-3xl flex items-center justify-center bg-[#FFF1E8] text-[#F26A12]">
+                <CreditCard className="w-9 h-9 sm:w-14 sm:h-14" strokeWidth={1.8} />
+              </div>
+              <div>
+                <p className="text-xl sm:text-3xl font-black text-slate-900">Pinautomaat</p>
+                <p className="text-sm sm:text-base text-slate-500 mt-1">Betaal direct met uw pinpas</p>
+              </div>
+            </button>
+          )}
           {methods.map((m) => {
             const Icon = m.icon;
             return (
@@ -1298,6 +1387,9 @@ export function TenantPayMethod({ payload, onConfirm }) {
         </div>
       </div>
       {methodsError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{methodsError}</p>}
+      {posOpen && <TenantPosPanel payload={{ ...payload, invoice_ids: posInvoiceIds }} terminalName={posTerminal?.name}
+        onClose={() => setPosOpen(false)}
+        onPaid={() => { setPosOpen(false); onConfirm({ ...payload, method: 'pin', pos_paid: true }); }} />}
       {uni5payMethod && <KioskUni5PayPanel payload={payload} method={uni5payMethod} tenantPortal
         onClose={() => setUni5PayMethod(null)}
         onPaid={(id) => {
@@ -1499,9 +1591,9 @@ export function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
 
   const submit = async () => {
     setBusy(true); setErr('');
+    if (payload.pos_paid) { playSuccessPing(); onPaid(); return; }
     try {
-      // Mixed checkout: plan_items via /payment-plans/.../pay, plain via
-      // /tenant-portal/payments. Eén klantenscherm-actie, meerdere API calls.
+      // Gemengde checkout: termijnen via betalingsplan, de rest via /tenant-portal/payments.
       const needsProof = payload.method === 'bank';
       const bankExtras = needsProof ? {
         bank_country: payload.bank_country,
@@ -1574,7 +1666,7 @@ export function TenantPayConfirm({ payload, overview, onBack, onPaid }) {
   // Al betaald op de telefoon: direct boeken, geen extra bevestiging nodig.
   const autoSubmitted = useRef(false);
   useEffect(() => {
-    if ((payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid) && !autoSubmitted.current) {
+    if ((payload.stripe_paid || payload.mope_paid || payload.uni5pay_paid || payload.pos_paid) && !autoSubmitted.current) {
       autoSubmitted.current = true;
       submit();
     }

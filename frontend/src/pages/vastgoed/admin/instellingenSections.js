@@ -10,6 +10,7 @@ export const INSTELLINGEN_SECTIONS = [
   { id: 'invoicing', label: 'Facturen automatisering', desc: 'Automatische maand-facturen na grace periode.', icon: FileText },
   { id: 'deposit', label: 'Borg', desc: 'Stel de standaardborg in als veelvoud van de maandhuur.', icon: ShieldCheck },
   { id: 'betaalmethoden', label: 'Betaalmethoden', desc: 'Bekijk betaalmethoden en beheer beschikbare koppelingen.', icon: CreditCard },
+  { id: 'pin-terminal', label: 'PIN-terminal', desc: 'Koppel een pinterminal en laat huurders met pinpas betalen.', icon: CreditCard },
   { id: 'stroom', label: 'Stroom', desc: 'Tuya-koppeling, schakelaars per appartement koppelen en automatisch afsluiten bij achterstand.', icon: Zap, feature: 'allow_power' },
   { id: 'bon', label: 'Bon & afdrukken', desc: 'Kies wat er op de bon staat: bedrijfsnaam, velden en voettekst.', icon: Printer },
   { id: 'bon-printer', label: 'Bon printer', desc: 'Kies KT-V520 of een Bluetooth bonprinter en koppel hem.', icon: Bluetooth },
