@@ -3,6 +3,8 @@ import { Loader2, Printer, Pencil, Trash2 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 
+const MODEL_NL = { 'kt-v520': 'KT-V520', 'suntek-sm6': 'SUNTEK SM6', 'escpos-net': 'ESC/POS (netwerk)', 'escpos-usb': 'ESC/POS (USB)', bluetooth: 'Bluetooth printer' };
+
 function PrinterList() {
   const [list, setList] = useState(null);
   const load = useCallback(() => api.get('/settings/kiosk-printers').then(({ data }) => setList(data)).catch(() => setList([])), []);
@@ -10,7 +12,7 @@ function PrinterList() {
   useAutoRefresh(load, 15000);
 
   const rename = async (p) => {
-    const name = window.prompt('Nieuwe naam voor deze KT-V520', p.name);
+    const name = window.prompt('Nieuwe naam voor deze printer', p.name);
     if (!name?.trim()) return;
     try { await api.patch(`/settings/kiosk-printers/${p.id}`, { name }); load(); } catch (e) { window.alert(formatError(e)); }
   };
@@ -21,10 +23,10 @@ function PrinterList() {
 
   return (
     <div className="bg-white rounded-2xl border border-orange-100 p-5" data-testid="kiosk-printers">
-      <p className="font-black text-slate-900">Gekoppelde KT-V520 toestellen</p>
-      <p className="text-sm text-slate-500 mt-0.5">Een KT-V520 koppelt zichzelf zodra iemand er één keer op de kiosk inlogt. Daarna print hij ook als niemand is ingelogd.</p>
+      <p className="font-black text-slate-900">Gekoppelde printer-toestellen</p>
+      <p className="text-sm text-slate-500 mt-0.5">Een KT-V520 of SUNTEK SM6 koppelt zichzelf zodra iemand er één keer op de kiosk inlogt. Daarna print hij ook als niemand is ingelogd. Het printertype stel je in de APK in.</p>
       {list === null ? <Loader2 className="w-4 h-4 animate-spin text-slate-400 mt-3" /> : list.length === 0 ? (
-        <p className="text-sm text-slate-400 mt-3" data-testid="kiosk-printers-empty">Nog geen KT-V520 gekoppeld.</p>
+        <p className="text-sm text-slate-400 mt-3" data-testid="kiosk-printers-empty">Nog geen printer gekoppeld.</p>
       ) : (
         <ul className="divide-y divide-slate-100 mt-3">
           {list.map((p) => (
@@ -32,7 +34,7 @@ function PrinterList() {
               <span className={`w-2.5 h-2.5 rounded-full ${p.online ? 'bg-emerald-500' : 'bg-slate-300'}`} />
               <span className="flex-1 min-w-0">
                 <span className="block font-bold text-sm text-slate-900 truncate">{p.name}</span>
-                <span className="text-xs text-slate-500">{p.online ? 'Online' : 'Offline'}</span>
+                <span className="text-xs text-slate-500">{MODEL_NL[p.model] || 'KT-V520'} · {p.online ? 'Online' : 'Offline'}</span>
                 {p.kiosk_ids?.length > 0 && (
                   <span className="block text-[11px] text-slate-400 truncate" data-testid={`kiosk-printer-ids-${p.id}`}>Achtergrondservice: {p.kiosk_ids.join(', ')}</span>
                 )}
@@ -65,7 +67,7 @@ function UnboundDevices({ printers, onLinked }) {
   return (
     <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3" data-testid="kiosk-unbound-devices">
       <p className="text-sm font-bold text-amber-900">Achtergrondservice wacht op koppeling</p>
-      <p className="text-xs text-amber-800 mt-0.5">Deze KT-V520-service probeert te verbinden. Koppel hem aan de juiste printer.</p>
+      <p className="text-xs text-amber-800 mt-0.5">Deze printerservice probeert te verbinden. Koppel hem aan de juiste printer.</p>
       <ul className="mt-2 space-y-2">
         {items.map((d) => (
           <li key={d.kiosk_id} className="flex flex-wrap items-center gap-2" data-testid={`kiosk-unbound-${d.kiosk_id}`}>
@@ -124,7 +126,7 @@ export default function KioskDevices() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-600 bg-orange-50 border border-orange-100 rounded-xl px-4 py-3" data-testid="kiosk-devices-printer-hint">
-        Het printertype (KT-V520 of Bluetooth) kies je nu onder <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('go-instellingen-section', { detail: { section: 'bon-printer' } }))} className="font-bold text-[#FF5C00] underline">Instellingen → Bon printer</button>.
+        Het printertype (KT-V520, SM6 of Bluetooth) kies je nu onder <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('go-instellingen-section', { detail: { section: 'bon-printer' } }))} className="font-bold text-[#FF5C00] underline">Instellingen → Bon printer</button>.
       </p>
       <PrinterList />
       <DevicesSeen />
