@@ -389,6 +389,35 @@ async def _verify_provider(db, *, company_id, tenant_id, checkout):
     raise HTTPException(409, "Ongeldige betaalmethode voor deze borg.")
 
 
+async def cancel_unpaid(db, *, company_id, tenant_id, checkout_id):
+    """Laat de kiosk een andere betaalmethode kiezen, maar alleen als de provider niets heeft ontvangen."""
+    tenant = await db.tenants.find_one({"id": tenant_id, "company_id": company_id}, {"_id": 0})
+    if not tenant:
+        raise HTTPException(404, "Huurder niet gevonden.")
+    checkout = tenant.get("deposit_checkout")
+    if not checkout:
+        return {"status": "none"}
+    if checkout.get("id") != checkout_id:
+        raise HTTPException(409, "De borgbetaling is gewijzigd. Controleer eerst de status.")
+    state = checkout.get("status")
+    if state == "paid":
+        raise HTTPException(409, "De borg is al betaald. Rond de verwerking af.")
+    if state == "pending":
+        verified = await _verify_provider(db, company_id=company_id, tenant_id=tenant_id, checkout=checkout)
+        if verified.get("status") == "paid":
+            raise HTTPException(409, "Er is al betaald. Rond de verwerking af in plaats van opnieuw te betalen.")
+    elif not (state == "creating" and not checkout.get("creation_started")):
+        raise HTTPException(409, "De betaalpoging is nog niet bevestigd. Controleer eerst de status.")
+    result = await db.tenants.update_one(
+        {"id": tenant_id, "company_id": company_id, "deposit_status": "pending",
+         "deposit_checkout.id": checkout_id, "deposit_checkout.status": state},
+        {"$unset": {"deposit_checkout": ""}},
+    )
+    if not result.modified_count:
+        raise HTTPException(409, "De borgbetaling is gewijzigd. Controleer eerst de status.")
+    return {"status": "none"}
+
+
 async def book(db, client, *, company_id, tenant_id, checkout_id, created_at, year,
                actor_id=None, actor_name="Kioskmedewerker"):
     tenant = await db.tenants.find_one({"id": tenant_id, "company_id": company_id}, {"_id": 0})

@@ -62,8 +62,8 @@ function normalizeServer(value) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1040, height: 720, minWidth: 880, minHeight: 600, resizable: true, title: 'SuriRent POS Bridge',
-    icon: path.join(__dirname, 'assets', 'surirent.ico'), autoHideMenuBar: true,
+    width: 1040, height: 720, minWidth: 880, minHeight: 600, resizable: true, title: 'SuriRent N.V.',
+    icon: path.join(__dirname, 'assets', 'pos-bridge.ico'), autoHideMenuBar: true,
     show: !process.argv.includes('--hidden'),
     webPreferences: { preload: path.join(__dirname, 'pos-bridge-preload.js'), contextIsolation: true, sandbox: true },
   });
@@ -84,7 +84,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
   app.whenReady().then(() => {
     createWindow();
-    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'surirent.ico')));
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'pos-bridge.ico')));
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Openen', click: showWindow },
       { label: 'Afsluiten', click: () => { quitting = true; app.quit(); } },
@@ -121,6 +121,27 @@ if (!app.requestSingleInstanceLock()) {
         if (response.status === 401) return { ok: false, error: 'Bridge-sleutel ongeldig.' };
         if (!response.ok) return { ok: false, error: `SuriRent gaf HTTP ${response.status}.` };
         return { ok: true, ...(await response.json()) };
+      } catch {
+        return { ok: false, error: 'Geen verbinding met SuriRent.' };
+      }
+    });
+    ipcMain.handle('bridge-call', async (_event, { method, path: apiPath, body }) => {
+      const { server, key } = loadConfig();
+      if (!server || !key) return { ok: false, error: 'Nog niet verbonden met SuriRent.' };
+      if (!/^\/(qr|basket|sale|transactions|admin-tx)(\/[\w-]+)*(\/dismiss|\/clear|\/images)?$/.test(String(apiPath)) || !['GET', 'POST'].includes(method)) {
+        return { ok: false, error: 'Niet toegestaan.' };
+      }
+      try {
+        const response = await fetch(`${server}/api/pos/bridge${apiPath}`, {
+          method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: method === 'POST' ? JSON.stringify(body || {}) : undefined, signal: AbortSignal.timeout(30000),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join('; ') : data.detail;
+          return { ok: false, error: detail || `SuriRent gaf HTTP ${response.status}.` };
+        }
+        return { ok: true, data };
       } catch {
         return { ok: false, error: 'Geen verbinding met SuriRent.' };
       }

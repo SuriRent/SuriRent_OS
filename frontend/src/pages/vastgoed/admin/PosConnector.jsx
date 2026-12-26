@@ -54,6 +54,7 @@ export default function PosConnector() {
   const [invoices, setInvoices] = useState([]);
   const [tenantId, setTenantId] = useState('');
   const [selected, setSelected] = useState([]);
+  const [partial, setPartial] = useState('');
   const [tx, setTx] = useState(null);
   const [history, setHistory] = useState([]);
   const [admin, setAdmin] = useState({ category: 'refund', amount: '', ref: '', voucher: '', reason: '', confirm: false });
@@ -149,9 +150,13 @@ export default function PosConnector() {
     && call(async () => { await api.delete(`/pos/terminals/${terminalId}`); await loadTerminals(); });
 
   const startSale = () => call(async () => {
-    const { data } = await api.post('/pos/sales', { terminal_id: terminalId, tenant_id: tenantId, invoice_ids: selected });
+    const { data } = await api.post('/pos/sales', {
+      terminal_id: terminalId, tenant_id: tenantId, invoice_ids: selected,
+      ...(selected.length === 1 && Number(partial) > 0 ? { amount: Number(partial) } : {}),
+    });
     setTx(data);
     setSelected([]);
+    setPartial('');
     poll(data.id);
   });
   const sendAdmin = () => call(async () => {
@@ -267,9 +272,13 @@ export default function PosConnector() {
             ))}
           </ul>
         )}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {selected.length === 1 && (
+            <input type="number" min="0" step="0.01" className={field} style={{ maxWidth: 200 }} placeholder={`Deelbetaling (max ${(total / 100).toFixed(2)})`}
+              value={partial} onChange={(e) => setPartial(e.target.value)} data-testid="pos-partial-amount" />
+          )}
           <button type="button" className={primary} disabled={busy || !terminal?.paired || !selected.length || (tx && OPEN.includes(tx.status))} onClick={startSale} data-testid="pos-start-sale">
-            <CreditCard size={14} className="inline mr-1" />Betaal {selected.length ? money(total, currency) : ''} met pinpas
+            <CreditCard size={14} className="inline mr-1" />Betaal {selected.length ? money(selected.length === 1 && Number(partial) > 0 ? Math.round(Number(partial) * 100) : total, currency) : ''} met pinpas
           </button>
           {!terminal?.paired && <span className="text-xs text-gray-500">Koppel eerst een terminal.</span>}
         </div>

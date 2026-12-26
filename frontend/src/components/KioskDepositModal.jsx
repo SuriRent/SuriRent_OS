@@ -31,7 +31,10 @@ function validOnlineDepositReceipt(data, checkout, tenantId) {
 }
 
 // Verplichte eerste stap voor een nieuwe huurder: borg ontvangen → contract actief → facturen starten.
-export function KioskDepositModal({ Shell, tenant, onClose, onPaid }) {
+export function KioskDepositModal({ Shell, PosPanel, tenant, onClose, onPaid }) {
+  const [posTerminal, setPosTerminal] = useState(null);
+  const [posOpen, setPosOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [amount, setAmount] = useState(String(tenant.rent_amount || ''));
   const [rentMultiplier, setRentMultiplier] = useState(1);
   const [method, setMethod] = useState('cash');
@@ -93,6 +96,7 @@ export function KioskDepositModal({ Shell, tenant, onClose, onPaid }) {
       return () => { mounted.current = false; checkoutRequest.current += 1; };
     }
     refreshCheckout();
+    api.get('/pos/kiosk/terminal').then((r) => { if (mounted.current && r?.data?.available) setPosTerminal(r.data); }).catch(() => {});
     api.get('/kiosk/online-deposit/config')
       .then(({ data }) => { if (mounted.current) setOnlineEnabled(data?.enabled === true); })
       .catch(() => { if (mounted.current) setOnlineConfigError('Online betaalmethoden konden niet worden geladen.'); });
@@ -187,6 +191,18 @@ export function KioskDepositModal({ Shell, tenant, onClose, onPaid }) {
     }
   };
 
+  const cancelCheckout = async () => {
+    if (!checkout?.id || cancelling) return;
+    setCancelling(true); setErr('');
+    try {
+      await api.post(`/kiosk/tenants/${tenant.id}/online-deposit/cancel`, { checkout_id: checkout.id });
+      try { localStorage.removeItem(storageKey); } catch { /* geen lokale opslag */ }
+      setAttempt(null);
+      setCheckout({ status: 'none' });
+      setMethod('cash');
+    } catch (e) { setErr(formatError(e)); } finally { setCancelling(false); }
+  };
+
   const submit = async () => {
     if (paymentInFlight.current) return;
     if (ONLINE_METHODS.includes(method)) {
@@ -199,6 +215,7 @@ export function KioskDepositModal({ Shell, tenant, onClose, onPaid }) {
     }
     const v = parseFloat(String(amount).replace(',', '.'));
     if (!v || v <= 0) { setErr('Vul een geldig bedrag in'); return; }
+    if (method === 'pos') { setErr(''); setPosOpen(true); return; }
     paymentInFlight.current = true;
     setBusy(true); setErr('');
     try {
@@ -261,6 +278,12 @@ export function KioskDepositModal({ Shell, tenant, onClose, onPaid }) {
               className="w-full h-12 rounded-xl bg-[#FF5C00] text-white font-bold disabled:opacity-60">Hetzelfde betaalverzoek hervatten</button>
           )}
           <button type="button" disabled={busy} onClick={refreshCheckout} className="w-full h-11 rounded-xl bg-slate-100 font-bold">Status opnieuw controleren</button>
+          {checkout?.status === 'pending' && checkout?.id && (
+            <button type="button" disabled={busy || cancelling} onClick={cancelCheckout} data-testid="kiosk-online-deposit-cancel"
+              className="w-full h-12 rounded-xl border-2 border-[#FF5C00] text-[#FF5C00] font-bold disabled:opacity-60">
+              {cancelling ? 'Bezig…' : 'Andere betaalmethode kiezen'}
+            </button>
+          )}
           <p className="text-xs text-slate-600">Sluiten annuleert het betaalverzoek niet. Betaal niet opnieuw zonder de status te controleren.</p>
           <button type="button" onClick={onClose} className="w-full h-11 rounded-xl bg-slate-100 font-bold">Sluiten</button>
         </div>
@@ -291,6 +314,12 @@ export function KioskDepositModal({ Shell, tenant, onClose, onPaid }) {
                   <Icon className="w-6 h-6" /> {label}
                 </button>
               ))}
+              {posTerminal && PosPanel && (
+                <button type="button" onClick={() => setMethod('pos')} data-testid="kiosk-deposit-method-pos"
+                  className={`h-20 rounded-xl border-2 flex flex-col items-center justify-center gap-1 text-xs font-bold transition-colors ${method === 'pos' ? 'border-[#FF5C00] bg-orange-50 text-[#FF5C00]' : 'border-slate-200 text-slate-700 hover:border-orange-200'}`}>
+                  <CreditCard className="w-6 h-6" /> Pinautomaat
+                </button>
+              )}
               {onlineEnabled && onlineMethods.map(({ v, l }) => (
                 <button key={v} type="button" onClick={() => setMethod(v)} data-testid={`kiosk-deposit-method-${v}`}
                   className={`h-20 rounded-xl border-2 flex flex-col items-center justify-center gap-1 text-xs font-bold ${method === v ? 'border-[#FF5C00] bg-orange-50 text-[#FF5C00]' : 'border-slate-200 text-slate-700'}`}>
@@ -312,6 +341,11 @@ export function KioskDepositModal({ Shell, tenant, onClose, onPaid }) {
           <button type="button" onClick={onClose} data-testid="kiosk-deposit-later"
             className="w-full h-11 rounded-xl bg-slate-100 text-slate-700 font-bold text-sm">Later — huurder wacht op borg</button>
         </div>
+      )}
+      {posOpen && PosPanel && (
+        <PosPanel payload={{ deposit: true, tenant_id: tenant.id, amount: parseFloat(String(amount).replace(',', '.')), currency: cur }}
+          terminalName={posTerminal?.name} onClose={() => setPosOpen(false)} onManual={() => { setPosOpen(false); setMethod('pin'); }}
+          onPaid={(data) => { setPosOpen(false); setDone(data); onPaid?.(data); }} />
       )}
     </Shell>
   );

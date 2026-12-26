@@ -1,4 +1,4 @@
-import { KioskAdminOnboarding } from '../../components/KioskAdminOnboarding';
+﻿import { KioskAdminOnboarding } from '../../components/KioskAdminOnboarding';
 import villaM from '../../ui-villa-m.png';
 import { KioskContractSignModal } from '../../components/KioskContractSign';
 import PhotoUpload from '../../components/PhotoUpload';
@@ -2789,6 +2789,16 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
       return;
     }
     if (hasCustom) {
+      const amountCents = Math.round(parseFloat(custom) * 100);
+      const byAge = [...openInvoicesFiltered].filter((inv) => Number(inv.outstanding || 0) > 0).sort((a, b) =>
+        (a.period_year || 0) - (b.period_year || 0) || (a.period_month || 0) - (b.period_month || 0));
+      const coverIds = [];
+      let covered = 0;
+      for (const inv of byAge) {
+        if (covered >= amountCents) break;
+        coverIds.push(inv.id);
+        covered += Math.round(Number(inv.outstanding) * 100);
+      }
       onConfirm({
         tenant_id: tenant.id, apartment_id: apt.id,
         amount: parseFloat(custom), currency: cur, category: 'huur', method: 'contant',
@@ -2796,6 +2806,7 @@ export function PaySelect({ overview, onBack, onConfirm, onDisplaySelection, pos
         period_year: balance.next_period ? balance.next_period.year : null,
         note: `Gedeeltelijke betaling — ${fmt(parseFloat(custom))}`,
         plan_items: [], plain_amount: parseFloat(custom),
+        ...(covered >= amountCents ? { invoice_ids: coverIds } : { pos_invoice_ids: coverIds }),
       });
       return;
     }
@@ -3551,8 +3562,13 @@ export function PaymentFlowGuard({ step, overview, payload, onRecover, children 
 function KioskPosPanel({ payload, terminalName, onClose, onPaid, onManual }) {
   const [phase, setPhase] = useState('starting');
   const [message, setMessage] = useState('');
+  const [canLeave, setCanLeave] = useState(false);
   const started = useRef(false);
   const alive = useRef(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setCanLeave(true), 30000);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     alive.current = true;
     if (!started.current) {
@@ -3561,9 +3577,9 @@ function KioskPosPanel({ payload, terminalName, onClose, onPaid, onManual }) {
       (async () => {
         let tx;
         try {
-          tx = (await api.post('/pos/kiosk/sales', {
-            tenant_id: payload.tenant_id, invoice_ids: payload.invoice_ids, amount: payload.amount,
-          })).data;
+          tx = (await api.post(payload.deposit ? '/pos/kiosk/deposit-sales' : '/pos/kiosk/sales', payload.deposit
+            ? { tenant_id: payload.tenant_id, amount: payload.amount, currency: payload.currency }
+            : { tenant_id: payload.tenant_id, invoice_ids: payload.invoice_ids || payload.pos_invoice_ids, amount: payload.amount })).data;
         } catch (error) {
           if (!alive.current) return;
           if (/bedrag wijkt af/i.test(formatError(error))) { onManual(); return; }
@@ -3598,6 +3614,9 @@ function KioskPosPanel({ payload, terminalName, onClose, onPaid, onManual }) {
           <Loader2 className="mx-auto mt-4 h-8 w-8 animate-spin text-orange-500" />
           <p className="mt-3 font-bold text-slate-900">Volg de instructies op de pinautomaat{terminalName ? ` (${terminalName})` : ''}</p>
           <p className="mt-1 text-sm text-slate-500">Sluit dit venster niet. Betaal niet opnieuw.</p>
+          <p className="mt-3 text-xs text-slate-500">Annuleren? Druk op de pinautomaat op Annuleren (rode knop). Dit scherm toont dan dat de betaling is geannuleerd.</p>
+          {canLeave && <button type="button" onClick={onClose} data-testid="kiosk-pos-leave"
+            className="mt-4 min-h-11 w-full rounded-xl border border-slate-300 text-sm font-bold text-slate-700">Stop met wachten (alleen als de pinautomaat niet reageert)</button>}
         </>}
         {!busy && <>
           <p role="alert" className={`mt-4 text-sm font-semibold ${phase === 'failed' ? 'text-red-700' : 'text-amber-700'}`}>{message}</p>
@@ -3625,7 +3644,7 @@ export function MethodSelect({ payload, overview, onBack, onConfirm, onPaymentVi
     Promise.resolve().then(() => api.get('/pos/kiosk/terminal')).then((r) => { if (active && r?.data?.available) setPosTerminal(r.data); }).catch(() => {});
     return () => { active = false; };
   }, []);
-  const posEligible = !!posTerminal && (payload.invoice_ids || []).length > 0 && !(payload.plan_items || []).length;
+  const posEligible = !!posTerminal && (payload.invoice_ids || payload.pos_invoice_ids || []).length > 0 && !(payload.plan_items || []).length;
   const { methods, loading: methodsLoading, error: methodsError, retry: retryMethods } = useKioskPaymentMethods(cur);
   const period = payload.period_month && payload.period_year
     ? `${MONTHS_NL[payload.period_month - 1]} ${payload.period_year}` : '';
@@ -8385,7 +8404,7 @@ export default function KioskLayout() {
           onPay={(tid) => { setShowInvoicesModal(false); window.dispatchEvent(new CustomEvent('kiosk-open-tenant', { detail: { tenant_id: tid } })); }} />
       )}
       {depositFor && (
-        <KioskDepositModal Shell={KioskModalShell} tenant={depositFor}
+        <KioskDepositModal Shell={KioskModalShell} PosPanel={KioskPosPanel} tenant={depositFor}
           onClose={() => {
             if (depositFor._paid) setContractFor(depositFor.id);
             setDepositFor(null); invalidateKioskSelect(); setApartmentsReloadKey((k) => k + 1);

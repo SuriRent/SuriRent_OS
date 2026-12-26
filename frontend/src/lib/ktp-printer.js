@@ -31,7 +31,7 @@ if (typeof window !== 'undefined' && !isKtpDevice() && localStorage.getItem(TOKE
 // KIOSK-ID van de APK-achtergrondservice (zelfde ID als ?device=), als de APK die doorgeeft.
 export function apkKioskId() {
   try {
-    return String(window.__SURIRENT_KIOSK_ID__ || window.__SURIRENT_DEVICE_ID__
+    return String(window.__SURIRENT_KIOSK_ID__ || window.__SURIRENT_DEVICE_ID__ || window.SURIRENT_DEVICE_ID
       || new URLSearchParams(window.location.search).get('device') || localStorage.getItem('kiosk_id') || '').slice(0, 64) || null;
   } catch { return null; }
 }

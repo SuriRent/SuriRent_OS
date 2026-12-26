@@ -264,6 +264,7 @@ def _public_tx(doc: dict) -> dict:
     return {key: doc.get(key) for key in (
         "id", "transaction_id", "terminal_id", "category", "amount_minor", "currency", "status", "tenant_id",
         "invoice_ids", "provider_fields", "message", "booked", "payment_id", "needs_review", "created_at", "updated_at",
+        "purpose", "extra",
     )}
 
 
@@ -290,12 +291,15 @@ class SaleIn(BaseModel):
     terminal_id: str
     tenant_id: str
     invoice_ids: list[str] = Field(min_length=1, max_length=24)
+    amount: Optional[float] = Field(default=None, gt=0)
 
 
 @router.post("/sales")
 async def start_sale(body: SaleIn, request: Request, user: dict = Depends(staff)):
     terminal = await _terminal(user, body.terminal_id)
-    return await _start_sale(_deps.company_id_of(user), user, terminal, body.tenant_id, body.invoice_ids, request)
+    expected = pos_agent.to_cents(body.amount) if body.amount else None
+    return await _start_sale(_deps.company_id_of(user), user, terminal, body.tenant_id, body.invoice_ids, request,
+                             expected_minor=expected)
 
 
 async def _start_sale(company_id: str, actor: dict, terminal: dict, tenant_id: str, invoice_ids: list[str],
@@ -306,7 +310,10 @@ async def _start_sale(company_id: str, actor: dict, terminal: dict, tenant_id: s
     invoice_ids = list(dict.fromkeys(invoice_ids))
     amount_minor, currency = await _invoice_totals(company_id, tenant_id, invoice_ids)
     if expected_minor is not None and expected_minor != amount_minor:
-        raise HTTPException(409, "Het bedrag wijkt af van wat openstaat op de facturen.")
+        if expected_minor <= 0:
+            raise HTTPException(409, "Ongeldig bedrag.")
+        # Meer dan openstaand: het teveel wordt als vooruitbetaling (krediet) geboekt.
+        amount_minor = expected_minor
     busy = await _deps.db.pos_transactions.find_one({
         "company_id": company_id, "category": "sale", "invoice_ids": {"$in": invoice_ids},
         "$or": [{"status": {"$in": list(OPEN_STATES)}}, {"status": "SUCCESS", "booked": {"$ne": True}}],
@@ -420,7 +427,10 @@ async def _book_sale(tx: dict):
             "booking_error": str(error)[:300],
         }})
         return
-    await db.pos_transactions.update_one(key, {"$set": {"booked": True, "payment_id": payment.get("id"), "updated_at": _now()}})
+    await db.pos_transactions.update_one(key, {"$set": {
+        "booked": True, "payment_id": payment.get("id"), "updated_at": _now(),
+        **({"extra": payment["extra"]} if payment.get("extra") else {}),
+    }})
     tx["booked"] = True
 
 
@@ -484,13 +494,86 @@ async def kiosk_start_sale(body: KioskSaleIn, request: Request, session: dict = 
                              expected_minor=pos_agent.to_cents(body.amount))
 
 
+class KioskDepositSaleIn(BaseModel):
+    tenant_id: str
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+
+
+@router.get("/tenant-kiosk/terminal")
+async def tenant_kiosk_terminal(tenant: dict = Depends(_deps.get_tenant_session)):
+    terminal = await _kiosk_terminal(tenant["company_id"])
+    return {"available": bool(terminal), "name": terminal["name"] if terminal else None}
+
+
+class TenantSaleIn(BaseModel):
+    invoice_ids: list[str] = Field(min_length=1, max_length=24)
+    amount: float
+
+
+@router.post("/tenant-kiosk/sales")
+async def tenant_kiosk_start_sale(body: TenantSaleIn, request: Request, tenant: dict = Depends(_deps.get_tenant_session)):
+    company_id = tenant["company_id"]
+    terminal = await _kiosk_terminal(company_id)
+    if not terminal:
+        raise HTTPException(409, "Er is geen pinterminal beschikbaar.")
+    actor = {"id": tenant["id"], "name": tenant.get("name") or "Huurderkiosk"}
+    return await _start_sale(company_id, actor, terminal, tenant["id"], body.invoice_ids, request,
+                             expected_minor=pos_agent.to_cents(body.amount))
+
+
+@router.get("/tenant-kiosk/transactions/{transaction_id}")
+async def tenant_kiosk_transaction(transaction_id: str, tenant: dict = Depends(_deps.get_tenant_session)):
+    company_id = tenant["company_id"]
+    result = await _transaction_status(company_id, transaction_id)
+    if result.get("tenant_id") != tenant["id"]:
+        raise HTTPException(404, "Transactie niet gevonden")
+    return result
+
+
+@router.post("/kiosk/deposit-sales")
+async def kiosk_start_deposit_sale(body: KioskDepositSaleIn, request: Request,
+                                   session: dict = Depends(_deps.get_kiosk_session)):
+    company_id = session["company_id"]
+    terminal = await _kiosk_terminal(company_id)
+    if not terminal:
+        raise HTTPException(409, "Er is geen pinterminal beschikbaar.")
+    tenant = await _deps.db.tenants.find_one({"id": body.tenant_id, "company_id": company_id}, {"_id": 0, "deposit_status": 1})
+    if tenant is None:
+        raise HTTPException(404, "Huurder niet gevonden")
+    if tenant.get("deposit_status") == "paid":
+        raise HTTPException(400, "Borg is al betaald")
+    busy = await _deps.db.pos_transactions.find_one({
+        "company_id": company_id, "purpose": "deposit", "tenant_id": body.tenant_id,
+        "$or": [{"status": {"$in": list(OPEN_STATES)}}, {"status": "SUCCESS", "booked": {"$ne": True}}],
+    }, {"_id": 0, "transaction_id": 1})
+    if busy:
+        raise HTTPException(409, "Voor deze borg loopt al een PIN-betaling. Controleer eerst de status; betaal niet opnieuw.")
+    await _ensure_indexes()
+    if not _creds(terminal):
+        raise HTTPException(409, "Koppel eerst de terminal")
+    actor = {"id": session.get("account_id"), "name": session.get("employee_name") or "Kiosk"}
+    tx = {
+        "id": uuid.uuid4().hex, "company_id": company_id, "terminal_id": terminal["id"],
+        "transaction_id": f"srp-{uuid.uuid4().hex[:20]}", "category": "sale", "purpose": "deposit",
+        "amount_minor": pos_agent.to_cents(body.amount), "currency": body.currency, "status": "PENDING",
+        "tenant_id": body.tenant_id, "invoice_ids": [], "created_by": actor["id"], "created_by_name": actor["name"],
+        "booked": False, "created_at": _now(), "updated_at": _now(),
+    }
+    await _deps.db.pos_transactions.insert_one(dict(tx))
+    await _audit(actor, "sale_started", "pending", terminal["id"], tx["transaction_id"], request, company_id=company_id)
+    _spawn(_run_transaction(tx, terminal))
+    return _public_tx(tx)
+
+
 @router.get("/kiosk/transactions/{transaction_id}")
 async def kiosk_transaction(transaction_id: str, session: dict = Depends(_deps.get_kiosk_session)):
     company_id = session["company_id"]
     result = await _transaction_status(company_id, transaction_id)
-    if result.get("booked") and result.get("payment_id"):
-        payment = await _deps.db.payments.find_one({"id": result["payment_id"], "company_id": company_id}, {"_id": 0})
-        result["payment"] = payment
+    if result.get("booked") and result.get("purpose") == "deposit":
+        result["payment"] = result.get("extra") or {"deposit": {"id": result.get("payment_id")}}
+    elif result.get("booked") and result.get("payment_id"):
+        result["payment"] = await _deps.db.payments.find_one({"id": result["payment_id"], "company_id": company_id}, {"_id": 0})
     return result
 
 
@@ -801,6 +884,168 @@ async def bridge_overview(bridge: dict = Depends(_bridge_company)):
         item["invoice_numbers"] = [numbers[i] for i in (row.get("invoice_ids") or []) if numbers.get(i)]
         transactions.append(item)
     return {"terminals": [_public_terminal(t) for t in terminals], "transactions": transactions}
+
+
+async def _bridge_terminal(bridge: dict, terminal_id: Optional[str]) -> dict:
+    query = {"company_id": bridge["company_id"], "client_id": {"$ne": None}, "encrypted_secret": {"$ne": None}}
+    if terminal_id:
+        query["id"] = terminal_id
+    doc = await _deps.db.pos_terminals.find_one(query, {"_id": 0}, sort=[("created_at", 1)])
+    if not doc:
+        raise HTTPException(404, "Geen gekoppelde terminal gevonden")
+    return doc
+
+
+class BridgeSaleIn(BaseModel):
+    terminal_id: Optional[str] = None
+    amount: str
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+    reference: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/bridge/sale")
+async def bridge_sale(body: BridgeSaleIn, request: Request, bridge: dict = Depends(_bridge_company)):
+    """Losse PIN-betaling vanuit de Windows-app (niet aan een factuur gekoppeld; wordt niet automatisch geboekt)."""
+    await _ensure_indexes()
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    raw = body.amount.strip().replace(",", ".")
+    if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", raw) or float(raw) <= 0:
+        raise HTTPException(422, "Bedrag ongeldig. Gebruik bijvoorbeeld 25.00")
+    tx = {
+        "id": uuid.uuid4().hex, "company_id": bridge["company_id"], "terminal_id": terminal["id"],
+        "transaction_id": f"srp-{uuid.uuid4().hex[:20]}", "category": "sale", "amount_minor": pos_agent.to_cents(float(raw)),
+        "currency": body.currency, "status": "PENDING", "tenant_id": None, "invoice_ids": [], "purpose": "bridge",
+        "reason": (body.reference or "").strip() or None, "created_by_name": "POS Bridge",
+        "booked": True, "created_at": _now(), "updated_at": _now(),
+    }
+    await _deps.db.pos_transactions.insert_one(dict(tx))
+    _spawn(_run_transaction(tx, terminal))
+    return _public_tx(tx)
+
+
+@router.get("/bridge/transactions/{transaction_id}")
+async def bridge_transaction(transaction_id: str, bridge: dict = Depends(_bridge_company)):
+    return await _transaction_status(bridge["company_id"], transaction_id)
+
+
+class BridgeAdminTxIn(BaseModel):
+    terminal_id: Optional[str] = None
+    category: Literal["refund", "settle"]
+    amount: Optional[str] = None
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+    original_ref_no: Optional[str] = Field(default=None, max_length=64)
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@router.post("/bridge/admin-tx")
+async def bridge_admin_tx(body: BridgeAdminTxIn, request: Request, bridge: dict = Depends(_bridge_company)):
+    """Terugbetaling of dagafsluiting vanuit de Windows-app (de pc is met de bridge-sleutel van de beheerder gekoppeld)."""
+    await _ensure_indexes()
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    extra: dict[str, Any] = {}
+    amount_minor = 0
+    if body.category == "refund":
+        raw = (body.amount or "").strip().replace(",", ".")
+        if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", raw) or float(raw) <= 0 or not body.original_ref_no:
+            raise HTTPException(422, "Bedrag en originele referentie zijn verplicht")
+        amount_minor = pos_agent.to_cents(float(raw))
+        extra["original_ref_no"] = body.original_ref_no
+    tx = {
+        "id": uuid.uuid4().hex, "company_id": bridge["company_id"], "terminal_id": terminal["id"],
+        "transaction_id": f"srp-{body.category[:3]}-{uuid.uuid4().hex[:16]}", "category": body.category,
+        "amount_minor": amount_minor, "currency": body.currency, "status": "PENDING", "reason": body.reason.strip(),
+        "created_by_name": "POS Bridge", "booked": False, "created_at": _now(), "updated_at": _now(),
+    }
+    await _deps.db.pos_transactions.insert_one(dict(tx))
+    _spawn(_run_transaction(tx, terminal, extra))
+    return _public_tx(tx)
+
+
+@router.get("/bridge/basket/images")
+async def bridge_basket_images(terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "GET", "/basket/images")
+    _agent_failure(code, payload)
+    return payload
+
+
+@router.post("/bridge/basket/images/clear")
+async def bridge_basket_images_clear(terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "POST", "/basket/images/clear", body={})
+    _agent_failure(code, payload)
+    return payload
+
+
+class BridgeQrIn(BaseModel):
+    terminal_id: Optional[str] = None
+    qr_content: str = Field(min_length=1, max_length=2000)
+    title: Optional[str] = Field(default=None, max_length=60)
+    amount: Optional[str] = None
+    currency: Optional[Literal["SRD", "USD", "EUR"]] = None
+    timeout_sec: int = Field(default=180, ge=10, le=900)
+
+
+@router.post("/bridge/qr")
+async def bridge_qr_show(body: BridgeQrIn, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    data = body.model_dump(exclude_none=True, exclude={"terminal_id"})
+    data["qr_content"] = data["qr_content"].strip()
+    if "amount" in data:
+        raw = str(data["amount"]).strip().replace(",", ".")
+        if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", raw):
+            raise HTTPException(422, "Bedrag ongeldig. Gebruik bijvoorbeeld 25.00")
+        data["amount"] = raw
+    qr_id = f"srq-{uuid.uuid4().hex[:20]}"
+    code, payload = await _agent(terminal, "POST", "/qr/show", body={"transaction_id": qr_id, **data})
+    _agent_failure(code, payload)
+    return {"qr_id": qr_id, "terminal_id": terminal["id"], **payload}
+
+
+@router.get("/bridge/qr/{qr_id}")
+async def bridge_qr_status(qr_id: str, terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    if not re.fullmatch(r"[\w-]{4,64}", qr_id):
+        raise HTTPException(400, "Ongeldig QR-id")
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "GET", f"/qr/{qr_id}/status")
+    _agent_failure(code, payload)
+    return payload
+
+
+@router.post("/bridge/qr/{qr_id}/dismiss")
+async def bridge_qr_dismiss(qr_id: str, terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    if not re.fullmatch(r"[\w-]{4,64}", qr_id):
+        raise HTTPException(400, "Ongeldig QR-id")
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "POST", f"/qr/{qr_id}/dismiss", body={"outcome": "CANCELLED"})
+    _agent_failure(code, payload)
+    return payload
+
+
+class BridgeBasketIn(BaseModel):
+    terminal_id: Optional[str] = None
+    basket_id: str = Field(min_length=1, max_length=64)
+    title: Optional[str] = Field(default=None, max_length=60)
+    currency: Literal["SRD", "USD", "EUR"] = "SRD"
+    items: list[dict] = Field(max_length=200)
+    total: str = Field(pattern=r"^-?\d{1,9}(\.\d{1,2})?$")
+    footer: Optional[str] = Field(default=None, max_length=120)
+
+
+@router.post("/bridge/basket")
+async def bridge_basket_show(body: BridgeBasketIn, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, body.terminal_id)
+    code, payload = await _agent(terminal, "POST", "/basket/show", body=body.model_dump(exclude_none=True, exclude={"terminal_id"}))
+    _agent_failure(code, payload)
+    return payload
+
+
+@router.post("/bridge/basket/clear")
+async def bridge_basket_clear(body: BasketClearIn, terminal_id: Optional[str] = None, bridge: dict = Depends(_bridge_company)):
+    terminal = await _bridge_terminal(bridge, terminal_id)
+    code, payload = await _agent(terminal, "POST", "/basket/clear", body={"basket_id": body.basket_id})
+    _agent_failure(code, payload)
+    return payload
 
 
 class BridgeResultIn(BaseModel):
