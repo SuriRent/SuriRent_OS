@@ -1,7 +1,7 @@
 name: Release apps
 
 # Handmatig starten: Actions > Release apps > Run workflow, met een nieuw versienummer (bijv. 1.2.0).
-# Bouwt de Windows-exe's en Android-apps en zet ze in https://github.com/SuriRent/EXE/releases/tag/live,
+# Bouwt de Windows-exe's en Android-apps en zet ze in https://github.com/SuriRent/App/releases/tag/live,
 # waar de apps zelf hun updates vandaan halen.
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
         required: true
 
 env:
-  RELEASE_REPO: SuriRent/EXE
+  RELEASE_REPO: SuriRent/App
   RELEASE_TAG: live
   GH_TOKEN: ${{ secrets.EXE_RELEASE_TOKEN }}
 

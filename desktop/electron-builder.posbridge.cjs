@@ -7,7 +7,7 @@ module.exports = {
   files: ['pos-bridge-main.js', 'pos-bridge-core.js', 'pos-bridge-preload.js', 'pos-bridge.html', 'pos-bridge.js', 'qrcode-vendor.js', 'assets/pos-bridge-logo.png', 'assets/pos-bridge.ico', 'assets/pax-a920.png', 'auto-update.js', 'package.json'],
   extraResources: [{ from: 'assets/pos-bridge.ico', to: 'pos-bridge.ico' }],
   extraFiles: [],
-  publish: { provider: 'generic', url: 'https://github.com/SuriRent/EXE/releases/download/live', channel: 'posbridge' },
+  publish: { provider: 'generic', url: 'https://github.com/SuriRent/App/releases/download/live', channel: 'posbridge' },
   win: { icon: 'assets/pos-bridge.ico', target: 'nsis' },
   nsis: {
     oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,

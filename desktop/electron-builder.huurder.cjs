@@ -9,7 +9,7 @@ module.exports = {
     'navigation.js', 'auto-update.js', 'navigation-recovery.js', 'package.json',
   ],
   extraResources: [{ from: 'assets/tenant.ico', to: 'tenant.ico' }],
-  publish: { provider: 'generic', url: 'https://github.com/SuriRent/EXE/releases/download/live', channel: 'huurder' },
+  publish: { provider: 'generic', url: 'https://github.com/SuriRent/App/releases/download/live', channel: 'huurder' },
   win: { icon: 'assets/tenant.ico', target: 'nsis' },
   nsis: {
     oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,

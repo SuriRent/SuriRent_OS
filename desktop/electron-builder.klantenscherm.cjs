@@ -9,7 +9,7 @@ module.exports = {
     'navigation.js', 'auto-update.js', 'navigation-recovery.js', 'package.json',
   ],
   extraResources: [{ from: 'assets/customer-display.ico', to: 'customer-display.ico' }],
-  publish: { provider: 'generic', url: 'https://github.com/SuriRent/EXE/releases/download/live', channel: 'klantenscherm' },
+  publish: { provider: 'generic', url: 'https://github.com/SuriRent/App/releases/download/live', channel: 'klantenscherm' },
   win: { icon: 'assets/customer-display.ico', target: 'nsis' },
   nsis: {
     oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,

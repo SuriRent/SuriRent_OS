@@ -29,7 +29,7 @@
     "electron-builder": "26.18.0"
   },
   "build": {
-    "publish": { "provider": "generic", "url": "https://github.com/SuriRent/EXE/releases/download/live", "channel": "desktop" },
+    "publish": { "provider": "generic", "url": "https://github.com/SuriRent/App/releases/download/live", "channel": "desktop" },
     "appId": "sr.surirent.desktop",
     "productName": "SuriRent",
     "directories": {
