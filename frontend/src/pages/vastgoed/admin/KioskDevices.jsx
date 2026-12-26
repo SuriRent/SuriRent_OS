@@ -3,7 +3,7 @@ import { Loader2, Printer, Pencil, Trash2 } from 'lucide-react';
 import { api, formatError } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 
-const MODEL_NL = { 'kt-v520': 'KT-V520', 'suntek-sm6': 'SUNTEK SM6', 'escpos-net': 'ESC/POS (netwerk)', 'escpos-usb': 'ESC/POS (USB)', bluetooth: 'Bluetooth printer' };
+const MODEL_NL = { 'kt-v520': 'KT-V520', 'suntek-sm1': 'SUNTEK SM1', 'suntek-sm6': 'SUNTEK SM6', 'escpos-net': 'ESC/POS (netwerk)', 'escpos-usb': 'ESC/POS (USB)', bluetooth: 'Bluetooth printer' };
 
 function PrinterList() {
   const [list, setList] = useState(null);

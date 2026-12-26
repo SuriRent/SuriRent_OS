@@ -16003,7 +16003,7 @@ def _primary_conn(pid_: str):
 _APP_FRESH_S = 70
 
 
-_PRINTER_MODELS = ("kt-v520", "suntek-sm6", "escpos-net", "escpos-usb", "bluetooth")
+_PRINTER_MODELS = ("kt-v520", "suntek-sm1", "suntek-sm6", "escpos-net", "escpos-usb", "bluetooth")
 
 
 async def _kiosk_ws_printer(ws: WebSocket, prn: dict, service: bool = False):
