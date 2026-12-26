@@ -15921,9 +15921,12 @@ async def _online_printers(cid: str, *, include_wifi: bool = False) -> list:
     docs = await db.kiosk_printers.find(
         {"company_id": cid, "revoked": {"$ne": True}, "last_seen": {"$gt": time.time() - _PRESENCE_TTL_S},
          **({} if include_wifi else {"kind": {"$ne": "wifi"}})},
-        {"_id": 0, "id": 1, "name": 1, "last_seen": 1, "paper": 1, "kind": 1},
-    ).sort("last_seen", -1).to_list(50)
+        {"_id": 0, "id": 1, "name": 1, "last_seen": 1, "paper": 1, "kind": 1, "is_default": 1},
+    ).to_list(50)
+    # Vaste volgorde: standaardprinter eerst, daarna op naam (niet op laatste ping, die wisselt telkens).
+    docs.sort(key=lambda d: (not d.get("is_default"), (d.get("name") or "").lower(), d["id"]))
     return [{"id": d["id"], "name": d["name"], "paper": d.get("paper") or "ok",
+             **({"default": True} if d.get("is_default") else {}),
              **({"kind": "wifi"} if d.get("kind") == "wifi" else {})} for d in docs]
 
 
@@ -16158,9 +16161,10 @@ async def kiosk_wifi_printer_register(body: PrinterRegisterIn, response: Respons
 async def kiosk_printers_list(user=Depends(require_role("admin", "superadmin"))):
     cid = company_id_of(user)
     docs = await db.kiosk_printers.find({"company_id": cid, "revoked": {"$ne": True}},
-                                        {"_id": 0, "id": 1, "name": 1, "created_at": 1, "last_seen": 1, "kiosk_ids": 1, "model": 1}).sort("created_at", 1).to_list(100)
+                                        {"_id": 0, "id": 1, "name": 1, "created_at": 1, "last_seen": 1,                                         "kiosk_ids": 1, "model": 1, "is_default": 1}).sort("created_at", 1).to_list(100)
     now = time.time()
     return [{"id": d["id"], "name": d["name"], "created_at": d["created_at"], "kiosk_ids": d.get("kiosk_ids") or [],
+                                                     "is_default": bool(d.get("is_default")),
              "model": d.get("model") or "kt-v520",
              "online": (d.get("last_seen") or 0) > now - _PRESENCE_TTL_S} for d in docs]
 
@@ -16174,6 +16178,23 @@ async def kiosk_printer_rename(printer_id: str, body: PrinterRegisterIn, user=De
     if not res.matched_count:
         raise HTTPException(status_code=404, detail="Printer niet gevonden")
     await _kb_publish(_kiosk_admin_channel(company_id_of(user)), {"type": "presence_changed"})
+    return {"ok": True}
+
+
+class PrinterDefaultIn(BaseModel):
+    default: bool = True
+
+
+@api.post("/settings/kiosk-printers/{printer_id}/default")
+async def kiosk_printer_set_default(printer_id: str, body: PrinterDefaultIn, user=Depends(require_role("admin", "superadmin"))):
+    cid = company_id_of(user)
+    prn = await db.kiosk_printers.find_one({"id": printer_id, "company_id": cid, "revoked": {"$ne": True}}, {"_id": 0, "id": 1})
+    if not prn:
+        raise HTTPException(status_code=404, detail="Printer niet gevonden")
+    await db.kiosk_printers.update_many({"company_id": cid}, {"$set": {"is_default": False}})
+    if body.default:
+        await db.kiosk_printers.update_one({"id": printer_id, "company_id": cid}, {"$set": {"is_default": True}})
+    await _kb_publish(_kiosk_admin_channel(cid), {"type": "presence_changed"})
     return {"ok": True}
 
 
