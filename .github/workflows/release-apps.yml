@@ -85,4 +85,8 @@ jobs:
           cp app/build/outputs/apk/customerDisplay/release/app-customerDisplay-release.apk SuriRent-Klantenscherm.apk
           gh release view $RELEASE_TAG -R $RELEASE_REPO >/dev/null 2>&1 || \
             gh release create $RELEASE_TAG -R $RELEASE_REPO -t "Nieuwste versies" -n "Automatische updates halen hun bestanden hier vandaan."
-          gh release upload $RELEASE_TAG SuriRent-Huurder.apk SuriRent-Klantenscherm.apk -R $RELEASE_REPO --clobber
+          CODE=$(cat "$RUNNER_TEMP/code")
+          BASE="https://github.com/$RELEASE_REPO/releases/download/$RELEASE_TAG"
+          echo "{\"versionCode\":$CODE,\"versionName\":\"${{ inputs.version }}\",\"apk\":\"$BASE/SuriRent-Huurder.apk\"}" > huurder-update.json
+          echo "{\"versionCode\":$CODE,\"versionName\":\"${{ inputs.version }}\",\"apk\":\"$BASE/SuriRent-Klantenscherm.apk\"}" > klantenscherm-update.json
+          gh release upload $RELEASE_TAG SuriRent-Huurder.apk SuriRent-Klantenscherm.apk huurder-update.json klantenscherm-update.json -R $RELEASE_REPO --clobber

@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private PermissionRequest cameraRequest;
     private ValueCallback<Uri[]> fileRequest;
     private boolean showingError;
+    private AppUpdater updater;
 
     @Override
     public void onCreate(Bundle state) {
@@ -238,6 +239,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (mainView != null) mainView.onResume();
+        if (updater == null) updater = new AppUpdater(this, getString(R.string.update_url));
+        updater.checkIfDue();
         if (popupView != null) popupView.onResume();
         if (nfc != null && nfc.isEnabled()) {
             nfc.enableReaderMode(this, tag -> {
