@@ -6,9 +6,10 @@ module.exports = {
   extraMetadata: { name: 'surirent-tenant-desktop', main: 'tenant-main.js', version: '1.0.0' },
   files: [
     'tenant-main.js', 'kiosk-main.js', 'tenant-lock.js', 'tenant-navigation.js',
-    'navigation.js', 'navigation-recovery.js', 'package.json',
+    'navigation.js', 'auto-update.js', 'navigation-recovery.js', 'package.json',
   ],
   extraResources: [{ from: 'assets/tenant.ico', to: 'tenant.ico' }],
+  publish: { provider: 'generic', url: 'https://github.com/SuriRent/EXE/releases/download/live', channel: 'huurder' },
   win: { icon: 'assets/tenant.ico', target: 'nsis' },
   nsis: {
     oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,

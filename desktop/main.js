@@ -201,6 +201,7 @@ app.on('before-quit', () => {
 });
 
 if (hasInstanceLock) app.whenReady().then(() => {
+  require('./auto-update').startAutoUpdate();
   const iconPath = app.isPackaged
     ? path.join(process.resourcesPath, 'surirent.ico')
     : path.join(__dirname, 'assets', 'surirent.ico');

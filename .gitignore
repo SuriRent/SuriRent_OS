@@ -27,3 +27,6 @@ __pycache__/
 *.err
 desktop/assets/*.jpeg
 desktop/firebase.config.env
+desktop/dist/
+desktop/dist-huurder/
+desktop/dist-klantenscherm/

@@ -21,13 +21,15 @@
     "build:klantenscherm": "python assets/create-installer-art.py --customer-display && electron-builder --config electron-builder.klantenscherm.cjs --win nsis --x64 --publish never"
   },
   "dependencies": {
-    "@eneris/push-receiver": "4.4.0"
+    "@eneris/push-receiver": "4.4.0",
+    "electron-updater": "6.6.2"
   },
   "devDependencies": {
     "electron": "45.6.2",
     "electron-builder": "26.18.0"
   },
   "build": {
+    "publish": { "provider": "generic", "url": "https://github.com/SuriRent/EXE/releases/download/live", "channel": "desktop" },
     "appId": "sr.surirent.desktop",
     "productName": "SuriRent",
     "directories": {
@@ -35,6 +37,7 @@
     },
     "files": [
       "main.js",
+      "auto-update.js",
       "wifi-printer-helper.js",
       "bluetooth-printer.js",
       "bluetooth-dialog.html",
