@@ -78,7 +78,13 @@ jobs:
           echo "SURIRENT_ANDROID_KEYSTORE=$RUNNER_TEMP/surirent-tenant.jks" >> "$GITHUB_ENV"
           echo "SURIRENT_ANDROID_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_ENV"
       - run: chmod +x gradlew
-      - run: ./gradlew assembleTenantRelease assembleCustomerDisplayRelease -q -x lint --no-daemon
+      - name: Bouwen
+        run: |
+          V="${{ inputs.version }}"
+          IFS=. read MA MI PA <<< "$V"
+          CODE=$((MA*10000 + MI*100 + PA))
+          ./gradlew assembleTenantRelease assembleCustomerDisplayRelease -q -x lint --no-daemon -PappVersionCode=$CODE -PappVersionName=$V
+          echo "$CODE" > "$RUNNER_TEMP/code"
       - name: Uploaden naar release
         run: |
           cp app/build/outputs/apk/tenant/release/app-tenant-release.apk SuriRent-Huurder.apk
