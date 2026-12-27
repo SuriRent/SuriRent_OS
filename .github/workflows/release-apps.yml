@@ -60,6 +60,13 @@ jobs:
               [ -f "$f" ] && gh release upload $RELEASE_TAG "$f" -R $RELEASE_REPO --clobber
             done
           done
+      - name: Oude versies opruimen
+        shell: bash
+        run: |
+          gh release view $RELEASE_TAG -R $RELEASE_REPO --json assets -q '.assets[].name' \
+            | grep -E -- '-Setup-.*\.exe(\.blockmap)?$' \
+            | grep -v -F -- "-${{ inputs.version }}-" \
+            | while read -r n; do gh release delete-asset $RELEASE_TAG "$n" -R $RELEASE_REPO -y; done || true
 
   android:
     runs-on: ubuntu-latest
