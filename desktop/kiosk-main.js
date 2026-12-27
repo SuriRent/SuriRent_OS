@@ -149,6 +149,7 @@ function startKiosk({ name, appId, startUrl, iconName }) {
   app.on('window-all-closed', () => app.quit());
 
   if (hasInstanceLock) app.whenReady().then(() => {
+    require('./auto-update').startAutoUpdate();
     const iconPath = app.isPackaged ? path.join(process.resourcesPath, iconName) : path.join(__dirname, 'assets', iconName);
     icon = nativeImage.createFromPath(iconPath);
     if (icon.isEmpty()) throw new Error(`Het icoon van ${name} kon niet worden geladen.`);

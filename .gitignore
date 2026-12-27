@@ -18,3 +18,15 @@ android/local.properties
 *.keystore
 
 desktop/dist-posbridge/
+
+# Python / lokale rommel
+__pycache__/
+*.pyc
+.venv/
+*.log
+*.err
+desktop/assets/*.jpeg
+desktop/firebase.config.env
+desktop/dist/
+desktop/dist-huurder/
+desktop/dist-klantenscherm/
