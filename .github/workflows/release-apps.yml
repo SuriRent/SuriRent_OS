@@ -1,0 +1,92 @@
+name: Release apps
+
+# Handmatig starten: Actions > Release apps > Run workflow, met een nieuw versienummer (bijv. 1.2.0).
+# Bouwt de Windows-exe's en Android-apps en zet ze in https://github.com/SuriRent/App/releases/tag/live,
+# waar de apps zelf hun updates vandaan halen.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Nieuw versienummer (hoger dan het vorige, bijv. 1.2.0)
+        required: true
+
+env:
+  RELEASE_REPO: SuriRent/App
+  RELEASE_TAG: live
+  GH_TOKEN: ${{ secrets.EXE_RELEASE_TOKEN }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow
+      - name: Firebase-configuratie
+        shell: bash
+        run: |
+          {
+            echo "FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }}"
+            echo "FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }}"
+            echo "FIREBASE_APP_ID=${{ secrets.FIREBASE_APP_ID }}"
+            echo "FIREBASE_SENDER_ID=${{ secrets.FIREBASE_SENDER_ID }}"
+            echo "FIREBASE_VAPID_KEY=${{ secrets.FIREBASE_VAPID_KEY }}"
+          } > firebase.config.env
+      - run: npm ci
+      - name: Bouwen
+        shell: bash
+        run: |
+          V="${{ inputs.version }}"
+          npm run build:windows -- -c.extraMetadata.version=$V
+          npm run build:huurder -- -c.extraMetadata.version=$V
+          npm run build:klantenscherm -- -c.extraMetadata.version=$V
+          npm run build:posbridge -- -c.extraMetadata.version=$V
+      - name: Uploaden naar release
+        shell: bash
+        run: |
+          gh release view $RELEASE_TAG -R $RELEASE_REPO >/dev/null 2>&1 || \
+            gh release create $RELEASE_TAG -R $RELEASE_REPO -t "Nieuwste versies" -n "Automatische updates halen hun bestanden hier vandaan."
+          for d in dist dist-huurder dist-klantenscherm dist-posbridge; do
+            for f in $d/*-Setup-*.exe $d/*.blockmap $d/*.yml; do
+              case "$f" in *__uninstaller*|*builder-*) continue;; esac
+              [ -f "$f" ] && gh release upload $RELEASE_TAG "$f" -R $RELEASE_REPO --clobber
+            done
+          done
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Sleutel
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/surirent-tenant.jks"
+          echo "SURIRENT_ANDROID_KEYSTORE=$RUNNER_TEMP/surirent-tenant.jks" >> "$GITHUB_ENV"
+          echo "SURIRENT_ANDROID_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+      - run: chmod +x gradlew
+      - run: ./gradlew assembleTenantRelease assembleCustomerDisplayRelease -q -x lint --no-daemon
+      - name: Uploaden naar release
+        run: |
+          cp app/build/outputs/apk/tenant/release/app-tenant-release.apk SuriRent-Huurder.apk
+          cp app/build/outputs/apk/customerDisplay/release/app-customerDisplay-release.apk SuriRent-Klantenscherm.apk
+          gh release view $RELEASE_TAG -R $RELEASE_REPO >/dev/null 2>&1 || \
+            gh release create $RELEASE_TAG -R $RELEASE_REPO -t "Nieuwste versies" -n "Automatische updates halen hun bestanden hier vandaan."
+          CODE=$(cat "$RUNNER_TEMP/code")
+          BASE="https://github.com/$RELEASE_REPO/releases/download/$RELEASE_TAG"
+          echo "{\"versionCode\":$CODE,\"versionName\":\"${{ inputs.version }}\",\"apk\":\"$BASE/SuriRent-Huurder.apk\"}" > huurder-update.json
+          echo "{\"versionCode\":$CODE,\"versionName\":\"${{ inputs.version }}\",\"apk\":\"$BASE/SuriRent-Klantenscherm.apk\"}" > klantenscherm-update.json
+          gh release upload $RELEASE_TAG SuriRent-Huurder.apk SuriRent-Klantenscherm.apk huurder-update.json klantenscherm-update.json -R $RELEASE_REPO --clobber

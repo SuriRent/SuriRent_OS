@@ -83,6 +83,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', showWindow);
   app.whenReady().then(() => {
+    require('./auto-update').startAutoUpdate();
     createWindow();
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'pos-bridge.ico')));
     tray.setContextMenu(Menu.buildFromTemplate([

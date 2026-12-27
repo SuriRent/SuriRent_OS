@@ -6,9 +6,10 @@ module.exports = {
   extraMetadata: { name: 'surirent-customer-display-desktop', main: 'customer-display-main.js', version: '1.0.0' },
   files: [
     'customer-display-main.js', 'kiosk-main.js', 'tenant-lock.js', 'tenant-navigation.js',
-    'navigation.js', 'navigation-recovery.js', 'package.json',
+    'navigation.js', 'auto-update.js', 'navigation-recovery.js', 'package.json',
   ],
   extraResources: [{ from: 'assets/customer-display.ico', to: 'customer-display.ico' }],
+  publish: { provider: 'generic', url: 'https://github.com/SuriRent/App/releases/download/live', channel: 'klantenscherm' },
   win: { icon: 'assets/customer-display.ico', target: 'nsis' },
   nsis: {
     oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,
