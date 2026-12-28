@@ -70,7 +70,7 @@
       "target": "nsis"
     },
     "nsis": {
-      "oneClick": false,
+      "oneClick": false, "runAfterFinish": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,

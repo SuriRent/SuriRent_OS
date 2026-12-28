@@ -12,7 +12,7 @@ module.exports = {
   publish: { provider: 'generic', url: 'https://github.com/SuriRent/App/releases/download/live', channel: 'klantenscherm' },
   win: { icon: 'assets/customer-display.ico', target: 'nsis' },
   nsis: {
-    oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,
+    oneClick: false, runAfterFinish: false, perMachine: false, allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true, createStartMenuShortcut: true, installerLanguages: ['nl_NL'],
     installerSidebar: 'assets/customer-display-installer-sidebar.bmp',
     installerHeader: 'assets/customer-display-installer-header.bmp',
