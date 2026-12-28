@@ -1,0 +1,47 @@
+# Draait één keer na de Windows-installatie (via autounattend.xml).
+$ErrorActionPreference = 'Continue'
+$base = 'https://github.com/SuriRent/App/releases/download/live'
+$log = 'C:\SuriRent\install.log'
+function Log($m) { "$(Get-Date -Format s) $m" | Add-Content $log }
+
+# Wacht op internet
+for ($i = 0; $i -lt 60; $i++) {
+  try { Invoke-WebRequest "$base/launcher.yml" -UseBasicParsing -TimeoutSec 10 | Out-Null; break } catch { Start-Sleep 5 }
+}
+
+$ver = ((Invoke-WebRequest "$base/launcher.yml" -UseBasicParsing).Content -split "`n" | Where-Object { $_ -match '^version:' }) -replace 'version:\s*', '' | ForEach-Object { $_.Trim() }
+$files = @(
+  "SuriRent-Launcher-Setup-$ver-x64.exe"
+)
+foreach ($app in 'desktop', 'huurder', 'klantenscherm', 'posbridge') {
+  $v = ((Invoke-WebRequest "$base/$app.yml" -UseBasicParsing).Content -split "`n" | Where-Object { $_ -match '^version:' }) -replace 'version:\s*', '' | ForEach-Object { $_.Trim() }
+  $name = @{ desktop = 'SuriRent'; huurder = 'SuriRent-Huurder'; klantenscherm = 'SuriRent-Klantenscherm'; posbridge = 'SuriRent-POS-Bridge' }[$app]
+  $files += "$name-Setup-$v-x64.exe"
+}
+
+foreach ($f in $files) {
+  $dest = Join-Path $env:TEMP $f
+  try {
+    Invoke-WebRequest "$base/$f" -OutFile $dest -UseBasicParsing
+    $p = Start-Process $dest -ArgumentList '/S' -Wait -PassThru
+    Log "$f exit $($p.ExitCode)"
+  } catch { Log "$f FOUT: $_" }
+}
+
+# Launcher als shell voor dit account (vervangt Verkenner/bureaublad)
+$launcher = Join-Path $env:LOCALAPPDATA 'Programs\SuriRent Launcher\SuriRentLauncher.exe'
+if (Test-Path $launcher) {
+  $key = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
+  New-Item -Path $key -Force | Out-Null
+  Set-ItemProperty -Path $key -Name Shell -Value "`"$launcher`""
+  Log "Shell ingesteld: $launcher"
+} else { Log "Launcher niet gevonden: $launcher" }
+
+# Geen herstart-onderbrekingen door Windows Update overdag
+$wu = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+New-Item -Path $wu -Force | Out-Null
+Set-ItemProperty $wu -Name ActiveHoursStart -Value 6 -Type DWord
+Set-ItemProperty $wu -Name ActiveHoursEnd -Value 23 -Type DWord
+
+Log 'Klaar, herstart'
+Restart-Computer -Force
