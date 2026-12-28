@@ -12,7 +12,7 @@ module.exports = {
   publish: { provider: 'generic', url: 'https://github.com/SuriRent/App/releases/download/live', channel: 'huurder' },
   win: { icon: 'assets/tenant.ico', target: 'nsis' },
   nsis: {
-    oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,
+    oneClick: false, runAfterFinish: false, perMachine: false, allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true, createStartMenuShortcut: true, installerLanguages: ['nl_NL'],
     installerSidebar: 'assets/tenant-installer-sidebar.bmp',
     installerHeader: 'assets/tenant-installer-header.bmp',

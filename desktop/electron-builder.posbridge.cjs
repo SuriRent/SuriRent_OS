@@ -15,7 +15,7 @@ module.exports = {
     installerSidebar: 'assets/pos-bridge-installer-sidebar.bmp',
     installerIcon: 'assets/pos-bridge.ico', uninstallerIcon: 'assets/pos-bridge.ico', installerHeaderIcon: 'assets/pos-bridge.ico',
     installerHeader: 'assets/pos-bridge-installer-header.bmp',
-    runAfterFinish: true,
+    runAfterFinish: false,
     artifactName: 'SuriRent-POS-Bridge-Setup-${version}-${arch}.${ext}',
   },
 };
