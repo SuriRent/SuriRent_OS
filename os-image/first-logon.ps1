@@ -4,9 +4,27 @@ $base = 'https://github.com/SuriRent/App/releases/download/live'
 $log = 'C:\SuriRent\install.log'
 function Log($m) { "$(Get-Date -Format s) $m" | Add-Content $log }
 
+# SuriRent-voortgangsscherm (volledig scherm, bovenop alles)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$form = New-Object Windows.Forms.Form
+$form.FormBorderStyle = 'None'; $form.WindowState = 'Maximized'; $form.TopMost = $true
+$form.BackColor = [Drawing.Color]::FromArgb(255, 245, 235)
+if (Test-Path 'C:\SuriRent\background.jpg') {
+  $form.BackgroundImage = [Drawing.Image]::FromFile('C:\SuriRent\background.jpg'); $form.BackgroundImageLayout = 'Stretch'
+}
+$status = New-Object Windows.Forms.Label
+$status.AutoSize = $false; $status.TextAlign = 'MiddleCenter'; $status.BackColor = [Drawing.Color]::Transparent
+$status.ForeColor = [Drawing.Color]::FromArgb(43, 51, 74); $status.Font = New-Object Drawing.Font 'Segoe UI', 20
+$status.Dock = 'Bottom'; $status.Height = 220
+$form.Controls.Add($status)
+$form.Show()
+function Step($text) { Log $text; $status.Text = $text; [Windows.Forms.Application]::DoEvents() }
+function Wait-Process-Ui($p) { while (-not $p.HasExited) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200 } }
+
+Step 'SuriRent wordt voorbereid. Een moment geduld...'
 # Wacht op internet
 for ($i = 0; $i -lt 60; $i++) {
-  try { Invoke-WebRequest "$base/launcher.yml" -UseBasicParsing -TimeoutSec 10 | Out-Null; break } catch { Start-Sleep 5 }
+  try { Invoke-WebRequest "$base/launcher.yml" -UseBasicParsing -TimeoutSec 10 | Out-Null; break } catch { Step 'Wachten op internetverbinding...'; Start-Sleep 5 }
 }
 
 $ver = ((Invoke-WebRequest "$base/launcher.yml" -UseBasicParsing).Content -split "`n" | Where-Object { $_ -match '^version:' }) -replace 'version:\s*', '' | ForEach-Object { $_.Trim() }
@@ -22,11 +40,15 @@ foreach ($app in 'desktop', 'huurder', 'klantenscherm', 'posbridge') {
 foreach ($f in $files) {
   $dest = Join-Path $env:TEMP $f
   try {
+    Step "Downloaden: $f"
     Invoke-WebRequest "$base/$f" -OutFile $dest -UseBasicParsing
-    $p = Start-Process $dest -ArgumentList '/S' -Wait -PassThru
+    Step "Installeren: $f"
+    $p = Start-Process $dest -ArgumentList '/S' -PassThru
+    Wait-Process-Ui $p
     Log "$f exit $($p.ExitCode)"
   } catch { Log "$f FOUT: $_" }
 }
+Step 'Bijna klaar. Het apparaat herstart zo...'
 
 # Launcher als shell voor dit account (vervangt Verkenner/bureaublad)
 $launcher = Join-Path $env:LOCALAPPDATA 'Programs\SuriRent Launcher\SuriRentLauncher.exe'
