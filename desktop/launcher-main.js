@@ -1,0 +1,231 @@
+const { app, BrowserWindow, ipcMain, net, shell } = require('electron');
+const { spawn, execFile } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { BASE_URL, APPS, parseUpdateYml, matchInstalled, appStatus } = require('./launcher-core');
+const { startAutoUpdate } = require('./auto-update');
+
+const DEFAULT_PIN = '0000';
+let mainWindow = null;
+let busy = false;
+let latestVersions = {};
+let online = false;
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+const configFile = () => path.join(app.getPath('userData'), 'launcher-config.json');
+const hashPin = (pin) => crypto.createHash('sha256').update(String(pin)).digest('hex');
+
+function readConfig() {
+  try {
+    return { autoStart: '', startWithWindows: false, pinHash: hashPin(DEFAULT_PIN), ...JSON.parse(fs.readFileSync(configFile(), 'utf8')) };
+  } catch (_error) {
+    return { autoStart: '', startWithWindows: false, pinHash: hashPin(DEFAULT_PIN) };
+  }
+}
+
+function writeConfig(config) {
+  fs.mkdirSync(path.dirname(configFile()), { recursive: true });
+  fs.writeFileSync(configFile(), JSON.stringify(config, null, 2));
+}
+
+const pinOk = (pin) => hashPin(pin) === readConfig().pinHash;
+
+function readInstalled() {
+  const script = "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.DisplayIcon } | Select-Object DisplayName,DisplayVersion,DisplayIcon | ConvertTo-Json -Compress";
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000 }, (error, stdout) => {
+      if (error || !stdout.trim()) return resolve({});
+      try { resolve(matchInstalled(JSON.parse(stdout))); } catch (_e) { resolve({}); }
+    });
+  });
+}
+
+async function fetchText(url) {
+  const response = await net.fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.text();
+}
+
+async function refreshLatest() {
+  const results = await Promise.all(APPS.map(async (item) => {
+    try { return [item.id, parseUpdateYml(await fetchText(`${BASE_URL}/${item.channel}.yml?t=${Date.now()}`))]; } catch (_e) { return [item.id, null]; }
+  }));
+  latestVersions = Object.fromEntries(results.filter(([, value]) => value && value.version));
+  online = results.some(([, value]) => value);
+  if (!online) {
+    try { online = net.isOnline(); } catch (_e) { online = false; }
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('launcher:changed');
+}
+
+async function buildState() {
+  const installed = await readInstalled();
+  return {
+    online,
+    version: app.getVersion(),
+    busy,
+    config: { autoStart: readConfig().autoStart },
+    apps: APPS.map((item) => {
+      const latest = latestVersions[item.id];
+      return {
+        id: item.id,
+        name: item.name,
+        iconUrl: 'file:///' + path.join(__dirname, 'assets', item.icon).replace(/\\/g, '/'),
+        installedVersion: installed[item.id] ? installed[item.id].version : '',
+        latestVersion: latest ? latest.version : '',
+        status: appStatus(installed[item.id], latest && latest.version),
+      };
+    }),
+  };
+}
+
+function sendProgress(id, text, percent) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('launcher:progress', { id, text, percent });
+}
+
+async function download(url, target, id) {
+  const response = await net.fetch(url, { cache: 'no-store' });
+  if (!response.ok || !response.body) throw new Error('Download mislukt (HTTP ' + response.status + ')');
+  const total = Number(response.headers.get('content-length')) || 0;
+  const out = fs.createWriteStream(target);
+  let received = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      if (!out.write(Buffer.from(value))) await new Promise((resolve) => out.once('drain', resolve));
+      if (total) sendProgress(id, 'Downloaden...', Math.round((received / total) * 100));
+    }
+  } finally {
+    await new Promise((resolve) => out.end(resolve));
+  }
+}
+
+function runInstaller(file) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, ['/S'], { windowsHide: true });
+    child.once('error', reject);
+    child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error('Installatie mislukt (code ' + code + ')'))));
+  });
+}
+
+async function install(item) {
+  const latest = latestVersions[item.id];
+  if (!latest || !latest.path) throw new Error('Geen verbinding met de downloadserver.');
+  const target = path.join(os.tmpdir(), latest.path);
+  sendProgress(item.id, 'Downloaden...', 0);
+  await download(`${BASE_URL}/${encodeURIComponent(latest.path)}`, target, item.id);
+  sendProgress(item.id, 'Installeren...', 100);
+  try { await runInstaller(target); } finally { fs.rm(target, { force: true }, () => {}); }
+}
+
+async function launch(item) {
+  const installed = (await readInstalled())[item.id];
+  if (!installed) throw new Error('Niet geinstalleerd.');
+  const exe = installed.exePath;
+  if (!fs.existsSync(exe)) throw new Error('Programma niet gevonden: ' + exe);
+  spawn(exe, [], { detached: true, stdio: 'ignore', cwd: path.dirname(exe) }).unref();
+}
+
+async function withBusy(task) {
+  if (busy) return { ok: false, error: 'Er is al een taak bezig.' };
+  busy = true;
+  try {
+    await task();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  } finally {
+    busy = false;
+    sendProgress('', '', 0);
+  }
+}
+
+ipcMain.handle('launcher:state', async () => buildState());
+
+ipcMain.handle('launcher:open', (_event, id) => withBusy(async () => {
+  const item = APPS.find((entry) => entry.id === id);
+  if (!item) throw new Error('Onbekende app.');
+  const installed = (await readInstalled())[id];
+  if (!installed) await install(item);
+  await launch(item);
+}));
+
+ipcMain.handle('launcher:update-all', () => withBusy(async () => {
+  await refreshLatest();
+  const installed = await readInstalled();
+  for (const item of APPS) {
+    if (appStatus(installed[item.id], latestVersions[item.id] && latestVersions[item.id].version) === 'update') await install(item);
+  }
+}));
+
+ipcMain.handle('launcher:get-settings', (_event, pin) => {
+  if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
+  const config = readConfig();
+  return { ok: true, settings: { autoStart: config.autoStart, startWithWindows: config.startWithWindows } };
+});
+
+ipcMain.handle('launcher:save-settings', (_event, { pin, settings }) => {
+  if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
+  const config = readConfig();
+  config.autoStart = APPS.some((item) => item.id === settings.autoStart) ? settings.autoStart : '';
+  config.startWithWindows = Boolean(settings.startWithWindows);
+  if (settings.newPin) {
+    if (!/^\d{4,8}$/.test(settings.newPin)) return { ok: false, error: 'De pincode moet 4 tot 8 cijfers zijn.' };
+    config.pinHash = hashPin(settings.newPin);
+  }
+  writeConfig(config);
+  app.setLoginItemSettings({ openAtLogin: config.startWithWindows });
+  return { ok: true };
+});
+
+ipcMain.handle('launcher:quit', (_event, pin) => {
+  if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
+  app.exit(0);
+  return { ok: true };
+});
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    fullscreen: true,
+    backgroundColor: '#ff7a1a',
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, 'assets', 'surirent.ico'),
+    webPreferences: { preload: path.join(__dirname, 'launcher-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  mainWindow.removeMenu();
+  mainWindow.loadFile(path.join(__dirname, 'launcher.html'));
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
+app.whenReady().then(async () => {
+  createWindow();
+  startAutoUpdate();
+  await refreshLatest();
+  setInterval(() => { if (!busy) refreshLatest(); }, 10 * 60 * 1000).unref();
+  const autoStart = APPS.find((item) => item.id === readConfig().autoStart);
+  if (autoStart) {
+    const installed = (await readInstalled())[autoStart.id];
+    if (installed) launch(autoStart).catch(() => {});
+  }
+});
+
+app.on('window-all-closed', () => app.quit());

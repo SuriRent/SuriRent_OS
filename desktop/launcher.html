@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>SuriRent Launcher</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: 'Segoe UI', Arial, sans-serif; color: #1c2434; user-select: none; overflow: hidden; }
+  body { background: radial-gradient(circle at 20% 10%, #fff 0%, #fff4e8 45%, #ffd2a8 100%); display: flex; flex-direction: column; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; padding: 3vh 4vw 0; }
+  .brand { display: flex; align-items: center; gap: 1.5vw; }
+  .brand img { width: 7vw; min-width: 64px; border-radius: 18px; }
+  .brand h1 { margin: 0; font-size: clamp(32px, 5vw, 72px); color: #1f2b46; line-height: 1; }
+  .brand h1 span { color: #ff6a00; }
+  .brand p { margin: 0.6vh 0 0; font-size: clamp(14px, 1.6vw, 24px); font-style: italic; color: #333; }
+  .status { background: #fff; border-radius: 18px; padding: 1.2vh 1.6vw; box-shadow: 0 6px 20px rgba(0,0,0,.12); text-align: right; font-size: clamp(14px, 1.5vw, 22px); }
+  .status b { display: block; font-size: clamp(18px, 2vw, 30px); }
+  .online { color: #1a9b3c; } .offline { color: #c62828; }
+  .tiles { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2vw; padding: 4vh 4vw 2vh; align-items: center; }
+  .tile { position: relative; background: #fff; border: 3px solid #ff8a2a; border-radius: 28px; aspect-ratio: 1 / 0.9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5vh; cursor: pointer; box-shadow: 0 8px 22px rgba(255,106,0,.2); transition: transform .12s; font: inherit; color: inherit; padding: 1vh; }
+  .tile:active { transform: scale(.97); }
+  .tile img { width: 38%; max-height: 50%; object-fit: contain; border-radius: 20px; }
+  .tile .name { font-size: clamp(16px, 2vw, 30px); font-weight: 700; text-align: center; }
+  .tile .sub { font-size: clamp(12px, 1.2vw, 18px); color: #666; }
+  .badge { position: absolute; top: 12px; right: 12px; padding: 4px 12px; border-radius: 999px; font-size: clamp(12px, 1.1vw, 16px); font-weight: 700; color: #fff; }
+  .badge.update { background: #ff6a00; } .badge.missing { background: #5a6478; }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: #ffd2a8; display: none; }
+  .tile.busy .bar { display: block; } .bar i { display: block; height: 100%; background: #ff6a00; width: 0; }
+  .actions { display: flex; gap: 1.2vw; padding: 0 4vw 2vh; align-items: stretch; }
+  .info { flex: 1; background: #2a3347; color: #fff; border-radius: 999px; padding: 1.4vh 2vw; display: flex; flex-direction: column; justify-content: center; font-size: clamp(14px, 1.4vw, 20px); }
+  .info small { color: #b8c0d4; }
+  .btn { border: 0; border-radius: 999px; padding: 0 2.4vw; font: inherit; font-weight: 700; font-size: clamp(14px, 1.5vw, 22px); color: #fff; cursor: pointer; background: #2a3347; min-height: 56px; }
+  .btn.red { background: #d3202a; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .foot { background: #ff6a00; color: #fff; display: flex; justify-content: space-between; padding: 1.6vh 3vw; font-size: clamp(14px, 1.6vw, 24px); }
+  .foot i { font-weight: 600; }
+  .msg { position: fixed; left: 50%; bottom: 14vh; transform: translateX(-50%); background: #2a3347; color: #fff; padding: 12px 24px; border-radius: 12px; display: none; font-size: 18px; }
+  .overlay { position: fixed; inset: 0; background: rgba(20,26,40,.6); display: none; align-items: center; justify-content: center; }
+  .overlay.show { display: flex; }
+  .dialog { background: #fff; border-radius: 24px; padding: 28px 32px; width: min(420px, 92vw); }
+  .dialog h2 { margin: 0 0 14px; }
+  .dialog input[type=password], .dialog input[type=text], .dialog select { width: 100%; font: inherit; font-size: 22px; padding: 10px 14px; border: 2px solid #ccc; border-radius: 12px; margin-bottom: 12px; }
+  .dialog label { display: block; margin: 6px 0; font-size: 17px; }
+  .dialog .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
+  .dialog .err { color: #c62828; min-height: 22px; }
+  .dialog button { font: inherit; font-size: 18px; padding: 10px 22px; border-radius: 12px; border: 0; cursor: pointer; background: #e6e9f0; }
+  .dialog button.primary { background: #ff6a00; color: #fff; font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">
+      <img src="assets/surirent.ico" alt="">
+      <div><h1>Suri<span>Rent</span></h1><p>Digitaal Vastgoedbeheer in Suriname</p></div>
+    </div>
+    <div class="status"><b id="net" class="offline">Offline</b><span id="clock"></span></div>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="actions">
+    <div class="info"><b>SuriRent Launcher</b><small id="version"></small></div>
+    <button class="btn" id="settings">Instellingen</button>
+    <button class="btn" id="update">Update</button>
+    <button class="btn red" id="quit">Afsluiten</button>
+  </div>
+  <div class="foot"><span>SuriRent N.V. &nbsp;|&nbsp; https://surirent.sr</span><i>Uw vastgoed, onze zorg...</i></div>
+  <div class="msg" id="msg"></div>
+  <div class="overlay" id="overlay"><div class="dialog" id="dialog"></div></div>
+  <script src="launcher.js"></script>
+</body>
+</html>

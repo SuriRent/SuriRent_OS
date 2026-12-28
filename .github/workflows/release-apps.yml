@@ -49,12 +49,13 @@ jobs:
           npm run build:huurder -- -c.extraMetadata.version=$V
           npm run build:klantenscherm -- -c.extraMetadata.version=$V
           npm run build:posbridge -- -c.extraMetadata.version=$V
+          npm run build:launcher -- -c.extraMetadata.version=$V
       - name: Uploaden naar release
         shell: bash
         run: |
           gh release view $RELEASE_TAG -R $RELEASE_REPO >/dev/null 2>&1 || \
             gh release create $RELEASE_TAG -R $RELEASE_REPO -t "Nieuwste versies" -n "Automatische updates halen hun bestanden hier vandaan."
-          for d in dist dist-huurder dist-klantenscherm dist-posbridge; do
+          for d in dist dist-huurder dist-klantenscherm dist-posbridge dist-launcher; do
             for f in $d/*-Setup-*.exe $d/*.blockmap $d/*.yml; do
               case "$f" in *__uninstaller*|*builder-*) continue;; esac
               [ -f "$f" ] && gh release upload $RELEASE_TAG "$f" -R $RELEASE_REPO --clobber
