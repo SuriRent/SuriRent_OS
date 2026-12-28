@@ -34,6 +34,28 @@ Copy-Item (Join-Path $here 'autounattend.xml') $work -Force
 $oem = Join-Path $work 'sources\$OEM$\$1\SuriRent'
 New-Item -ItemType Directory $oem -Force | Out-Null
 Copy-Item (Join-Path $here 'first-logon.ps1') $oem -Force
+& (Join-Path $here 'make-background.ps1') -Out (Join-Path $oem 'background.jpg')
+
+# SuriRent-achtergrond in het installatiescherm (WinPE); vereist beheerdersrechten
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')
+if ($isAdmin) {
+  $mount = Join-Path $env:TEMP 'surirent-bootwim'
+  New-Item -ItemType Directory $mount -Force | Out-Null
+  $bootWim = Join-Path $work 'sources\boot.wim'
+  try {
+    Mount-WindowsImage -ImagePath $bootWim -Index 2 -Path $mount | Out-Null
+    $sys32 = Join-Path $mount 'Windows\System32'
+    takeown /f (Join-Path $sys32 'winpe.jpg') | Out-Null
+    icacls (Join-Path $sys32 'winpe.jpg') /grant Administrators:F | Out-Null
+    Copy-Item (Join-Path $oem 'background.jpg') (Join-Path $sys32 'winpe.jpg') -Force
+    Dismount-WindowsImage -Path $mount -Save | Out-Null
+  } catch {
+    Dismount-WindowsImage -Path $mount -Discard -ErrorAction SilentlyContinue | Out-Null
+    throw
+  }
+} else {
+  Write-Warning 'Niet als beheerder gestart: installatiescherm blijft Windows-standaard.'
+}
 
 $etfs = Join-Path $work 'boot\etfsboot.com'
 $efi = Join-Path $work 'efi\microsoft\boot\efisys.bin'

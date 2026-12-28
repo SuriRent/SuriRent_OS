@@ -14,4 +14,6 @@ Let op:
 - Kioskaccount `SuriRent` met een vast wachtwoord in `autounattend.xml`: wijzig dit voor uitlevering.
 - Een geldige Windows-licentie per apparaat is vereist.
 - Logbestand na installatie: `C:\SuriRent\install.log`. Sneltoets Ctrl+Alt+Del → Taakbeheer → Nieuwe taak `explorer.exe` geeft het bureaublad terug voor onderhoud.
-- Nog niet gedaan: eigen installatiescherm (WinPE) en eigen bootlogo.
+- Branding: `build-iso.ps1` zet (alleen als beheerder gestart) de SuriRent-achtergrond in het installatiescherm. Na installatie krijgen bureaublad en vergrendelscherm dezelfde achtergrond.
+- Bootlogo: het Windows-logo/spinner wordt alleen verborgen op Enterprise/IoT (Client-EmbeddedBootExp). Een eigen SuriRent-logo bij het opstarten kan alleen via de firmware (UEFI) van het apparaat.
+- Nog niet gedaan: volledig eigen installatieprogramma (WinPE).

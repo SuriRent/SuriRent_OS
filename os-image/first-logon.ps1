@@ -38,6 +38,29 @@ if (Test-Path $launcher) {
 } else { Log "Launcher niet gevonden: $launcher" }
 
 # Geen herstart-onderbrekingen door Windows Update overdag
+# SuriRent-achtergrond en -vergrendelscherm
+$bgSrc = 'C:\SuriRent\background.jpg'
+if (Test-Path $bgSrc) {
+  $bg = 'C:\Windows\Web\Wallpaper\SuriRent.jpg'
+  Copy-Item $bgSrc $bg -Force
+  Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value $bg
+  $pers = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization'
+  New-Item $pers -Force | Out-Null
+  Set-ItemProperty $pers -Name LockScreenImage -Value $bg
+  Set-ItemProperty $pers -Name NoChangingLockScreen -Value 1 -Type DWord
+}
+
+# Windows-bootlogo/spinner verbergen (werkt volledig op Enterprise/IoT; op Pro kan dit falen)
+try {
+  Enable-WindowsOptionalFeature -Online -FeatureName Client-EmbeddedBootExp -NoRestart -ErrorAction Stop | Out-Null
+  bcdedit /set '{globalsettings}' custom:16000067 true | Out-Null
+  bcdedit /set '{globalsettings}' custom:16000069 true | Out-Null
+  bcdedit /set '{globalsettings}' custom:16000068 true | Out-Null
+  bcdedit /set '{current}' bootuxdisabled on | Out-Null
+  Log 'Boot-branding verborgen'
+} catch { Log "Boot-branding niet beschikbaar op deze editie: $_" }
+
+# Geen herstart-onderbrekingen door Windows Update overdag
 $wu = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 New-Item -Path $wu -Force | Out-Null
 Set-ItemProperty $wu -Name ActiveHoursStart -Value 6 -Type DWord
