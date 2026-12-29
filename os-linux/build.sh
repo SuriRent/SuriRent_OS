@@ -21,7 +21,7 @@ lb config \
   --iso-volume "SURIRENT_OS" \
   --iso-publisher "SuriRent" \
   --linux-flavours amd64 \
-  --bootappend-live "boot=live components quiet splash username=suri hostname=surirent-os persistence" \
+  --bootappend-live "boot=live components username=suri hostname=surirent-os nomodeset loglevel=4 systemd.show_status=1" \
   --apt-recommends false \
   --security true \
   --updates true
