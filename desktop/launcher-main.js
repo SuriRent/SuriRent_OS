@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, net, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, net, screen, shell } = require('electron');
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { BASE_URL, ORIGIN, APPS, parseUpdateYml, matchInstalled, appStatus } = require('./launcher-core');
 const { startAutoUpdate } = require('./auto-update');
+const { installDesktopFeatures } = require('./launcher-features');
 
 const DEFAULT_PIN = '0000';
 let mainWindow = null;
@@ -140,10 +141,50 @@ async function install(item) {
   installedCache.at = 0;
 }
 
-const PERMISSIONS = ['media', 'clipboard-sanitized-write', 'fullscreen'];
+const PERMISSIONS = ['media', 'notifications', 'clipboard-sanitized-write', 'fullscreen'];
 const BAR_HEIGHT = 56;
 const embedded = new Map();
 let activeId = '';
+let features = null;
+let displayWindow = null;
+
+function showLauncher() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+// Klantenscherm: op een tweede beeldscherm als dat er is, anders in het Launcher-venster.
+function openCustomerDisplay(item) {
+  const primary = screen.getPrimaryDisplay();
+  const second = screen.getAllDisplays().find((d) => d.id !== primary.id);
+  if (!second) return false;
+  if (displayWindow && !displayWindow.isDestroyed()) {
+    displayWindow.focus();
+    return true;
+  }
+  displayWindow = new BrowserWindow({
+    ...second.bounds, fullscreen: true, autoHideMenuBar: true, backgroundColor: '#ff7a1a',
+    icon: path.join(__dirname, 'assets', 'customer-display.ico'),
+    webPreferences: { partition: 'persist:launcher-' + item.id + '-display', contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false },
+  });
+  const contents = displayWindow.webContents;
+  contents.session.setPermissionCheckHandler(() => false);
+  contents.session.setPermissionRequestHandler((_c, _p, callback) => callback(false));
+  const guard = (event, url) => { if (!isTrusted(url)) event.preventDefault(); };
+  contents.on('will-navigate', guard);
+  contents.on('will-redirect', guard);
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('did-fail-load', (_e, code, _d, _u, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;
+    setTimeout(() => { if (!contents.isDestroyed()) contents.loadURL(item.url).catch(() => {}); }, 5000);
+  });
+  contents.on('render-process-gone', () => { if (!contents.isDestroyed()) contents.reload(); });
+  displayWindow.on('closed', () => { displayWindow = null; });
+  contents.loadURL(item.url).catch(() => {});
+  return true;
+}
 
 function isTrusted(url) {
   try { return new URL(url).origin === ORIGIN; } catch (_e) { return false; }
@@ -158,9 +199,20 @@ function layoutActive() {
 
 function createEmbedded(item) {
   const view = new WebContentsView({
-    webPreferences: { partition: 'persist:launcher-' + item.id, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false },
+    webPreferences: {
+      partition: 'persist:launcher-' + item.id, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false,
+      ...(item.id === 'desktop' ? { preload: path.join(__dirname, 'preload.js') } : {}),
+    },
   });
   const contents = view.webContents;
+  if (item.id === 'desktop') {
+    features = installDesktopFeatures({
+      contents,
+      getWindow: () => mainWindow,
+      showWindow: showLauncher,
+      openUrl: (url) => { openEmbedded(APPS.find((a) => a.id === 'desktop')); if (isTrusted(url)) contents.loadURL(url).catch(() => {}); },
+    });
+  }
   contents.session.setPermissionCheckHandler((_c, permission, origin) => isTrusted(origin) && PERMISSIONS.includes(permission));
   contents.session.setPermissionRequestHandler((_c, permission, callback, details) =>
     callback(isTrusted(details.requestingUrl || '') && PERMISSIONS.includes(permission)));
@@ -188,6 +240,7 @@ function createEmbedded(item) {
 }
 
 function openEmbedded(item) {
+  if (item.id === 'klantenscherm' && openCustomerDisplay(item)) return;
   let view = embedded.get(item.id);
   if (!view) {
     view = createEmbedded(item);
@@ -328,4 +381,5 @@ app.whenReady().then(async () => {
   }
 });
 
+app.on('before-quit', () => { if (features) features.close(); });
 app.on('window-all-closed', () => app.quit());
