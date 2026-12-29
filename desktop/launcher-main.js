@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, net, screen, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, net, safeStorage, screen, shell } = require('electron');
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -7,6 +7,7 @@ const path = require('path');
 const { BASE_URL, ORIGIN, APPS, parseUpdateYml, matchInstalled, appStatus } = require('./launcher-core');
 const { startAutoUpdate } = require('./auto-update');
 const { installDesktopFeatures } = require('./launcher-features');
+const { createBridgeService } = require('./pos-bridge-service');
 
 const DEFAULT_PIN = '0000';
 let mainWindow = null;
@@ -146,6 +147,7 @@ const BAR_HEIGHT = 56;
 const embedded = new Map();
 let activeId = '';
 let features = null;
+let posBridge = null;
 let displayWindow = null;
 
 function showLauncher() {
@@ -202,6 +204,7 @@ function createEmbedded(item) {
     webPreferences: {
       partition: 'persist:launcher-' + item.id, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false,
       ...(item.id === 'desktop' ? { preload: path.join(__dirname, 'preload.js') } : {}),
+      ...(item.id === 'posbridge' ? { preload: path.join(__dirname, 'pos-bridge-preload.js') } : {}),
     },
   });
   const contents = view.webContents;
@@ -230,12 +233,13 @@ function createEmbedded(item) {
   });
   let retry;
   contents.on('did-fail-load', (_e, code, _description, _url, isMainFrame) => {
-    if (!isMainFrame || code === -3) return;
+    if (!isMainFrame || code === -3 || item.local) return;
     clearTimeout(retry);
     retry = setTimeout(() => { if (!contents.isDestroyed()) contents.loadURL(item.url).catch(() => {}); }, 5000);
   });
   contents.on('render-process-gone', () => { if (!contents.isDestroyed()) contents.reload(); });
-  contents.loadURL(item.url).catch(() => {});
+  if (item.local) contents.loadFile(path.join(__dirname, item.local)).catch(() => {});
+  else contents.loadURL(item.url).catch(() => {});
   return view;
 }
 
@@ -367,6 +371,12 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
+  posBridge = createBridgeService({
+    app, ipcMain, safeStorage,
+    getContents: () => (embedded.get('posbridge') ? embedded.get('posbridge').webContents : null),
+    loginArgs: [],
+  });
+  posBridge.start();
   createWindow();
   const autoStart = APPS.find((item) => item.id === readConfig().autoStart);
   if (autoStart && autoStart.embed) {
@@ -381,5 +391,5 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on('before-quit', () => { if (features) features.close(); });
+app.on('before-quit', () => { if (features) features.close(); if (posBridge) posBridge.stop(); });
 app.on('window-all-closed', () => app.quit());
