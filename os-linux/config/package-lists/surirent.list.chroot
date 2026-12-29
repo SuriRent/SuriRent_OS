@@ -2,6 +2,10 @@ xserver-xorg
 xserver-xorg-input-all
 xserver-xorg-video-all
 xinit
+xterm
+dbus-x11
+xserver-xorg-legacy
+libpam-systemd
 x11-xserver-utils
 openbox
 plymouth
