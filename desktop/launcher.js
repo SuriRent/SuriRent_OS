@@ -109,12 +109,14 @@ $('settings').onclick = async () => {
   const result = await api.getSettings(pin);
   if (!result.ok) return toast(result.error);
   const options = ['<option value="">Geen (alleen dit scherm)</option>'].concat(state.apps.map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
-  dialog(`<h2>Instellingen</h2><label>Automatisch starten met de Launcher<select id="auto">${options}</select></label><label><input type="checkbox" id="win"> Launcher starten met Windows</label><label>Nieuwe pincode (leeg laten = niet wijzigen)<input id="newpin" type="password" inputmode="numeric" maxlength="8"></label><div class="err" id="err"></div><div class="row"><button id="cancel">Annuleren</button><button class="primary" id="save">Opslaan</button></div>`);
+  const secondOptions = ['<option value="">Niets</option>'].concat(state.apps.filter((a) => a.id !== 'posbridge').map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
+  dialog(`<h2>Instellingen</h2><label>Automatisch starten met de Launcher<select id="auto">${options}</select></label><label>Tweede scherm toont${result.settings.hasSecondScreen ? '' : ' (geen tweede scherm gevonden)'}<select id="second">${secondOptions}</select></label><label><input type="checkbox" id="win"> Launcher starten met Windows</label><label>Nieuwe pincode (leeg laten = niet wijzigen)<input id="newpin" type="password" inputmode="numeric" maxlength="8"></label><div class="err" id="err"></div><div class="row"><button id="cancel">Annuleren</button><button class="primary" id="save">Opslaan</button></div>`);
   $('auto').value = result.settings.autoStart;
+  $('second').value = result.settings.secondScreen;
   $('win').checked = result.settings.startWithWindows;
   $('cancel').onclick = closeDialog;
   $('save').onclick = async () => {
-    const saved = await api.saveSettings(pin, { autoStart: $('auto').value, startWithWindows: $('win').checked, newPin: $('newpin').value });
+    const saved = await api.saveSettings(pin, { autoStart: $('auto').value, secondScreen: $('second').value, startWithWindows: $('win').checked, newPin: $('newpin').value });
     if (!saved.ok) { $('err').textContent = saved.error; return; }
     closeDialog();
     toast('Opgeslagen.');
