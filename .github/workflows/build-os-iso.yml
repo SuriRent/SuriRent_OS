@@ -55,6 +55,26 @@ jobs:
           docker run --rm --privileged -v "$PWD:/work" -w /work debian:bookworm \
             bash -c "apt-get update && apt-get install -y bash && bash os-linux/build.sh"
           sudo chown -R "$USER" os-linux
+      - name: ISO in QEMU testen
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y qemu-system-x86 netcat-openbsd imagemagick ovmf >/dev/null
+          ISO=$(ls os-linux/*.iso | head -1)
+          qemu-system-x86_64 -m 3072 -smp 2 -cdrom "$ISO" -boot d -vga std -display none \
+            -serial file:/tmp/serial.log -monitor telnet:127.0.0.1:5555,server,nowait &
+          sleep 420
+          echo "screendump /tmp/qemu.ppm" | nc -q 2 127.0.0.1 5555 || true
+          sleep 3
+          convert /tmp/qemu.ppm /tmp/qemu.png || true
+          echo ---- serial; tail -n 150 /tmp/serial.log || true
+      - name: QEMU-resultaat
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-test
+          path: |
+            /tmp/qemu.png
+            /tmp/serial.log
+          if-no-files-found: ignore
       - name: Uploaden
         uses: actions/upload-artifact@v4
         with:

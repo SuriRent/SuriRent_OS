@@ -12,6 +12,7 @@ update-initramfs -u || true
 systemctl enable NetworkManager || true
 chmod +x /etc/surirent/xinitrc
 systemctl enable surirent-kiosk.service || true
+systemctl enable surirent-debug.service || true
 # live-config autologin op tty1 niet nodig: de kiosk-service neemt tty1 over
 rm -f /etc/skel/.bash_profile
 printf 'allowed_users=anybody\nneeds_root_rights=yes\n' > /etc/X11/Xwrapper.config
