@@ -32,6 +32,24 @@ jobs:
           mkdir -p ../os-linux/config/includes.chroot/opt
           cp -r dist-linux/linux-unpacked ../os-linux/config/includes.chroot/opt/surirent
           test -x ../os-linux/config/includes.chroot/opt/surirent/surirent-launcher
+      - name: Launcher-rooktest (xvfb)
+        working-directory: desktop
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y xvfb xdotool imagemagick >/dev/null
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
+            dist-linux/linux-unpacked/surirent-launcher --no-sandbox --disable-gpu --disable-dev-shm-usage --enable-logging=stderr > /tmp/launcher.log 2>&1 &
+            P=$!; sleep 20
+            kill -0 $P && echo "LAUNCHER DRAAIT" || echo "LAUNCHER GESTOPT"
+            xdotool search --onlyvisible --name "" getwindowname %@ 2>&1 | head
+            import -window root /tmp/shot.png; kill $P' || true
+          echo ---- log; tail -n 60 /tmp/launcher.log
+      - name: Rooktest-screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-smoke
+          path: /tmp/shot.png
+          if-no-files-found: ignore
       - name: ISO bouwen
         run: |
           docker run --rm --privileged -v "$PWD:/work" -w /work debian:bookworm \
