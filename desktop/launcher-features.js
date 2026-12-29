@@ -25,6 +25,7 @@ function installDesktopFeatures({ contents, getWindow, showWindow, openUrl }) {
   try {
     push = new PushController({
       session, safeStorage,
+      getAuthToken: () => (contents.isDestroyed() ? '' : contents.executeJavaScript("localStorage.getItem('admin_token') || ''")),
       userData: app.getPath('userData'),
       configPath: resourcePath('firebase.config.env'),
       showNotification: ({ title, body, url }) => {
