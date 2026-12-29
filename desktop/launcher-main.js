@@ -1,10 +1,10 @@
-const { app, BrowserWindow, ipcMain, net, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, net, shell } = require('electron');
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { BASE_URL, APPS, parseUpdateYml, matchInstalled, appStatus } = require('./launcher-core');
+const { BASE_URL, ORIGIN, APPS, parseUpdateYml, matchInstalled, appStatus } = require('./launcher-core');
 const { startAutoUpdate } = require('./auto-update');
 
 const DEFAULT_PIN = '0000';
@@ -35,7 +35,17 @@ function writeConfig(config) {
 
 const pinOk = (pin) => hashPin(pin) === readConfig().pinHash;
 
-function readInstalled() {
+const INSTALLED_TTL = 30000;
+let installedCache = { at: 0, value: {} };
+
+async function readInstalled(force) {
+  if (!force && Date.now() - installedCache.at < INSTALLED_TTL) return installedCache.value;
+  const value = await scanInstalled();
+  installedCache = { at: Date.now(), value };
+  return value;
+}
+
+function scanInstalled() {
   const script = "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.DisplayIcon } | Select-Object DisplayName,DisplayVersion,DisplayIcon | ConvertTo-Json -Compress";
   return new Promise((resolve) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000 }, (error, stdout) => {
@@ -72,6 +82,9 @@ async function buildState() {
     config: { autoStart: readConfig().autoStart },
     apps: APPS.map((item) => {
       const latest = latestVersions[item.id];
+      if (item.embed) {
+        return { id: item.id, name: item.name, embed: true, iconUrl: 'file:///' + path.join(__dirname, 'assets', item.icon).replace(/\\/g, '/'), installedVersion: '', latestVersion: '', status: 'ready' };
+      }
       return {
         id: item.id,
         name: item.name,
@@ -124,6 +137,77 @@ async function install(item) {
   await download(`${BASE_URL}/${encodeURIComponent(latest.path)}`, target, item.id);
   sendProgress(item.id, 'Installeren...', 100);
   try { await runInstaller(target); } finally { fs.rm(target, { force: true }, () => {}); }
+  installedCache.at = 0;
+}
+
+const PERMISSIONS = ['media', 'clipboard-sanitized-write', 'fullscreen'];
+const BAR_HEIGHT = 56;
+const embedded = new Map();
+let activeId = '';
+
+function isTrusted(url) {
+  try { return new URL(url).origin === ORIGIN; } catch (_e) { return false; }
+}
+
+function layoutActive() {
+  const view = embedded.get(activeId);
+  if (!view || !mainWindow || mainWindow.isDestroyed()) return;
+  const [width, height] = mainWindow.getContentSize();
+  view.setBounds({ x: 0, y: BAR_HEIGHT, width, height: Math.max(0, height - BAR_HEIGHT) });
+}
+
+function createEmbedded(item) {
+  const view = new WebContentsView({
+    webPreferences: { partition: 'persist:launcher-' + item.id, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false },
+  });
+  const contents = view.webContents;
+  contents.session.setPermissionCheckHandler((_c, permission, origin) => isTrusted(origin) && PERMISSIONS.includes(permission));
+  contents.session.setPermissionRequestHandler((_c, permission, callback, details) =>
+    callback(isTrusted(details.requestingUrl || '') && PERMISSIONS.includes(permission)));
+  const guard = (event, url) => {
+    if (isTrusted(url) || url === 'about:blank') return;
+    event.preventDefault();
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+  };
+  contents.on('will-navigate', guard);
+  contents.on('will-redirect', guard);
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isTrusted(url)) contents.loadURL(url).catch(() => {});
+    else if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  let retry;
+  contents.on('did-fail-load', (_e, code, _description, _url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;
+    clearTimeout(retry);
+    retry = setTimeout(() => { if (!contents.isDestroyed()) contents.loadURL(item.url).catch(() => {}); }, 5000);
+  });
+  contents.on('render-process-gone', () => { if (!contents.isDestroyed()) contents.reload(); });
+  contents.loadURL(item.url).catch(() => {});
+  return view;
+}
+
+function openEmbedded(item) {
+  let view = embedded.get(item.id);
+  if (!view) {
+    view = createEmbedded(item);
+    embedded.set(item.id, view);
+    mainWindow.contentView.addChildView(view);
+  }
+  for (const [id, other] of embedded) other.setVisible(id === item.id);
+  activeId = item.id;
+  layoutActive();
+  view.webContents.focus();
+  mainWindow.webContents.send('launcher:mode', { id: item.id, name: item.name });
+}
+
+function goHome() {
+  for (const view of embedded.values()) view.setVisible(false);
+  activeId = '';
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('launcher:mode', null);
+    mainWindow.webContents.focus();
+  }
 }
 
 async function launch(item) {
@@ -150,9 +234,21 @@ async function withBusy(task) {
 
 ipcMain.handle('launcher:state', async () => buildState());
 
+ipcMain.handle('launcher:home', () => { goHome(); return { ok: true }; });
+
+ipcMain.handle('launcher:reload', () => {
+  const view = embedded.get(activeId);
+  if (view) view.webContents.reloadIgnoringCache();
+  return { ok: true };
+});
+
 ipcMain.handle('launcher:open', (_event, id) => withBusy(async () => {
   const item = APPS.find((entry) => entry.id === id);
   if (!item) throw new Error('Onbekende app.');
+  if (item.embed) {
+    openEmbedded(item);
+    return;
+  }
   const installed = (await readInstalled())[id];
   if (!installed) await install(item);
   await launch(item);
@@ -160,9 +256,9 @@ ipcMain.handle('launcher:open', (_event, id) => withBusy(async () => {
 
 ipcMain.handle('launcher:update-all', () => withBusy(async () => {
   await refreshLatest();
-  const installed = await readInstalled();
+  const installed = await readInstalled(true);
   for (const item of APPS) {
-    if (appStatus(installed[item.id], latestVersions[item.id] && latestVersions[item.id].version) === 'update') await install(item);
+    if (!item.embed && appStatus(installed[item.id], latestVersions[item.id] && latestVersions[item.id].version) === 'update') await install(item);
   }
 }));
 
@@ -206,7 +302,8 @@ function createWindow() {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('resize', layoutActive);
+  mainWindow.on('closed', () => { mainWindow = null; embedded.clear(); activeId = ''; });
 }
 
 app.on('second-instance', () => {
@@ -218,11 +315,14 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
   createWindow();
+  const autoStart = APPS.find((item) => item.id === readConfig().autoStart);
+  if (autoStart && autoStart.embed) {
+    mainWindow.webContents.once('did-finish-load', () => { if (mainWindow) openEmbedded(autoStart); });
+  }
   startAutoUpdate();
   await refreshLatest();
   setInterval(() => { if (!busy) refreshLatest(); }, 10 * 60 * 1000).unref();
-  const autoStart = APPS.find((item) => item.id === readConfig().autoStart);
-  if (autoStart) {
+  if (autoStart && !autoStart.embed) {
     const installed = (await readInstalled())[autoStart.id];
     if (installed) launch(autoStart).catch(() => {});
   }
