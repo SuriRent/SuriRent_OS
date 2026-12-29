@@ -30,9 +30,19 @@ lb config \
 LOGO=../desktop/assets/surirent-logo.png
 mkdir -p config/bootloaders
 cp -r /usr/share/live/build/bootloaders/* config/bootloaders/
-convert -size 640x480 xc:'#ff7a1a' \( "$LOGO" -resize 320x320 \) -gravity center -composite config/bootloaders/isolinux/splash.png
-convert -size 640x480 xc:'#ff7a1a' \( "$LOGO" -resize 320x320 \) -gravity center -composite config/bootloaders/grub-pc/splash.png || true
-cp "$LOGO" config/includes.chroot/usr/share/plymouth/themes/surirent/logo.png
+# Het logo heeft witte hoeken buiten de afgeronde tegel: die worden transparant gemaakt
+convert "$LOGO" -alpha set -fuzz 12% -fill none \
+  -draw 'color 0,0 floodfill' -draw 'color 5,0 floodfill' \
+  -draw "color %[fx:w-1],0 floodfill" -draw "color 0,%[fx:h-1] floodfill" \
+  -draw "color %[fx:w-1],%[fx:h-1] floodfill" \
+  -channel A -morphology Erode Disk:1 +channel logo-clean.png
+for f in isolinux grub-pc grub-efi; do
+  [ -d config/bootloaders/$f ] || continue
+  convert -size 640x480 xc:'#17120e' \( logo-clean.png -resize 150x150 \) -gravity north -geometry +0+70 -composite \
+    -strip PNG24:config/bootloaders/$f/splash.png
+done
+convert -size 1024x768 xc:'#17120e' \( logo-clean.png -resize 300x300 \) -gravity center -composite -strip PNG24:config/includes.chroot/usr/share/plymouth/themes/surirent/bg.png
+convert logo-clean.png -resize 256x256 PNG32:config/includes.chroot/usr/share/plymouth/themes/surirent/logo.png
 
 chmod +x config/hooks/live/*.hook.chroot
 

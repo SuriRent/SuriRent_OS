@@ -10,6 +10,7 @@ plymouth-set-default-theme surirent || true
 update-initramfs -u || true
 
 systemctl enable NetworkManager || true
+printf 'allowed_users=anybody\nneeds_root_rights=yes\n' > /etc/X11/Xwrapper.config
 systemctl enable bluetooth || true
 
 echo 'SuriRent OS' > /etc/issue
