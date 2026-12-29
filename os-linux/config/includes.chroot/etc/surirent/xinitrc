@@ -1,0 +1,14 @@
+#!/bin/sh
+LOG=/tmp/surirent-launcher.log
+xset s off
+xset -dpms
+xset s noblank
+xsetroot -solid '#17120e'
+openbox &
+while true; do
+  echo "== start $(date)" >> "$LOG"
+  /opt/surirent/surirent-launcher --no-sandbox --disable-gpu --disable-dev-shm-usage --enable-logging=stderr >> "$LOG" 2>&1
+  # Foutmelding zichtbaar maken als de launcher stopt
+  xterm -fa Monospace -fs 11 -e "tail -n 40 $LOG; sleep 8" &
+  sleep 3
+done
