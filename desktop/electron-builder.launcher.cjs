@@ -9,6 +9,8 @@ module.exports = {
     'auto-update.js', 'package.json',
     'preload.js', 'push-controller.js', 'navigation.js', 'wifi-printer-helper.js', 'bluetooth-printer.js',
     'bluetooth-dialog.html', 'bluetooth-dialog.css', 'bluetooth-dialog.js', 'bluetooth-dialog-preload.js',
+    'pos-bridge-service.js', 'pos-bridge-core.js', 'pos-bridge-preload.js', 'pos-bridge.html', 'pos-bridge.js', 'qrcode-vendor.js',
+    'assets/pos-bridge-logo.png', 'assets/pax-a920.png',
     'assets/surirent.ico', 'assets/tenant.ico', 'assets/customer-display.ico', 'assets/pos-bridge.ico',
   ],
   extraResources: [

@@ -6,7 +6,7 @@ const APPS = [
   { id: 'klantenscherm', embed: true, url: ORIGIN + '/klantenscherm', name: 'SuriRent Klantenscherm', productName: 'SuriRent Klantenscherm', exe: 'SuriRentKlantenscherm.exe', channel: 'klantenscherm', icon: 'customer-display.ico' },
   { id: 'huurder', embed: true, url: ORIGIN + '/kiosk/huurder', name: 'SuriRent Huurder', productName: 'SuriRent Huurder', exe: 'SuriRentHuurder.exe', channel: 'huurder', icon: 'tenant.ico' },
   { id: 'desktop', embed: true, url: ORIGIN + '/login?source=pwa', name: 'SuriRent', productName: 'SuriRent', exe: 'SuriRent.exe', channel: 'desktop', icon: 'surirent.ico' },
-  { id: 'posbridge', name: 'SuriRent POS Bridge', productName: 'SuriRent POS Bridge', exe: 'SuriRentPosBridge.exe', channel: 'posbridge', icon: 'pos-bridge.ico' },
+  { id: 'posbridge', embed: true, local: 'pos-bridge.html', name: 'SuriRent POS Bridge', productName: 'SuriRent POS Bridge', exe: 'SuriRentPosBridge.exe', channel: 'posbridge', icon: 'pos-bridge.ico' },
 ];
 
 // Leest de velden "version" en "path" uit een latest.yml van electron-builder.
