@@ -16,6 +16,8 @@ let latestVersions = {};
 let online = false;
 
 if (process.platform === 'win32') app.setAppUserModelId('sr.surirent.launcher');
+const IS_OS = process.platform === 'linux';
+const LAUNCHER_ICON = path.join(__dirname, 'assets', IS_OS ? 'surirent-logo.png' : 'surirent.ico');
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
@@ -49,6 +51,7 @@ async function readInstalled(force) {
 }
 
 function scanInstalled() {
+  if (process.platform !== 'win32') return Promise.resolve({});
   const script = "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.DisplayIcon } | Select-Object DisplayName,DisplayVersion,DisplayIcon | ConvertTo-Json -Compress";
   return new Promise((resolve) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20000 }, (error, stdout) => {
@@ -382,7 +385,7 @@ function createWindow() {
     show: !process.argv.includes('--hidden'),
     backgroundColor: '#ff7a1a',
     autoHideMenuBar: true,
-    icon: path.join(__dirname, 'assets', 'surirent.ico'),
+    icon: LAUNCHER_ICON,
     webPreferences: { preload: path.join(__dirname, 'launcher-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   mainWindow.removeMenu();
@@ -396,7 +399,7 @@ function createWindow() {
   mainWindow.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
-    mainWindow.hide();
+    if (!IS_OS) mainWindow.hide();
   });
   mainWindow.on('closed', () => { mainWindow = null; embedded.clear(); activeId = ''; });
 }
@@ -414,15 +417,17 @@ app.whenReady().then(async () => {
   ensureEmbedded(APPS.find((item) => item.id === 'desktop'));
   applySecondScreen();
   screen.on('display-added', () => setTimeout(applySecondScreen, 1500));
-  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'surirent.ico')));
-  tray.setToolTip('SuriRent Launcher');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Launcher openen', click: showLauncher }]));
-  tray.on('click', showLauncher);
+  if (!IS_OS) {
+    tray = new Tray(nativeImage.createFromPath(LAUNCHER_ICON));
+    tray.setToolTip('SuriRent Launcher');
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Launcher openen', click: showLauncher }]));
+    tray.on('click', showLauncher);
+  }
   const autoStart = APPS.find((item) => item.id === readConfig().autoStart);
   if (autoStart && autoStart.embed) {
     mainWindow.webContents.once('did-finish-load', () => { if (mainWindow) openEmbedded(autoStart); });
   }
-  startAutoUpdate();
+  if (!IS_OS) startAutoUpdate();
   await refreshLatest();
   setInterval(() => { if (!busy) refreshLatest(); }, 10 * 60 * 1000).unref();
   if (autoStart && !autoStart.embed) {

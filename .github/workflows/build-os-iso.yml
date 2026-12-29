@@ -1,0 +1,51 @@
+name: Build SuriRent OS ISO
+
+# Handmatig starten: Actions > Build SuriRent OS ISO > Run workflow.
+# Bouwt de Linux-Launcher en pakt hem in een Debian live-ISO. De ISO staat daarna als artifact bij de run.
+on:
+  workflow_dispatch:
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Firebase-configuratie
+        working-directory: desktop
+        run: |
+          {
+            echo "FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }}"
+            echo "FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }}"
+            echo "FIREBASE_APP_ID=${{ secrets.FIREBASE_APP_ID }}"
+            echo "FIREBASE_SENDER_ID=${{ secrets.FIREBASE_SENDER_ID }}"
+            echo "FIREBASE_VAPID_KEY=${{ secrets.FIREBASE_VAPID_KEY }}"
+          } > firebase.config.env
+      - name: Linux-Launcher bouwen
+        working-directory: desktop
+        run: |
+          npm ci
+          npx electron-builder --config electron-builder.linux.cjs --linux dir --x64 --publish never
+          mkdir -p ../os-linux/config/includes.chroot/opt
+          cp -r dist-linux/linux-unpacked ../os-linux/config/includes.chroot/opt/surirent
+          test -x ../os-linux/config/includes.chroot/opt/surirent/surirent-launcher
+      - name: ISO bouwen
+        run: |
+          docker run --rm --privileged -v "$PWD:/work" -w /work debian:bookworm \
+            bash -c "apt-get update && apt-get install -y bash && bash os-linux/build.sh"
+          sudo chown -R "$USER" os-linux
+      - name: Uploaden
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuriRent-OS-iso
+          path: os-linux/*.iso
+          retention-days: 14
+      - name: Bouwlog bij fout
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iso-build-log
+          path: os-linux/build.log
