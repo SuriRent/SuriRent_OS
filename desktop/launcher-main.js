@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, net, safeStorage, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, WebContentsView, ipcMain, nativeImage, net, safeStorage, screen, shell } = require('electron');
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -148,6 +148,8 @@ const embedded = new Map();
 let activeId = '';
 let features = null;
 let posBridge = null;
+let tray = null;
+let quitting = false;
 let displayWindow = null;
 
 function showLauncher() {
@@ -348,6 +350,7 @@ ipcMain.handle('launcher:quit', (_event, pin) => {
 function createWindow() {
   mainWindow = new BrowserWindow({
     fullscreen: true,
+    show: !process.argv.includes('--hidden'),
     backgroundColor: '#ff7a1a',
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'assets', 'surirent.ico'),
@@ -360,24 +363,29 @@ function createWindow() {
     return { action: 'deny' };
   });
   mainWindow.on('resize', layoutActive);
+  // Sluiten verbergt het venster; de bridge draait door in het systeemvak.
+  mainWindow.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    mainWindow.hide();
+  });
   mainWindow.on('closed', () => { mainWindow = null; embedded.clear(); activeId = ''; });
 }
 
-app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  }
-});
+app.on('second-instance', showLauncher);
 
 app.whenReady().then(async () => {
   posBridge = createBridgeService({
     app, ipcMain, safeStorage,
     getContents: () => (embedded.get('posbridge') ? embedded.get('posbridge').webContents : null),
-    loginArgs: [],
+    loginArgs: ['--hidden'],
   });
   posBridge.start();
   createWindow();
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'surirent.ico')));
+  tray.setToolTip('SuriRent Launcher');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Launcher openen', click: showLauncher }]));
+  tray.on('click', showLauncher);
   const autoStart = APPS.find((item) => item.id === readConfig().autoStart);
   if (autoStart && autoStart.embed) {
     mainWindow.webContents.once('did-finish-load', () => { if (mainWindow) openEmbedded(autoStart); });
@@ -391,5 +399,5 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on('before-quit', () => { if (features) features.close(); if (posBridge) posBridge.stop(); });
+app.on('before-quit', () => { quitting = true; if (features) features.close(); if (posBridge) posBridge.stop(); });
 app.on('window-all-closed', () => app.quit());
