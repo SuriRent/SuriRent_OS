@@ -1,0 +1,39 @@
+name: Test SuriRent OS ISO (QEMU)
+
+# Start een eerder gebouwde ISO in QEMU en bewaart screenshot + seriele log.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run-ID van 'Build SuriRent OS ISO'"
+        required: true
+
+jobs:
+  qemu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: ISO downloaden
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ inputs.run_id }} -R ${{ github.repository }} -n SuriRent-OS-iso -D iso
+      - name: QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 netcat-openbsd imagemagick
+          ISO=$(ls iso/*.iso | head -1)
+          qemu-system-x86_64 -m 3072 -smp 2 -cdrom "$ISO" -boot d -vga std -display none \
+            -serial file:/tmp/serial.log -monitor telnet:127.0.0.1:5555,server,nowait &
+          sleep 400
+          echo "screendump /tmp/qemu.ppm" | nc -q 2 127.0.0.1 5555 || true
+          sleep 3
+          convert /tmp/qemu.ppm /tmp/qemu.png || true
+          echo ---- serial; tail -n 200 /tmp/serial.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qemu-test
+          path: |
+            /tmp/qemu.png
+            /tmp/serial.log
+          if-no-files-found: ignore
