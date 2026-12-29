@@ -27,7 +27,7 @@ function render() {
     const tile = document.createElement('button');
     tile.className = 'tile';
     tile.dataset.id = item.id;
-    const sub = item.status === 'missing' ? 'Tik om te installeren' : item.status === 'update' ? `Update naar ${item.latestVersion}` : `Versie ${item.installedVersion}`;
+    const sub = item.embed ? 'Direct openen' : item.status === 'missing' ? 'Tik om te installeren' : item.status === 'update' ? `Update naar ${item.latestVersion}` : `Versie ${item.installedVersion}`;
     const badge = item.status === 'update' ? '<span class="badge update">Update</span>' : item.status === 'missing' ? '<span class="badge missing">Niet geïnstalleerd</span>' : '';
     tile.innerHTML = `${badge}<img alt=""><div class="name"></div><div class="sub"></div><div class="bar"><i></i></div>`;
     tile.querySelector('img').src = item.iconUrl;
@@ -123,6 +123,12 @@ $('settings').onclick = async () => {
 };
 
 tick();
+api.onMode((mode) => {
+  document.body.classList.toggle('app', Boolean(mode));
+  $('appname').textContent = mode ? mode.name : '';
+});
+$('home').onclick = () => api.home();
+$('reload').onclick = () => api.reload();
 api.onChanged(load);
 setInterval(tick, 15000);
 setInterval(load, 60000);

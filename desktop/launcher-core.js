@@ -1,9 +1,11 @@
 const BASE_URL = 'https://github.com/SuriRent/App/releases/download/live';
 
+const ORIGIN = 'https://app.surirent.sr';
+
 const APPS = [
-  { id: 'klantenscherm', name: 'SuriRent Klantenscherm', productName: 'SuriRent Klantenscherm', exe: 'SuriRentKlantenscherm.exe', channel: 'klantenscherm', icon: 'customer-display.ico' },
-  { id: 'huurder', name: 'SuriRent Huurder', productName: 'SuriRent Huurder', exe: 'SuriRentHuurder.exe', channel: 'huurder', icon: 'tenant.ico' },
-  { id: 'desktop', name: 'SuriRent', productName: 'SuriRent', exe: 'SuriRent.exe', channel: 'desktop', icon: 'surirent.ico' },
+  { id: 'klantenscherm', embed: true, url: ORIGIN + '/klantenscherm', name: 'SuriRent Klantenscherm', productName: 'SuriRent Klantenscherm', exe: 'SuriRentKlantenscherm.exe', channel: 'klantenscherm', icon: 'customer-display.ico' },
+  { id: 'huurder', embed: true, url: ORIGIN + '/kiosk/huurder', name: 'SuriRent Huurder', productName: 'SuriRent Huurder', exe: 'SuriRentHuurder.exe', channel: 'huurder', icon: 'tenant.ico' },
+  { id: 'desktop', embed: true, url: ORIGIN + '/login?source=pwa', name: 'SuriRent', productName: 'SuriRent', exe: 'SuriRent.exe', channel: 'desktop', icon: 'surirent.ico' },
   { id: 'posbridge', name: 'SuriRent POS Bridge', productName: 'SuriRent POS Bridge', exe: 'SuriRentPosBridge.exe', channel: 'posbridge', icon: 'pos-bridge.ico' },
 ];
 
@@ -45,4 +47,4 @@ function appStatus(installed, latest) {
   return 'ready';
 }
 
-module.exports = { BASE_URL, APPS, parseUpdateYml, compareVersions, matchInstalled, appStatus };
+module.exports = { BASE_URL, ORIGIN, APPS, parseUpdateYml, compareVersions, matchInstalled, appStatus };

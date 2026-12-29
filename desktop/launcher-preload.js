@@ -8,5 +8,8 @@ contextBridge.exposeInMainWorld('launcherApi', {
   saveSettings: (pin, settings) => ipcRenderer.invoke('launcher:save-settings', { pin, settings }),
   quit: (pin) => ipcRenderer.invoke('launcher:quit', pin),
   onProgress: (callback) => ipcRenderer.on('launcher:progress', (_event, data) => callback(data)),
+  home: () => ipcRenderer.invoke('launcher:home'),
+  reload: () => ipcRenderer.invoke('launcher:reload'),
+  onMode: (callback) => ipcRenderer.on('launcher:mode', (_event, data) => callback(data)),
   onChanged: (callback) => ipcRenderer.on('launcher:changed', () => callback()),
 });
