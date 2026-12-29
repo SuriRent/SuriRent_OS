@@ -46,9 +46,15 @@
   .dialog .err { color: #c62828; min-height: 22px; }
   .dialog button { font: inherit; font-size: 18px; padding: 10px 22px; border-radius: 12px; border: 0; cursor: pointer; background: #e6e9f0; }
   .dialog button.primary { background: #ff6a00; color: #fff; font-weight: 700; }
+  .appbar { display: none; height: 56px; background: #ff6a00; color: #fff; align-items: center; gap: 12px; padding: 0 14px; font-weight: 700; font-size: 20px; }
+  .appbar button { font: inherit; font-size: 18px; border: 0; border-radius: 999px; padding: 8px 22px; cursor: pointer; background: #fff; color: #1f2b46; }
+  .appbar span { flex: 1; }
+  body.app > :not(.appbar):not(.msg):not(.overlay) { display: none; }
+  body.app .appbar { display: flex; }
 </style>
 </head>
 <body>
+  <div class="appbar"><button id="home">&larr; Home</button><span id="appname"></span><button id="reload">Vernieuwen</button></div>
   <div class="top">
     <div class="brand">
       <img src="assets/surirent.ico" alt="">
