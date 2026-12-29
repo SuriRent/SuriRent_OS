@@ -31,10 +31,10 @@ LOGO=../desktop/assets/surirent-logo.png
 mkdir -p config/bootloaders
 cp -r /usr/share/live/build/bootloaders/* config/bootloaders/
 # Het logo heeft witte hoeken buiten de afgeronde tegel: die worden transparant gemaakt
+W=$(identify -format %w "$LOGO"); H=$(identify -format %h "$LOGO")
 convert "$LOGO" -alpha set -fuzz 12% -fill none \
-  -draw 'color 0,0 floodfill' -draw 'color 5,0 floodfill' \
-  -draw "color %[fx:w-1],0 floodfill" -draw "color 0,%[fx:h-1] floodfill" \
-  -draw "color %[fx:w-1],%[fx:h-1] floodfill" \
+  -floodfill +0+0 white -floodfill +$((W-1))+0 white \
+  -floodfill +0+$((H-1)) white -floodfill +$((W-1))+$((H-1)) white \
   -channel A -morphology Erode Disk:1 +channel logo-clean.png
 for f in isolinux grub-pc grub-efi; do
   [ -d config/bootloaders/$f ] || continue
