@@ -265,14 +265,20 @@ function createEmbedded(item) {
   return view;
 }
 
-function openEmbedded(item) {
-  if (item.id === 'klantenscherm' && openOnSecondScreen(item)) return;
+function ensureEmbedded(item) {
   let view = embedded.get(item.id);
   if (!view) {
     view = createEmbedded(item);
+    view.setVisible(false);
     embedded.set(item.id, view);
     mainWindow.contentView.addChildView(view);
   }
+  return view;
+}
+
+function openEmbedded(item) {
+  if (item.id === 'klantenscherm' && openOnSecondScreen(item)) return;
+  const view = ensureEmbedded(item);
   for (const [id, other] of embedded) other.setVisible(id === item.id);
   activeId = item.id;
   layoutActive();
@@ -404,6 +410,7 @@ app.whenReady().then(async () => {
   });
   posBridge.start();
   createWindow();
+  ensureEmbedded(APPS.find((item) => item.id === 'desktop'));
   applySecondScreen();
   screen.on('display-added', () => setTimeout(applySecondScreen, 1500));
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'surirent.ico')));
