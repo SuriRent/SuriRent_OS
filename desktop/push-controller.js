@@ -43,8 +43,9 @@ function notificationContent(message) {
 }
 
 class PushController {
-  constructor({ session, safeStorage, userData, configPath, showNotification, receiverFactory = (config) => new PushReceiver(config) }) {
+  constructor({ session, safeStorage, userData, configPath, showNotification, getAuthToken, receiverFactory = (config) => new PushReceiver(config) }) {
     this.session = session;
+    this.getAuthToken = getAuthToken;
     this.safeStorage = safeStorage;
     this.file = path.join(userData, 'push-credentials.bin');
     this.configPath = configPath;
@@ -59,10 +60,14 @@ class PushController {
   }
 
   async request(route, body) {
+    const headers = body === undefined ? {} : { 'Content-Type': 'application/json' };
+    let token = '';
+    try { token = this.getAuthToken ? await this.getAuthToken() : ''; } catch (_error) { token = ''; }
+    if (token) headers.Authorization = `Bearer ${token}`;
     const response = await this.session.fetch(`https://app.surirent.sr/api${route}`, {
       method: body === undefined ? 'GET' : 'POST',
       credentials: 'include',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
