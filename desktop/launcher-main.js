@@ -15,6 +15,7 @@ let busy = false;
 let latestVersions = {};
 let online = false;
 
+if (process.platform === 'win32') app.setAppUserModelId('sr.surirent.launcher');
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
