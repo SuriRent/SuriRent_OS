@@ -24,9 +24,9 @@ const hashPin = (pin) => crypto.createHash('sha256').update(String(pin)).digest(
 
 function readConfig() {
   try {
-    return { autoStart: '', startWithWindows: false, pinHash: hashPin(DEFAULT_PIN), ...JSON.parse(fs.readFileSync(configFile(), 'utf8')) };
+    return { autoStart: '', secondScreen: 'klantenscherm', startWithWindows: false, pinHash: hashPin(DEFAULT_PIN), ...JSON.parse(fs.readFileSync(configFile(), 'utf8')) };
   } catch (_error) {
-    return { autoStart: '', startWithWindows: false, pinHash: hashPin(DEFAULT_PIN) };
+    return { autoStart: '', secondScreen: 'klantenscherm', startWithWindows: false, pinHash: hashPin(DEFAULT_PIN) };
   }
 }
 
@@ -151,6 +151,7 @@ let posBridge = null;
 let tray = null;
 let quitting = false;
 let displayWindow = null;
+let displayItemId = '';
 
 function showLauncher() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -159,21 +160,30 @@ function showLauncher() {
   mainWindow.focus();
 }
 
-// Klantenscherm: op een tweede beeldscherm als dat er is, anders in het Launcher-venster.
-function openCustomerDisplay(item) {
+// Tweede beeldscherm: schermvullend venster op het eerste scherm dat niet het hoofdscherm is.
+function findSecondDisplay() {
   const primary = screen.getPrimaryDisplay();
-  const second = screen.getAllDisplays().find((d) => d.id !== primary.id);
+  return screen.getAllDisplays().find((d) => d.id !== primary.id);
+}
+
+function openOnSecondScreen(item) {
+  const second = findSecondDisplay();
   if (!second) return false;
   if (displayWindow && !displayWindow.isDestroyed()) {
-    displayWindow.focus();
-    return true;
+    if (displayItemId === item.id) {
+      displayWindow.focus();
+      return true;
+    }
+    displayWindow.destroy();
   }
-  displayWindow = new BrowserWindow({
+  displayItemId = item.id;
+  const win = new BrowserWindow({
     ...second.bounds, fullscreen: true, autoHideMenuBar: true, backgroundColor: '#ff7a1a',
-    icon: path.join(__dirname, 'assets', 'customer-display.ico'),
+    icon: path.join(__dirname, 'assets', item.icon),
     webPreferences: { partition: 'persist:launcher-' + item.id + '-display', contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false },
   });
-  const contents = displayWindow.webContents;
+  displayWindow = win;
+  const contents = win.webContents;
   contents.session.setPermissionCheckHandler(() => false);
   contents.session.setPermissionRequestHandler((_c, _p, callback) => callback(false));
   const guard = (event, url) => { if (!isTrusted(url)) event.preventDefault(); };
@@ -185,9 +195,19 @@ function openCustomerDisplay(item) {
     setTimeout(() => { if (!contents.isDestroyed()) contents.loadURL(item.url).catch(() => {}); }, 5000);
   });
   contents.on('render-process-gone', () => { if (!contents.isDestroyed()) contents.reload(); });
-  displayWindow.on('closed', () => { displayWindow = null; });
+  win.on('closed', () => { if (displayWindow === win) { displayWindow = null; displayItemId = ''; } });
   contents.loadURL(item.url).catch(() => {});
   return true;
+}
+
+// Opent (of sluit) de ingestelde inhoud voor het tweede scherm.
+function applySecondScreen() {
+  const item = APPS.find((entry) => entry.id === readConfig().secondScreen && entry.url);
+  if (!item) {
+    if (displayWindow && !displayWindow.isDestroyed()) displayWindow.destroy();
+    return;
+  }
+  openOnSecondScreen(item);
 }
 
 function isTrusted(url) {
@@ -246,7 +266,7 @@ function createEmbedded(item) {
 }
 
 function openEmbedded(item) {
-  if (item.id === 'klantenscherm' && openCustomerDisplay(item)) return;
+  if (item.id === 'klantenscherm' && openOnSecondScreen(item)) return;
   let view = embedded.get(item.id);
   if (!view) {
     view = createEmbedded(item);
@@ -324,13 +344,14 @@ ipcMain.handle('launcher:update-all', () => withBusy(async () => {
 ipcMain.handle('launcher:get-settings', (_event, pin) => {
   if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
   const config = readConfig();
-  return { ok: true, settings: { autoStart: config.autoStart, startWithWindows: config.startWithWindows } };
+  return { ok: true, settings: { autoStart: config.autoStart, startWithWindows: config.startWithWindows, secondScreen: config.secondScreen, hasSecondScreen: Boolean(findSecondDisplay()) } };
 });
 
 ipcMain.handle('launcher:save-settings', (_event, { pin, settings }) => {
   if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
   const config = readConfig();
   config.autoStart = APPS.some((item) => item.id === settings.autoStart) ? settings.autoStart : '';
+  config.secondScreen = APPS.some((item) => item.id === settings.secondScreen && item.url) ? settings.secondScreen : '';
   config.startWithWindows = Boolean(settings.startWithWindows);
   if (settings.newPin) {
     if (!/^\d{4,8}$/.test(settings.newPin)) return { ok: false, error: 'De pincode moet 4 tot 8 cijfers zijn.' };
@@ -338,6 +359,7 @@ ipcMain.handle('launcher:save-settings', (_event, { pin, settings }) => {
   }
   writeConfig(config);
   app.setLoginItemSettings({ openAtLogin: config.startWithWindows });
+  applySecondScreen();
   return { ok: true };
 });
 
@@ -382,6 +404,8 @@ app.whenReady().then(async () => {
   });
   posBridge.start();
   createWindow();
+  applySecondScreen();
+  screen.on('display-added', () => setTimeout(applySecondScreen, 1500));
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'surirent.ico')));
   tray.setToolTip('SuriRent Launcher');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Launcher openen', click: showLauncher }]));
