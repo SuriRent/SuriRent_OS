@@ -22,7 +22,7 @@ lb config \
   --iso-volume "SURIRENT_OS" \
   --iso-publisher "SuriRent" \
   --linux-flavours amd64 \
-  --bootappend-live "boot=live components username=suri hostname=surirent-os nomodeset quiet splash loglevel=0 systemd.show_status=false rd.systemd.show_status=false vt.global_cursor_default=0 plymouth.ignore-serial-consoles" \
+  --bootappend-live "boot=live components username=suri hostname=surirent-os quiet splash loglevel=0 systemd.show_status=false rd.systemd.show_status=false vt.global_cursor_default=0 plymouth.ignore-serial-consoles" \
   --apt-recommends false \
   --security true \
   --updates true
