@@ -393,9 +393,12 @@ function nmcli(args) {
 
 ipcMain.handle('wifi:list', async () => {
   if (!IS_OS) return { ok: false, error: 'Alleen beschikbaar in SuriRent OS.' };
-  await nmcli(['device', 'wifi', 'rescan']);
-  const result = await nmcli(['-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list']);
-  if (result.err) return { ok: false, error: 'Geen wifi-adapter gevonden.' };
+  const radio = await nmcli(['radio', 'wifi', 'on']);
+  if (radio.err) return { ok: false, error: radio.error || 'Wifi inschakelen mislukt.' };
+  const scan = await nmcli(['--wait', '20', 'device', 'wifi', 'rescan']);
+  if (scan.err) return { ok: false, error: scan.error || 'Wifi-scan mislukt.' };
+  const result = await nmcli(['--wait', '10', '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list']);
+  if (result.err) return { ok: false, error: result.error || 'Geen wifi-adapter gevonden.' };
   const seen = new Map();
   for (const line of result.out.split('\n')) {
     const parts = line.split(/(?<!\\):/).map((part) => part.replace(/\\:/g, ':'));
