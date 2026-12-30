@@ -80,20 +80,21 @@ jobs:
           ISO=$(ls os-linux/*.iso | head -1)
           qemu-system-x86_64 -m 3072 -smp 2 -cdrom "$ISO" -boot d -vga std -display none \
             -bios /usr/share/ovmf/OVMF.fd \
-            -serial file:/tmp/serial.log -monitor telnet:127.0.0.1:5555,server,nowait &
-          shot() { echo "screendump /tmp/q$1.ppm" | nc -q 2 127.0.0.1 5555 || true; sleep 2; convert /tmp/q$1.ppm /tmp/qemu-$1.png || true; }
-          sleep 8;  shot 1
-          sleep 12; shot 2
-          sleep 25; shot 3
-          sleep 60; shot 4
-          sleep 200; shot 5
-          for i in 1 2 3 4 5 6; do echo "mouse_move -300 -300" | nc -q 1 127.0.0.1 5555; done
-          echo "mouse_move 420 350" | nc -q 1 127.0.0.1 5555
-          echo "mouse_move 420 350" | nc -q 1 127.0.0.1 5555
-          shot 6
+            -usb -device usb-tablet -serial file:/tmp/serial.log -monitor telnet:127.0.0.1:5555,server,nowait &
+          shot() { echo "screendump /tmp/q$1.ppm" | nc -q 1 127.0.0.1 5555 >/dev/null || true; sleep 1; convert /tmp/q$1.ppm /tmp/qemu-$1.png || true; }
+          for i in $(seq 1 45); do
+            echo "screendump /tmp/f$i.ppm" | nc -q 1 127.0.0.1 5555 >/dev/null || true
+            sleep 0.3
+            echo "$i $(convert /tmp/f$i.ppm -resize 1x1 -format '%[fx:mean]' info: 2>/dev/null)" >> /tmp/brightness.txt
+            convert /tmp/f$i.ppm -resize 320x /tmp/frame-$(printf %02d $i).png 2>/dev/null || true
+          done
+          cat /tmp/brightness.txt
+          sleep 150; shot 5
+          echo "mouse_move 21580 28830" | nc -q 1 127.0.0.1 5555
+          sleep 1; shot 6
           echo "mouse_button 1" | nc -q 1 127.0.0.1 5555; sleep 0.3; echo "mouse_button 0" | nc -q 1 127.0.0.1 5555
-          sleep 5; shot 7
-          sleep 90
+          sleep 4; shot 7
+          sleep 160
           echo ---- serial; tail -n 150 /tmp/serial.log || true
       - name: QEMU-resultaat
         uses: actions/upload-artifact@v4
