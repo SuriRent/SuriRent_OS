@@ -24,7 +24,7 @@ lb config \
   --linux-flavours surface \
   --linux-packages "linux-image" \
   --debootstrap-options "--include=ca-certificates,gnupg,apt-transport-https" \
-  --bootappend-live "boot=live components persistence username=suri hostname=surirent-os quiet splash loglevel=0 systemd.show_status=false rd.systemd.show_status=false vt.global_cursor_default=0 plymouth.ignore-serial-consoles" \
+  --bootappend-live "boot=live components persistence username=suri hostname=surirent-os quiet splash loglevel=0 systemd.show_status=false rd.systemd.show_status=false vt.global_cursor_default=0 plymouth.ignore-serial-consoles i915.fastboot=1" \
   --apt-recommends false \
   --security true \
   --updates true

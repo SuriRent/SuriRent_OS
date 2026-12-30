@@ -89,8 +89,7 @@ jobs:
             convert /tmp/f$i.ppm -resize 320x /tmp/frame-$(printf %02d $i).png 2>/dev/null || true
           done
           cat /tmp/brightness.txt
-          sleep 30
-          for i in $(seq 1 60); do
+          for i in $(seq 1 100); do
             echo "screendump /tmp/transition-$i.ppm" | nc -q 1 127.0.0.1 5555 >/dev/null || true
             convert /tmp/transition-$i.ppm -resize 320x /tmp/transition-$(printf %02d $i).png 2>/dev/null || true
             sleep 0.5
