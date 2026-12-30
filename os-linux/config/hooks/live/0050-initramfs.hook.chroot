@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+# De Surface-kernel maakt zelf geen initramfs aan; live-build heeft er een nodig
+ls /boot
+for k in /boot/vmlinuz-*; do
+  v=${k#/boot/vmlinuz-}
+  [ -e "/boot/initrd.img-$v" ] || update-initramfs -c -k "$v"
+done
+ls /boot
