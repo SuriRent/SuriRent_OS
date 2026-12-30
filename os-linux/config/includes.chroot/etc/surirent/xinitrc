@@ -12,6 +12,19 @@ sleep 1
 if ! kill -0 "$splash_pid" 2>/dev/null; then
   echo "Opstartafbeelding is niet gestart" >> "$LOG"
 fi
+splash_window=
+for attempt in $(seq 1 40); do
+  splash_window=$(xdotool search --onlyvisible --name '^SuriRent OS$' 2>/dev/null | head -n1)
+  [ -n "$splash_window" ] && break
+  sleep 0.25
+done
+if [ -n "$splash_window" ]; then
+  if ! wmctrl -r "SuriRent OS" -b add,above >> "$LOG" 2>&1; then
+    echo "Opstartafbeelding kon niet bovenaan worden gehouden" >> "$LOG"
+  fi
+else
+  echo "Opstartafbeeldingvenster niet gevonden" >> "$LOG"
+fi
 while true; do
   echo "== start $(date)" >> "$LOG"
   /opt/surirent/surirent-launcher --no-sandbox --disable-gpu --disable-dev-shm-usage --password-store=basic --enable-logging=stderr >> "$LOG" 2>&1 &
@@ -26,6 +39,7 @@ while true; do
     sleep 0.25
   done
   if [ "$visible" -eq 1 ]; then
+    sleep 1
     kill "$splash_pid" 2>/dev/null || echo "Opstartafbeelding kon niet worden gesloten" >> "$LOG"
     sudo -n /usr/bin/plymouth quit --retain-splash
   else
