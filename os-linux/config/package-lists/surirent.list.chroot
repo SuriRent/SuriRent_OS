@@ -37,3 +37,6 @@ firmware-realtek
 firmware-atheros
 firmware-iwlwifi
 ca-certificates
+parted
+fdisk
+e2fsprogs

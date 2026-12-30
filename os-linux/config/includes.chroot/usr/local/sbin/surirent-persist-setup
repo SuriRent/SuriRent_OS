@@ -1,0 +1,27 @@
+#!/bin/sh
+# Maakt bij de eerste start van de USB automatisch een opslagpartitie (persistence)
+# in de vrije ruimte van de stick. Vanaf de volgende start blijft alles bewaard.
+exec >>/var/log/surirent-persist.log 2>&1
+set -x
+
+blkid -L persistence >/dev/null 2>&1 && exit 0
+
+src=$(findmnt -n -o SOURCE /run/live/medium) || exit 0
+case "$src" in /dev/*) ;; *) exit 0 ;; esac
+pk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1)
+[ -n "$pk" ] || exit 0
+dev=/dev/$pk
+
+lsblk -ln -o NAME "$dev" | sort > /tmp/persist-before
+echo ',,L' | sfdisk --append "$dev" || exit 0
+partprobe "$dev" || true
+udevadm settle || true
+sleep 2
+new=$(lsblk -ln -o NAME "$dev" | sort | comm -13 /tmp/persist-before - | head -n1)
+[ -n "$new" ] || exit 0
+
+mkfs.ext4 -F -L persistence "/dev/$new" || exit 0
+mkdir -p /mnt/persist
+mount "/dev/$new" /mnt/persist || exit 0
+echo '/ union' > /mnt/persist/persistence.conf
+umount /mnt/persist
