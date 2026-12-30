@@ -11,7 +11,7 @@ while true; do
   /opt/surirent/surirent-launcher --no-sandbox --disable-gpu --disable-dev-shm-usage --password-store=basic --enable-logging=stderr >> "$LOG" 2>&1 &
   launcher_pid=$!
   visible=0
-  for attempt in $(seq 1 120); do
+  for attempt in $(seq 1 480); do
     if xdotool search --onlyvisible --name '^SuriRent Launcher$' >/dev/null 2>&1; then
       visible=1
       break
