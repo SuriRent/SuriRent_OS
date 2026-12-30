@@ -1,7 +1,42 @@
-Window.SetBackgroundTopColor(0.09, 0.07, 0.055);
-Window.SetBackgroundBottomColor(0.09, 0.07, 0.055);
+Window.SetBackgroundTopColor(0.043, 0.043, 0.047);
+Window.SetBackgroundBottomColor(0.043, 0.043, 0.047);
 
-logo.image = Image("logo.png");
-logo.sprite = Sprite(logo.image);
-logo.sprite.SetX(Window.GetWidth() / 2 - logo.image.GetWidth() / 2);
-logo.sprite.SetY(Window.GetHeight() / 2 - logo.image.GetHeight() / 2);
+# Het opstartbeeld (1672x941) wordt schermvullend geschaald; de laadbalk wordt er zelf overheen getekend.
+sw = Window.GetWidth();
+sh = Window.GetHeight();
+bgimg = Image("bg.png");
+s1 = sw / bgimg.GetWidth();
+s2 = sh / bgimg.GetHeight();
+s = s1;
+if (s2 > s1) s = s2;
+bw = Math.Int(bgimg.GetWidth() * s);
+bh = Math.Int(bgimg.GetHeight() * s);
+ox = Math.Int((sw - bw) / 2);
+oy = Math.Int((sh - bh) / 2);
+
+bg.sprite = Sprite(bgimg.Scale(bw, bh));
+bg.sprite.SetPosition(ox, oy, 0);
+
+barx = ox + Math.Int(510 * s);
+bary = oy + Math.Int(690 * s);
+barw = Math.Int(650 * s);
+barh = Math.Int(29 * s);
+
+track.image = Image("track.png");
+track.sprite = Sprite(track.image.Scale(barw, barh));
+track.sprite.SetPosition(barx, bary, 1);
+
+fill.image = Image("fill.png");
+fill.sprite = Sprite();
+fill.sprite.SetPosition(barx, bary, 2);
+
+frame = 0;
+fun refresh_callback ()
+  {
+    frame++;
+    f = 0.97 * frame / (frame + 500);
+    w = Math.Int(barw * f);
+    if (w < barh) w = barh;
+    fill.sprite.SetImage(fill.image.Scale(w, barh));
+  }
+Plymouth.SetRefreshFunction(refresh_callback);

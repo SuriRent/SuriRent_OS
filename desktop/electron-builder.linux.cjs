@@ -7,7 +7,7 @@ module.exports = {
   executableName: 'surirent-launcher',
   directories: { output: 'dist-linux' },
   extraMetadata: base.extraMetadata,
-  files: [...base.files, 'assets/surirent-logo.png'],
+  files: [...base.files, 'assets/surirent-logo.png', 'assets/os-*.png'],
   extraResources: base.extraResources,
   linux: { target: 'dir', icon: 'assets/surirent-logo.png', category: 'Office' },
 };
