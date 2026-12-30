@@ -91,6 +91,51 @@ function askPin(title) {
   });
 }
 
+async function wifiDialog() {
+  dialog('<h2>Wifi</h2><div id="wlist" style="max-height:50vh;overflow:auto">Netwerken zoeken...</div><div class="row"><button id="wclose">Sluiten</button><button id="wrefresh">Vernieuwen</button></div>');
+  $('wclose').onclick = closeDialog;
+  $('wrefresh').onclick = wifiDialog;
+  const result = await api.wifiList();
+  const box = $('wlist');
+  if (!box) return;
+  if (!result.ok) { box.textContent = result.error; return; }
+  if (!result.networks.length) { box.textContent = 'Geen netwerken gevonden.'; return; }
+  box.innerHTML = '';
+  for (const net of result.networks) {
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.style.cssText = 'display:block;width:100%;margin:6px 0;text-align:left';
+    b.textContent = `${net.connected ? '\u2713 ' : ''}${net.ssid}  (${net.signal}%)${net.secure ? '  \uD83D\uDD12' : ''}`;
+    b.onclick = () => wifiConnect(net);
+    box.appendChild(b);
+  }
+}
+
+function wifiConnect(net) {
+  dialog(`<h2></h2>${net.secure ? '<input id="wpw" type="password" placeholder="Wachtwoord" autocomplete="off">' : ''}<div class="err" id="err"></div><div class="row"><button id="wback">Terug</button><button class="primary" id="wgo">Verbinden</button></div>`);
+  $('dialog').querySelector('h2').textContent = net.ssid;
+  if ($('wpw')) $('wpw').focus();
+  $('wback').onclick = wifiDialog;
+  const go = async () => {
+    $('err').textContent = 'Verbinden...';
+    const result = await api.wifiConnect(net.ssid, $('wpw') ? $('wpw').value : '');
+    if (!result.ok) { $('err').textContent = result.error; return; }
+    closeDialog();
+    toast('Verbonden met ' + net.ssid);
+    await load();
+  };
+  $('wgo').onclick = go;
+  if ($('wpw')) $('wpw').onkeydown = (event) => { if (event.key === 'Enter') go(); };
+}
+
+if (/Linux/.test(navigator.userAgent)) {
+  setInterval(() => { if (!busy && !$('overlay').classList.contains('show')) load(); }, 10000);
+  $('wifi').style.display = '';
+  $('wifi').onclick = wifiDialog;
+  $('net').style.cursor = 'pointer';
+  $('net').onclick = wifiDialog;
+}
+
 $('update').onclick = () => run(async () => {
   toast('Zoeken naar updates...');
   const result = await api.updateAll();

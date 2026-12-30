@@ -375,6 +375,39 @@ ipcMain.handle('launcher:save-settings', (_event, { pin, settings }) => {
   return { ok: true };
 });
 
+function nmcli(args) {
+  return new Promise((resolve) => {
+    execFile('sudo', ['-n', '/usr/bin/nmcli', ...args], { timeout: 45000 }, (err, stdout, stderr) => resolve({ err, out: String(stdout || ''), error: String(stderr || '') }));
+  });
+}
+
+ipcMain.handle('wifi:list', async () => {
+  if (!IS_OS) return { ok: false, error: 'Alleen beschikbaar in SuriRent OS.' };
+  await nmcli(['device', 'wifi', 'rescan']);
+  const result = await nmcli(['-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list']);
+  if (result.err) return { ok: false, error: 'Geen wifi-adapter gevonden.' };
+  const seen = new Map();
+  for (const line of result.out.split('\n')) {
+    const parts = line.split(/(?<!\\):/).map((part) => part.replace(/\\:/g, ':'));
+    const [inUse, ssid, signal, security] = parts;
+    if (!ssid) continue;
+    const entry = { ssid, signal: Number(signal) || 0, secure: !!(security && security.trim()), connected: inUse === '*' };
+    const old = seen.get(ssid);
+    if (!old || entry.signal > old.signal || entry.connected) seen.set(ssid, entry);
+  }
+  return { ok: true, networks: [...seen.values()].sort((a, b) => b.signal - a.signal) };
+});
+
+ipcMain.handle('wifi:connect', async (_event, { ssid, password }) => {
+  if (!IS_OS || typeof ssid !== 'string' || !ssid) return { ok: false, error: 'Ongeldig netwerk.' };
+  const args = ['device', 'wifi', 'connect', ssid];
+  if (password) args.push('password', String(password));
+  const result = await nmcli(args);
+  if (result.err) return { ok: false, error: /secrets|password/i.test(result.error) ? 'Onjuist wachtwoord.' : 'Verbinden mislukt.' };
+  await refreshLatest();
+  return { ok: true };
+});
+
 ipcMain.handle('launcher:quit', (_event, pin) => {
   if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
   if (process.platform === 'linux') {
@@ -437,6 +470,7 @@ app.whenReady().then(async () => {
   if (!IS_OS) startAutoUpdate();
   await refreshLatest();
   setInterval(() => { if (!busy) refreshLatest(); }, 10 * 60 * 1000).unref();
+  if (IS_OS) setInterval(() => { if (!busy && !online) refreshLatest(); }, 10 * 1000).unref();
   if (autoStart && !autoStart.embed) {
     const installed = (await readInstalled())[autoStart.id];
     if (installed) launch(autoStart).catch(() => {});
