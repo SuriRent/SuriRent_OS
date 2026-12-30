@@ -1,11 +1,17 @@
 #!/bin/sh
 LOG=/tmp/surirent-launcher.log
-feh --no-fehbg --bg-fill /usr/share/surirent/boot-end.png
+echo "== xinit $(date)" >> "$LOG"
 xset s off
 xset -dpms
 xset s noblank
 xsetroot -cursor_name left_ptr
 openbox &
+feh --fullscreen --auto-zoom --title "SuriRent OS" /usr/share/surirent/boot-end.png >> "$LOG" 2>&1 &
+splash_pid=$!
+sleep 1
+if ! kill -0 "$splash_pid" 2>/dev/null; then
+  echo "Opstartafbeelding is niet gestart" >> "$LOG"
+fi
 while true; do
   echo "== start $(date)" >> "$LOG"
   /opt/surirent/surirent-launcher --no-sandbox --disable-gpu --disable-dev-shm-usage --password-store=basic --enable-logging=stderr >> "$LOG" 2>&1 &
@@ -20,11 +26,8 @@ while true; do
     sleep 0.25
   done
   if [ "$visible" -eq 1 ]; then
-    if sudo -n /usr/bin/chvt 2; then
-      sudo -n /usr/bin/plymouth quit --retain-splash
-    else
-      echo "Kon niet overschakelen naar de Launcher-terminal" >> "$LOG"
-    fi
+    kill "$splash_pid" 2>/dev/null || echo "Opstartafbeelding kon niet worden gesloten" >> "$LOG"
+    sudo -n /usr/bin/plymouth quit --retain-splash
   else
     echo "Launcher-window niet zichtbaar binnen 120 seconden" >> "$LOG"
   fi
