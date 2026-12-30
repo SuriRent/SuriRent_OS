@@ -87,6 +87,12 @@ jobs:
           sleep 25; shot 3
           sleep 60; shot 4
           sleep 200; shot 5
+          for i in 1 2 3 4 5 6; do echo "mouse_move -300 -300" | nc -q 1 127.0.0.1 5555; done
+          echo "mouse_move 420 350" | nc -q 1 127.0.0.1 5555
+          echo "mouse_move 420 350" | nc -q 1 127.0.0.1 5555
+          shot 6
+          echo "mouse_button 1" | nc -q 1 127.0.0.1 5555; sleep 0.3; echo "mouse_button 0" | nc -q 1 127.0.0.1 5555
+          sleep 5; shot 7
           echo ---- serial; tail -n 150 /tmp/serial.log || true
       - name: QEMU-resultaat
         uses: actions/upload-artifact@v4
