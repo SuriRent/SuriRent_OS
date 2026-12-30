@@ -445,7 +445,7 @@ function createWindow() {
     backgroundColor: '#ff7a1a',
     autoHideMenuBar: true,
     icon: LAUNCHER_ICON,
-    webPreferences: { preload: path.join(__dirname, 'launcher-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, 'launcher-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: IS_OS ? false : true },
   });
   mainWindow.removeMenu();
   mainWindow.loadFile(path.join(__dirname, 'launcher.html'));

@@ -45,6 +45,7 @@ async function load() {
   render();
   if (!initialLoadComplete) {
     initialLoadComplete = true;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     api.ready();
   }
 }
