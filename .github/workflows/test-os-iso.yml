@@ -24,7 +24,9 @@ jobs:
           ISO=$(ls iso/*.iso | head -1)
           qemu-system-x86_64 -m 3072 -smp 2 -cdrom "$ISO" -boot d -vga std -display none \
             -serial file:/tmp/serial.log -monitor telnet:127.0.0.1:5555,server,nowait &
-          sleep 400
+          sleep 20
+          echo "sendkey ret" | nc -q 2 127.0.0.1 5555 || true
+          sleep 330
           echo "screendump /tmp/qemu.ppm" | nc -q 2 127.0.0.1 5555 || true
           sleep 3
           convert /tmp/qemu.ppm /tmp/qemu.png || true
