@@ -27,6 +27,7 @@ if (!app.requestSingleInstanceLock()) {
 ipcMain.on('launcher:ready', (event) => {
   if (!IS_OS || process.argv.includes('--hidden') || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
   mainWindow.show();
+  mainWindow.webContents.send('launcher:visible');
 });
 
 const configFile = () => path.join(app.getPath('userData'), 'launcher-config.json');

@@ -3,7 +3,13 @@ const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
 let initialLoadComplete = false;
-if (/Linux/.test(navigator.userAgent)) $('brand').src = 'assets/os-surirent.png';
+const IS_OS = /Linux/.test(navigator.userAgent);
+if (IS_OS) {
+  $('brand').src = 'assets/os-surirent.png';
+  $('boot-image').src = 'file:///usr/share/surirent/boot-end.png';
+  document.body.classList.add('booting');
+  api.onVisible(() => document.body.classList.remove('booting'));
+}
 
 function toast(text) {
   const el = $('msg');
@@ -134,7 +140,7 @@ function wifiConnect(net) {
   if ($('wpw')) $('wpw').onkeydown = (event) => { if (event.key === 'Enter') go(); };
 }
 
-if (/Linux/.test(navigator.userAgent)) {
+if (IS_OS) {
   setInterval(() => { if (!busy && !$('overlay').classList.contains('show')) load(); }, 10000);
   $('wifi').style.display = '';
   $('wifi').onclick = wifiDialog;
