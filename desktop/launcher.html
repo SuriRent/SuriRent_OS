@@ -6,7 +6,7 @@
 <title>SuriRent Launcher</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; font-family: 'Segoe UI', Arial, sans-serif; color: #1c2434; user-select: none; overflow: hidden; }
+  html, body { margin: 0; height: 100%; font-family: 'Segoe UI', Selawik, 'Noto Sans', Arial, sans-serif; color: #1c2434; user-select: none; overflow: hidden; }
   body { background: radial-gradient(circle at 20% 10%, #fff 0%, #fff4e8 45%, #ffd2a8 100%); display: flex; flex-direction: column; }
   .top { display: flex; justify-content: space-between; align-items: flex-start; padding: 3vh 4vw 0; }
   .brand { display: flex; align-items: center; gap: 1.5vw; }
@@ -57,7 +57,7 @@
   <div class="appbar"><button id="home">&larr; Home</button><span id="appname"></span><button id="reload">Vernieuwen</button></div>
   <div class="top">
     <div class="brand">
-      <img src="assets/surirent.ico" alt="">
+      <img id="brand" src="assets/surirent.ico" alt="">
       <div><h1>Suri<span>Rent</span></h1><p>Digitaal Vastgoedbeheer in Suriname</p></div>
     </div>
     <div class="status"><b id="net" class="offline">Offline</b><span id="clock"></span></div>

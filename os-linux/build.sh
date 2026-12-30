@@ -10,6 +10,7 @@ apt-get install -y --no-install-recommends live-build debootstrap squashfs-tools
 
 lb clean --purge || true
 
+# Stil opstarten: geen kernel- of systemd-tekst, alleen het opstartbeeld
 lb config \
   --distribution bookworm \
   --architectures amd64 \
@@ -21,28 +22,61 @@ lb config \
   --iso-volume "SURIRENT_OS" \
   --iso-publisher "SuriRent" \
   --linux-flavours amd64 \
-  --bootappend-live "boot=live components username=suri hostname=surirent-os nomodeset loglevel=4 systemd.show_status=1" \
+  --bootappend-live "boot=live components username=suri hostname=surirent-os nomodeset quiet splash loglevel=0 systemd.show_status=false rd.systemd.show_status=false vt.global_cursor_default=0 plymouth.ignore-serial-consoles" \
   --apt-recommends false \
   --security true \
   --updates true
 
-# Eigen boot-menu met SuriRent-logo (syslinux en grub gebruiken een splash.png)
-LOGO=../desktop/assets/surirent-logo.png
+BOOT=assets/boot.png
+THEME=config/includes.chroot/usr/share/plymouth/themes/surirent
+
+# Opstartbeeld zonder de ingebakken laadbalk (die tekent plymouth zelf, zodat hij echt laadt)
+convert "$BOOT" -fill '#0b0b0c' -draw 'rectangle 498,678 1172,730' bg-clean.png
+cp bg-clean.png "$THEME/bg.png"
+convert -size 650x29 xc:none -fill '#2b2b2f' -draw 'roundrectangle 0,0 649,28 14,14' \
+  -fill none -stroke '#6a6a70' -strokewidth 2 -draw 'roundrectangle 1,1 648,27 13,13' "$THEME/track.png"
+convert -size 650x29 gradient:'#ffa21a-#ff4d00' \
+  \( -size 650x29 xc:none -fill white -draw 'roundrectangle 0,0 649,28 14,14' \) \
+  -compose DstIn -composite "$THEME/fill.png"
+rm -f "$THEME/logo.png"
+
+# Boot-menu's (GRUB-EFI en syslinux): zelfde beeld als achtergrond, menu verborgen, direct starten
 mkdir -p config/bootloaders
 cp -r /usr/share/live/build/bootloaders/* config/bootloaders/
-# Het logo heeft witte hoeken buiten de afgeronde tegel: die worden transparant gemaakt
-W=$(identify -format %w "$LOGO"); H=$(identify -format %h "$LOGO")
-convert "$LOGO" -alpha set -fuzz 12% -fill none \
-  -floodfill +0+0 white -floodfill +$((W-1))+0 white \
-  -floodfill +0+$((H-1)) white -floodfill +$((W-1))+$((H-1)) white \
-  -channel A -morphology Erode Disk:1 +channel logo-clean.png
 for f in isolinux grub-pc grub-efi; do
   [ -d config/bootloaders/$f ] || continue
-  convert -size 640x480 xc:'#17120e' \( logo-clean.png -resize 150x150 \) -gravity north -geometry +0+70 -composite \
-    -strip PNG24:config/bootloaders/$f/splash.png
+  if [ "$f" = isolinux ]; then
+    convert bg-clean.png -resize 640x480 -background '#0b0b0c' -gravity center -extent 640x480 -strip PNG24:config/bootloaders/$f/splash.png
+  else
+    convert bg-clean.png -resize 1920x1080^ -gravity center -extent 1920x1080 -strip PNG24:config/bootloaders/$f/splash.png
+  fi
 done
-convert -size 1024x768 xc:'#17120e' \( logo-clean.png -resize 300x300 \) -gravity center -composite -strip PNG24:config/includes.chroot/usr/share/plymouth/themes/surirent/bg.png
-convert logo-clean.png -resize 256x256 PNG32:config/includes.chroot/usr/share/plymouth/themes/surirent/logo.png
+for f in grub-pc grub-efi; do
+  [ -d config/bootloaders/$f ] || continue
+  sed -i -E '/^\s*set\s+theme=/d' config/bootloaders/$f/*.cfg
+  cat >> config/bootloaders/$f/grub.cfg <<'EOF'
+
+insmod all_video
+insmod png
+insmod gfxterm
+loadfont unicode
+set gfxmode=auto
+set gfxpayload=keep
+terminal_output gfxterm
+background_image /boot/grub/splash.png
+set color_normal=black/black
+set color_highlight=black/black
+set timeout=0
+set timeout_style=hidden
+set default=0
+EOF
+done
+if [ -d config/bootloaders/isolinux ]; then
+  sed -i -E 's/^(\s*)timeout\s+[0-9]+/\1timeout 1/I' config/bootloaders/isolinux/*.cfg
+  printf '\nMENU HIDDEN\nTIMEOUT 1\nPROMPT 0\n' >> config/bootloaders/isolinux/isolinux.cfg
+fi
+echo "---- bootloader-bestanden"; find config/bootloaders -type f | sort
+for f in config/bootloaders/grub-efi/grub.cfg config/bootloaders/isolinux/isolinux.cfg; do echo "---- $f"; cat "$f"; done
 
 chmod +x config/hooks/live/*.hook.chroot
 

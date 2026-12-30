@@ -18,6 +18,8 @@ let online = false;
 if (process.platform === 'win32') app.setAppUserModelId('sr.surirent.launcher');
 const IS_OS = process.platform === 'linux';
 const LAUNCHER_ICON = path.join(__dirname, 'assets', IS_OS ? 'surirent-logo.png' : 'surirent.ico');
+// Op Linux worden de .ico-bestanden als png meegeleverd (os-*.png, zelfde afbeelding)
+const iconFile = (item) => (IS_OS ? 'os-' + item.icon.replace(/\.ico$/, '.png') : item.icon);
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
@@ -89,12 +91,12 @@ async function buildState() {
     apps: APPS.map((item) => {
       const latest = latestVersions[item.id];
       if (item.embed) {
-        return { id: item.id, name: item.name, embed: true, iconUrl: 'file:///' + path.join(__dirname, 'assets', item.icon).replace(/\\/g, '/'), installedVersion: '', latestVersion: '', status: 'ready' };
+        return { id: item.id, name: item.name, embed: true, iconUrl: 'file:///' + path.join(__dirname, 'assets', iconFile(item)).replace(/\\/g, '/'), installedVersion: '', latestVersion: '', status: 'ready' };
       }
       return {
         id: item.id,
         name: item.name,
-        iconUrl: 'file:///' + path.join(__dirname, 'assets', item.icon).replace(/\\/g, '/'),
+        iconUrl: 'file:///' + path.join(__dirname, 'assets', iconFile(item)).replace(/\\/g, '/'),
         installedVersion: installed[item.id] ? installed[item.id].version : '',
         latestVersion: latest ? latest.version : '',
         status: appStatus(installed[item.id], latest && latest.version),
@@ -183,7 +185,7 @@ function openOnSecondScreen(item) {
   displayItemId = item.id;
   const win = new BrowserWindow({
     ...second.bounds, fullscreen: true, autoHideMenuBar: true, backgroundColor: '#ff7a1a',
-    icon: path.join(__dirname, 'assets', item.icon),
+    icon: path.join(__dirname, 'assets', iconFile(item)),
     webPreferences: { partition: 'persist:launcher-' + item.id + '-display', contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false },
   });
   displayWindow = win;
