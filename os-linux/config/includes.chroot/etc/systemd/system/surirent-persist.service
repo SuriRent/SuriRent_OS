@@ -1,0 +1,10 @@
+[Unit]
+Description=SuriRent OS opslag op USB aanmaken
+After=local-fs.target systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/surirent-persist-setup
+
+[Install]
+WantedBy=multi-user.target
