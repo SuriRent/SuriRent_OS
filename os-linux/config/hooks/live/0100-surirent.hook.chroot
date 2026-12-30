@@ -7,6 +7,7 @@ chmod +x /opt/surirent/surirent-launcher
 
 # Eigen opstartlogo
 plymouth-set-default-theme surirent || true
+grep -qxF i915 /etc/initramfs-tools/modules || echo i915 >> /etc/initramfs-tools/modules
 update-initramfs -u || true
 
 id suri >/dev/null 2>&1 || useradd -m -s /bin/bash -G audio,video,input,render,netdev,dialout,lp,plugdev suri || useradd -m -s /bin/bash suri
