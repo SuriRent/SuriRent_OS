@@ -4,6 +4,8 @@ xset s off
 xset -dpms
 xset s noblank
 xsetroot -solid '#0b0b0c'
+feh --no-fehbg --bg-fill /usr/share/surirent/boot-end.png
+sudo -n /usr/bin/plymouth quit --retain-splash
 openbox &
 while true; do
   echo "== start $(date)" >> "$LOG"

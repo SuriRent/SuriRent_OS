@@ -39,6 +39,11 @@ convert -size 650x29 gradient:'#ffa21a-#ff4d00' \
   \( -size 650x29 xc:none -fill white -draw 'roundrectangle 0,0 649,28 14,14' \) \
   -compose DstIn -composite "$THEME/fill.png"
 rm -f "$THEME/logo.png"
+# Laatste beeld van het opstarten, getoond door X tot de Launcher klaar is (geen zwart scherm)
+mkdir -p config/includes.chroot/usr/share/surirent
+convert "$THEME/fill.png" -resize 630x29! fill-end.png
+convert bg-clean.png "$THEME/track.png" -geometry +510+690 -composite fill-end.png -geometry +510+690 -composite \
+  -strip PNG24:config/includes.chroot/usr/share/surirent/boot-end.png
 
 # Boot-menu's (GRUB-EFI en syslinux): zelfde beeld als achtergrond, menu verborgen, direct starten
 mkdir -p config/bootloaders

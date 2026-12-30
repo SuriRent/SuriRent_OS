@@ -377,6 +377,11 @@ ipcMain.handle('launcher:save-settings', (_event, { pin, settings }) => {
 
 ipcMain.handle('launcher:quit', (_event, pin) => {
   if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
+  if (process.platform === 'linux') {
+    // SuriRent OS: Afsluiten zet de computer uit
+    execFile('sudo', ['-n', '/usr/bin/systemctl', 'poweroff'], (err) => { if (err) app.exit(0); });
+    return { ok: true };
+  }
   app.exit(0);
   return { ok: true };
 });
