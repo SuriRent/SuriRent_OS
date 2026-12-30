@@ -49,3 +49,4 @@ iptsd
 libwacom-surface
 libinput-tools
 evtest
+kbd
