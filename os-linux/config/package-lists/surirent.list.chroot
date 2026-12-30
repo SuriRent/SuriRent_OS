@@ -40,3 +40,5 @@ ca-certificates
 parted
 fdisk
 e2fsprogs
+sudo
+feh
