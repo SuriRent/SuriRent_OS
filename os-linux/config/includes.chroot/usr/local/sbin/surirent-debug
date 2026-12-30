@@ -10,7 +10,7 @@ inputdump() {
   pid=$(pgrep -x openbox | head -n1)
   [ -n "$pid" ] || { echo "geen openbox"; return; }
   for v in $(tr '\0' '\n' < /proc/$pid/environ | grep -E '^(DISPLAY|XAUTHORITY)='); do export "$v"; done
-  echo "== input"
+  echo "== input"; su suri -c "DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY xdotool mousemove 843 704 click 1" 2>&1; sleep 3
   su suri -c "DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY xdotool getmouselocation; xdotool search --onlyvisible --name . | head; xinput list; xwininfo -root -tree | head -40" 2>&1
   tail -n 20 /var/log/Xorg.0.log
 }
