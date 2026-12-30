@@ -444,7 +444,7 @@ function createWindow() {
   });
   mainWindow.removeMenu();
   mainWindow.loadFile(path.join(__dirname, 'launcher.html'));
-  mainWindow.once('ready-to-show', () => {
+  mainWindow.webContents.once(IS_OS ? 'did-finish-load' : 'ready-to-show', () => {
     if (!hidden) mainWindow.show();
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
