@@ -277,15 +277,25 @@ function ensureEmbedded(item) {
     view = createEmbedded(item);
     view.setVisible(false);
     embedded.set(item.id, view);
-    mainWindow.contentView.addChildView(view);
   }
   return view;
+}
+
+function attachOnly(activeView) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  for (const view of embedded.values()) {
+    try {
+      if (view === activeView) mainWindow.contentView.addChildView(view);
+      else mainWindow.contentView.removeChildView(view);
+    } catch (_e) { /* niet gekoppeld */ }
+    view.setVisible(view === activeView);
+  }
 }
 
 function openEmbedded(item) {
   if (item.id === 'klantenscherm' && openOnSecondScreen(item)) return;
   const view = ensureEmbedded(item);
-  for (const [id, other] of embedded) other.setVisible(id === item.id);
+  attachOnly(view);
   activeId = item.id;
   layoutActive();
   view.webContents.focus();
@@ -293,7 +303,7 @@ function openEmbedded(item) {
 }
 
 function goHome() {
-  for (const view of embedded.values()) view.setVisible(false);
+  attachOnly(null);
   activeId = '';
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('launcher:mode', null);
