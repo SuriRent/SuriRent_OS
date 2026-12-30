@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('launcherApi', {
   getState: () => ipcRenderer.invoke('launcher:state'),
+  ready: () => ipcRenderer.send('launcher:ready'),
   open: (id) => ipcRenderer.invoke('launcher:open', id),
   updateAll: () => ipcRenderer.invoke('launcher:update-all'),
   getSettings: (pin) => ipcRenderer.invoke('launcher:get-settings', pin),

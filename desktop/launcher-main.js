@@ -24,6 +24,11 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
+ipcMain.on('launcher:ready', (event) => {
+  if (!IS_OS || process.argv.includes('--hidden') || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  mainWindow.show();
+});
+
 const configFile = () => path.join(app.getPath('userData'), 'launcher-config.json');
 const hashPin = (pin) => crypto.createHash('sha256').update(String(pin)).digest('hex');
 
@@ -444,9 +449,7 @@ function createWindow() {
   });
   mainWindow.removeMenu();
   mainWindow.loadFile(path.join(__dirname, 'launcher.html'));
-  mainWindow.webContents.once(IS_OS ? 'did-finish-load' : 'ready-to-show', () => {
-    if (!hidden) mainWindow.show();
-  });
+  if (!IS_OS) mainWindow.once('ready-to-show', () => { if (!hidden) mainWindow.show(); });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };

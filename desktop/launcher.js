@@ -2,6 +2,7 @@ const api = window.launcherApi;
 const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
+let initialLoadComplete = false;
 if (/Linux/.test(navigator.userAgent)) $('brand').src = 'assets/os-surirent.png';
 
 function toast(text) {
@@ -42,6 +43,10 @@ function render() {
 async function load() {
   state = await api.getState();
   render();
+  if (!initialLoadComplete) {
+    initialLoadComplete = true;
+    api.ready();
+  }
 }
 
 async function run(task) {
