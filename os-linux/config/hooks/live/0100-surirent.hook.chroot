@@ -9,6 +9,8 @@ chmod +x /opt/surirent/surirent-launcher
 plymouth-set-default-theme surirent || true
 update-initramfs -u || true
 
+id suri >/dev/null 2>&1 || useradd -m -s /bin/bash -G audio,video,input,render,netdev,dialout,lp,plugdev suri || useradd -m -s /bin/bash suri
+passwd -d suri || true
 systemctl enable NetworkManager || true
 chmod +x /etc/surirent/xinitrc
 systemctl enable surirent-kiosk.service || true
