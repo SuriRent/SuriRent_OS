@@ -42,3 +42,6 @@ fdisk
 e2fsprogs
 sudo
 feh
+xdotool
+x11-utils
+xinput
