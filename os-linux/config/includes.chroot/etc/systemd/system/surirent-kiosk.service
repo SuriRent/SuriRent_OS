@@ -16,7 +16,7 @@ Environment=HOME=/home/suri
 WorkingDirectory=/home/suri
 # Opstartbeeld laten staan tot de Launcher het scherm overneemt
 ExecStartPre=-+/usr/bin/plymouth deactivate
-ExecStart=/usr/bin/startx /etc/surirent/xinitrc -- :0 vt1 -nocursor
+ExecStart=/usr/bin/startx /etc/surirent/xinitrc -- :0 vt1
 Restart=always
 RestartSec=3
 
