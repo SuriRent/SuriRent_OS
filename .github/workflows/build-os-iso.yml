@@ -94,14 +94,16 @@ jobs:
           sleep 1; shot 6
           echo "mouse_button 1" | nc -q 1 127.0.0.1 5555; sleep 0.3; echo "mouse_button 0" | nc -q 1 127.0.0.1 5555
           sleep 4; shot 7
-          sleep 160
-          echo ---- serial; tail -n 150 /tmp/serial.log || true
+          sleep 160; shot 8
+          echo ---- serial; tail -n 150 /tmp/serial.log || true; tail -n 150 /tmp/serial.log || true
       - name: QEMU-resultaat
         uses: actions/upload-artifact@v4
         with:
           name: qemu-test
           path: |
             /tmp/qemu-*.png
+            /tmp/frame-*.png
+            /tmp/brightness.txt
             /tmp/serial.log
           if-no-files-found: ignore
       - name: Uploaden
