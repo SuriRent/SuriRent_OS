@@ -8,7 +8,7 @@ chmod +x /opt/surirent/surirent-launcher
 # Eigen opstartlogo
 plymouth-set-default-theme surirent || true
 grep -qxF i915 /etc/initramfs-tools/modules || echo i915 >> /etc/initramfs-tools/modules
-update-initramfs -u || true
+update-initramfs -u
 
 id suri >/dev/null 2>&1 || useradd -m -s /bin/bash -G audio,video,input,render,netdev,dialout,lp,plugdev suri || useradd -m -s /bin/bash suri
 passwd -d suri || true
@@ -16,7 +16,7 @@ systemctl enable NetworkManager || true
 chmod +x /etc/surirent/xinitrc
 systemctl enable surirent-kiosk.service || true
 systemctl enable surirent-debug.service || true
-# live-config autologin op tty1 niet nodig: de kiosk-service neemt tty1 over
+# live-config autologin op tty1 niet nodig: Plymouth blijft daar actief tot de Launcher klaar is
 rm -f /etc/skel/.bash_profile
 printf 'allowed_users=anybody\nneeds_root_rights=yes\n' > /etc/X11/Xwrapper.config
 systemctl enable bluetooth || true

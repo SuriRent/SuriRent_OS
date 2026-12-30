@@ -12,7 +12,7 @@ while true; do
   launcher_pid=$!
   visible=0
   for attempt in $(seq 1 480); do
-    if xdotool search --onlyvisible --name '^SuriRent Launcher$' >/dev/null 2>&1; then
+    if xdotool search --onlyvisible --name 'SuriRent Launcher' >/dev/null 2>&1; then
       visible=1
       break
     fi
@@ -20,9 +20,13 @@ while true; do
     sleep 0.25
   done
   if [ "$visible" -eq 1 ]; then
-    sudo -n /usr/bin/plymouth quit --retain-splash
+    if sudo -n /usr/bin/chvt 2; then
+      sudo -n /usr/bin/plymouth quit --retain-splash
+    else
+      echo "Kon niet overschakelen naar de Launcher-terminal" >> "$LOG"
+    fi
   else
-    echo "Launcher-window niet zichtbaar binnen 30 seconden" >> "$LOG"
+    echo "Launcher-window niet zichtbaar binnen 120 seconden" >> "$LOG"
   fi
   wait "$launcher_pid"
   sleep 2
