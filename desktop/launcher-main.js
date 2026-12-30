@@ -433,9 +433,10 @@ ipcMain.handle('launcher:quit', (_event, pin) => {
 });
 
 function createWindow() {
+  const hidden = process.argv.includes('--hidden');
   mainWindow = new BrowserWindow({
     fullscreen: true,
-    show: !process.argv.includes('--hidden'),
+    show: !IS_OS && !hidden,
     backgroundColor: '#ff7a1a',
     autoHideMenuBar: true,
     icon: LAUNCHER_ICON,
@@ -443,6 +444,9 @@ function createWindow() {
   });
   mainWindow.removeMenu();
   mainWindow.loadFile(path.join(__dirname, 'launcher.html'));
+  mainWindow.once('ready-to-show', () => {
+    if (!hidden) mainWindow.show();
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };

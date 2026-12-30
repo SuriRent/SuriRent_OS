@@ -1,12 +1,12 @@
 [Unit]
 Description=SuriRent OS kiosk (X + Launcher)
-After=systemd-user-sessions.service live-config.service plymouth-start.service getty@tty2.service
-Conflicts=getty@tty2.service
+After=systemd-user-sessions.service live-config.service plymouth-start.service getty@tty1.service
+Conflicts=getty@tty1.service
 
 [Service]
 User=suri
 PAMName=login
-TTYPath=/dev/tty2
+TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
 StandardInput=tty
@@ -14,7 +14,7 @@ StandardOutput=journal
 StandardError=journal
 Environment=HOME=/home/suri
 WorkingDirectory=/home/suri
-ExecStart=/usr/bin/startx /etc/surirent/xinitrc -- :0 vt2 -novtswitch -background none
+ExecStart=/usr/bin/startx /etc/surirent/xinitrc -- :0 vt1 -background none
 Restart=always
 RestartSec=3
 

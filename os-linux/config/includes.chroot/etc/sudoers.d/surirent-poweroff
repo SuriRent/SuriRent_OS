@@ -1,1 +1,1 @@
-suri ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/plymouth quit --retain-splash, /usr/bin/nmcli, /usr/bin/chvt 2
+suri ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/plymouth quit --retain-splash, /usr/bin/nmcli
