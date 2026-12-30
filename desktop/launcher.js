@@ -2,6 +2,7 @@ const api = window.launcherApi;
 const $ = (id) => document.getElementById(id);
 let state = null;
 let busy = false;
+if (/Linux/.test(navigator.userAgent)) $('brand').src = 'assets/os-surirent.png';
 
 function toast(text) {
   const el = $('msg');

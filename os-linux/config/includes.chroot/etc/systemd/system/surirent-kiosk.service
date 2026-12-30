@@ -1,6 +1,6 @@
 [Unit]
 Description=SuriRent OS kiosk (X + Launcher)
-After=systemd-user-sessions.service live-config.service getty@tty1.service
+After=systemd-user-sessions.service live-config.service plymouth-start.service getty@tty1.service
 Conflicts=getty@tty1.service
 
 [Service]
@@ -14,6 +14,8 @@ StandardOutput=journal
 StandardError=journal
 Environment=HOME=/home/suri
 WorkingDirectory=/home/suri
+# Opstartbeeld laten staan tot de Launcher het scherm overneemt
+ExecStartPre=-+/usr/bin/plymouth quit --retain-splash
 ExecStart=/usr/bin/startx /etc/surirent/xinitrc -- :0 vt1 -nocursor
 Restart=always
 RestartSec=3

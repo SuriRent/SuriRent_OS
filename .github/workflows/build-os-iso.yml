@@ -24,6 +24,23 @@ jobs:
             echo "FIREBASE_SENDER_ID=${{ secrets.FIREBASE_SENDER_ID }}"
             echo "FIREBASE_VAPID_KEY=${{ secrets.FIREBASE_VAPID_KEY }}"
           } > firebase.config.env
+      - name: Iconen (png) en lettertype (Selawik) klaarzetten
+        run: |
+          pip install pillow >/dev/null
+          python - <<'PY'
+          from PIL import Image
+          for n in ['surirent', 'tenant', 'customer-display', 'pos-bridge']:
+              im = Image.open(f'desktop/assets/{n}.ico')
+              im.size = max(im.info['sizes'])
+              im.load()
+              im.convert('RGBA').save(f'desktop/assets/os-{n}.png')
+          PY
+          F=os-linux/config/includes.chroot/usr/share/fonts/truetype/selawik
+          mkdir -p $F /tmp/selawik
+          curl -fsSL -o /tmp/selawik.zip https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
+          unzip -q -o /tmp/selawik.zip -d /tmp/selawik
+          find /tmp/selawik -iname '*.ttf' -exec cp {} $F/ \;
+          ls $F
       - name: Linux-Launcher bouwen
         working-directory: desktop
         run: |
@@ -59,23 +76,24 @@ jobs:
         continue-on-error: true
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 netcat-openbsd imagemagick >/dev/null
+          sudo apt-get install -y qemu-system-x86 ovmf netcat-openbsd imagemagick >/dev/null
           ISO=$(ls os-linux/*.iso | head -1)
           qemu-system-x86_64 -m 3072 -smp 2 -cdrom "$ISO" -boot d -vga std -display none \
+            -bios /usr/share/ovmf/OVMF.fd \
             -serial file:/tmp/serial.log -monitor telnet:127.0.0.1:5555,server,nowait &
-          sleep 20
-          echo "sendkey ret" | nc -q 2 127.0.0.1 5555 || true
-          sleep 330
-          echo "screendump /tmp/qemu.ppm" | nc -q 2 127.0.0.1 5555 || true
-          sleep 3
-          convert /tmp/qemu.ppm /tmp/qemu.png || true
+          shot() { echo "screendump /tmp/q$1.ppm" | nc -q 2 127.0.0.1 5555 || true; sleep 2; convert /tmp/q$1.ppm /tmp/qemu-$1.png || true; }
+          sleep 8;  shot 1
+          sleep 12; shot 2
+          sleep 25; shot 3
+          sleep 60; shot 4
+          sleep 200; shot 5
           echo ---- serial; tail -n 150 /tmp/serial.log || true
       - name: QEMU-resultaat
         uses: actions/upload-artifact@v4
         with:
           name: qemu-test
           path: |
-            /tmp/qemu.png
+            /tmp/qemu-*.png
             /tmp/serial.log
           if-no-files-found: ignore
       - name: Uploaden
