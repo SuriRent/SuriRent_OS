@@ -2,6 +2,8 @@
 # Foutopsporing: schrijft status naar tty2 en de seriele poort
 dump() {
   echo "== kiosk-service"; systemctl status surirent-kiosk --no-pager -n 15
+  echo "== plymouth-units"; systemctl status plymouth-quit.service plymouth-quit-wait.service --no-pager -n 8 || true
+  journalctl -b -u plymouth-quit.service -u plymouth-quit-wait.service --no-pager -n 20 || true
   echo "== Xorg"; tail -n 30 /var/log/Xorg.0.log
   echo "== launcher"; tail -n 20 /tmp/surirent-launcher.log
   echo "== ps"; ps aux | grep -E "Xorg|surirent|openbox" | grep -v grep | cut -c1-120

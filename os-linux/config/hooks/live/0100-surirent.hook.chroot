@@ -9,6 +9,9 @@ chmod +x /opt/surirent/surirent-launcher
 plymouth-set-default-theme surirent || true
 grep -qxF i915 /etc/initramfs-tools/modules || echo i915 >> /etc/initramfs-tools/modules
 update-initramfs -u
+# The kiosk quits Plymouth itself after its splash window is ready.
+ln -sfn /dev/null /etc/systemd/system/plymouth-quit.service
+ln -sfn /dev/null /etc/systemd/system/plymouth-quit-wait.service
 
 id suri >/dev/null 2>&1 || useradd -m -s /bin/bash -G audio,video,input,render,netdev,dialout,lp,plugdev suri || useradd -m -s /bin/bash suri
 passwd -d suri || true
