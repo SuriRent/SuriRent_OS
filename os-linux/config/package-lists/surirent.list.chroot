@@ -45,3 +45,7 @@ feh
 xdotool
 x11-utils
 xinput
+iptsd
+libwacom-surface
+libinput-tools
+evtest
