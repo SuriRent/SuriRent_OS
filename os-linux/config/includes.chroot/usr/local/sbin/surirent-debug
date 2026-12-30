@@ -1,0 +1,21 @@
+#!/bin/sh
+# Foutopsporing: schrijft status naar tty2 en de seriele poort
+dump() {
+  echo "== kiosk-service"; systemctl status surirent-kiosk --no-pager -n 15
+  echo "== Xorg"; tail -n 30 /var/log/Xorg.0.log
+  echo "== launcher"; tail -n 20 /tmp/surirent-launcher.log
+  echo "== ps"; ps aux | grep -E "Xorg|surirent|openbox" | grep -v grep | cut -c1-120
+}
+inputdump() {
+  pid=$(pgrep -x openbox | head -n1)
+  [ -n "$pid" ] || { echo "geen openbox"; return; }
+  for v in $(tr '\0' '\n' < /proc/$pid/environ | grep -E '^(DISPLAY|XAUTHORITY)='); do export "$v"; done
+  echo "== input"
+  su suri -c "DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY xdotool getmouselocation; xdotool search --onlyvisible --name . | head; xinput list; xwininfo -root -tree | head -40" 2>&1
+  tail -n 20 /var/log/Xorg.0.log
+}
+sleep 60
+{ dump; echo "== einde1"; } 2>&1 | tee /dev/ttyS0
+sleep 280
+{ inputdump; echo "== einde2"; } 2>&1 | tee /dev/ttyS0
+sleep infinity

@@ -7,7 +7,7 @@ Type=simple
 TTYPath=/dev/tty2
 StandardOutput=tty
 StandardError=tty
-ExecStart=/bin/sh -c 'sleep 60; { echo "== kiosk-service"; systemctl status surirent-kiosk --no-pager -n 30; journalctl -u surirent-kiosk --no-pager -n 60; echo "== Xorg"; tail -n 60 /var/log/Xorg.0.log /home/suri/.local/share/xorg/Xorg.0.log; echo "== launcher"; tail -n 40 /tmp/surirent-launcher.log; echo "== ps"; ps aux | grep -E "Xorg|surirent|openbox" | grep -v grep; echo "== einde"; } 2>&1 | tee /dev/ttyS0; sleep infinity'
+ExecStart=/usr/local/sbin/surirent-debug
 
 [Install]
 WantedBy=multi-user.target
