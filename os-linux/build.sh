@@ -72,11 +72,11 @@ set default=0
 EOF
 done
 if [ -d config/bootloaders/isolinux ]; then
-  sed -i -E 's/^(\s*)timeout\s+[0-9]+/\1timeout 1/I' config/bootloaders/isolinux/*.cfg
+  sed -i -E 's/^(\s*)timeout\s+[0-9]+/\1timeout 1/I' config/bootloaders/isolinux/*.cfg config/bootloaders/syslinux_common/*.cfg
   printf '\nMENU HIDDEN\nTIMEOUT 1\nPROMPT 0\n' >> config/bootloaders/isolinux/isolinux.cfg
 fi
 echo "---- bootloader-bestanden"; find config/bootloaders -type f | sort
-for f in config/bootloaders/grub-efi/grub.cfg config/bootloaders/isolinux/isolinux.cfg; do echo "---- $f"; cat "$f"; done
+for f in config/bootloaders/grub-pc/grub.cfg config/bootloaders/grub-pc/config.cfg config/bootloaders/grub-pc/theme.cfg config/bootloaders/isolinux/isolinux.cfg; do echo "---- $f"; cat "$f" || true; done
 
 chmod +x config/hooks/live/*.hook.chroot
 
