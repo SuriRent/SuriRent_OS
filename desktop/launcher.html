@@ -21,6 +21,9 @@
   .status b { display: block; font-size: clamp(18px, 2vw, 30px); }
   .online { color: #1a9b3c; } .offline { color: #c62828; }
   .tiles { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2vw; padding: 4vh 4vw 2vh; align-items: center; }
+  body.windows-launcher .tiles { grid-template-columns: repeat(2, minmax(0, 360px)); justify-content: center; }
+  .settings-apps { margin: 12px 0; }
+  .settings-apps .row { justify-content: flex-start; flex-wrap: wrap; }
   .tile { position: relative; background: #fff; border: 3px solid #ff8a2a; border-radius: 28px; aspect-ratio: 1 / 0.9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5vh; cursor: pointer; box-shadow: 0 8px 22px rgba(255,106,0,.2); transition: transform .12s; font: inherit; color: inherit; padding: 1vh; }
   .tile:active { transform: scale(.97); }
   .tile img { width: 38%; max-height: 50%; object-fit: contain; border-radius: 20px; }
