@@ -14,20 +14,27 @@ let mainWindow = null;
 let busy = false;
 let latestVersions = {};
 let online = false;
+let launcherContentReady = false;
+let launcherWindowReady = false;
 
 if (process.platform === 'win32') app.setAppUserModelId('sr.surirent.launcher');
 const IS_OS = process.platform === 'linux';
 const LAUNCHER_ICON = path.join(__dirname, 'assets', IS_OS ? 'surirent-logo.png' : 'surirent.ico');
 // Op Linux worden de .ico-bestanden als png meegeleverd (os-*.png, zelfde afbeelding)
 const iconFile = (item) => (IS_OS ? 'os-' + item.icon.replace(/\.ico$/, '.png') : item.icon);
+function showLauncherWhenReady() {
+  if (!IS_OS || process.argv.includes('--hidden') || !launcherContentReady || !launcherWindowReady || !mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.show();
+  mainWindow.webContents.send('launcher:visible');
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
 ipcMain.on('launcher:ready', (event) => {
   if (!IS_OS || process.argv.includes('--hidden') || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
-  mainWindow.show();
-  mainWindow.webContents.send('launcher:visible');
+  launcherContentReady = true;
+  showLauncherWhenReady();
 });
 
 const configFile = () => path.join(app.getPath('userData'), 'launcher-config.json');
@@ -440,6 +447,8 @@ ipcMain.handle('launcher:quit', (_event, pin) => {
 
 function createWindow() {
   const hidden = process.argv.includes('--hidden');
+  launcherContentReady = false;
+  launcherWindowReady = false;
   mainWindow = new BrowserWindow({
     fullscreen: true,
     show: !IS_OS && !hidden,
@@ -450,7 +459,11 @@ function createWindow() {
   });
   mainWindow.removeMenu();
   mainWindow.loadFile(path.join(__dirname, 'launcher.html'));
-  if (!IS_OS) mainWindow.once('ready-to-show', () => { if (!hidden) mainWindow.show(); });
+  mainWindow.once('ready-to-show', () => {
+    launcherWindowReady = true;
+    if (IS_OS) showLauncherWhenReady();
+    else if (!hidden) mainWindow.show();
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
