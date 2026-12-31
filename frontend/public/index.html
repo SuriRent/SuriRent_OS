@@ -278,7 +278,7 @@
             huurder:   { name: 'Huurder',        theme: '#FFFFFF', icon: 'huurder'   }
           };
           var p = (location.pathname || '').toLowerCase();
-          var RESERVED = ['admin','kiosk','login','demo','huurder','klant','onderteken','onderteken-huurder','qr-link','c','api','assets','static','vastgoed','app','superadmin','assistent'];
+          var RESERVED = ['admin','kiosk','login','demo','huurder','klant','onderteken','onderteken-huurder','qr-link','c','launcher','api','assets','static','vastgoed','app','superadmin','assistent'];
           var pathParts = p.split('/').filter(Boolean);
           var firstSegment = pathParts[0] || '';
           var routeStart = firstSegment === 'c' ? 2
