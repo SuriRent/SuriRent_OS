@@ -5,9 +5,6 @@ xset s off
 xset -dpms
 xset s noblank
 xsetroot -cursor_name left_ptr
-if ! feh --no-fehbg --bg-max /usr/share/surirent/boot-end.png >> "$LOG" 2>&1; then
-  echo "Opstartafbeelding kon niet als X-achtergrond worden ingesteld" >> "$LOG"
-fi
 openbox &
 wm_ready=0
 for attempt in $(seq 1 40); do
@@ -19,6 +16,9 @@ for attempt in $(seq 1 40); do
 done
 if [ "$wm_ready" -ne 1 ]; then
   echo "Openbox niet gereed; splash kan niet worden beheerd" >> "$LOG"
+fi
+if ! feh --no-fehbg --bg-max /usr/share/surirent/boot-end.png >> "$LOG" 2>&1; then
+  echo "Opstartafbeelding kon niet als X-achtergrond worden ingesteld" >> "$LOG"
 fi
 feh --fullscreen --auto-zoom --title "SuriRent OS" /usr/share/surirent/boot-end.png >> "$LOG" 2>&1 &
 splash_pid=$!
