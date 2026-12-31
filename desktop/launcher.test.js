@@ -1,6 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
+const { ORIGIN, APPS, sessionPartition, parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
+
+test('Kasgeld opens as a Launcher app with the Boekhouding session and no second-screen exposure', () => {
+  const bookkeeping = APPS.find((item) => item.id === 'desktop');
+  const kasgeld = APPS.find((item) => item.id === 'kasgeld');
+  assert.ok(kasgeld);
+  assert.equal(kasgeld.url, `${ORIGIN}/launcher/kasgeld`);
+  assert.equal(sessionPartition(kasgeld), sessionPartition(bookkeeping));
+  assert.equal(kasgeld.secondScreen, false);
+});
 
 test('parseUpdateYml leest versie en bestandsnaam', () => {
   const yml = "version: 1.2.3\nfiles:\n  - url: a.exe\npath: SuriRent-Setup-1.2.3-x64.exe\nsha512: x\n";
