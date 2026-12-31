@@ -37,6 +37,11 @@ ipcMain.on('launcher:ready', (event) => {
   showLauncherWhenReady();
 });
 
+ipcMain.on('launcher:painted', (event) => {
+  if (!IS_OS || process.argv.includes('--hidden') || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  fs.writeFileSync('/tmp/surirent-launcher-ready', String(process.pid));
+});
+
 const configFile = () => path.join(app.getPath('userData'), 'launcher-config.json');
 const hashPin = (pin) => crypto.createHash('sha256').update(String(pin)).digest('hex');
 

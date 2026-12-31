@@ -15,7 +15,12 @@ if (IS_OS) {
   });
   document.body.classList.add('booting');
   api.onVisible(() => {
-    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('booting')));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.body.classList.remove('booting');
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        setTimeout(() => api.painted(), 250);
+      }));
+    }));
   });
 } else {
   document.body.classList.add('windows-launcher');

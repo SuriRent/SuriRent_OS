@@ -28,11 +28,13 @@ if ! kill -0 "$splash_pid" 2>/dev/null; then
 fi
 while true; do
   echo "== start $(date)" >> "$LOG"
+  rm -f /tmp/surirent-launcher-ready
   /opt/surirent/surirent-launcher --no-sandbox --disable-gpu --disable-dev-shm-usage --password-store=basic --enable-logging=stderr >> "$LOG" 2>&1 &
   launcher_pid=$!
   visible=0
   for attempt in $(seq 1 480); do
-    if xdotool search --onlyvisible --name 'SuriRent Launcher' >/dev/null 2>&1; then
+    ready_pid=$(cat /tmp/surirent-launcher-ready 2>/dev/null)
+    if [ "$ready_pid" = "$launcher_pid" ] && xdotool search --onlyvisible --name 'SuriRent Launcher' >/dev/null 2>&1; then
       visible=1
       break
     fi
@@ -69,11 +71,12 @@ while true; do
     elif [ -z "$splash_window" ]; then
       echo "Opstartafbeelding-venster niet gevonden om boven Launcher te plaatsen" >> "$LOG"
     fi
-    sleep 2
+    echo "Launcher heeft eerste zichtbare frame bevestigd (PID $launcher_pid)" >> "$LOG"
     kill "$splash_pid" 2>/dev/null || echo "Opstartafbeelding kon niet worden gesloten" >> "$LOG"
+    rm -f /tmp/surirent-launcher-ready
     sudo -n /usr/bin/plymouth quit --retain-splash
   else
-    echo "Launcher-window niet zichtbaar binnen 120 seconden" >> "$LOG"
+    echo "Eerste zichtbare Launcher-frame niet bevestigd binnen 120 seconden" >> "$LOG"
   fi
   wait "$launcher_pid"
   sleep 2

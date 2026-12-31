@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('launcherApi', {
   getState: () => ipcRenderer.invoke('launcher:state'),
   ready: () => ipcRenderer.send('launcher:ready'),
+  painted: () => ipcRenderer.send('launcher:painted'),
   onVisible: (callback) => ipcRenderer.on('launcher:visible', () => callback()),
   open: (id) => ipcRenderer.invoke('launcher:open', id),
   updateAll: () => ipcRenderer.invoke('launcher:update-all'),
