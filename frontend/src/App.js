@@ -456,6 +456,7 @@ function AppRoutes() {
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
       <Route path="/launcher/kasgeld" element={<Protected><LauncherKasgeldRoute /></Protected>} />
+      <Route path="/launcher/*" element={<Navigate to="/login" replace />} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
       <Route path="/saas/factuur-betalen/:invoiceId" element={<SaaSInvoiceCheckout />} />
       <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
@@ -520,6 +521,7 @@ function HybridRoutes() {
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
       <Route path="/launcher/kasgeld" element={<Protected><LauncherKasgeldRoute /></Protected>} />
+      <Route path="/launcher/*" element={<Navigate to="/login" replace />} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
       <Route path="/saas/factuur-betalen/:invoiceId" element={<SaaSInvoiceCheckout />} />
       <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />

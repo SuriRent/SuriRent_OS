@@ -11,6 +11,7 @@ import { fetchBranding, applyBranding, setStoredSlug } from '../lib/branding';
  */
 export const RESERVED_TOP_PATHS = new Set([
   'login', 'admin', 'kiosk', 'huurder', 'onderteken', 'c', 'vastgoed',
+  'launcher',
   'site',
   'api', 'betalen', 'health', 'static', 'assets', 'public', 'manifest', 'manifest.json',
   'sw', 'sw.js', 'favicon', 'favicon.ico', 'robots.txt', 'sitemap.xml',
