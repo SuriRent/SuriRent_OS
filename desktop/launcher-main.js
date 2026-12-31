@@ -88,7 +88,7 @@ async function fetchText(url) {
 }
 
 async function refreshLatest() {
-  const results = await Promise.all(APPS.map(async (item) => {
+  const results = await Promise.all(APPS.filter((item) => !item.launcherOnly).map(async (item) => {
     try { return [item.id, parseUpdateYml(await fetchText(`${BASE_URL}/${item.channel}.yml?t=${Date.now()}`))]; } catch (_e) { return [item.id, null]; }
   }));
   latestVersions = Object.fromEntries(results.filter(([, value]) => value && value.version));
@@ -106,7 +106,7 @@ async function buildState() {
     version: app.getVersion(),
     busy,
     config: { autoStart: readConfig().autoStart },
-    apps: APPS.map((item) => {
+    apps: APPS.filter((item) => !item.windowsOnly || process.platform === 'win32').map((item) => {
       const latest = latestVersions[item.id];
       if (item.embed) {
         return { id: item.id, name: item.name, embed: true, iconUrl: 'file:///' + path.join(__dirname, 'assets', iconFile(item)).replace(/\\/g, '/'), installedVersion: '', latestVersion: '', status: 'ready' };
@@ -226,7 +226,7 @@ function openOnSecondScreen(item) {
 
 // Opent (of sluit) de ingestelde inhoud voor het tweede scherm.
 function applySecondScreen() {
-  const item = APPS.find((entry) => entry.id === readConfig().secondScreen && entry.url);
+  const item = APPS.find((entry) => !entry.launcherOnly && entry.id === readConfig().secondScreen && entry.url);
   if (!item) {
     if (displayWindow && !displayWindow.isDestroyed()) displayWindow.destroy();
     return;
@@ -248,7 +248,7 @@ function layoutActive() {
 function createEmbedded(item) {
   const view = new WebContentsView({
     webPreferences: {
-      partition: 'persist:launcher-' + item.id, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false,
+      partition: 'persist:launcher-' + (item.id === 'kasgeld' ? 'desktop' : item.id), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false,
       ...(item.id === 'desktop' ? { preload: path.join(__dirname, 'preload.js') } : {}),
       ...(item.id === 'posbridge' ? { preload: path.join(__dirname, 'pos-bridge-preload.js') } : {}),
     },
@@ -391,7 +391,7 @@ ipcMain.handle('launcher:save-settings', (_event, { pin, settings }) => {
   if (!pinOk(pin)) return { ok: false, error: 'Onjuiste pincode.' };
   const config = readConfig();
   config.autoStart = APPS.some((item) => item.id === settings.autoStart) ? settings.autoStart : '';
-  config.secondScreen = APPS.some((item) => item.id === settings.secondScreen && item.url) ? settings.secondScreen : '';
+  config.secondScreen = APPS.some((item) => !item.launcherOnly && item.id === settings.secondScreen && item.url) ? settings.secondScreen : '';
   config.startWithWindows = Boolean(settings.startWithWindows);
   if (settings.newPin) {
     if (!/^\d{4,8}$/.test(settings.newPin)) return { ok: false, error: 'De pincode moet 4 tot 8 cijfers zijn.' };

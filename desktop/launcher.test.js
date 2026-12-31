@@ -1,6 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
+const { APPS, ORIGIN, parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
+
+test('Kasgeld is a separate Windows launcher page, not an installed app', () => {
+  const kasgeld = APPS.find((item) => item.id === 'kasgeld');
+  assert.equal(kasgeld.url, `${ORIGIN}/launcher/kasgeld`);
+  assert.equal(kasgeld.embed, true);
+  assert.equal(kasgeld.windowsOnly, true);
+  assert.equal(kasgeld.launcherOnly, true);
+  assert.equal(kasgeld.productName, undefined);
+});
 
 test('parseUpdateYml leest versie en bestandsnaam', () => {
   const yml = "version: 1.2.3\nfiles:\n  - url: a.exe\npath: SuriRent-Setup-1.2.3-x64.exe\nsha512: x\n";

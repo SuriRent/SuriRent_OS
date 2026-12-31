@@ -50,7 +50,7 @@ function render() {
   $('tiles').innerHTML = '';
   const launcherApps = IS_OS
     ? state.apps
-    : state.apps.filter((item) => item.id === 'desktop' || item.id === 'posbridge');
+    : state.apps.filter((item) => ['desktop', 'posbridge', 'kasgeld'].includes(item.id));
   for (const item of launcherApps) {
     const tile = document.createElement('button');
     tile.className = 'tile';
@@ -195,7 +195,7 @@ $('settings').onclick = async () => {
   const result = await api.getSettings(pin);
   if (!result.ok) return toast(result.error);
   const options = ['<option value="">Geen (alleen dit scherm)</option>'].concat(state.apps.map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
-  const secondOptions = ['<option value="">Niets</option>'].concat(state.apps.filter((a) => a.id !== 'posbridge').map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
+  const secondOptions = ['<option value="">Niets</option>'].concat(state.apps.filter((a) => a.id !== 'posbridge' && !a.launcherOnly).map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
   const extraApps = IS_OS ? '' : '<div class="settings-apps"><b>Extra apps</b><div class="row"><button type="button" id="launch-huurder">Huurder</button><button type="button" id="launch-klantenscherm">Klantenscherm</button></div></div>';
   dialog(`<h2>Instellingen</h2><label>Automatisch starten met de Launcher<select id="auto">${options}</select></label><label>Tweede scherm toont${result.settings.hasSecondScreen ? '' : ' (geen tweede scherm gevonden)'}<select id="second">${secondOptions}</select></label>${extraApps}<label><input type="checkbox" id="win"> Launcher starten met Windows</label><label>Nieuwe pincode (leeg laten = niet wijzigen)<input id="newpin" type="password" inputmode="numeric" maxlength="8"></label><div class="err" id="err"></div><div class="row"><button id="cancel">Annuleren</button><button class="primary" id="save">Opslaan</button></div>`);
   $('auto').value = result.settings.autoStart;

@@ -58,6 +58,7 @@ const SuperadminLogin = lazyWithRetry(() => import('./pages/vastgoed/SuperadminL
 const AdminDashboard = lazyWithRetry(() => import('./pages/vastgoed/AdminDashboard'));
 const KioskLayout = lazyWithRetry(() => import('./pages/vastgoed/KioskLayout'));
 const CustomerDisplay = lazyWithRetry(() => import('./pages/vastgoed/CustomerDisplay'));
+const LauncherKasgeld = lazyWithRetry(() => import('./pages/vastgoed/LauncherKasgeld'));
 const TenantKioskLayout = lazyWithRetry(() => import('./pages/vastgoed/TenantKioskLayout'));
 const ContractSignPage = lazyWithRetry(() => import('./pages/vastgoed/ContractSignPage'));
 const KioskBankDetailsPage = lazyWithRetry(() => import('./pages/vastgoed/KioskBankDetailsPage'));
@@ -79,6 +80,14 @@ function SaaSCheckoutRoute() {
   return new URLSearchParams(search).get('retry') === '1'
     ? <SaaSRegistrationPayment />
     : <SaaSStripeCheckout />;
+}
+
+function LauncherKasgeldRoute() {
+  const { user } = useAuth();
+  if (!['admin', 'boekhouder', 'superadmin'].includes(user?.role)) {
+    return <main className="min-h-screen bg-slate-50 p-8 text-center font-bold text-slate-700">Kasgeld is alleen beschikbaar voor beheerders en boekhouders.</main>;
+  }
+  return <LauncherKasgeld />;
 }
 
 function RouteFallback() {
@@ -446,6 +455,7 @@ function AppRoutes() {
       <Route path="/landing-preview" element={<TenantPublicLanding />} />
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
+      <Route path="/launcher/kasgeld" element={<Protected><LauncherKasgeldRoute /></Protected>} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
       <Route path="/saas/factuur-betalen/:invoiceId" element={<SaaSInvoiceCheckout />} />
       <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
@@ -509,6 +519,7 @@ function HybridRoutes() {
       <Route path="/landing-preview" element={<TenantPublicLanding />} />
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
+      <Route path="/launcher/kasgeld" element={<Protected><LauncherKasgeldRoute /></Protected>} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
       <Route path="/saas/factuur-betalen/:invoiceId" element={<SaaSInvoiceCheckout />} />
       <Route path="/saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />

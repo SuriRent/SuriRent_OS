@@ -7,6 +7,7 @@ const APPS = [
   { id: 'huurder', embed: true, url: ORIGIN + '/kiosk/huurder', name: 'Huurder', productName: 'SuriRent Huurder', exe: 'SuriRentHuurder.exe', channel: 'huurder', icon: 'tenant.ico' },
   { id: 'klantenscherm', embed: true, url: ORIGIN + '/klantenscherm', name: 'Klantenscherm', productName: 'SuriRent Klantenscherm', exe: 'SuriRentKlantenscherm.exe', channel: 'klantenscherm', icon: 'customer-display.ico' },
   { id: 'posbridge', embed: true, local: 'pos-bridge.html', name: 'POS Bridge', productName: 'SuriRent POS Bridge', exe: 'SuriRentPosBridge.exe', channel: 'posbridge', icon: 'pos-bridge.ico' },
+  { id: 'kasgeld', embed: true, windowsOnly: true, launcherOnly: true, url: ORIGIN + '/launcher/kasgeld', name: 'Kasgeld', icon: 'surirent.ico' },
 ];
 
 // Leest de velden "version" en "path" uit een latest.yml van electron-builder.
@@ -34,6 +35,7 @@ function matchInstalled(entries, apps = APPS) {
   const list = Array.isArray(entries) ? entries : entries ? [entries] : [];
   const result = {};
   for (const app of apps) {
+    if (app.launcherOnly) continue;
     const entry = list.find((item) => item && item.DisplayIcon && new RegExp('^' + app.productName + '( \\d[\\w.+-]*)?$', 'i').test(String(item.DisplayName || '')));
     if (!entry) continue;
     const exePath = String(entry.DisplayIcon).replace(/,\s*-?\d+\s*$/, '').replace(/^"|"$/g, '');
