@@ -6,11 +6,34 @@ xset -dpms
 xset s noblank
 xsetroot -cursor_name left_ptr
 openbox &
+wm_ready=0
+for attempt in $(seq 1 40); do
+  if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then
+    wm_ready=1
+    break
+  fi
+  sleep 0.25
+done
+if [ "$wm_ready" -ne 1 ]; then
+  echo "Openbox niet gereed; splash kan niet worden beheerd" >> "$LOG"
+fi
 feh --fullscreen --auto-zoom --title "SuriRent OS" /usr/share/surirent/boot-end.png >> "$LOG" 2>&1 &
 splash_pid=$!
 sleep 1
 if ! kill -0 "$splash_pid" 2>/dev/null; then
   echo "Opstartafbeelding is niet gestart" >> "$LOG"
+fi
+splash_above=0
+for attempt in $(seq 1 40); do
+  if xdotool search --onlyvisible --name '^SuriRent OS$' >/dev/null 2>&1 &&
+      wmctrl -r "SuriRent OS" -b add,above >> "$LOG" 2>&1; then
+    splash_above=1
+    break
+  fi
+  sleep 0.25
+done
+if [ "$splash_above" -ne 1 ]; then
+  echo "Opstartafbeelding kon niet bovenaan worden gehouden" >> "$LOG"
 fi
 while true; do
   echo "== start $(date)" >> "$LOG"
