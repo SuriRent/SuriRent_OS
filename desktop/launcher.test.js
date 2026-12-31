@@ -1,14 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ORIGIN, APPS, sessionPartition, parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
+const { APPS, parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
 
-test('Kasgeld opens as a Launcher app with the Boekhouding session and no second-screen exposure', () => {
-  const bookkeeping = APPS.find((item) => item.id === 'desktop');
-  const kasgeld = APPS.find((item) => item.id === 'kasgeld');
-  assert.ok(kasgeld);
-  assert.equal(kasgeld.url, `${ORIGIN}/launcher/kasgeld`);
-  assert.equal(sessionPartition(kasgeld), sessionPartition(bookkeeping));
-  assert.equal(kasgeld.secondScreen, false);
+test('only Boekhouding and POS are on the Launcher home; Huurder and Klantenscherm open from settings', () => {
+  const homeApps = APPS.filter((item) => item.location !== 'settings').map((item) => item.id);
+  const settingsApps = APPS.filter((item) => item.location === 'settings').map((item) => item.id);
+  assert.deepEqual(homeApps, ['desktop', 'posbridge']);
+  assert.deepEqual(settingsApps, ['huurder', 'klantenscherm']);
+  assert.equal(APPS.some((item) => item.id === 'kasgeld'), false);
 });
 
 test('parseUpdateYml leest versie en bestandsnaam', () => {
