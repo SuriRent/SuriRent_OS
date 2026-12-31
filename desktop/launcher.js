@@ -8,7 +8,9 @@ if (IS_OS) {
   $('brand').src = 'assets/os-surirent.png';
   $('boot-image').src = 'file:///usr/share/surirent/boot-end.png';
   document.body.classList.add('booting');
-  api.onVisible(() => document.body.classList.remove('booting'));
+  api.onVisible(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('booting')));
+  });
 }
 
 function toast(text) {
