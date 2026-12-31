@@ -41,22 +41,33 @@ while true; do
   done
   if [ "$visible" -eq 1 ]; then
     splash_window=""
-    splash_raised=0
+    splash_above=0
     for attempt in $(seq 1 10); do
       splash_window=$(xdotool search --onlyvisible --name "SuriRent OS" 2>/dev/null | head -n 1)
-      if [ -n "$splash_window" ] && xdotool windowraise "$splash_window" >> "$LOG" 2>&1; then
-        splash_raised=1
-        echo "Opstartafbeelding boven Launcher geplaatst (venster $splash_window)" >> "$LOG"
-        break
+      if [ -n "$splash_window" ]; then
+        if wmctrl -i -r "$splash_window" -b add,above >> "$LOG" 2>&1; then
+          splash_above=1
+          echo "Opstartafbeelding boven Launcher vastgezet (venster $splash_window)" >> "$LOG"
+          break
+        fi
       fi
       sleep 0.1
     done
-    if [ "$splash_raised" -ne 1 ]; then
-      if [ -z "$splash_window" ]; then
-        echo "Opstartafbeelding-venster niet gevonden om boven Launcher te plaatsen" >> "$LOG"
+    if [ "$splash_above" -ne 1 ] && [ -n "$splash_window" ]; then
+      splash_raised=0
+      for attempt in $(seq 1 20); do
+        if xdotool windowraise "$splash_window" >> "$LOG" 2>&1; then
+          splash_raised=1
+        fi
+        sleep 0.1
+      done
+      if [ "$splash_raised" -eq 1 ]; then
+        echo "Opstartafbeelding herhaaldelijk naar voren gehaald (venster $splash_window)" >> "$LOG"
       else
-        echo "Opstartafbeelding kon niet boven Launcher worden geplaatst (venster $splash_window)" >> "$LOG"
+        echo "Opstartafbeelding kon niet naar voren worden gehaald (venster $splash_window)" >> "$LOG"
       fi
+    elif [ -z "$splash_window" ]; then
+      echo "Opstartafbeelding-venster niet gevonden om boven Launcher te plaatsen" >> "$LOG"
     fi
     sleep 2
     kill "$splash_pid" 2>/dev/null || echo "Opstartafbeelding kon niet worden gesloten" >> "$LOG"
