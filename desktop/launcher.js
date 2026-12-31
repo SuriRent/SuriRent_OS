@@ -24,7 +24,7 @@ function render() {
   $('net').className = state.online ? 'online' : 'offline';
   $('version').textContent = 'Versie: ' + state.version;
   $('tiles').innerHTML = '';
-  for (const item of state.apps) {
+  for (const item of state.apps.filter((app) => app.location !== 'settings')) {
     const tile = document.createElement('button');
     tile.className = 'tile';
     tile.dataset.id = item.id;
@@ -155,8 +155,19 @@ $('settings').onclick = async () => {
   const result = await api.getSettings(pin);
   if (!result.ok) return toast(result.error);
   const options = ['<option value="">Geen (alleen dit scherm)</option>'].concat(state.apps.map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
-  const secondOptions = ['<option value="">Niets</option>'].concat(state.apps.filter((a) => a.id !== 'posbridge' && a.secondScreen !== false).map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
-  dialog(`<h2>Instellingen</h2><label>Automatisch starten met de Launcher<select id="auto">${options}</select></label><label>Tweede scherm toont${result.settings.hasSecondScreen ? '' : ' (geen tweede scherm gevonden)'}<select id="second">${secondOptions}</select></label><label><input type="checkbox" id="win"> Launcher starten met Windows</label><label>Nieuwe pincode (leeg laten = niet wijzigen)<input id="newpin" type="password" inputmode="numeric" maxlength="8"></label><div class="err" id="err"></div><div class="row"><button id="cancel">Annuleren</button><button class="primary" id="save">Opslaan</button></div>`);
+  const secondOptions = ['<option value="">Niets</option>'].concat(state.apps.filter((a) => a.id !== 'posbridge').map((a) => `<option value="${a.id}">${a.name}</option>`)).join('');
+  dialog(`<h2>Instellingen</h2><b>Apps openen</b><div class="app-options" id="settings-apps"></div><label>Automatisch starten met de Launcher<select id="auto">${options}</select></label><label>Tweede scherm toont${result.settings.hasSecondScreen ? '' : ' (geen tweede scherm gevonden)'}<select id="second">${secondOptions}</select></label><label><input type="checkbox" id="win"> Launcher starten met Windows</label><label>Nieuwe pincode (leeg laten = niet wijzigen)<input id="newpin" type="password" inputmode="numeric" maxlength="8"></label><div class="err" id="err"></div><div class="row"><button id="cancel">Annuleren</button><button class="primary" id="save">Opslaan</button></div>`);
+  for (const item of state.apps.filter((app) => app.location === 'settings')) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn app-option';
+    button.textContent = item.name;
+    button.addEventListener('click', () => {
+      closeDialog();
+      openApp(item);
+    });
+    $('settings-apps').appendChild(button);
+  }
   $('auto').value = result.settings.autoStart;
   $('second').value = result.settings.secondScreen;
   $('win').checked = result.settings.startWithWindows;
