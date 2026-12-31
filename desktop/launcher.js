@@ -4,9 +4,15 @@ let state = null;
 let busy = false;
 let initialLoadComplete = false;
 const IS_OS = /Linux/.test(navigator.userAgent);
+let bootImageReady = Promise.resolve();
 if (IS_OS) {
   $('brand').src = 'assets/os-surirent.png';
-  $('boot-image').src = 'file:///usr/share/surirent/boot-end.png';
+  const bootImage = $('boot-image');
+  bootImage.src = 'file:///usr/share/surirent/boot-end.png';
+  bootImageReady = bootImage.decode().catch((error) => {
+    console.error('Opstartafbeelding kon niet worden geladen:', error);
+    throw error;
+  });
   document.body.classList.add('booting');
   api.onVisible(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('booting')));
@@ -53,6 +59,7 @@ async function load() {
   render();
   if (!initialLoadComplete) {
     initialLoadComplete = true;
+    await bootImageReady;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     api.ready();
   }
