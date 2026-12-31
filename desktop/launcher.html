@@ -17,7 +17,7 @@
   .status { background: #fff; border-radius: 18px; padding: 1.2vh 1.6vw; box-shadow: 0 6px 20px rgba(0,0,0,.12); text-align: right; font-size: clamp(14px, 1.5vw, 22px); }
   .status b { display: block; font-size: clamp(18px, 2vw, 30px); }
   .online { color: #1a9b3c; } .offline { color: #c62828; }
-  .tiles { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2vw; padding: 4vh 4vw 2vh; align-items: center; }
+  .tiles { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2vw; padding: 4vh 4vw 2vh; align-items: center; max-width: 900px; width: 100%; margin: 0 auto; }
   .tile { position: relative; background: #fff; border: 3px solid #ff8a2a; border-radius: 28px; aspect-ratio: 1 / 0.9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5vh; cursor: pointer; box-shadow: 0 8px 22px rgba(255,106,0,.2); transition: transform .12s; font: inherit; color: inherit; padding: 1vh; }
   .tile:active { transform: scale(.97); }
   .tile img { width: 38%; max-height: 50%; object-fit: contain; border-radius: 20px; }
@@ -38,13 +38,15 @@
   .msg { position: fixed; left: 50%; bottom: 14vh; transform: translateX(-50%); background: #2a3347; color: #fff; padding: 12px 24px; border-radius: 12px; display: none; font-size: 18px; }
   .overlay { position: fixed; inset: 0; background: rgba(20,26,40,.6); display: none; align-items: center; justify-content: center; }
   .overlay.show { display: flex; }
-  .dialog { background: #fff; border-radius: 24px; padding: 28px 32px; width: min(420px, 92vw); }
+  .dialog { background: #fff; border-radius: 24px; padding: 28px 32px; width: min(420px, 92vw); max-height: 92vh; overflow-y: auto; }
   .dialog h2 { margin: 0 0 14px; }
   .dialog input[type=password], .dialog input[type=text], .dialog select { width: 100%; font: inherit; font-size: 22px; padding: 10px 14px; border: 2px solid #ccc; border-radius: 12px; margin-bottom: 12px; }
   .dialog label { display: block; margin: 6px 0; font-size: 17px; }
   .dialog .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
   .dialog .err { color: #c62828; min-height: 22px; }
   .dialog button { font: inherit; font-size: 18px; padding: 10px 22px; border-radius: 12px; border: 0; cursor: pointer; background: #e6e9f0; }
+  .dialog .app-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 16px; }
+  .dialog .app-option { min-height: 44px; padding: 8px; border-radius: 12px; font-size: 16px; background: #2a3347; color: #fff; }
   .dialog button.primary { background: #ff6a00; color: #fff; font-weight: 700; }
   .appbar { display: none; height: 56px; background: #ff6a00; color: #fff; align-items: center; gap: 12px; padding: 0 14px; font-weight: 700; font-size: 20px; }
   .appbar button { font: inherit; font-size: 18px; border: 0; border-radius: 999px; padding: 8px 22px; cursor: pointer; background: #fff; color: #1f2b46; }
