@@ -23,18 +23,6 @@ sleep 1
 if ! kill -0 "$splash_pid" 2>/dev/null; then
   echo "Opstartafbeelding is niet gestart" >> "$LOG"
 fi
-splash_above=0
-wmctrl -l >> "$LOG" 2>&1
-for attempt in $(seq 1 40); do
-  if wmctrl -r "SuriRent OS" -b add,above >> "$LOG" 2>&1; then
-    splash_above=1
-    break
-  fi
-  sleep 0.25
-done
-if [ "$splash_above" -ne 1 ]; then
-  echo "Opstartafbeelding kon niet bovenaan worden gehouden" >> "$LOG"
-fi
 while true; do
   echo "== start $(date)" >> "$LOG"
   /opt/surirent/surirent-launcher --no-sandbox --disable-gpu --disable-dev-shm-usage --password-store=basic --enable-logging=stderr >> "$LOG" 2>&1 &
@@ -49,7 +37,25 @@ while true; do
     sleep 0.25
   done
   if [ "$visible" -eq 1 ]; then
-    sleep 1
+    splash_window=""
+    splash_raised=0
+    for attempt in $(seq 1 10); do
+      splash_window=$(xdotool search --onlyvisible --name "SuriRent OS" 2>/dev/null | head -n 1)
+      if [ -n "$splash_window" ] && xdotool windowraise "$splash_window" >> "$LOG" 2>&1; then
+        splash_raised=1
+        echo "Opstartafbeelding boven Launcher geplaatst (venster $splash_window)" >> "$LOG"
+        break
+      fi
+      sleep 0.1
+    done
+    if [ "$splash_raised" -ne 1 ]; then
+      if [ -z "$splash_window" ]; then
+        echo "Opstartafbeelding-venster niet gevonden om boven Launcher te plaatsen" >> "$LOG"
+      else
+        echo "Opstartafbeelding kon niet boven Launcher worden geplaatst (venster $splash_window)" >> "$LOG"
+      fi
+    fi
+    sleep 2
     kill "$splash_pid" 2>/dev/null || echo "Opstartafbeelding kon niet worden gesloten" >> "$LOG"
     sudo -n /usr/bin/plymouth quit --retain-splash
   else

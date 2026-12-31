@@ -43,7 +43,6 @@ e2fsprogs
 sudo
 feh
 xdotool
-wmctrl
 x11-utils
 xinput
 iptsd
