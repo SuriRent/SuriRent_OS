@@ -5,6 +5,9 @@ xset s off
 xset -dpms
 xset s noblank
 xsetroot -cursor_name left_ptr
+if ! feh --no-fehbg --bg-max /usr/share/surirent/boot-end.png >> "$LOG" 2>&1; then
+  echo "Opstartafbeelding kon niet als X-achtergrond worden ingesteld" >> "$LOG"
+fi
 openbox &
 wm_ready=0
 for attempt in $(seq 1 40); do
@@ -15,40 +18,7 @@ for attempt in $(seq 1 40); do
   sleep 0.25
 done
 if [ "$wm_ready" -ne 1 ]; then
-  echo "Openbox niet gereed; splash kan niet worden beheerd" >> "$LOG"
-fi
-if ! feh --no-fehbg --bg-max /usr/share/surirent/boot-end.png >> "$LOG" 2>&1; then
-  echo "Opstartafbeelding kon niet als X-achtergrond worden ingesteld" >> "$LOG"
-fi
-feh --no-fehbg --fullscreen --auto-zoom --title "SuriRent OS" /usr/share/surirent/boot-end.png >> "$LOG" 2>&1 &
-splash_pid=$!
-sleep 1
-if ! kill -0 "$splash_pid" 2>/dev/null; then
-  echo "Opstartafbeelding is niet gestart" >> "$LOG"
-fi
-splash_window=""
-splash_above=0
-for attempt in $(seq 1 20); do
-  splash_window=$(xdotool search --onlyvisible --pid "$splash_pid" 2>/dev/null | head -n 1)
-  if [ -z "$splash_window" ]; then
-    splash_window=$(xdotool search --onlyvisible --name "SuriRent OS" 2>/dev/null | head -n 1)
-  fi
-  if [ -n "$splash_window" ]; then
-    xdotool windowraise "$splash_window" >> "$LOG" 2>&1
-    if wmctrl -i -r "$splash_window" -b add,above >> "$LOG" 2>&1; then
-      splash_above=1
-      echo "Opstartafbeelding bovenaan vastgezet vóór Launcher-start (venster $splash_window)" >> "$LOG"
-      break
-    fi
-  fi
-  sleep 0.25
-done
-if [ "$splash_above" -ne 1 ]; then
-  if [ -n "$splash_window" ]; then
-    echo "Opstartafbeelding wordt naar voren gehaald, maar Openbox accepteert geen above-status (venster $splash_window)" >> "$LOG"
-  else
-    echo "Opstartafbeeldingvenster niet gevonden vóór Launcher-start" >> "$LOG"
-  fi
+  echo "Openbox niet gereed; Launcher wordt toch gestart" >> "$LOG"
 fi
 while true; do
   echo "== start $(date)" >> "$LOG"
@@ -57,9 +27,6 @@ while true; do
   launcher_pid=$!
   visible=0
   for attempt in $(seq 1 480); do
-    if [ "$splash_above" -ne 1 ] && [ -n "$splash_window" ]; then
-      xdotool windowraise "$splash_window" >/dev/null 2>&1 || true
-    fi
     ready_pid=$(cat /tmp/surirent-launcher-ready 2>/dev/null)
     if [ "$ready_pid" = "$launcher_pid" ] && xdotool search --onlyvisible --name 'SuriRent Launcher' >/dev/null 2>&1; then
       visible=1
@@ -70,9 +37,7 @@ while true; do
   done
   if [ "$visible" -eq 1 ]; then
     echo "Launcher heeft eerste zichtbare frame bevestigd (PID $launcher_pid)" >> "$LOG"
-    kill "$splash_pid" 2>/dev/null || echo "Opstartafbeelding kon niet worden gesloten" >> "$LOG"
     rm -f /tmp/surirent-launcher-ready
-    sudo -n /usr/bin/plymouth quit --retain-splash
   else
     echo "Eerste zichtbare Launcher-frame niet bevestigd binnen 120 seconden" >> "$LOG"
   fi
