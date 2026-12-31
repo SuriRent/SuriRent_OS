@@ -24,9 +24,9 @@ if ! kill -0 "$splash_pid" 2>/dev/null; then
   echo "Opstartafbeelding is niet gestart" >> "$LOG"
 fi
 splash_above=0
+wmctrl -l >> "$LOG" 2>&1
 for attempt in $(seq 1 40); do
-  if xdotool search --onlyvisible --name '^SuriRent OS$' >/dev/null 2>&1 &&
-      wmctrl -r "SuriRent OS" -b add,above >> "$LOG" 2>&1; then
+  if wmctrl -r "SuriRent OS" -b add,above >> "$LOG" 2>&1; then
     splash_above=1
     break
   fi
