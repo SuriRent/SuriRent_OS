@@ -26,6 +26,20 @@ sleep 1
 if ! kill -0 "$splash_pid" 2>/dev/null; then
   echo "Opstartafbeelding is niet gestart" >> "$LOG"
 fi
+splash_window=""
+splash_above=0
+for attempt in $(seq 1 20); do
+  splash_window=$(xdotool search --onlyvisible --name "SuriRent OS" 2>/dev/null | head -n 1)
+  if [ -n "$splash_window" ] && wmctrl -i -r "$splash_window" -b add,above >> "$LOG" 2>&1; then
+    splash_above=1
+    echo "Opstartafbeelding bovenaan vastgezet vóór Launcher-start (venster $splash_window)" >> "$LOG"
+    break
+  fi
+  sleep 0.25
+done
+if [ "$splash_above" -ne 1 ]; then
+  echo "Opstartafbeelding kon niet vóór Launcher-start bovenaan worden vastgezet" >> "$LOG"
+fi
 while true; do
   echo "== start $(date)" >> "$LOG"
   rm -f /tmp/surirent-launcher-ready
@@ -33,6 +47,9 @@ while true; do
   launcher_pid=$!
   visible=0
   for attempt in $(seq 1 480); do
+    if [ "$splash_above" -ne 1 ] && [ -n "$splash_window" ]; then
+      xdotool windowraise "$splash_window" >/dev/null 2>&1 || true
+    fi
     ready_pid=$(cat /tmp/surirent-launcher-ready 2>/dev/null)
     if [ "$ready_pid" = "$launcher_pid" ] && xdotool search --onlyvisible --name 'SuriRent Launcher' >/dev/null 2>&1; then
       visible=1
@@ -42,35 +59,6 @@ while true; do
     sleep 0.25
   done
   if [ "$visible" -eq 1 ]; then
-    splash_window=""
-    splash_above=0
-    for attempt in $(seq 1 10); do
-      splash_window=$(xdotool search --onlyvisible --name "SuriRent OS" 2>/dev/null | head -n 1)
-      if [ -n "$splash_window" ]; then
-        if wmctrl -i -r "$splash_window" -b add,above >> "$LOG" 2>&1; then
-          splash_above=1
-          echo "Opstartafbeelding boven Launcher vastgezet (venster $splash_window)" >> "$LOG"
-          break
-        fi
-      fi
-      sleep 0.1
-    done
-    if [ "$splash_above" -ne 1 ] && [ -n "$splash_window" ]; then
-      splash_raised=0
-      for attempt in $(seq 1 20); do
-        if xdotool windowraise "$splash_window" >> "$LOG" 2>&1; then
-          splash_raised=1
-        fi
-        sleep 0.1
-      done
-      if [ "$splash_raised" -eq 1 ]; then
-        echo "Opstartafbeelding herhaaldelijk naar voren gehaald (venster $splash_window)" >> "$LOG"
-      else
-        echo "Opstartafbeelding kon niet naar voren worden gehaald (venster $splash_window)" >> "$LOG"
-      fi
-    elif [ -z "$splash_window" ]; then
-      echo "Opstartafbeelding-venster niet gevonden om boven Launcher te plaatsen" >> "$LOG"
-    fi
     echo "Launcher heeft eerste zichtbare frame bevestigd (PID $launcher_pid)" >> "$LOG"
     kill "$splash_pid" 2>/dev/null || echo "Opstartafbeelding kon niet worden gesloten" >> "$LOG"
     rm -f /tmp/surirent-launcher-ready
