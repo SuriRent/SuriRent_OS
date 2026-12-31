@@ -29,16 +29,26 @@ fi
 splash_window=""
 splash_above=0
 for attempt in $(seq 1 20); do
-  splash_window=$(xdotool search --onlyvisible --name "SuriRent OS" 2>/dev/null | head -n 1)
-  if [ -n "$splash_window" ] && wmctrl -i -r "$splash_window" -b add,above >> "$LOG" 2>&1; then
-    splash_above=1
-    echo "Opstartafbeelding bovenaan vastgezet vóór Launcher-start (venster $splash_window)" >> "$LOG"
-    break
+  splash_window=$(xdotool search --onlyvisible --pid "$splash_pid" 2>/dev/null | head -n 1)
+  if [ -z "$splash_window" ]; then
+    splash_window=$(xdotool search --onlyvisible --name "SuriRent OS" 2>/dev/null | head -n 1)
+  fi
+  if [ -n "$splash_window" ]; then
+    xdotool windowraise "$splash_window" >> "$LOG" 2>&1
+    if wmctrl -i -r "$splash_window" -b add,above >> "$LOG" 2>&1; then
+      splash_above=1
+      echo "Opstartafbeelding bovenaan vastgezet vóór Launcher-start (venster $splash_window)" >> "$LOG"
+      break
+    fi
   fi
   sleep 0.25
 done
 if [ "$splash_above" -ne 1 ]; then
-  echo "Opstartafbeelding kon niet vóór Launcher-start bovenaan worden vastgezet" >> "$LOG"
+  if [ -n "$splash_window" ]; then
+    echo "Opstartafbeelding wordt naar voren gehaald, maar Openbox accepteert geen above-status (venster $splash_window)" >> "$LOG"
+  else
+    echo "Opstartafbeeldingvenster niet gevonden vóór Launcher-start" >> "$LOG"
+  fi
 fi
 while true; do
   echo "== start $(date)" >> "$LOG"
