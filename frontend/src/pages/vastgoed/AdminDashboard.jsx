@@ -2448,9 +2448,20 @@ export function Apartments({ embedded = false, desktopPopup = false, focusEntity
   if (detailId) {
     const a = items.find((x) => x.id === detailId);
     if (!a) {
-      // Kan gebeuren als het appartement inmiddels verwijderd is.
-      setDetailId(null);
-      return null;
+      if (!loaded) return <ListSkeleton rows={3} testid="apt-detail-skeleton" />;
+      return (
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4" data-testid="apt-detail-not-found">
+          <p role="alert" className="font-semibold text-red-700">
+            {apartmentsError
+              ? formatError(apartmentsError, 'Appartementen laden mislukt.')
+              : 'Appartement niet gevonden.'}
+          </p>
+          <button type="button" onClick={() => setDetailId(null)}
+            className="min-h-11 rounded-xl bg-slate-100 px-4 font-bold text-slate-700">
+            Terug naar appartementen
+          </button>
+        </div>
+      );
     }
     return (
       <>

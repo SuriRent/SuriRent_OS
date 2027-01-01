@@ -64,7 +64,9 @@ describe('apartments in the desktop kiosk popup', () => {
     jest.clearAllMocks();
   });
 
-  const renderPage = () => root.render(<KioskFxCtx.Provider value><Apartments embedded desktopPopup /></KioskFxCtx.Provider>);
+  const renderPage = (props = {}) => root.render(
+    <KioskFxCtx.Provider value><Apartments embedded desktopPopup {...props} /></KioskFxCtx.Provider>
+  );
 
   test('paginates, searches and filters apartments', async () => {
     await act(async () => renderPage());
@@ -125,6 +127,23 @@ describe('apartments in the desktop kiosk popup', () => {
     await act(async () => host.querySelector('[data-testid="apt-detail-back"]').click());
     await act(async () => host.querySelector('[data-testid="apt-new-btn"]').click());
     expect(document.querySelector('[data-testid="apt-number"]')).not.toBeNull();
+  });
+
+  test('keeps a focused apartment detail open while apartment data loads', async () => {
+    let loading = true;
+    useApiSWR.mockImplementation((key) => ({
+      data: loading ? undefined : key === '/apartments' ? apartments : [],
+      mutate: jest.fn(), isLoading: loading,
+    }));
+    const focusEntity = { type: 'apartment', id: 'apt-1' };
+    const consumed = jest.fn();
+    await act(async () => renderPage({ focusEntity, onFocusEntityConsumed: consumed }));
+    expect(host.querySelector('[data-testid="apt-detail-skeleton"]')).not.toBeNull();
+    expect(consumed).toHaveBeenCalledTimes(1);
+
+    loading = false;
+    await act(async () => renderPage({ focusEntity, onFocusEntityConsumed: consumed }));
+    expect(host.querySelector('[data-testid="apt-detail-page"]').textContent).toContain('Huis 1');
   });
 
   test('opens the new apartment form above the desktop overview', async () => {
