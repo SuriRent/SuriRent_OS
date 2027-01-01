@@ -60,7 +60,6 @@ const loadEmployees = () => import('./admin/Employees');
 const loadDeposits = () => import('./admin/Deposits');
 const loadMaintenance = () => import('./admin/Maintenance');
 const loadKasgeld = () => import('./admin/Kasgeld');
-const loadNotifications = () => import('./admin/Notifications');
 const loadPaymentPlans = () => import('./admin/PaymentPlans');
 const loadPower = () => import('./admin/PowerControl');
 const loadCompanies = () => import('./admin/Companies');
@@ -71,7 +70,6 @@ const Employees = lazy(loadEmployees);
 const Deposits = lazy(loadDeposits);
 const Maintenance = lazy(loadMaintenance);
 const Kasgeld = lazy(loadKasgeld);
-const Notifications = lazy(loadNotifications);
 const PaymentPlans = lazy(loadPaymentPlans);
 const PowerAdmin = lazy(loadPower);
 const Companies = lazy(loadCompanies);
@@ -643,7 +641,6 @@ const BASE_TABS = [
   { id: 'power', label: 'Stroom', icon: Power },
   { id: 'kasgeld', label: 'Kasgeld', icon: Wallet },
   { id: 'employees', label: 'Werknemers', icon: Users },
-  { id: 'notifications', label: 'Notificaties', icon: Bell },
   { id: 'instellingen', label: 'Instellingen', icon: SettingsIcon },
 ];
 const SUPER_TABS = [
@@ -664,7 +661,7 @@ const SUPER_TABS = [
   { id: 'saas_kiosk', label: 'Kasregister', icon: Monitor },
 ];
 
-const BOEKHOUDER_TABS = ['overview', 'tenants', 'payments', 'invoices', 'payment_plans', 'deposits', 'kasgeld', 'notifications'];
+const BOEKHOUDER_TABS = ['overview', 'tenants', 'payments', 'invoices', 'payment_plans', 'deposits', 'kasgeld'];
 
 function getTabsFor(user) {
   if (user?.role === 'superadmin') return SUPER_TABS;
@@ -5648,7 +5645,6 @@ export default function AdminDashboard() {
             && <KeepAliveTab active={tab === 'power'} tabId="power" currentTab={tab}><PowerAdmin /></KeepAliveTab>}
           <KeepAliveTab active={tab === 'kasgeld'} tabId="kasgeld" currentTab={tab}><Kasgeld /></KeepAliveTab>
           <KeepAliveTab active={tab === 'employees'} tabId="employees" currentTab={tab}><Employees /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'notifications'} tabId="notifications" currentTab={tab}><Notifications active={tab === 'notifications'} /></KeepAliveTab>
           <KeepAliveTab active={tab === 'instellingen'} tabId="instellingen" currentTab={tab}><InstellingenHub visible={tab === 'instellingen'} /></KeepAliveTab>
           </Suspense>
           </div>

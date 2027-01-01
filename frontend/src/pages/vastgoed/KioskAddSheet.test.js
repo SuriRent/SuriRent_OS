@@ -97,7 +97,8 @@ test.each([
     for (const key of ['admin-locaties', 'admin-huurders-archief']) {
       expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).toBeNull();
     }
-    for (const key of ['admin-werknemers', 'admin-notificaties', 'admin-sms', 'admin-stroom']) {
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-notificaties"]')).toBeNull();
+    for (const key of ['admin-werknemers', 'admin-sms', 'admin-stroom']) {
       expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).not.toBeNull();
     }
     await act(async () => render('quick'));

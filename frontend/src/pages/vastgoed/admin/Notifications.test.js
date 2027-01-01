@@ -9,7 +9,6 @@ jest.mock('../../../components/EmbedConfirm', () => ({ useEmbedConfirm: () => [j
 jest.mock('../../../components/AndroidAppMeldingen', () => ({ AndroidAppMeldingen: () => null }));
 jest.mock('../../../components/ApprovalSignatureCard', () => ({ ApprovalSignatureCard: () => null }));
 jest.mock('../../../components/KioskEmployeePush', () => () => null);
-jest.mock('./NotificationHistory', () => () => null);
 
 let host, root, get, post, registration, permission, previous, descriptors;
 
@@ -72,6 +71,7 @@ test('meldings- en betaalherinneringsschakelaars blijven werken', async () => {
   const put = jest.spyOn(api, 'put').mockResolvedValue({ data: { bills: [] } });
   try {
     await render();
+    expect(host.querySelector('[data-testid="notification-history"]')).toBeNull();
     const preference = host.querySelector('[data-testid="push-pref-payment"]');
     expect(preference.getAttribute('aria-checked')).toBe('false');
     await act(async () => preference.click());

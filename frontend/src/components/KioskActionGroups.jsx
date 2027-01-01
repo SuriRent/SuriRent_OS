@@ -14,7 +14,7 @@ const GROUPS = [
     title: 'Beheer',
     description: 'Vastgoed, mensen en communicatie',
     Icon: LayoutGrid,
-    keys: ['admin:werknemers', 'admin:notificaties', 'admin:sms', 'admin:stroom'],
+    keys: ['admin:werknemers', 'admin:sms', 'admin:stroom'],
   },
   {
     id: 'finance',
