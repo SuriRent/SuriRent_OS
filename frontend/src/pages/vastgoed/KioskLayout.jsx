@@ -7470,6 +7470,7 @@ export default function KioskLayout() {
   const [showInvoicesModal, setShowInvoicesModal] = useState(false);
   const closeInvoices = useCallback(() => { setShowInvoicesModal(false); returnToMenu(); }, []);
   const [adminPopup, setAdminPopup] = useState(null);
+  const [dossierEditPopup, setDossierEditPopup] = useState(null);
   const [depositFor, setDepositFor] = useState(null);
   const [contractFor, setContractFor] = useState(null);
   const [pendingAdminFocus, setPendingAdminFocus] = useState(null);
@@ -7484,6 +7485,11 @@ export default function KioskLayout() {
     const page = type === 'tenant' || type === 'tenant-edit' ? 'huurders' : 'appartementen';
     setPendingAdminFocus({ type, id });
     setStep(`admin:${page}`);
+  }, []);
+  const openDossierEditPopup = useCallback((type, id) => {
+    if (!id) return;
+    setPendingAdminFocus({ type, id });
+    setDossierEditPopup(type === 'tenant-edit' ? 'huurders' : 'appartementen');
   }, []);
   // Links in embedded beheerpagina's openen het bijbehorende kiosk-scherm.
   useEffect(() => {
@@ -8364,8 +8370,8 @@ export default function KioskLayout() {
               onDisplayOverview={setDisplayOverview}
               openHistory={historyRequested} onHistoryOpened={() => setHistoryRequested(false)}
               onMoveOut={setMoveOutTenant}
-              onManageTenant={(tenantId) => focusAdminRecord('tenant-edit', tenantId)}
-              onManageApartment={(apartmentId) => focusAdminRecord('apartment-edit', apartmentId)}
+              onManageTenant={(tenantId) => openDossierEditPopup('tenant-edit', tenantId)}
+              onManageApartment={(apartmentId) => openDossierEditPopup('apartment-edit', apartmentId)}
               onNewContract={(tenant, apt) => {
                 setContractPrefill({ tenantId: tenant.id, apartmentId: apt.id });
                 setShowAddContract(true);
@@ -8499,6 +8505,14 @@ export default function KioskLayout() {
       {showUtilityOrders && hasAdminAccess && <KioskUtilityOrders Shell={KioskModalShell} onClose={() => { closeQuickAction('utility-orders', setShowUtilityOrders); returnToMenu(); }} />}
       {adminPopup && hasAdminAccess && !(isStaffSession() && (adminPopup === 'instellingen' || adminPopup.startsWith('inst-'))) && (
         <KioskAdminPopup id={adminPopup} Shell={KioskModalShell} onClose={() => { setAdminPopup(null); returnToMenu(); }} />
+      )}
+      {dossierEditPopup && hasAdminAccess && (
+        <KioskAdminPopup id={dossierEditPopup} Shell={KioskModalShell}
+          onClose={() => {
+            setDossierEditPopup(null);
+            clearPendingAdminFocus();
+          }}
+          focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
       )}
       {showPaymentsViewer && (
         <PaymentsViewerModal
