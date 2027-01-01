@@ -884,7 +884,7 @@ function KioskApartmentOpenAmount({ apartment }) {
 }
 
 export function ApartmentSelect({
-  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts, onManageApartment,
+  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts, onManageApartments,
   selectedLocationId, onLocationSelectionChange,
   hasAdminAccess = false, onEnableNfc, webNfcStatus,
 }) {
@@ -1201,6 +1201,15 @@ export function ApartmentSelect({
         </div>
       )}
       {debtShortcut}
+      {hasAdminAccess && onManageApartments && (
+        <div className="flex justify-end px-1 pt-1">
+          <button type="button" onClick={onManageApartments} data-testid="kiosk-manage-apartments"
+            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-white px-4 text-sm font-bold text-slate-700 shadow-sm hover:bg-orange-50 hover:text-[#FF5C00]">
+            <Building2 className="h-4 w-4" aria-hidden="true" />
+            Appartementen beheren
+          </button>
+        </div>
+      )}
       {isUi && isDesk && (
         <div className="flex items-center gap-2 overflow-x-auto px-1 pt-2 pb-1" role="group"
           aria-label="Filter appartementen" data-testid="kiosk-desktop-filter">
@@ -1248,12 +1257,6 @@ export function ApartmentSelect({
                       <UserPlus className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Koppelen
                     </span>
                   </button>
-                  {hasAdminAccess && onManageApartment && <button type="button"
-                    onClick={(event) => { event.stopPropagation(); onManageApartment(a.id); }}
-                    data-testid={`apt-${a.number}-manage`} aria-label={`Beheer appartement ${a.number}`}
-                    className="absolute right-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-700 shadow-md hover:bg-orange-50 hover:text-[#FF5C00]">
-                    <Pencil className="h-4 w-4" />
-                  </button>}
                 </div>
               );
             }
@@ -1298,12 +1301,6 @@ export function ApartmentSelect({
                   )}
                   <KioskApartmentOpenAmount apartment={a} />
                 </button>
-                {hasAdminAccess && onManageApartment && <button type="button"
-                  onClick={(event) => { event.stopPropagation(); onManageApartment(a.id); }}
-                  data-testid={`apt-${a.number}-manage`} aria-label={`Beheer appartement ${a.number}`}
-                  className="absolute right-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-700 shadow-md hover:bg-orange-50 hover:text-[#FF5C00]">
-                  <Pencil className="h-4 w-4" />
-                </button>}
               </div>
             );
           })}
@@ -8247,7 +8244,7 @@ export default function KioskLayout() {
               onEnableNfc={enableWebNfc}
               webNfcStatus={webNfcStatus}
               hasAdminAccess={hasAdminAccess}
-              onManageApartment={(apartmentId) => focusAdminRecord('apartment', apartmentId)}
+              onManageApartments={() => setStep('admin:appartementen')}
               onSelect={(a) => { prefetchOverview(a?.tenant_id); setApartment(a); setStep('overview'); }}
               onAdmin={hasAdminAccess ? adminMode : null}
               onAdminAll={adminMode}

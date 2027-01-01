@@ -71,7 +71,7 @@ test('beheerder kan een leeg of bezet appartement direct vanuit het overzicht be
   fetchKioskSelect.mockResolvedValue(selection);
   useApiSWR.mockReturnValue({ mutate: jest.fn() });
   const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { role: 'admin' } });
-  const manage = jest.fn();
+  const manageApartments = jest.fn();
   const select = jest.fn();
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -80,12 +80,13 @@ test('beheerder kan een leeg of bezet appartement direct vanuit het overzicht be
     await act(async () => root.render(
       <KioskThemeCtx.Provider value={{ isUi: true }}>
         <ApartmentSelect selectedLocationId="__any__" hasAdminAccess
-          onLocationSelectionChange={() => {}} onSelect={select} onManageApartment={manage} />
+          onLocationSelectionChange={() => {}} onSelect={select} onManageApartments={manageApartments} />
       </KioskThemeCtx.Provider>
     ));
-    await act(async () => host.querySelector('[data-testid="apt-1-manage"]').click());
-    await act(async () => host.querySelector('[data-testid="apt-2-manage"]').click());
-    expect(manage.mock.calls).toEqual([['vacant-1'], ['occupied-2']]);
+    expect(host.querySelector('[data-testid="apt-1-manage"]')).toBeNull();
+    expect(host.querySelector('[data-testid="apt-2-manage"]')).toBeNull();
+    await act(async () => host.querySelector('[data-testid="kiosk-manage-apartments"]').click());
+    expect(manageApartments).toHaveBeenCalledTimes(1);
     expect(select).not.toHaveBeenCalled();
     await act(async () => host.querySelector('[data-testid="apt-2"]').click());
     expect(select).toHaveBeenCalledWith(selection.apartments[1]);
