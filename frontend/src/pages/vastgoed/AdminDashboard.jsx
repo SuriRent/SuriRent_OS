@@ -5508,7 +5508,7 @@ function AdminUtilityModalShell({ title, subtitle, Icon, testId, onClose, childr
   );
 }
 
-function PropertyManagementHub() {
+export function PropertyManagementHub() {
   const { user } = useAuth();
   const [view, setView] = useState(() => window.location.pathname.endsWith('/apartments') ? 'apartments' : 'tenants');
   const [financeSection, setFinanceSection] = useState('dossiers');

@@ -5,6 +5,7 @@ import { KioskAdminPopup } from './KioskAdminPopup';
 jest.mock('./KioskAdminInvoices', () => ({
   KIOSK_ADMIN_PAGES: {
     instellingen: { Page: ({ kioskContext }) => <div data-testid="settings-context">{String(kioskContext)}</div> },
+    portfolio: { label: 'Huurders & appartementen', Icon: () => null, Page: () => <div data-testid="property-management-hub">Financiële dossiers</div> },
     huurders: { label: 'Huurders', Icon: () => null, Page: ({ editOnly, focusEntity, onFocusEntityConsumed, onEditOnlyClose }) => (
       editOnly ? <button type="button" onClick={onEditOnlyClose}
         data-testid="focused-tenant-edit">{focusEntity?.id || ''}</button>
@@ -31,6 +32,24 @@ test('passes the kiosk context to settings opened in a popup', async () => {
     const Shell = ({ children }) => <div>{children}</div>;
     await act(async () => root.render(<KioskAdminPopup id="inst-betaalmethoden" Shell={Shell} onClose={() => {}} />));
     expect(host.querySelector('[data-testid="settings-context"]').textContent).toBe('true');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('opens the central tenant and apartment hub in the kiosk popup', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    const Shell = ({ children, surfaceClassName }) => <div data-testid="popup-shell" data-surface={surfaceClassName}>{children}</div>;
+    await act(async () => root.render(<KioskAdminPopup id="portfolio" Shell={Shell} onClose={() => {}} />));
+    expect(host.querySelector('[data-testid="property-management-hub"]').textContent).toBe('Financiële dossiers');
+    expect(host.querySelector('[data-testid="popup-shell"]').getAttribute('data-surface')).toContain('kiosk-management-popup');
   } finally {
     await act(async () => root.unmount());
     host.remove();

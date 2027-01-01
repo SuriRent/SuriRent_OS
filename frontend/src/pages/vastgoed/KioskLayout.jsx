@@ -206,6 +206,8 @@ export const KioskThemeCtx = createContext({
 });
 
 const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen', 'regelingen', 'borg', 'notificaties'];
+const CENTRAL_FINANCE_PAGES = ['facturen', 'betalingen', 'bankreconciliatie', 'regelingen', 'borg'];
+const CENTRAL_FINANCE_QUICK_ACTIONS = ['invoice', 'payments', 'kasgeld', 'utility-orders'];
 
 function requestedAdminStep() {
   const page = new URLSearchParams(window.location.search).get('admin');
@@ -7162,6 +7164,7 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
   const setSelectedCategory = onActionCategoryChange || setLocalCategory;
   const mobileRole = useKioskQuickAddRole(hasAdminAccess && !isDesktop);
   const role = isDesktop ? desktopRole.role : mobileRole.role;
+  const centralFinanceHub = Boolean(hasAdminAccess && role && role !== 'boekhouder' && role !== 'staff');
   const tiles = [
     { key: 'customer-display', label: 'Klantenscherm', Icon: Monitor },
     { key: 'tenant',      label: 'Nieuwe huurder',    Icon: UserPlus },
@@ -7175,12 +7178,14 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
     { key: 'kasgeld',     label: 'Kasgeld',           Icon: Wallet },
     ...(hasAdminAccess ? [{ key: 'utility-orders', label: 'Nutsrekeningen', Icon: Receipt }] : []),
     ...(hasPowerAccess ? [{ key: 'stroom', label: 'Stroom', Icon: Zap }] : []),
-  ].filter((tile) => !isDesktop || !desktopBarVisible
-    || !['tenant', 'apartment', 'location', 'invoice', 'maintenance', 'kasgeld', 'stroom'].includes(tile.key));
+  ].filter((tile) => !centralFinanceHub || !CENTRAL_FINANCE_QUICK_ACTIONS.includes(tile.key))
+    .filter((tile) => !isDesktop || !desktopBarVisible
+      || !['tenant', 'apartment', 'location', 'invoice', 'maintenance', 'kasgeld', 'stroom'].includes(tile.key));
   const adminTiles = hasAdminAccess && role ? [
     ...Object.keys(KIOSK_ADMIN_PAGES)
       .filter((id) => id !== 'instellingen' && id !== 'overzicht')
       .filter((id) => !['appartementen', 'huurders', 'contracten', 'onderhoud'].includes(id))
+      .filter((id) => !centralFinanceHub || !CENTRAL_FINANCE_PAGES.includes(id))
       .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
       .filter((id) => id !== 'stroom' || hasPowerAccess)
       .map((id) => ({
@@ -7200,6 +7205,7 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
       <KioskQuickAddDesktop tiles={tiles} adminTiles={adminTiles} onClose={onClose} onPick={onPick}
         actionCategory={selectedCategory} onActionCategoryChange={setSelectedCategory}
         roleStatus={desktopRole.status} roleError={desktopRole.error} onRetryRole={desktopRole.retry}
+        centralFinanceHub={centralFinanceHub}
         showSettings={hasAdminAccess && !isStaffSession()}
         showExit={!desktopBarVisible}
         returnToStartHint={tenantSelected && desktopBarVisible}
@@ -7238,7 +7244,7 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
             <button type="button" onClick={mobileRole.retry} className="mt-3 min-h-11 rounded-xl bg-white px-4 font-bold text-red-700">Opnieuw proberen</button>
           </div>
         ) : <KioskActionGroups tiles={tiles} adminTiles={adminTiles} onPick={onPick}
-          selectedId={selectedCategory} onSelectCategory={setSelectedCategory} />}
+          selectedId={selectedCategory} onSelectCategory={setSelectedCategory} centralFinanceHub={centralFinanceHub} />}
       </div>
 
       <div className="kiosk-add-sheet-footer flex-none px-4 pt-2"
