@@ -150,7 +150,7 @@ describe('apartments in the desktop kiosk popup', () => {
     const consumed = jest.fn();
     const onEditOnlyClose = jest.fn();
     await act(async () => renderPage({
-      focusEntity: { type: 'apartment-edit', id: 'apt-1' },
+      focusEntity: { type: 'apartment-edit', id: 'apt-1', record: apartments[0] },
       onFocusEntityConsumed: consumed,
       editOnly: true,
       onEditOnlyClose,
@@ -165,6 +165,17 @@ describe('apartments in the desktop kiosk popup', () => {
     expect(consumed).toHaveBeenCalledTimes(1);
     await act(async () => modal.querySelector('[aria-label="Sluiten"]').click());
     expect(onEditOnlyClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows the dossier apartment edit form without waiting for management lists', async () => {
+    useApiSWR.mockReturnValue({ data: undefined, mutate: jest.fn(), isLoading: true });
+    await act(async () => renderPage({
+      focusEntity: { type: 'apartment-edit', id: 'apt-1', record: apartments[0] },
+      editOnly: true,
+    }));
+    const modal = document.querySelector('[data-testid="apartment-modal"]');
+    expect(modal.querySelector('[data-testid="apt-number"]').value).toBe('Huis 1');
+    expect(host.querySelector('[role="status"]')).toBeNull();
   });
 
   test('opens the new apartment form above the desktop overview', async () => {

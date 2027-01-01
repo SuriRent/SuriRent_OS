@@ -179,7 +179,7 @@ describe('tenants in the desktop kiosk popup', () => {
     const onEditOnlyClose = jest.fn();
     await act(async () => root.render(
       <KioskFxCtx.Provider value><Tenants embedded desktopPopup editOnly
-        focusEntity={{ type: 'tenant-edit', id: 'tenant-1' }}
+        focusEntity={{ type: 'tenant-edit', id: 'tenant-1', record: tenants[0] }}
         onFocusEntityConsumed={onFocusEntityConsumed} onEditOnlyClose={onEditOnlyClose} /></KioskFxCtx.Provider>
     ));
     const modal = document.querySelector('[data-testid="tenant-modal"]');

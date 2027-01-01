@@ -2235,7 +2235,10 @@ export function Apartments({
   const items = itemsRaw || [];
   const tenants = tenantsRaw || [];
   const loaded = !loadingA && !loadingT;
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(() => (
+    focusEntity?.type === 'apartment-edit' && focusEntity.record?.id === focusEntity.id
+      ? focusEntity.record : null
+  ));
   const [creating, setCreating] = useState(false);
   const [assignFor, setAssignFor] = useState(null);
   const [plateFor, setPlateFor] = useState(null);
@@ -2278,6 +2281,12 @@ export function Apartments({
   }, [focusEntity, onFocusEntityConsumed]);
   useEffect(() => {
     if (focusEntity?.type !== 'apartment-edit' || !focusEntity.id || !loaded) return;
+    if (focusEntity.record?.id === focusEntity.id) {
+      setDetailId(null);
+      setEditing(focusEntity.record);
+      onFocusEntityConsumed?.();
+      return;
+    }
     const apartment = items.find((item) => item.id === focusEntity.id);
     if (apartment) {
       setDetailId(null);
@@ -3606,7 +3615,10 @@ export function Tenants({
     await Promise.all([refetchTenants(), refetchApts(), ...(desktopKiosk ? [refetchDesktop()] : [])]);
   }, [refetchTenants, refetchApts, desktopKiosk, refetchDesktop]);
 
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(() => (
+    focusEntity?.type === 'tenant-edit' && focusEntity.record?.id === focusEntity.id
+      ? focusEntity.record : null
+  ));
   const [creating, setCreating] = useState(false);
   const [pinFor, setPinFor] = useState(null);
   const [detailId, setDetailId] = useState(null);  // huurder in detail-view
@@ -3634,6 +3646,7 @@ export function Tenants({
       return;
     }
     if (!['tenant', 'tenant-edit'].includes(focusEntity?.type) || !focusEntity.id) return;
+    if (focusEntity.type === 'tenant-edit' && focusEntity.record?.id === focusEntity.id) return;
     setDetailId(focusEntity.id);
     if (focusEntity.type === 'tenant') onFocusEntityConsumed?.();
   }, [focusEntity, onFocusEntityConsumed]);
@@ -3658,6 +3671,10 @@ export function Tenants({
   }, [detailId, detailInList, loaded]);
   useEffect(() => {
     if (!editOnly || focusEntity?.type !== 'tenant-edit' || !focusEntity.id) return;
+    if (focusEntity.record?.id === focusEntity.id) {
+      setEditing(focusEntity.record);
+      return;
+    }
     const tenant = items.find((item) => item.id === focusEntity.id)
       || (detailTenant?.id === focusEntity.id ? detailTenant : null);
     if (!tenant) return;

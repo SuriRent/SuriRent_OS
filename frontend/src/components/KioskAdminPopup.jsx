@@ -45,9 +45,11 @@ export function KioskAdminPopup({ id, Shell, onClose, focusEntity, onFocusEntity
   }, [bodyCls]);
   if (editOnlyFocus) {
     return (
-      <Suspense fallback={<div role="status" className="fixed inset-0 z-[120] flex items-center justify-center bg-white">
-        <Loader2 className="h-7 w-7 animate-spin text-[#FF5C00]" />
-        {editOnlyFocus.type === 'tenant-edit' ? ' Huurder laden…' : ' Appartement laden…'}
+      <Suspense fallback={<div role="status" className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/20 backdrop-blur-sm">
+        <div className="flex items-center gap-2 rounded-2xl bg-white px-5 py-4 text-sm font-bold text-slate-700 shadow-xl">
+          <Loader2 className="h-6 w-6 animate-spin text-[#FF5C00]" />
+          {editOnlyFocus.type === 'tenant-edit' ? 'Huurder openen…' : 'Appartement openen…'}
+        </div>
       </div>}>
         <Page embedded desktopPopup focusEntity={editOnlyFocus} editOnly
           onFocusEntityConsumed={onFocusEntityConsumed} onEditOnlyClose={closeEditOnly} />

@@ -1,12 +1,15 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { FileSignature, Loader2, ArrowLeft, CreditCard, Users, MapPin, Home, FileText, CalendarClock, Wrench, UserCog, Bell, ShieldCheck, LayoutDashboard, Settings, Zap, Banknote, MessageSquare } from 'lucide-react';
 
+const loadAdminDashboard = () => import('../pages/vastgoed/AdminDashboard');
+export const preloadKioskAdminEditor = () => loadAdminDashboard();
+
 // Volledige beheer-pagina's die via Snel toevoegen in de kiosk geopend kunnen worden.
 export const KIOSK_ADMIN_PAGES = {
   overzicht: { label: 'Overzicht', Icon: LayoutDashboard, Page: lazy(() => import('../pages/vastgoed/AdminDashboard').then((m) => ({ default: m.Overview }))) },
   locaties: { label: 'Locaties', Icon: MapPin, Page: lazy(() => import('../pages/vastgoed/admin/Locations')) },
-  appartementen: { label: 'Appartementen', Icon: Home, Page: lazy(() => import('../pages/vastgoed/AdminDashboard').then((m) => ({ default: m.Apartments }))) },
-  huurders: { label: 'Huurders', Icon: Users, Page: lazy(() => import('../pages/vastgoed/AdminDashboard').then((m) => ({ default: m.Tenants }))) },
+  appartementen: { label: 'Appartementen', Icon: Home, Page: lazy(() => loadAdminDashboard().then((m) => ({ default: m.Apartments }))) },
+  huurders: { label: 'Huurders', Icon: Users, Page: lazy(() => loadAdminDashboard().then((m) => ({ default: m.Tenants }))) },
   contracten: { label: 'Contracten', Icon: FileText, Page: lazy(() => import('../pages/vastgoed/admin/Contracts')) },
   betalingen: { label: 'Betalingen', Icon: CreditCard, Page: lazy(() => import('../pages/vastgoed/admin/Payments')) },
   bankreconciliatie: { label: 'Bankreconciliatie', Icon: Banknote, Page: lazy(() => import('../pages/vastgoed/admin/BankReconciliation')) },

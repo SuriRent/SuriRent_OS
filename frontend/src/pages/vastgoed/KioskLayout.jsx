@@ -80,7 +80,7 @@ import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
 import KioskQuickAddDesktop, { useKioskQuickAddRole } from '../../components/KioskQuickAddDesktop';
 import KioskUtilityOrders, { requestId as utilityRequestId } from '../../components/KioskUtilityOrders';
-import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
+import { KIOSK_ADMIN_PAGES, preloadKioskAdminEditor } from '../../components/KioskAdminInvoices';
 import KioskActionGroups from '../../components/KioskActionGroups';
 import KioskTenantDossier from '../../components/KioskTenantDossier';
 import TenantTransferModal from '../../components/TenantTransferModal';
@@ -1780,6 +1780,11 @@ export function TenantOverview({
   const [showDossier, setShowDossier] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
   const [dueReminder, setDueReminder] = useState(null);
+  useEffect(() => {
+    preloadKioskAdminEditor().catch((error) => {
+      console.error('Huurder- en appartementeditor vooraf laden mislukt:', error);
+    });
+  }, []);
   useEffect(() => { onDisplayOverview?.(data ? buildPaymentOverview(data) : null); }, [data, onDisplayOverview]);
   useEffect(() => {
     if (!openHistory) return;
@@ -1992,7 +1997,7 @@ export function TenantOverview({
                 </button>
               )}
               {isAdmin && roleState.status === 'ready' && ['admin', 'superadmin'].includes(role) && onManageApartment && (
-                <button type="button" onClick={() => onManageApartment(apt.id)} data-testid="overview-manage-apartment"
+                <button type="button" onClick={() => onManageApartment(apt.id, apt)} data-testid="overview-manage-apartment"
                   aria-label={`Appartement ${apt.number} beheren`}
                   className="min-h-11 rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-700 hover:bg-slate-200">
                   Beheer
@@ -2169,8 +2174,8 @@ export function TenantOverview({
         <KioskTenantDossier Shell={KioskModalShell} tenant={tenant} apartmentId={apartment?.id}
           canViewContracts={role !== 'boekhouder'}
           canManageRecords={['admin', 'superadmin'].includes(role)}
-          onManageTenant={onManageTenant}
-          onManageApartment={onManageApartment}
+          onManageTenant={(tenantId) => onManageTenant?.(tenantId, tenant)}
+          onManageApartment={(apartmentId) => onManageApartment?.(apartmentId, apt)}
           onNewContract={() => { setShowDossier(false); onNewContract?.(tenant, apt); }}
           onNewMaintenance={() => { setShowDossier(false); onNewMaintenance?.(tenant, apt); }}
           onClose={() => setShowDossier(false)} />
@@ -7486,9 +7491,9 @@ export default function KioskLayout() {
     setPendingAdminFocus({ type, id });
     setStep(`admin:${page}`);
   }, []);
-  const openDossierEditPopup = useCallback((type, id) => {
+  const openDossierEditPopup = useCallback((type, id, record) => {
     if (!id) return;
-    setPendingAdminFocus({ type, id });
+    setPendingAdminFocus({ type, id, record });
     setDossierEditPopup(type === 'tenant-edit' ? 'huurders' : 'appartementen');
   }, []);
   // Links in embedded beheerpagina's openen het bijbehorende kiosk-scherm.
@@ -8370,8 +8375,8 @@ export default function KioskLayout() {
               onDisplayOverview={setDisplayOverview}
               openHistory={historyRequested} onHistoryOpened={() => setHistoryRequested(false)}
               onMoveOut={setMoveOutTenant}
-              onManageTenant={(tenantId) => openDossierEditPopup('tenant-edit', tenantId)}
-              onManageApartment={(apartmentId) => openDossierEditPopup('apartment-edit', apartmentId)}
+              onManageTenant={(tenantId, tenantRecord) => openDossierEditPopup('tenant-edit', tenantId, tenantRecord)}
+              onManageApartment={(apartmentId, apartmentRecord) => openDossierEditPopup('apartment-edit', apartmentId, apartmentRecord)}
               onNewContract={(tenant, apt) => {
                 setContractPrefill({ tenantId: tenant.id, apartmentId: apt.id });
                 setShowAddContract(true);
