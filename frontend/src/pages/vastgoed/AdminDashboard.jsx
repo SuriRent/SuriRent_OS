@@ -2230,26 +2230,27 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
   };
 
   return (
-    <KeyboardSafeModal onClose={onCancel} testId="apartment-modal" maxWidthClass="sm:max-w-lg" portalToBody={popup}>
-      <KeyboardSafeModal.Header>
+    <KeyboardSafeModal onClose={onCancel} testId="apartment-modal"
+      maxWidthClass={popup ? 'sm:max-w-md' : 'sm:max-w-lg'} portalToBody={popup}>
+      <KeyboardSafeModal.Header compact={popup}>
         {kioskUi ? (
           <div className="flex items-center justify-between gap-3" data-testid="apt-form-header">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="w-14 h-14 shrink-0 rounded-2xl bg-orange-100 flex items-center justify-center">
-                <Home className="w-7 h-7 text-orange-600" strokeWidth={2.5} />
+              <div className={`${popup ? 'w-10 h-10 rounded-xl' : 'w-14 h-14 rounded-2xl'} shrink-0 bg-orange-100 flex items-center justify-center`}>
+                <Home className={`${popup ? 'w-5 h-5' : 'w-7 h-7'} text-orange-600`} strokeWidth={2.5} />
               </div>
               <div className="min-w-0">
-                <h3 className="truncate text-xl font-black leading-tight text-slate-900">
+                <h3 className={`truncate ${popup ? 'text-lg' : 'text-xl'} font-black leading-tight text-slate-900`}>
                   {initial ? 'Appartement bewerken' : 'Nieuw appartement'}
                 </h3>
-                <p className="mt-1 truncate text-sm leading-tight text-slate-500">
+                <p className="truncate text-xs leading-tight text-slate-500">
                   {initial ? 'Beheer de gegevens van dit appartement' : 'Voeg een appartement toe aan uw overzicht'}
                 </p>
               </div>
             </div>
             <button type="button" onClick={onCancel} aria-label="Sluiten"
-              className="w-14 h-14 shrink-0 rounded-2xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
-              <X className="w-6 h-6 text-slate-700" strokeWidth={2.5} />
+              className={`${popup ? 'w-10 h-10 rounded-xl' : 'w-14 h-14 rounded-2xl'} shrink-0 bg-slate-100 hover:bg-slate-200 flex items-center justify-center`}>
+              <X className={`${popup ? 'w-5 h-5' : 'w-6 h-6'} text-slate-700`} strokeWidth={2.5} />
             </button>
           </div>
         ) : (
@@ -2259,33 +2260,33 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
           </div>
         )}
       </KeyboardSafeModal.Header>
-      <KeyboardSafeModal.Body>
+      <KeyboardSafeModal.Body compact={popup}>
         {error && <div className="mb-4 p-2.5 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm">{error}</div>}
-        <div className="space-y-3">
+        <div className={popup ? 'space-y-2' : 'space-y-3'}>
           <div>
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Nummer / Naam *</label>
             <input value={data.number} onChange={(e) => setData({ ...data, number: e.target.value })}
               data-testid="apt-number" required
-              className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+              className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none`} />
           </div>
           <div>
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Adres</label>
             <input value={data.address} onChange={(e) => setData({ ...data, address: e.target.value })}
               data-testid="apt-address"
-              className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+              className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none`} />
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className={`grid grid-cols-3 ${popup ? 'gap-2' : 'gap-3'}`}>
             <div className="col-span-2">
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Maandhuur *</label>
               <input type="number" step="0.01" value={data.rent_amount} onChange={(e) => setData({ ...data, rent_amount: e.target.value })}
                 data-testid="apt-rent" required
-                className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+                className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none`} />
             </div>
             <div>
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Valuta</label>
               <select value={data.currency} onChange={(e) => setData({ ...data, currency: e.target.value })}
                 data-testid="apt-currency"
-                className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
+                className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white`}>
                 <option value="SRD">SRD</option>
                 <option value="USD">USD</option>
                 <option value="EUR">EUR</option>
@@ -2296,7 +2297,7 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Locatie</label>
             <select value={data.location_id || ''} onChange={(e) => setData({ ...data, location_id: e.target.value })}
               data-testid="apt-location"
-              className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
+              className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white`}>
               <option value="">— Geen locatie —</option>
               {locations.map((loc) => (
                 <option key={loc.id} value={loc.id}>{loc.name}{loc.address ? ` · ${loc.address}` : ''}</option>
@@ -2318,11 +2319,11 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
           />
         </div>
       </KeyboardSafeModal.Body>
-      <KeyboardSafeModal.Footer className="flex gap-3">
-        <button onClick={onCancel} className="flex-1 h-12 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Annuleren</button>
+      <KeyboardSafeModal.Footer compact={popup} className="flex gap-3">
+        <button onClick={onCancel} className={`flex-1 ${popup ? 'h-10' : 'h-12'} rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold`}>Annuleren</button>
         <button onClick={save} disabled={loading || !data.number || !data.rent_amount}
           data-testid="apt-save"
-          className="flex-1 h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+          className={`flex-1 ${popup ? 'h-10' : 'h-12'} rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50`}>
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
           Opslaan
         </button>
@@ -2386,6 +2387,17 @@ export function Apartments({ embedded = false, desktopPopup = false, focusEntity
     setDetailId(focusEntity.id);
     onFocusEntityConsumed?.();
   }, [focusEntity, onFocusEntityConsumed]);
+  useEffect(() => {
+    if (focusEntity?.type !== 'apartment-edit' || !focusEntity.id || !loaded) return;
+    const apartment = items.find((item) => item.id === focusEntity.id);
+    if (apartment) {
+      setDetailId(null);
+      setEditing(apartment);
+    } else {
+      setDetailId(focusEntity.id);
+    }
+    onFocusEntityConsumed?.();
+  }, [focusEntity, items, loaded, onFocusEntityConsumed]);
 
   const del = async (id) => {
     if (!(await askConfirm('Appartement verwijderen?'))) return;
@@ -2409,7 +2421,7 @@ export function Apartments({ embedded = false, desktopPopup = false, focusEntity
   const sharedModals = (
     <>
       {(creating || editing) && (
-        <ApartmentForm initial={editing} kioskUi={embedded} popup={desktopKiosk && creating && !editing} onCancel={() => { setEditing(null); setCreating(false); }}
+      <ApartmentForm initial={editing} kioskUi={embedded} popup={desktopKiosk} onCancel={() => { setEditing(null); setCreating(false); }}
           onSaved={() => { setEditing(null); setCreating(false); load(); }} />
       )}
       {assignFor && (

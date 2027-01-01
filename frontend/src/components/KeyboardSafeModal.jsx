@@ -98,11 +98,11 @@ export default function KeyboardSafeModal({ onClose, testId, children, className
 
 /** Sticky header — respecteert iOS safe-area-inset-top zodat titel niet
  *  onder de status bar valt. */
-KeyboardSafeModal.Header = function KsmHeader({ children, className = '' }) {
+KeyboardSafeModal.Header = function KsmHeader({ children, className = '', compact = false }) {
   return (
     <div
-      className={`ksm-header shrink-0 px-5 sm:px-8 pb-4 border-b border-slate-100 bg-white ${className}`}
-      style={{ paddingTop: 'max(20px, env(safe-area-inset-top))' }}>
+      className={`ksm-header shrink-0 ${compact ? 'px-5 pb-2' : 'px-5 sm:px-8 pb-4'} border-b border-slate-100 bg-white ${className}`}
+      style={{ paddingTop: compact ? 12 : 'max(20px, env(safe-area-inset-top))' }}>
       {children}
     </div>
   );
@@ -110,19 +110,19 @@ KeyboardSafeModal.Header = function KsmHeader({ children, className = '' }) {
 
 /** Scrollbare body — enige gebied dat scrollt wanneer content langer is
  *  dan viewport (of wanneer toetsenbord opent). */
-KeyboardSafeModal.Body = function KsmBody({ children, className = '' }) {
+KeyboardSafeModal.Body = function KsmBody({ children, className = '', compact = false }) {
   return (
-    <div className={`ksm-body flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-8 py-4 ${className}`}>
+    <div className={`ksm-body flex-1 min-h-0 overflow-y-auto overscroll-contain ${compact ? 'px-5 py-3' : 'px-5 sm:px-8 py-4'} ${className}`}>
       {children}
     </div>
   );
 };
 
 /** Sticky footer — stays inside the visible, keyboard-resized sheet. */
-KeyboardSafeModal.Footer = function KsmFooter({ children, className = '' }) {
+KeyboardSafeModal.Footer = function KsmFooter({ children, className = '', compact = false }) {
   return (
     <div
-      className={`ksm-footer shrink-0 border-t border-slate-100 bg-white px-5 sm:px-8 py-3 ${className}`}
+      className={`ksm-footer shrink-0 border-t border-slate-100 bg-white ${compact ? 'px-5 py-2' : 'px-5 sm:px-8 py-3'} ${className}`}
       style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}>
       {children}
     </div>

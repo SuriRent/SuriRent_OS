@@ -8250,7 +8250,7 @@ export default function KioskLayout() {
               hasAdminAccess={hasAdminAccess}
               onManageApartment={(apartmentId) => {
                 setLinkApt(null);
-                focusAdminRecord('apartment', apartmentId);
+                focusAdminRecord('apartment-edit', apartmentId);
               }}
               onSelect={(a) => { prefetchOverview(a?.tenant_id); setApartment(a); setStep('overview'); }}
               onAdmin={hasAdminAccess ? adminMode : null}
@@ -8367,7 +8367,7 @@ export default function KioskLayout() {
               openHistory={historyRequested} onHistoryOpened={() => setHistoryRequested(false)}
               onMoveOut={setMoveOutTenant}
               onManageTenant={(tenantId) => focusAdminRecord('tenant', tenantId)}
-              onManageApartment={(apartmentId) => focusAdminRecord('apartment', apartmentId)}
+              onManageApartment={(apartmentId) => focusAdminRecord('apartment-edit', apartmentId)}
               onNewContract={(tenant, apt) => {
                 setContractPrefill({ tenantId: tenant.id, apartmentId: apt.id });
                 setShowAddContract(true);
