@@ -24,6 +24,18 @@ function parseWindowsWifiNetworks(output, connectedSsid = '') {
   return [...networks.values()].sort((a, b) => Number(b.connected) - Number(a.connected) || b.signal - a.signal);
 }
 
+function parseWindowsWifiInterfaces(output) {
+  const blocks = output.split(/(?=^\s*(?:Name|Naam)\s*:\s*.+$)/gim);
+  return blocks.flatMap((block) => {
+    const name = block.match(/^\s*(?:Name|Naam)\s*:\s*(.+?)\s*$/im)?.[1];
+    if (!name) return [];
+    const ssid = block.match(/^\s*SSID\s*:\s*(.*?)\s*$/im)?.[1]?.trim() || '';
+    const state = block.match(/^\s*(?:State|Status|Toestand)\s*:\s*(.*?)\s*$/im)?.[1]?.trim() || '';
+    const disconnected = /disconnected|not connected|niet verbonden|geen verbinding|verbinding verbroken/i.test(state);
+    return [{ name: name.trim(), ssid, connected: Boolean(ssid) && !disconnected }];
+  });
+}
+
 function escapeXml(value) {
   return value.replace(/[<>&'"]/g, (character) => ({
     '<': '&lt;',
@@ -36,12 +48,13 @@ function escapeXml(value) {
 
 function parseWindowsNetworkStatus(data) {
   const adapters = Array.isArray(data.adapters) ? data.adapters : data.adapters ? [data.adapters] : [];
-  const profiles = Array.isArray(data.profiles) ? data.profiles : data.profiles ? [data.profiles] : [];
-  const wifi = adapters.find((adapter) => adapter.kind === 'wifi');
+  const wifiAdapters = adapters.filter((adapter) => adapter.kind === 'wifi');
+  const wifiInterfaces = Array.isArray(data.wifiInterfaces) ? data.wifiInterfaces : [];
+  const wifiInterface = wifiInterfaces.find((item) => item.connected && wifiAdapters.some((adapter) => adapter.name === item.name));
+  const wifi = wifiAdapters.find((adapter) => adapter.name === (wifiInterface && wifiInterface.name)) || wifiAdapters[0];
   const ethernet = adapters.find((adapter) => adapter.kind === 'ethernet' && adapter.status === 'Up');
-  const wifiProfile = wifi && profiles.find((profile) => profile.InterfaceAlias === wifi.name);
-  const wifiConnected = Boolean(wifi && wifi.status === 'Up' && wifiProfile);
-  const wifiName = wifiConnected ? (wifiProfile.Name || wifi.name) : '';
+  const wifiConnected = Boolean(wifi && wifi.status === 'Up' && wifiInterface);
+  const wifiName = wifiConnected ? wifiInterface.ssid : '';
   const summary = ethernet
     ? `Kabel · ${ethernet.name}`
     : wifiConnected
@@ -53,7 +66,7 @@ function parseWindowsNetworkStatus(data) {
     canManageWifi: true,
     connected: Boolean(ethernet || wifiConnected),
     summary,
-    wifi: { available: Boolean(wifi), connected: wifiConnected, ssid: wifiName },
+    wifi: { available: wifiAdapters.length > 0, connected: wifiConnected, name: wifi ? wifi.name : '', ssid: wifiName },
     ethernet: { connected: Boolean(ethernet), name: ethernet ? ethernet.name : '', speed: ethernet ? ethernet.linkSpeed : '' },
   };
 }
@@ -78,4 +91,4 @@ function buildWindowsWifiProfile(ssid, password, auth = '') {
   return `<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>${escapedSsid}</name><SSIDConfig><SSID><name>${escapedSsid}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security><authEncryption><authentication>${authentication}</authentication><encryption>${encryption}</encryption><useOneX>false</useOneX></authEncryption>${key}</security></MSM></WLANProfile>`;
 }
 
-module.exports = { buildWindowsWifiProfile, parseWindowsNetworkStatus, parseWindowsWifiNetworks };
+module.exports = { buildWindowsWifiProfile, parseWindowsNetworkStatus, parseWindowsWifiInterfaces, parseWindowsWifiNetworks };

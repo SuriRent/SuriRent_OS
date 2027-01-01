@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { BASE_URL, ORIGIN, APPS, parseUpdateYml, matchInstalled, appStatus } = require('./launcher-core');
-const { buildWindowsWifiProfile, parseWindowsNetworkStatus, parseWindowsWifiNetworks } = require('./launcher-network');
+const { buildWindowsWifiProfile, parseWindowsNetworkStatus, parseWindowsWifiInterfaces, parseWindowsWifiNetworks } = require('./launcher-network');
 const { startAutoUpdate } = require('./auto-update');
 const { installDesktopFeatures } = require('./launcher-features');
 const { createBridgeService } = require('./pos-bridge-service');
@@ -405,16 +405,29 @@ function runCommand(file, args, timeout = 15000) {
 }
 
 async function getWindowsNetworkStatus() {
-  const script = "$ErrorActionPreference='Stop'; $adapters = @(Get-NetAdapter -Physical -ErrorAction Stop | ForEach-Object { $kind = if ($_.MediaType -eq '802.3' -or $_.Name -match 'Ethernet|LAN' -or $_.InterfaceDescription -match 'Ethernet|LAN') { 'ethernet' } elseif ($_.NdisPhysicalMedium -in @(1,9) -or $_.Name -match 'Wi-?Fi|WLAN|Wireless' -or $_.InterfaceDescription -match 'Wi-?Fi|WLAN|Wireless|802\\.11') { 'wifi' } else { 'other' }; [pscustomobject]@{ name=$_.Name; kind=$kind; status=[string]$_.Status; linkSpeed=[string]$_.LinkSpeed } }); $profiles = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Select-Object Name,InterfaceAlias,IPv4Connectivity); [pscustomobject]@{ adapters=$adapters; profiles=$profiles } | ConvertTo-Json -Compress -Depth 3";
+  const script = "$ErrorActionPreference='Stop'; $adapters = @(Get-NetAdapter -Physical -ErrorAction Stop | ForEach-Object { $kind = if ($_.MediaType -eq '802.3' -or $_.Name -match 'Ethernet|LAN' -or $_.InterfaceDescription -match 'Ethernet|LAN') { 'ethernet' } elseif ($_.NdisPhysicalMedium -in @(1,9) -or $_.Name -match 'Wi-?Fi|WLAN|Wireless' -or $_.InterfaceDescription -match 'Wi-?Fi|WLAN|Wireless|802\\.11') { 'wifi' } else { 'other' }; [pscustomobject]@{ name=$_.Name; kind=$kind; status=[string]$_.Status; linkSpeed=[string]$_.LinkSpeed } }); [pscustomobject]@{ adapters=$adapters } | ConvertTo-Json -Compress -Depth 3";
   const result = await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 10000);
   if (result.err || !result.out.trim()) return { ok: false, canManageWifi: true, summary: 'Netwerkstatus niet beschikbaar', error: 'Netwerkstatus kon niet worden gelezen.' };
 
   try {
     const data = JSON.parse(result.out);
+    if ((Array.isArray(data.adapters) ? data.adapters : [data.adapters]).some((adapter) => adapter && adapter.kind === 'wifi')) {
+      data.wifiInterfaces = await getWindowsWifiInterfaces();
+    }
     return parseWindowsNetworkStatus(data);
   } catch (_error) {
     return { ok: false, canManageWifi: true, summary: 'Netwerkstatus niet beschikbaar', error: 'Netwerkstatus kon niet worden gelezen.' };
   }
+}
+
+async function getWindowsWifiInterfaces() {
+  const result = await runCommand('netsh.exe', ['wlan', 'show', 'interfaces'], 10000);
+  return result.err ? [] : parseWindowsWifiInterfaces(result.out);
+}
+
+function windowsCommandError(result, fallback) {
+  const detail = `${result.error}\n${result.out}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)[0];
+  return detail ? `${fallback} ${detail.slice(0, 220)}` : fallback;
 }
 
 async function getNetworkStatus() {
@@ -443,24 +456,27 @@ async function listWindowsWifi() {
   if (status.ok && !status.wifi.available) return { ok: false, error: 'Geen wifi-adapter gevonden.' };
   if (!status.ok) return { ok: false, error: status.error };
   const result = await runCommand('netsh.exe', ['wlan', 'show', 'networks', 'mode=bssid'], 20000);
-  if (result.err) return { ok: false, error: 'Wifi-netwerken zoeken is mislukt.' };
+  if (result.err) return { ok: false, error: windowsCommandError(result, 'Wifi-netwerken zoeken is mislukt:') };
   return { ok: true, networks: parseWindowsWifiNetworks(result.out, status.wifi.ssid) };
 }
 
 async function connectWindowsWifi(ssid, password, auth) {
   const profile = buildWindowsWifiProfile(ssid, password, auth);
+  const networkStatus = await getWindowsNetworkStatus();
+  if (!networkStatus.ok) return { ok: false, error: networkStatus.error };
+  if (!networkStatus.wifi.available) return { ok: false, error: 'Geen wifi-adapter gevonden.' };
   const folder = fs.mkdtempSync(path.join(app.getPath('temp'), 'surirent-wifi-'));
   const profilePath = path.join(folder, 'network.xml');
   try {
     fs.writeFileSync(profilePath, profile, { encoding: 'utf8', mode: 0o600 });
     const added = await runCommand('netsh.exe', ['wlan', 'add', 'profile', `filename=${profilePath}`, 'user=current']);
-    if (added.err) return { ok: false, error: 'Wifi-profiel toevoegen is mislukt.' };
-    const connected = await runCommand('netsh.exe', ['wlan', 'connect', `name=${ssid}`, `ssid=${ssid}`], 20000);
-    if (connected.err) return { ok: false, error: /password|key|wachtwoord/i.test(connected.error + connected.out) ? 'Controleer het wifi-wachtwoord.' : 'Verbinden met wifi is mislukt.' };
+    if (added.err) return { ok: false, error: windowsCommandError(added, 'Wifi-profiel toevoegen is mislukt:') };
+    const connected = await runCommand('netsh.exe', ['wlan', 'connect', `name=${ssid}`, `ssid=${ssid}`, `interface=${networkStatus.wifi.name}`], 20000);
+    if (connected.err) return { ok: false, error: windowsCommandError(connected, 'Verbinden met wifi is mislukt:') };
     for (let attempt = 0; attempt < 10; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
-      const status = await getWindowsNetworkStatus();
-      if (status.ok && status.wifi.connected && status.wifi.ssid === ssid) return { ok: true };
+      const interfaces = await getWindowsWifiInterfaces();
+      if (interfaces.some((item) => item.name === networkStatus.wifi.name && item.connected && item.ssid === ssid)) return { ok: true };
     }
     return { ok: false, error: 'Verbinding is niet bevestigd. Controleer het wachtwoord en het wifi-signaal.' };
   } finally {
