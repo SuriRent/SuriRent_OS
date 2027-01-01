@@ -5,7 +5,7 @@ module.exports = {
   directories: { output: 'dist-launcher' },
   extraMetadata: { name: 'surirent-launcher', main: 'launcher-main.js', version: '1.0.0' },
   files: [
-    'launcher-main.js', 'launcher-core.js', 'launcher-preload.js', 'launcher.html', 'launcher.js', 'launcher-features.js',
+    'launcher-main.js', 'launcher-core.js', 'launcher-preload.js', 'launcher.html', 'launcher.js', 'launcher-features.js', 'launcher-network.js',
     'auto-update.js', 'package.json',
     'preload.js', 'push-controller.js', 'navigation.js', 'wifi-printer-helper.js', 'bluetooth-printer.js',
     'bluetooth-dialog.html', 'bluetooth-dialog.css', 'bluetooth-dialog.js', 'bluetooth-dialog-preload.js',
