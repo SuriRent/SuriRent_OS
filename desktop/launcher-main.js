@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { BASE_URL, ORIGIN, APPS, parseUpdateYml, matchInstalled, appStatus } = require('./launcher-core');
+const { buildWindowsWifiProfile, parseWindowsNetworkStatus, parseWindowsWifiNetworks } = require('./launcher-network');
 const { startAutoUpdate } = require('./auto-update');
 const { installDesktopFeatures } = require('./launcher-features');
 const { createBridgeService } = require('./pos-bridge-service');
@@ -85,6 +86,7 @@ async function buildState() {
   const installed = await readInstalled();
   return {
     online,
+    network: await getNetworkStatus(),
     version: app.getVersion(),
     busy,
     config: { autoStart: readConfig().autoStart },
@@ -392,8 +394,83 @@ function nmcli(args) {
   });
 }
 
+function runCommand(file, args, timeout = 15000) {
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true, timeout }, (err, stdout, stderr) => resolve({
+      err,
+      out: String(stdout || ''),
+      error: String(stderr || ''),
+    }));
+  });
+}
+
+async function getWindowsNetworkStatus() {
+  const script = "$ErrorActionPreference='Stop'; $adapters = @(Get-NetAdapter -Physical -ErrorAction Stop | ForEach-Object { $kind = if ($_.MediaType -eq '802.3' -or $_.Name -match 'Ethernet|LAN' -or $_.InterfaceDescription -match 'Ethernet|LAN') { 'ethernet' } elseif ($_.NdisPhysicalMedium -in @(1,9) -or $_.Name -match 'Wi-?Fi|WLAN|Wireless' -or $_.InterfaceDescription -match 'Wi-?Fi|WLAN|Wireless|802\\.11') { 'wifi' } else { 'other' }; [pscustomobject]@{ name=$_.Name; kind=$kind; status=[string]$_.Status; linkSpeed=[string]$_.LinkSpeed } }); $profiles = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Select-Object Name,InterfaceAlias,IPv4Connectivity); [pscustomobject]@{ adapters=$adapters; profiles=$profiles } | ConvertTo-Json -Compress -Depth 3";
+  const result = await runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 10000);
+  if (result.err || !result.out.trim()) return { ok: false, canManageWifi: true, summary: 'Netwerkstatus niet beschikbaar', error: 'Netwerkstatus kon niet worden gelezen.' };
+
+  try {
+    const data = JSON.parse(result.out);
+    return parseWindowsNetworkStatus(data);
+  } catch (_error) {
+    return { ok: false, canManageWifi: true, summary: 'Netwerkstatus niet beschikbaar', error: 'Netwerkstatus kon niet worden gelezen.' };
+  }
+}
+
+async function getNetworkStatus() {
+  if (process.platform === 'win32') return getWindowsNetworkStatus();
+  if (!IS_OS) return { ok: false, canManageWifi: false, summary: 'Netwerkstatus niet beschikbaar', error: 'Netwerkbeheer is niet beschikbaar op dit systeem.' };
+
+  const result = await nmcli(['-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device', 'status']);
+  if (result.err) return { ok: false, canManageWifi: true, summary: 'Netwerkstatus niet beschikbaar', error: 'Netwerkstatus kon niet worden gelezen.' };
+  const rows = result.out.split('\n').map((line) => line.split(/(?<!\\):/).map((part) => part.replace(/\\:/g, ':')));
+  const connected = rows.filter(([, , status]) => /^connected/i.test(status || ''));
+  const ethernet = connected.find(([, type]) => type === 'ethernet');
+  const wifi = connected.find(([, type]) => type === 'wifi');
+  const summary = ethernet ? `Kabel · ${ethernet[3] || ethernet[0]}` : wifi ? `Wi-Fi · ${wifi[3] || wifi[0]}` : 'Geen verbinding';
+  return {
+    ok: true,
+    canManageWifi: true,
+    connected: Boolean(ethernet || wifi),
+    summary,
+    wifi: { available: true, connected: Boolean(wifi), ssid: wifi ? wifi[3] : '' },
+    ethernet: { connected: Boolean(ethernet), name: ethernet ? (ethernet[3] || ethernet[0]) : '', speed: '' },
+  };
+}
+
+async function listWindowsWifi() {
+  const status = await getWindowsNetworkStatus();
+  if (status.ok && !status.wifi.available) return { ok: false, error: 'Geen wifi-adapter gevonden.' };
+  if (!status.ok) return { ok: false, error: status.error };
+  const result = await runCommand('netsh.exe', ['wlan', 'show', 'networks', 'mode=bssid'], 20000);
+  if (result.err) return { ok: false, error: 'Wifi-netwerken zoeken is mislukt.' };
+  return { ok: true, networks: parseWindowsWifiNetworks(result.out, status.wifi.ssid) };
+}
+
+async function connectWindowsWifi(ssid, password, auth) {
+  const profile = buildWindowsWifiProfile(ssid, password, auth);
+  const folder = fs.mkdtempSync(path.join(app.getPath('temp'), 'surirent-wifi-'));
+  const profilePath = path.join(folder, 'network.xml');
+  try {
+    fs.writeFileSync(profilePath, profile, { encoding: 'utf8', mode: 0o600 });
+    const added = await runCommand('netsh.exe', ['wlan', 'add', 'profile', `filename=${profilePath}`, 'user=current']);
+    if (added.err) return { ok: false, error: 'Wifi-profiel toevoegen is mislukt.' };
+    const connected = await runCommand('netsh.exe', ['wlan', 'connect', `name=${ssid}`, `ssid=${ssid}`], 20000);
+    if (connected.err) return { ok: false, error: /password|key|wachtwoord/i.test(connected.error + connected.out) ? 'Controleer het wifi-wachtwoord.' : 'Verbinden met wifi is mislukt.' };
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const status = await getWindowsNetworkStatus();
+      if (status.ok && status.wifi.connected && status.wifi.ssid === ssid) return { ok: true };
+    }
+    return { ok: false, error: 'Verbinding is niet bevestigd. Controleer het wachtwoord en het wifi-signaal.' };
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 ipcMain.handle('wifi:list', async () => {
-  if (!IS_OS) return { ok: false, error: 'Alleen beschikbaar in SuriRent OS.' };
+  if (process.platform === 'win32') return listWindowsWifi();
+  if (!IS_OS) return { ok: false, error: 'Wifi-beheer is niet beschikbaar op dit systeem.' };
   const radio = await nmcli(['radio', 'wifi', 'on']);
   if (radio.err) return { ok: false, error: radio.error || 'Wifi inschakelen mislukt.' };
   const scan = await nmcli(['--wait', '20', 'device', 'wifi', 'rescan']);
@@ -405,21 +482,32 @@ ipcMain.handle('wifi:list', async () => {
     const parts = line.split(/(?<!\\):/).map((part) => part.replace(/\\:/g, ':'));
     const [inUse, ssid, signal, security] = parts;
     if (!ssid) continue;
-    const entry = { ssid, signal: Number(signal) || 0, secure: !!(security && security.trim()), connected: inUse === '*' };
+    const entry = { ssid, signal: Number(signal) || 0, auth: security || '', secure: !!(security && security.trim()), connected: inUse === '*' };
     const old = seen.get(ssid);
     if (!old || entry.signal > old.signal || entry.connected) seen.set(ssid, entry);
   }
-  return { ok: true, networks: [...seen.values()].sort((a, b) => b.signal - a.signal) };
+  return { ok: true, networks: [...seen.values()].sort((a, b) => Number(b.connected) - Number(a.connected) || b.signal - a.signal) };
 });
 
-ipcMain.handle('wifi:connect', async (_event, { ssid, password }) => {
-  if (!IS_OS || typeof ssid !== 'string' || !ssid) return { ok: false, error: 'Ongeldig netwerk.' };
-  const args = ['device', 'wifi', 'connect', ssid];
-  if (password) args.push('password', String(password));
-  const result = await nmcli(args);
-  if (result.err) return { ok: false, error: /secrets|password/i.test(result.error) ? 'Onjuist wachtwoord.' : 'Verbinden mislukt.' };
-  await refreshLatest();
-  return { ok: true };
+ipcMain.handle('wifi:connect', async (_event, { ssid, password, auth } = {}) => {
+  if (typeof ssid !== 'string' || !ssid) return { ok: false, error: 'Ongeldig netwerk.' };
+  try {
+    if (process.platform === 'win32') {
+      const result = await connectWindowsWifi(ssid, String(password || ''), String(auth || ''));
+      if (!result.ok) return result;
+    } else if (IS_OS) {
+      const args = ['device', 'wifi', 'connect', ssid];
+      if (password) args.push('password', String(password));
+      const result = await nmcli(args);
+      if (result.err) return { ok: false, error: /secrets|password/i.test(result.error) ? 'Onjuist wachtwoord.' : 'Verbinden mislukt.' };
+    } else {
+      return { ok: false, error: 'Wifi-beheer is niet beschikbaar op dit systeem.' };
+    }
+    await refreshLatest();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
 });
 
 ipcMain.handle('launcher:quit', (_event, pin) => {
@@ -438,7 +526,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     fullscreen: true,
     show: !IS_OS && !hidden,
-    backgroundColor: '#ff7a1a',
+    backgroundColor: '#f2f5f9',
     autoHideMenuBar: true,
     icon: LAUNCHER_ICON,
     webPreferences: { preload: path.join(__dirname, 'launcher-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
