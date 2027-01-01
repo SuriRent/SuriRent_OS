@@ -2337,7 +2337,7 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
 // =====================================================================
 
 
-export function Apartments({ embedded = false, desktopPopup = false }) {
+export function Apartments({ embedded = false, desktopPopup = false, focusEntity, onFocusEntityConsumed }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   // SWR cache — bij tabwissel data instant uit cache, revalidate in bg.
   const { data: itemsRaw, error: apartmentsError, mutate: refetchApts, isLoading: loadingA } = useApiSWR('/apartments');
@@ -2381,6 +2381,11 @@ export function Apartments({ embedded = false, desktopPopup = false }) {
     window.addEventListener('kiosk-apt-new', onNew);
     return () => { window.removeEventListener('focus-entity', handler); window.removeEventListener('kiosk-apt-new', onNew); };
   }, []);
+  useEffect(() => {
+    if (focusEntity?.type !== 'apartment' || !focusEntity.id) return;
+    setDetailId(focusEntity.id);
+    onFocusEntityConsumed?.();
+  }, [focusEntity, onFocusEntityConsumed]);
 
   const del = async (id) => {
     if (!(await askConfirm('Appartement verwijderen?'))) return;
@@ -3624,7 +3629,7 @@ function TenantDepositCard({ tenant }) {
   );
 }
 
-export function Tenants({ embedded = false, kioskLayout = false, onBack, desktopPopup = false }) {
+export function Tenants({ embedded = false, kioskLayout = false, onBack, desktopPopup = false, focusEntity, onFocusEntityConsumed }) {
   // SWR cache — bij tabwissel wordt de vorige data direct getoond en
   // achtergrond-revalidate hoeven we niet af te wachten.
   const [q, setQ] = useState('');
@@ -3685,6 +3690,11 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
     window.addEventListener('kiosk-tenant-new', onNew);
     return () => { window.removeEventListener('focus-entity', handler); window.removeEventListener('kiosk-tenant-new', onNew); };
   }, []);
+  useEffect(() => {
+    if (focusEntity?.type !== 'tenant' || !focusEntity.id) return;
+    setDetailId(focusEntity.id);
+    onFocusEntityConsumed?.();
+  }, [focusEntity, onFocusEntityConsumed]);
   // Huurder niet in de geladen pagina's (bv. via zoekbalk) → los ophalen.
   const [detailTenant, setDetailTenant] = useState(null);
   const detailInList = !!detailId && items.some((x) => x.id === detailId);

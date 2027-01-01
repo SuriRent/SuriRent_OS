@@ -1755,7 +1755,10 @@ function OverviewTenantPhoto({ src, name, testid = 'overview-tenant-photo', vari
   );
 }
 
-export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview, openHistory, onHistoryOpened }) {
+export function TenantOverview({
+  apartment, onBack, onPay, onMoveOut, onDisplayOverview, openHistory, onHistoryOpened,
+  onManageTenant, onManageApartment, onNewContract, onNewMaintenance,
+}) {
   const { isAdmin } = useContext(KioskThemeCtx);
   const roleState = useKioskQuickAddRole(isAdmin);
   const role = roleState.role;
@@ -2146,8 +2149,14 @@ export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayO
           setShowTransfer(false); invalidateKioskSelect(); reload(true);
         }} />}
       {showDossier && isAdmin && roleState.status === 'ready' && role && (
-        <KioskTenantDossier Shell={KioskModalShell} tenant={tenant}
-          canViewContracts={role !== 'boekhouder'} onClose={() => setShowDossier(false)} />
+        <KioskTenantDossier Shell={KioskModalShell} tenant={tenant} apartmentId={apartment?.id}
+          canViewContracts={role !== 'boekhouder'}
+          canManageRecords={['admin', 'superadmin'].includes(role)}
+          onManageTenant={onManageTenant}
+          onManageApartment={onManageApartment}
+          onNewContract={() => { setShowDossier(false); onNewContract?.(tenant, apt); }}
+          onNewMaintenance={() => { setShowDossier(false); onNewMaintenance?.(tenant, apt); }}
+          onClose={() => setShowDossier(false)} />
       )}
       {dueReminder && (
         <ReminderPopup
@@ -6622,7 +6631,7 @@ function KioskUiPageShell({ children, testId, fixedAction = false }) {
   ), document.body);
 }
 
-function KioskUiAdminStep({ id, onBack, children }) {
+function KioskUiAdminStep({ id, onBack, children, focusEntity, onFocusEntityConsumed }) {
   const meta = KIOSK_ADMIN_PAGES[id] || {};
   const Page = meta.Page;
   const newItemFixed = ['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'borg'].includes(id);
@@ -6639,7 +6648,8 @@ function KioskUiAdminStep({ id, onBack, children }) {
     <KioskUiPageShell testId={`kiosk-popup-${id}`} fixedAction={newItemFixed}>
       <KioskUiAdminPage title={meta.label || id} label={pageLabel} subtitle={pageSubtitle} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={newItemFixed} onBack={onBack}
       onClose={['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'].includes(id) ? onBack : undefined} testId={`kiosk-ui-${id}`}>
-        {children || (Page ? (id === 'facturen' ? <Page embedded ui onBack={onBack} /> : <Page embedded />) : null)}
+        {children || (Page ? (id === 'facturen' ? <Page embedded ui onBack={onBack} />
+          : <Page embedded {...(['huurders', 'appartementen'].includes(id) ? { focusEntity, onFocusEntityConsumed } : {})} />) : null)}
       </KioskUiAdminPage>
     </KioskUiPageShell>
   );
@@ -6793,11 +6803,11 @@ function AddLocationModal({ onClose, onSaved }) {
 // =====================================================================
 // Nieuw contract modal
 // =====================================================================
-export function AddContractModal({ onClose, onSaved }) {
+export function AddContractModal({ onClose, onSaved, initialTenantId = '', initialApartmentId = '' }) {
   const [tenants, setTenants] = useState([]);
   const [apartments, setApartments] = useState([]);
-  const [tenantId, setTenantId] = useState('');
-  const [aptId, setAptId] = useState('');
+  const [tenantId, setTenantId] = useState(String(initialTenantId || ''));
+  const [aptId, setAptId] = useState(String(initialApartmentId || ''));
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState('');
   const [payDay, setPayDay] = useState(null);
@@ -7388,6 +7398,7 @@ export default function KioskLayout() {
   const [showAddLocation, setShowAddLocation] = useState(false);
   const [showCompanyOverview, setShowCompanyOverview] = useState(false);
   const [showAddContract, setShowAddContract] = useState(false);
+  const [contractPrefill, setContractPrefill] = useState(null);
   const [showAddInvoice, setShowAddInvoice] = useState(false);
   const [showPaymentsViewer, setShowPaymentsViewer] = useState(false);
   const [showAddMaintenance, setShowAddMaintenance] = useState(false);
@@ -7432,10 +7443,28 @@ export default function KioskLayout() {
   const [adminPopup, setAdminPopup] = useState(null);
   const [depositFor, setDepositFor] = useState(null);
   const [contractFor, setContractFor] = useState(null);
+  const [pendingAdminFocus, setPendingAdminFocus] = useState(null);
+  const clearPendingAdminFocus = useCallback(() => setPendingAdminFocus(null), []);
   useEffect(() => {
     const h = (e) => setDepositFor(e.detail);
     window.addEventListener('kiosk-deposit-open', h);
     return () => window.removeEventListener('kiosk-deposit-open', h);
+  }, []);
+  useEffect(() => {
+    if (!pendingAdminFocus) return undefined;
+    const page = pendingAdminFocus.type === 'tenant' ? 'huurders' : 'appartementen';
+    if (step !== `admin:${page}`) return undefined;
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('focus-entity', { detail: pendingAdminFocus }));
+      setPendingAdminFocus(null);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [pendingAdminFocus, step]);
+  const focusAdminRecord = useCallback((type, id) => {
+    if (!id) return;
+    const page = type === 'tenant' ? 'huurders' : 'appartementen';
+    setPendingAdminFocus({ type, id });
+    setStep(`admin:${page}`);
   }, []);
   // Links in embedded beheerpagina's openen het bijbehorende kiosk-scherm.
   useEffect(() => {
@@ -8203,13 +8232,21 @@ export default function KioskLayout() {
           )}
           {step === 'admin:appartementen' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiAdminStep id="appartementen" onBack={goBack} /> : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack} />)
-              : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack} />
+              ? (isUi ? <KioskUiAdminStep id="appartementen" onBack={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
+                : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack}
+                  focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />)
+              : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
           )}
           {step === 'admin:huurders' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiAdminStep id="huurders" onBack={goBack} /> : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack} />)
-              : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack} />
+              ? (isUi ? <KioskUiAdminStep id="huurders" onBack={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
+                : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack}
+                  focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />)
+              : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
           )}
           {step === 'admin:locaties' && hasAdminAccess && (
             isMobileViewport
@@ -8299,6 +8336,13 @@ export default function KioskLayout() {
               onDisplayOverview={setDisplayOverview}
               openHistory={historyRequested} onHistoryOpened={() => setHistoryRequested(false)}
               onMoveOut={setMoveOutTenant}
+              onManageTenant={(tenantId) => focusAdminRecord('tenant', tenantId)}
+              onManageApartment={(apartmentId) => focusAdminRecord('apartment', apartmentId)}
+              onNewContract={(tenant, apt) => {
+                setContractPrefill({ tenantId: tenant.id, apartmentId: apt.id });
+                setShowAddContract(true);
+              }}
+              onNewMaintenance={() => setShowAddMaintenance(true)}
               onPay={(d, arrange = false) => { paymentDraftRef.current = null; setOverview(d); setPlanRequest(arrange); setStep('pay'); }} />
           )}
           <PaymentFlowGuard step={step} overview={overview} payload={paymentPayload} onRecover={() => {
@@ -8399,8 +8443,10 @@ export default function KioskLayout() {
       )}
       {showAddContract && (
         <AddContractModal
-          onClose={() => closeQuickAction('contract', setShowAddContract)}
-          onSaved={() => { quickActionOrigin.current = null; setShowAddContract(false); }} />
+          initialTenantId={contractPrefill?.tenantId || apartment?.tenant_id || ''}
+          initialApartmentId={contractPrefill?.apartmentId || apartment?.id || ''}
+          onClose={() => { setContractPrefill(null); closeQuickAction('contract', setShowAddContract); }}
+          onSaved={() => { quickActionOrigin.current = null; setShowAddContract(false); setContractPrefill(null); }} />
       )}
       {showAddInvoice && (
         <KioskInvoiceFormModal

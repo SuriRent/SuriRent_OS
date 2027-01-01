@@ -322,3 +322,30 @@ test('nieuw contract kiest het gekoppelde appartement en wist een oude keuze bij
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
   }
 });
+
+test('nieuw contract vanuit een geselecteerde huurder opent vooraf ingevuld', async () => {
+  const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const previousMatchMedia = window.matchMedia;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.matchMedia = () => ({ matches: false });
+  const get = jest.spyOn(api, 'get').mockImplementation((url) => Promise.resolve({ data:
+    url === '/tenants' ? [{ id: 't1', name: 'A', apartment_id: 'a1' }]
+      : url === '/apartments' ? [{ id: 'a1', number: '1' }]
+        : { invoicing: { contract_payment_day: 1 } },
+  }));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AddContractModal onClose={jest.fn()} onSaved={jest.fn()}
+      initialTenantId="t1" initialApartmentId="a1" />));
+    expect(document.querySelector('[data-testid="add-contract-tenant"]').value).toBe('t1');
+    expect(document.querySelector('[data-testid="add-contract-apartment"]').value).toBe('a1');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    window.matchMedia = previousMatchMedia;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  }
+});

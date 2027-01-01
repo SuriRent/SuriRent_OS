@@ -18,7 +18,7 @@ const NEW = {
 };
 
 // Beheer-pagina's als popup met gedeelde kiosk-styling.
-export function KioskAdminPopup({ id, Shell, onClose }) {
+export function KioskAdminPopup({ id, Shell, onClose, focusEntity, onFocusEntityConsumed }) {
   const [detailBack, setDetailBack] = useState(null);
   const onDetailNavigationChange = useCallback((back) => setDetailBack(() => back), []);
   const inst = id.startsWith('inst-') ? INSTELLINGEN_SECTIONS.find((x) => x.id === id.slice(5)) : null;
@@ -55,7 +55,14 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
       wide xwide tall fullscreenMobile>
       <Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}>
         {inst ? <Page embedded section={inst.id} kioskContext /> : (
-          <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}><Page embedded {...(desktopTable || id === 'bankreconciliatie' ? { desktopPopup: true } : {})} {...(hasDetailNavigation ? { onDetailNavigationChange } : {})} /></div></KioskFxCtx.Provider>
+          <KioskFxCtx.Provider value>
+            <div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}>
+              <Page embedded
+                {...(desktopTable || id === 'bankreconciliatie' ? { desktopPopup: true } : {})}
+                {...(hasDetailNavigation ? { onDetailNavigationChange } : {})}
+                {...(['huurders', 'appartementen'].includes(id) ? { focusEntity, onFocusEntityConsumed } : {})} />
+            </div>
+          </KioskFxCtx.Provider>
         )}
       </Suspense>
     </Shell>

@@ -84,3 +84,48 @@ test('een laat antwoord van een vorig tabblad overschrijft de nieuwe keuze niet'
   expect(host.querySelector(selector('tenant-dossier-item-d1'))).not.toBeNull();
   expect(host.querySelector(selector('tenant-dossier-item-i1'))).toBeNull();
 });
+
+test('beheeracties vanuit het huurderdossier geven de geselecteerde records door', async () => {
+  get.mockResolvedValue({ data: { invoices: [] } });
+  const onManageTenant = jest.fn();
+  const onManageApartment = jest.fn();
+  const onNewContract = jest.fn();
+  const onNewMaintenance = jest.fn();
+  const tenantWithApartment = { ...tenant, apartment_id: 'apt-1' };
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenantWithApartment}
+    apartmentId="apt-1" canViewContracts canManageRecords
+    onManageTenant={onManageTenant} onManageApartment={onManageApartment}
+    onNewContract={onNewContract} onNewMaintenance={onNewMaintenance} onClose={jest.fn()} />));
+  await act(async () => host.querySelector(selector('tenant-dossier-manage-tenant')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-manage-apartment')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-new-contract')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-new-maintenance')).click());
+  expect(onManageTenant).toHaveBeenCalledWith(tenant.id);
+  expect(onManageApartment).toHaveBeenCalledWith('apt-1');
+  expect(onNewContract).toHaveBeenCalledTimes(1);
+  expect(onNewMaintenance).toHaveBeenCalledTimes(1);
+});
+
+test('beheerkoppelingen zijn verborgen zonder beheerrechten', async () => {
+  get.mockResolvedValue({ data: { invoices: [] } });
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant}
+    canViewContracts onManageTenant={jest.fn()} onNewContract={jest.fn()} onClose={jest.fn()} />));
+  expect(host.querySelector(selector('tenant-dossier-manage-tenant'))).toBeNull();
+  expect(host.querySelector(selector('tenant-dossier-new-contract'))).toBeNull();
+});
+
+test('onderhoudsdossier toont alleen meldingen van het geselecteerde appartement', async () => {
+  get.mockImplementation(async (url) => url === '/invoices/grouped'
+    ? { data: { invoices: [] } }
+    : { data: [
+      { id: 'm1', apartment_id: 'apt-1', title: 'Lekkage', status: 'open' },
+      { id: 'm2', apartment_id: 'apt-2', title: 'Andere woning', status: 'done' },
+    ] });
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant}
+    apartmentId="apt-1" canViewContracts canManageRecords onNewMaintenance={jest.fn()} onClose={jest.fn()} />));
+  await act(async () => host.querySelector(selector('tenant-dossier-tab-maintenance')).click());
+  expect(get).toHaveBeenCalledWith('/maintenance', undefined);
+  expect(host.querySelector(selector('tenant-dossier-item-m1'))).not.toBeNull();
+  expect(host.textContent).toContain('Lekkage');
+  expect(host.textContent).not.toContain('Andere woning');
+});
