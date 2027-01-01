@@ -884,7 +884,7 @@ function KioskApartmentOpenAmount({ apartment }) {
 }
 
 export function ApartmentSelect({
-  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts,
+  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts, onManageApartment,
   selectedLocationId, onLocationSelectionChange,
   hasAdminAccess = false, onEnableNfc, webNfcStatus,
 }) {
@@ -1236,59 +1236,75 @@ export function ApartmentSelect({
               : photo;
             if (!a.tenant_id) {
               return (
-                <button key={a.id} onClick={() => setLinkApt(a)} data-testid={`apt-${a.number}-vacant`}
-                  className="kiosk-ui-apartment-card group bg-white/90 flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 hover:bg-white transition border-2 border-dashed border-slate-300 hover:border-orange-500">
-                  <div className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300">
-                    <Home className="w-7 h-7 max-h-[70%] max-w-[70%] md:w-9 md:h-9 text-orange-500" />
-                  </div>
-                  <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-500 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
-                  <span className="text-xs sm:text-sm md:text-base text-slate-600 font-bold mb-2 md:mb-3">Vrij</span>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-700 group-hover:bg-[#FF5C00] text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1 transition-colors" data-testid={`apt-${a.number}-link`}>
-                    <UserPlus className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Koppelen
-                  </span>
-                </button>
+                <div key={a.id} className="relative h-full min-h-0">
+                  <button onClick={() => setLinkApt(a)} data-testid={`apt-${a.number}-vacant`}
+                    className="kiosk-ui-apartment-card group h-full w-full bg-white/90 flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 hover:bg-white transition border-2 border-dashed border-slate-300 hover:border-orange-500">
+                    <div className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300">
+                      <Home className="w-7 h-7 max-h-[70%] max-w-[70%] md:w-9 md:h-9 text-orange-500" />
+                    </div>
+                    <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-500 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
+                    <span className="text-xs sm:text-sm md:text-base text-slate-600 font-bold mb-2 md:mb-3">Vrij</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-700 group-hover:bg-[#FF5C00] text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1 transition-colors" data-testid={`apt-${a.number}-link`}>
+                      <UserPlus className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Koppelen
+                    </span>
+                  </button>
+                  {hasAdminAccess && onManageApartment && <button type="button"
+                    onClick={(event) => { event.stopPropagation(); onManageApartment(a.id); }}
+                    data-testid={`apt-${a.number}-manage`} aria-label={`Beheer appartement ${a.number}`}
+                    className="absolute right-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-700 shadow-md hover:bg-orange-50 hover:text-[#FF5C00]">
+                    <Pencil className="h-4 w-4" />
+                  </button>}
+                </div>
               );
             }
             return (
-            <button key={a.id} onClick={() => onSelect(a)} data-testid={`apt-${a.number}`}
-              className="kiosk-ui-apartment-card group bg-white flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 transition border-2 border-transparent hover:border-orange-500 shadow-[0_6px_18px_-6px_rgba(120,40,0,0.35)]"
-              style={{ boxShadow: '0 4px 20px rgba(0,0,0,0.06)' }}>
-              <KioskApartmentAvatar
-                src={photoSrc}
-                name={a.tenant_name}
-                number={a.number}
-                className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center overflow-hidden w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300"
-              />
-              <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-900 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
-              <div className="flex items-center gap-1 md:gap-1.5 text-slate-700 mb-2 md:mb-3 max-w-full">
-                <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4 shrink-0" />
-                <span className="text-xs sm:text-sm md:text-base truncate text-slate-700 font-medium max-w-[100px] sm:max-w-[120px] md:max-w-[170px]">{a.tenant_name}</span>
-              </div>
-              {/* Betaal-status badge — dynamisch per huurder-status:
+              <div key={a.id} className="relative h-full min-h-0">
+                <button onClick={() => onSelect(a)} data-testid={`apt-${a.number}`}
+                  className="kiosk-ui-apartment-card group h-full w-full bg-white flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 transition border-2 border-transparent hover:border-orange-500 shadow-[0_6px_18px_-6px_rgba(120,40,0,0.35)]"
+                  style={{ boxShadow: '0 4px 20px rgba(0,0,0,0.06)' }}>
+                  <KioskApartmentAvatar
+                    src={photoSrc}
+                    name={a.tenant_name}
+                    number={a.number}
+                    className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center overflow-hidden w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300"
+                  />
+                  <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-900 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
+                  <div className="flex items-center gap-1 md:gap-1.5 text-slate-700 mb-2 md:mb-3 max-w-full">
+                    <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4 shrink-0" />
+                    <span className="text-xs sm:text-sm md:text-base truncate text-slate-700 font-medium max-w-[100px] sm:max-w-[120px] md:max-w-[170px]">{a.tenant_name}</span>
+                  </div>
+                  {/* Betaal-status badge — dynamisch per huurder-status:
                    • paid    → Betaald    (groen)
                    • partial → Deels bet. (geel/oranje)
                    • unpaid  → Niet bet.  (rood)
                   Wanneer er geen facturen zijn, valt de backend terug op
                   "paid" (geen achterstand). */}
-              {a.tenant_deposit_pending ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-sky-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-deposit-pending`}>
-                  <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Wacht op borg
-                </span>
-              ) : a.pay_status === 'paid' ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-emerald-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-paid`}>
-                  <Check className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Betaald
-                </span>
-              ) : a.pay_status === 'partial' ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-partial`}>
-                  <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Gedeeltelijk
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-unpaid`}>
-                  <X className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Niet betaald
-                </span>
-              )}
-              <KioskApartmentOpenAmount apartment={a} />
-            </button>
+                  {a.tenant_deposit_pending ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-sky-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-deposit-pending`}>
+                      <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Wacht op borg
+                    </span>
+                  ) : a.pay_status === 'paid' ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-emerald-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-paid`}>
+                      <Check className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Betaald
+                    </span>
+                  ) : a.pay_status === 'partial' ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-partial`}>
+                      <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Gedeeltelijk
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-unpaid`}>
+                      <X className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Niet betaald
+                    </span>
+                  )}
+                  <KioskApartmentOpenAmount apartment={a} />
+                </button>
+                {hasAdminAccess && onManageApartment && <button type="button"
+                  onClick={(event) => { event.stopPropagation(); onManageApartment(a.id); }}
+                  data-testid={`apt-${a.number}-manage`} aria-label={`Beheer appartement ${a.number}`}
+                  className="absolute right-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-700 shadow-md hover:bg-orange-50 hover:text-[#FF5C00]">
+                  <Pencil className="h-4 w-4" />
+                </button>}
+              </div>
             );
           })}
           {shown.length === 0 && (
@@ -7150,11 +7166,15 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
   const adminTiles = hasAdminAccess && role ? [
     ...Object.keys(KIOSK_ADMIN_PAGES)
       .filter((id) => id !== 'instellingen' && id !== 'overzicht')
+      .filter((id) => !['appartementen', 'huurders', 'contracten', 'onderhoud'].includes(id))
       .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
       .filter((id) => id !== 'stroom' || hasPowerAccess)
       .map((id) => ({
         key: `admin:${id}`, label: KIOSK_ADMIN_PAGES[id].label, Icon: KIOSK_ADMIN_PAGES[id].Icon,
       })),
+    ...(role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes('huurders')
+      ? [{ key: 'admin:huurders-archief', label: 'Huurdersarchief', Icon: Users }]
+      : []),
   ] : [];
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -7452,7 +7472,7 @@ export default function KioskLayout() {
   }, []);
   useEffect(() => {
     if (!pendingAdminFocus) return undefined;
-    const page = pendingAdminFocus.type === 'tenant' ? 'huurders' : 'appartementen';
+    const page = ['tenant', 'tenant-archive'].includes(pendingAdminFocus.type) ? 'huurders' : 'appartementen';
     if (step !== `admin:${page}`) return undefined;
     const timer = window.setTimeout(() => {
       window.dispatchEvent(new CustomEvent('focus-entity', { detail: pendingAdminFocus }));
@@ -7510,6 +7530,11 @@ export default function KioskLayout() {
     setShowAddSheet(false);
     quickActionOrigin.current = ['tenant', 'apartment', 'location', 'contract', 'invoice', 'payments', 'maintenance', 'utility-orders', 'customer-display'].includes(key)
       || (key === 'nfc' && !isMobileViewport) ? key : null;
+    if (key === 'admin:huurders-archief') {
+      setPendingAdminFocus({ type: 'tenant-archive' });
+      navAdmin('huurders', 'admin', { step, location: selectedLocationId, apartment });
+      return;
+    }
     if (key.startsWith('admin:')) {
       navAdmin(key.slice(6), 'admin', { step, location: selectedLocationId, apartment });
       return;
@@ -8222,6 +8247,7 @@ export default function KioskLayout() {
               onEnableNfc={enableWebNfc}
               webNfcStatus={webNfcStatus}
               hasAdminAccess={hasAdminAccess}
+              onManageApartment={(apartmentId) => focusAdminRecord('apartment', apartmentId)}
               onSelect={(a) => { prefetchOverview(a?.tenant_id); setApartment(a); setStep('overview'); }}
               onAdmin={hasAdminAccess ? adminMode : null}
               onAdminAll={adminMode}

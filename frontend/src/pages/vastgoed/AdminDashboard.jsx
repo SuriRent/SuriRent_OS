@@ -3691,6 +3691,11 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
     return () => { window.removeEventListener('focus-entity', handler); window.removeEventListener('kiosk-tenant-new', onNew); };
   }, []);
   useEffect(() => {
+    if (focusEntity?.type === 'tenant-archive') {
+      setFilter('archived');
+      onFocusEntityConsumed?.();
+      return;
+    }
     if (focusEntity?.type !== 'tenant' || !focusEntity.id) return;
     setDetailId(focusEntity.id);
     onFocusEntityConsumed?.();

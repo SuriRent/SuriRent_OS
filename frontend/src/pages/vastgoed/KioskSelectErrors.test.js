@@ -55,6 +55,49 @@ test('toont een verbindingsfout en ververst het overzicht na opnieuw proberen', 
   }
 });
 
+test('beheerder kan een leeg of bezet appartement direct vanuit het overzicht beheren', async () => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const previousMatchMedia = window.matchMedia;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.matchMedia = () => ({ matches: false, addEventListener: jest.fn(), removeEventListener: jest.fn() });
+  const selection = {
+    apartments: [
+      { id: 'vacant-1', number: '1' },
+      { id: 'occupied-2', number: '2', tenant_id: 'tenant-2', tenant_name: 'Huurder 2', pay_status: 'paid' },
+    ],
+    locations: [],
+  };
+  readKioskSelectCache.mockReturnValue(selection);
+  fetchKioskSelect.mockResolvedValue(selection);
+  useApiSWR.mockReturnValue({ mutate: jest.fn() });
+  const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { role: 'admin' } });
+  const manage = jest.fn();
+  const select = jest.fn();
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <KioskThemeCtx.Provider value={{ isUi: true }}>
+        <ApartmentSelect selectedLocationId="__any__" hasAdminAccess
+          onLocationSelectionChange={() => {}} onSelect={select} onManageApartment={manage} />
+      </KioskThemeCtx.Provider>
+    ));
+    await act(async () => host.querySelector('[data-testid="apt-1-manage"]').click());
+    await act(async () => host.querySelector('[data-testid="apt-2-manage"]').click());
+    expect(manage.mock.calls).toEqual([['vacant-1'], ['occupied-2']]);
+    expect(select).not.toHaveBeenCalled();
+    await act(async () => host.querySelector('[data-testid="apt-2"]').click());
+    expect(select).toHaveBeenCalledWith(selection.apartments[1]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    get.mockRestore();
+    window.matchMedia = previousMatchMedia;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
 test('toont op desktop vijf appartementen naast elkaar en maximaal twee rijen per pagina', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   const previousMatchMedia = window.matchMedia;
@@ -79,9 +122,10 @@ test('toont op desktop vijf appartementen naast elkaar en maximaal twee rijen pe
       </KioskThemeCtx.Provider>
     ));
     const first = host.querySelector('[data-testid="apt-1-vacant"]');
-    expect(first.parentElement.className).toContain('md:grid-cols-5');
-    expect(first.parentElement.className).toContain('grid-rows-2');
-    expect(first.parentElement.querySelectorAll('[data-testid$="-vacant"]')).toHaveLength(10);
+    const grid = first.parentElement.parentElement;
+    expect(grid.className).toContain('md:grid-cols-5');
+    expect(grid.className).toContain('grid-rows-2');
+    expect(grid.querySelectorAll('[data-testid$="-vacant"]')).toHaveLength(10);
     expect(host.querySelector('[data-testid="apt-11-vacant"]')).toBeNull();
     await act(async () => host.querySelector('[aria-label="Volgende pagina"]').click());
     expect(host.querySelector('[data-testid="apt-11-vacant"]')).not.toBeNull();

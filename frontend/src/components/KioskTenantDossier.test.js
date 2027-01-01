@@ -129,3 +129,21 @@ test('onderhoudsdossier toont alleen meldingen van het geselecteerde appartement
   expect(host.textContent).toContain('Lekkage');
   expect(host.textContent).not.toContain('Andere woning');
 });
+
+test('beheerder kan de onderhoudsstatus van het geselecteerde appartement bijwerken', async () => {
+  let tickets = [{ id: 'm1', apartment_id: 'apt-1', title: 'Lekkage', status: 'open' }];
+  get.mockImplementation(async (url) => url === '/invoices/grouped'
+    ? { data: { invoices: [] } }
+    : { data: tickets });
+  const post = jest.spyOn(api, 'post').mockImplementation(async (_url, body) => {
+    tickets = tickets.map((ticket) => ({ ...ticket, status: body.status }));
+    return { data: tickets[0] };
+  });
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant}
+    apartmentId="apt-1" canViewContracts canManageRecords onClose={jest.fn()} />));
+  await act(async () => host.querySelector(selector('tenant-dossier-tab-maintenance')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-maintenance-status-m1')).click());
+  expect(post).toHaveBeenCalledWith('/maintenance/m1/status', { status: 'in_progress' });
+  expect(host.querySelector(selector('tenant-dossier-item-m1')).textContent).toContain('In behandeling');
+  post.mockRestore();
+});

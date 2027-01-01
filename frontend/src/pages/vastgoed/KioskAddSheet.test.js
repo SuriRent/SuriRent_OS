@@ -90,10 +90,11 @@ test.each([
     await act(async () => render('management'));
     const sheet = document.querySelector('[data-testid="kiosk-add-sheet-overlay"]');
     expect(sheet.textContent.includes('ga je eerst terug naar het beginscherm')).toBe(isDesktop && desktopBarVisible && tenantSelected);
-    for (const key of ['location', 'apartment', 'tenant']) {
-      expect(Boolean(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`))).toBe(expectDuplicates);
+    for (const key of ['location', 'apartment', 'tenant', 'contract', 'admin-appartementen',
+      'admin-huurders', 'admin-contracten', 'admin-onderhoud']) {
+      expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).toBeNull();
     }
-    for (const key of ['admin-locaties', 'admin-appartementen', 'admin-huurders', 'admin-onderhoud', 'admin-stroom', 'contract']) {
+    for (const key of ['admin-locaties', 'admin-huurders-archief', 'admin-werknemers', 'admin-notificaties', 'admin-sms', 'admin-stroom']) {
       expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).not.toBeNull();
     }
     await act(async () => render('quick'));
@@ -140,7 +141,11 @@ test.each([true, false])('categorieën behouden bestaande acties en zoeken (desk
     await act(async () => groups.querySelector('[data-testid="kiosk-categories-back"]').click());
     await act(async () => groups.querySelector('[data-testid="kiosk-category-management"]').click());
     expect(groups.querySelector('[aria-label="Beheer"]').textContent).toContain('Stroombeheer');
-    expect(groups.querySelector('[aria-label="Beheer"]').textContent).toContain('Onderhoud beheren');
+    expect(groups.querySelector('[aria-label="Beheer"]').textContent).toContain('Huurdersarchief');
+    expect(groups.querySelector('[aria-label="Beheer"]').textContent).not.toContain('Onderhoud beheren');
+    for (const key of ['admin-appartementen', 'admin-huurders', 'admin-contracten', 'admin-onderhoud']) {
+      expect(groups.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).toBeNull();
+    }
     await act(async () => groups.querySelector('[data-testid="kiosk-new-tile-admin-stroom"]').click());
     expect(onPick).toHaveBeenCalledWith('admin:stroom');
     const search = groups.querySelector('input[type="search"]');
@@ -161,7 +166,7 @@ test.each([true, false])('categorieën behouden bestaande acties en zoeken (desk
     expect(sheet.querySelector('[data-testid="kiosk-toggle-action-layout"]')).toBeNull();
     await act(async () => groups.querySelector('[data-testid="kiosk-categories-back"]').click());
     await act(async () => groups.querySelector('[data-testid="kiosk-category-management"]').click());
-    expect(groups.querySelector('[data-testid="kiosk-new-tile-admin-contracten"]')).not.toBeNull();
+    expect(groups.querySelector('[data-testid="kiosk-new-tile-admin-contracten"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -282,7 +287,7 @@ test('mobiel wacht op toegangsrechten en biedt herstel na een fout', async () =>
     expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-werknemers"]')).toBeNull();
     await act(async () => [...sheet.querySelectorAll('button')].find((button) => button.textContent === 'Opnieuw proberen').click());
     expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-werknemers"]')).toBeNull();
-    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

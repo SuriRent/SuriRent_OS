@@ -30,6 +30,8 @@ export default function KioskTenantDossier({
   const [tab, setTab] = useState('invoices');
   const [state, setState] = useState({ loading: true, items: [], error: '', truncated: false });
   const [pdfError, setPdfError] = useState('');
+  const [maintenanceError, setMaintenanceError] = useState('');
+  const [updatingMaintenance, setUpdatingMaintenance] = useState(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -66,6 +68,20 @@ export default function KioskTenantDossier({
       await openAuthedPdf(`/${tab === 'contracts' ? 'contracts' : 'invoices'}/${encodeURIComponent(item.id)}/${suffix}`);
     } catch (error) {
       setPdfError(formatError(error, 'PDF openen mislukt.'));
+    }
+  };
+
+  const updateMaintenanceStatus = async (item) => {
+    const nextStatus = item.status === 'open' ? 'in_progress' : item.status === 'in_progress' ? 'done' : 'open';
+    setUpdatingMaintenance(item.id);
+    setMaintenanceError('');
+    try {
+      await api.post(`/maintenance/${encodeURIComponent(item.id)}/status`, { status: nextStatus });
+      setAttempt((value) => value + 1);
+    } catch (error) {
+      setMaintenanceError(formatError(error, 'Onderhoudsstatus bijwerken mislukt.'));
+    } finally {
+      setUpdatingMaintenance(null);
     }
   };
 
@@ -122,6 +138,7 @@ export default function KioskTenantDossier({
             Mogelijk ontbreken oudere gegevens. Controleer het volledige beheer overzicht.
           </p>}
           {pdfError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{pdfError}</p>}
+          {tab === 'maintenance' && maintenanceError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{maintenanceError}</p>}
           {state.items.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">Geen gegevens gevonden voor deze huurder.</p> : (
             <div className="space-y-2">
               {state.items.map((item) => (
@@ -150,7 +167,15 @@ export default function KioskTenantDossier({
                   {tab === 'contracts' && item.document_missing && <p className="mt-2 text-sm text-amber-800">
                     Upload het document later via Contracten of maak samen met de huurder een nieuw contract.
                   </p>}
-                  {tab !== 'deposits' && !item.document_missing && <button type="button" onClick={() => openPdf(item)}
+                  {tab === 'maintenance' && canManageRecords && <button type="button"
+                    onClick={() => updateMaintenanceStatus(item)} disabled={updatingMaintenance === item.id}
+                    data-testid={`tenant-dossier-maintenance-status-${item.id}`}
+                    className="mt-2 min-h-11 rounded-lg bg-white px-3 text-sm font-bold text-[#FF5C00] disabled:opacity-50">
+                    {updatingMaintenance === item.id ? 'Bijwerken…'
+                      : item.status === 'open' ? 'In behandeling zetten'
+                        : item.status === 'in_progress' ? 'Afronden' : 'Heropenen'}
+                  </button>}
+                  {['invoices', 'contracts'].includes(tab) && !item.document_missing && <button type="button" onClick={() => openPdf(item)}
                     className="mt-2 min-h-11 rounded-lg bg-white px-3 text-sm font-bold text-[#FF5C00]">
                     Bekijk PDF
                   </button>}
