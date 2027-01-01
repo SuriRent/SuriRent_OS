@@ -20,6 +20,8 @@ const NEW = {
 // Beheer-pagina's als popup met gedeelde kiosk-styling.
 export function KioskAdminPopup({ id, Shell, onClose, focusEntity, onFocusEntityConsumed }) {
   const [detailBack, setDetailBack] = useState(null);
+  const [editOnlyFocus] = useState(() => id === 'appartementen' && focusEntity?.type === 'apartment-edit'
+    ? focusEntity : null);
   const onDetailNavigationChange = useCallback((back) => setDetailBack(() => back), []);
   const inst = id.startsWith('inst-') ? INSTELLINGEN_SECTIONS.find((x) => x.id === id.slice(5)) : null;
   const { Page, label, Icon } = inst
@@ -34,6 +36,16 @@ export function KioskAdminPopup({ id, Shell, onClose, focusEntity, onFocusEntity
     document.body.classList.add(bodyCls);
     return () => document.body.classList.remove(bodyCls);
   }, [bodyCls]);
+  if (editOnlyFocus) {
+    return (
+      <Suspense fallback={<div role="status" className="fixed inset-0 z-[120] flex items-center justify-center bg-white">
+        <Loader2 className="h-7 w-7 animate-spin text-[#FF5C00]" /> Appartement laden…
+      </div>}>
+        <Page embedded desktopPopup focusEntity={editOnlyFocus} editOnly
+          onFocusEntityConsumed={onFocusEntityConsumed} onEditOnlyClose={onClose} />
+      </Suspense>
+    );
+  }
   const footer = nw ? (
     <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(nw.event))} data-testid={`kiosk-popup-${id}-new`}
       className="w-full h-12 rounded-xl bg-[#FF5C00] text-white font-black text-sm inline-flex items-center justify-center gap-2">

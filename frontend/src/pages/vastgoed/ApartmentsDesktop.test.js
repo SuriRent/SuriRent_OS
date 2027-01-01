@@ -148,16 +148,22 @@ describe('apartments in the desktop kiosk popup', () => {
 
   test('opens the compact edit form directly for a focused apartment', async () => {
     const consumed = jest.fn();
+    const onEditOnlyClose = jest.fn();
     await act(async () => renderPage({
       focusEntity: { type: 'apartment-edit', id: 'apt-1' },
       onFocusEntityConsumed: consumed,
+      editOnly: true,
+      onEditOnlyClose,
     }));
     const modal = document.querySelector('[data-testid="apartment-modal"]');
     expect(modal).not.toBeNull();
     expect(modal.querySelector('[data-testid="apt-number"]').value).toBe('Huis 1');
     expect(modal.querySelector('[data-testid="apt-number"]').className).toContain('h-10');
     expect(host.querySelector('[data-testid="apt-detail-page"]')).toBeNull();
+    expect(host.querySelector('[data-testid="apartments-page"]')).toBeNull();
     expect(consumed).toHaveBeenCalledTimes(1);
+    await act(async () => modal.querySelector('[aria-label="Sluiten"]').click());
+    expect(onEditOnlyClose).toHaveBeenCalledTimes(1);
   });
 
   test('opens the new apartment form above the desktop overview', async () => {

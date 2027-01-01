@@ -7471,16 +7471,6 @@ export default function KioskLayout() {
     window.addEventListener('kiosk-deposit-open', h);
     return () => window.removeEventListener('kiosk-deposit-open', h);
   }, []);
-  useEffect(() => {
-    if (!pendingAdminFocus) return undefined;
-    const page = ['tenant', 'tenant-archive'].includes(pendingAdminFocus.type) ? 'huurders' : 'appartementen';
-    if (step !== `admin:${page}`) return undefined;
-    const timer = window.setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('focus-entity', { detail: pendingAdminFocus }));
-      setPendingAdminFocus(null);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [pendingAdminFocus, step]);
   const focusAdminRecord = useCallback((type, id) => {
     if (!id) return;
     const page = type === 'tenant' ? 'huurders' : 'appartementen';

@@ -8,6 +8,11 @@ jest.mock('./KioskAdminInvoices', () => ({
     huurders: { label: 'Huurders', Icon: () => null, Page: ({ focusEntity, onFocusEntityConsumed }) => (
       <button type="button" onClick={onFocusEntityConsumed} data-testid="focused-tenant">{focusEntity?.id || ''}</button>
     ) },
+    appartementen: { label: 'Appartementen', Icon: () => null, Page: ({ editOnly, focusEntity, onFocusEntityConsumed, onEditOnlyClose }) => (
+      editOnly ? <button type="button" onClick={() => { onFocusEntityConsumed(); onEditOnlyClose(); }}
+        data-testid="focused-apartment-edit">{focusEntity?.id || ''}</button>
+        : <div data-testid="apartment-management-page">Appartementen beheer</div>
+    ) },
   },
 }));
 jest.mock('../pages/vastgoed/admin/instellingenSections', () => ({
@@ -46,6 +51,32 @@ test('passes a focused tenant to the embedded beheerpagina', async () => {
     expect(button.textContent).toBe('tenant-1');
     await act(async () => button.click());
     expect(consumed).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('opens apartment edit without the apartment management popup', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const close = jest.fn();
+  const consumed = jest.fn();
+  try {
+    const Shell = ({ children }) => <div data-testid="popup-shell">{children}</div>;
+    await act(async () => root.render(<KioskAdminPopup id="appartementen" Shell={Shell} onClose={close}
+      focusEntity={{ type: 'apartment-edit', id: 'apt-1' }} onFocusEntityConsumed={consumed} />));
+    const edit = host.querySelector('[data-testid="focused-apartment-edit"]');
+    expect(edit.textContent).toBe('apt-1');
+    expect(host.querySelector('[data-testid="popup-shell"]')).toBeNull();
+    expect(host.querySelector('[data-testid="apartment-management-page"]')).toBeNull();
+    await act(async () => edit.click());
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();

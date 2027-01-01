@@ -2338,7 +2338,9 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
 // =====================================================================
 
 
-export function Apartments({ embedded = false, desktopPopup = false, focusEntity, onFocusEntityConsumed }) {
+export function Apartments({
+  embedded = false, desktopPopup = false, focusEntity, onFocusEntityConsumed, editOnly = false, onEditOnlyClose,
+}) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   // SWR cache — bij tabwissel data instant uit cache, revalidate in bg.
   const { data: itemsRaw, error: apartmentsError, mutate: refetchApts, isLoading: loadingA } = useApiSWR('/apartments');
@@ -2421,8 +2423,15 @@ export function Apartments({ embedded = false, desktopPopup = false, focusEntity
   const sharedModals = (
     <>
       {(creating || editing) && (
-      <ApartmentForm initial={editing} kioskUi={embedded} popup={desktopKiosk} onCancel={() => { setEditing(null); setCreating(false); }}
-          onSaved={() => { setEditing(null); setCreating(false); load(); }} />
+      <ApartmentForm initial={editing} kioskUi={embedded} popup={desktopKiosk}
+        onCancel={() => {
+          if (editOnly) onEditOnlyClose?.();
+          else { setEditing(null); setCreating(false); }
+        }}
+        onSaved={() => {
+          if (editOnly) onEditOnlyClose?.();
+          else { setEditing(null); setCreating(false); load(); }
+        }} />
       )}
       {assignFor && (
         <div className="fixed inset-0 z-50 bg-white/30 backdrop-blur-md flex items-center justify-center p-4">
@@ -2453,6 +2462,20 @@ export function Apartments({ embedded = false, desktopPopup = false, focusEntity
       {confirmNode}
     </>
   );
+
+  if (editOnly) {
+    if (editing) return sharedModals;
+    if (!loaded) return <div role="status" className="fixed inset-0 z-[120] flex items-center justify-center bg-white">
+      <Loader2 className="mr-2 h-6 w-6 animate-spin text-[#FF5C00]" /> Appartement laden…
+    </div>;
+    return <div role="alert" className="fixed inset-0 z-[120] flex flex-col items-center justify-center gap-4 bg-white p-6 text-center">
+      <p className="font-semibold text-red-700">{apartmentsError
+        ? formatError(apartmentsError, 'Appartementen laden mislukt.')
+        : 'Appartement niet gevonden.'}</p>
+      <button type="button" onClick={onEditOnlyClose}
+        className="min-h-11 rounded-xl bg-slate-100 px-4 font-bold text-slate-700">Sluiten</button>
+    </div>;
+  }
 
   // ==================== DETAIL PAGINA ====================
   // Wanneer een appartement is aangeklikt tonen we een aparte "pagina"
