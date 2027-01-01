@@ -159,6 +159,7 @@ describe('apartments in the desktop kiosk popup', () => {
     expect(modal).not.toBeNull();
     expect(modal.querySelector('[data-testid="apt-number"]').value).toBe('Huis 1');
     expect(modal.querySelector('[data-testid="apt-number"]').className).toContain('h-10');
+    expect(modal.querySelector('[data-testid="apt-nfc-field"]')).toBeNull();
     expect(host.querySelector('[data-testid="apt-detail-page"]')).toBeNull();
     expect(host.querySelector('[data-testid="apartments-page"]')).toBeNull();
     expect(consumed).toHaveBeenCalledTimes(1);
