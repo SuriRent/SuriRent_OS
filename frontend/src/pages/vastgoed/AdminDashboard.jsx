@@ -3562,7 +3562,10 @@ function TenantDepositCard({ tenant }) {
   );
 }
 
-export function Tenants({ embedded = false, kioskLayout = false, onBack, desktopPopup = false, focusEntity, onFocusEntityConsumed }) {
+export function Tenants({
+  embedded = false, kioskLayout = false, onBack, desktopPopup = false, focusEntity,
+  onFocusEntityConsumed, editOnly = false, onEditOnlyClose,
+}) {
   // SWR cache — bij tabwissel wordt de vorige data direct getoond en
   // achtergrond-revalidate hoeven we niet af te wachten.
   const [q, setQ] = useState('');
@@ -3607,6 +3610,7 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
   const [creating, setCreating] = useState(false);
   const [pinFor, setPinFor] = useState(null);
   const [detailId, setDetailId] = useState(null);  // huurder in detail-view
+  const [detailTenantError, setDetailTenantError] = useState('');
   const [backfilling, setBackfilling] = useState(false);
   // POLLING VERWIJDERD (per user verzoek 2026-02-28): SWR cache + SSE
   // dekken alle huurder-updates. Vroeger stond hier een 45s useAutoRefresh.
@@ -3629,19 +3633,37 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
       onFocusEntityConsumed?.();
       return;
     }
-    if (focusEntity?.type !== 'tenant' || !focusEntity.id) return;
+    if (!['tenant', 'tenant-edit'].includes(focusEntity?.type) || !focusEntity.id) return;
     setDetailId(focusEntity.id);
-    onFocusEntityConsumed?.();
+    if (focusEntity.type === 'tenant') onFocusEntityConsumed?.();
   }, [focusEntity, onFocusEntityConsumed]);
   // Huurder niet in de geladen pagina's (bv. via zoekbalk) → los ophalen.
   const [detailTenant, setDetailTenant] = useState(null);
   const detailInList = !!detailId && items.some((x) => x.id === detailId);
   useEffect(() => {
     if (!detailId || detailInList || !loaded) return;
+    setDetailTenantError('');
     api.get('/tenants/paged', { params: { id: detailId } })
-      .then(({ data }) => { if (data.items?.[0]) setDetailTenant(data.items[0]); else setDetailId(null); })
-      .catch(() => setDetailId(null));
+      .then(({ data }) => {
+        if (data.items?.[0]) setDetailTenant(data.items[0]);
+        else {
+          setDetailTenantError('Huurder niet gevonden.');
+          setDetailId(null);
+        }
+      })
+      .catch((error) => {
+        setDetailTenantError(formatError(error, 'Huurder ophalen mislukt.'));
+        setDetailId(null);
+      });
   }, [detailId, detailInList, loaded]);
+  useEffect(() => {
+    if (!editOnly || focusEntity?.type !== 'tenant-edit' || !focusEntity.id) return;
+    const tenant = items.find((item) => item.id === focusEntity.id)
+      || (detailTenant?.id === focusEntity.id ? detailTenant : null);
+    if (!tenant) return;
+    setDetailId(null);
+    setEditing(tenant);
+  }, [editOnly, focusEntity, items, detailTenant]);
   const [confirmDel, setConfirmDel] = useState(null);
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -3755,6 +3777,26 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
       <LoadMoreSentinel active={paged.hasMore || paged.loadingMore} onVisible={paged.loadMore} testid="tenants-load-more" />
     </div>
   );
+
+  if (editOnly) {
+    return editing ? (
+      <TenantForm initial={editing} apartments={apts} popup={desktopKiosk}
+        onCancel={onEditOnlyClose} onSaved={onEditOnlyClose} />
+    ) : detailTenantError ? (
+      <div role="alert" className="mx-auto max-w-md rounded-xl bg-red-50 p-4 text-sm text-red-700">
+        <p>{detailTenantError}</p>
+        <button type="button" onClick={() => {
+          setDetailTenantError('');
+          setDetailId(focusEntity.id);
+        }} className="mt-2 min-h-11 font-bold">Opnieuw proberen</button>
+      </div>
+    ) : (
+      <div role="status" className="flex min-h-40 items-center justify-center text-sm font-semibold text-slate-500"
+        data-testid="tenant-edit-loading">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#FF5C00]" /> Huurder laden…
+      </div>
+    );
+  }
 
   if (kioskLayout) {
     if (detailId) {

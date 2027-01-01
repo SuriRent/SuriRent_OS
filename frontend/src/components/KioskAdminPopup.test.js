@@ -5,8 +5,10 @@ import { KioskAdminPopup } from './KioskAdminPopup';
 jest.mock('./KioskAdminInvoices', () => ({
   KIOSK_ADMIN_PAGES: {
     instellingen: { Page: ({ kioskContext }) => <div data-testid="settings-context">{String(kioskContext)}</div> },
-    huurders: { label: 'Huurders', Icon: () => null, Page: ({ focusEntity, onFocusEntityConsumed }) => (
-      <button type="button" onClick={onFocusEntityConsumed} data-testid="focused-tenant">{focusEntity?.id || ''}</button>
+    huurders: { label: 'Huurders', Icon: () => null, Page: ({ editOnly, focusEntity, onFocusEntityConsumed, onEditOnlyClose }) => (
+      editOnly ? <button type="button" onClick={onEditOnlyClose}
+        data-testid="focused-tenant-edit">{focusEntity?.id || ''}</button>
+        : <button type="button" onClick={onFocusEntityConsumed} data-testid="focused-tenant">{focusEntity?.id || ''}</button>
     ) },
     appartementen: { label: 'Appartementen', Icon: () => null, Page: ({ editOnly, focusEntity, onFocusEntityConsumed, onEditOnlyClose }) => (
       editOnly ? <button type="button" onClick={() => { onFocusEntityConsumed(); onEditOnlyClose(); }}
@@ -51,6 +53,31 @@ test('passes a focused tenant to the embedded beheerpagina', async () => {
     expect(button.textContent).toBe('tenant-1');
     await act(async () => button.click());
     expect(consumed).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+});
+
+test('opens tenant editing without the tenants management popup', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const close = jest.fn();
+  const consumed = jest.fn();
+  try {
+    const Shell = ({ children }) => <div data-testid="popup-shell">{children}</div>;
+    await act(async () => root.render(<KioskAdminPopup id="huurders" Shell={Shell} onClose={close}
+      focusEntity={{ type: 'tenant-edit', id: 'tenant-1' }} onFocusEntityConsumed={consumed} />));
+    const edit = host.querySelector('[data-testid="focused-tenant-edit"]');
+    expect(edit.textContent).toBe('tenant-1');
+    expect(host.querySelector('[data-testid="popup-shell"]')).toBeNull();
+    await act(async () => edit.click());
+    expect(consumed).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();

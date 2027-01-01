@@ -6651,6 +6651,7 @@ function KioskUiPageShell({ children, testId, fixedAction = false }) {
 function KioskUiAdminStep({ id, onBack, children, focusEntity, onFocusEntityConsumed }) {
   const meta = KIOSK_ADMIN_PAGES[id] || {};
   const Page = meta.Page;
+  const tenantEditOnly = id === 'huurders' && focusEntity?.type === 'tenant-edit';
   const newItemFixed = ['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'borg'].includes(id);
   const pageLabel = id === 'regelingen' ? 'Regelingen' : meta.label || id;
   const pageSubtitle = id === 'regelingen' ? 'Beheer betalingsregelingen'
@@ -6661,6 +6662,13 @@ function KioskUiAdminStep({ id, onBack, children, focusEntity, onFocusEntityCons
           : id === 'sms' ? 'Bezorgstatus van verzonden berichten'
             : id === 'borg' ? 'Ontvangen en afgehandelde borgen beheren'
               : id === 'stroom' ? 'Beheer de stroom per appartement' : undefined;
+  if (tenantEditOnly && Page) {
+    return <Page embedded focusEntity={focusEntity} editOnly
+              onEditOnlyClose={() => {
+                onFocusEntityConsumed?.();
+                onBack();
+              }} />;
+  }
   return (
     <KioskUiPageShell testId={`kiosk-popup-${id}`} fixedAction={newItemFixed}>
       <KioskUiAdminPage title={meta.label || id} label={pageLabel} subtitle={pageSubtitle} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={newItemFixed} onBack={onBack}
@@ -7473,7 +7481,7 @@ export default function KioskLayout() {
   }, []);
   const focusAdminRecord = useCallback((type, id) => {
     if (!id) return;
-    const page = type === 'tenant' ? 'huurders' : 'appartementen';
+    const page = type === 'tenant' || type === 'tenant-edit' ? 'huurders' : 'appartementen';
     setPendingAdminFocus({ type, id });
     setStep(`admin:${page}`);
   }, []);
@@ -8356,7 +8364,7 @@ export default function KioskLayout() {
               onDisplayOverview={setDisplayOverview}
               openHistory={historyRequested} onHistoryOpened={() => setHistoryRequested(false)}
               onMoveOut={setMoveOutTenant}
-              onManageTenant={(tenantId) => focusAdminRecord('tenant', tenantId)}
+              onManageTenant={(tenantId) => focusAdminRecord('tenant-edit', tenantId)}
               onManageApartment={(apartmentId) => focusAdminRecord('apartment-edit', apartmentId)}
               onNewContract={(tenant, apt) => {
                 setContractPrefill({ tenantId: tenant.id, apartmentId: apt.id });

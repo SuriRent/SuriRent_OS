@@ -46,10 +46,12 @@ describe('tenants in the desktop kiosk popup', () => {
   let root;
   let previousAct;
   let previousWidth;
+  let previousMatchMedia;
 
   beforeEach(() => {
     previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
     previousWidth = window.innerWidth;
+    previousMatchMedia = window.matchMedia;
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     window.innerWidth = 1280;
     host = document.createElement('div');
@@ -87,6 +89,8 @@ describe('tenants in the desktop kiosk popup', () => {
     await act(async () => root.unmount());
     host.remove();
     window.innerWidth = previousWidth;
+    if (previousMatchMedia) window.matchMedia = previousMatchMedia;
+    else delete window.matchMedia;
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
     jest.restoreAllMocks();
     jest.clearAllMocks();
@@ -167,6 +171,26 @@ describe('tenants in the desktop kiosk popup', () => {
     await act(async () => modal.querySelector('.ksm-header button').click());
     expect(document.querySelector('[data-testid="tenant-modal"]')).toBeNull();
     modalHost.remove();
+  });
+
+  test('opens a focused tenant edit form without the management page', async () => {
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true });
+    const onFocusEntityConsumed = jest.fn();
+    const onEditOnlyClose = jest.fn();
+    await act(async () => root.render(
+      <KioskFxCtx.Provider value><Tenants embedded desktopPopup editOnly
+        focusEntity={{ type: 'tenant-edit', id: 'tenant-1' }}
+        onFocusEntityConsumed={onFocusEntityConsumed} onEditOnlyClose={onEditOnlyClose} /></KioskFxCtx.Provider>
+    ));
+    const modal = document.querySelector('[data-testid="tenant-modal"]');
+    expect(modal.querySelector('h3').textContent).toBe('Huurder bewerken');
+    expect(modal.querySelector('[data-testid="tenant-name"]').value).toBe('Huurder 1');
+    expect(host.querySelector('[data-testid="tenants-page"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tenant-detail-page"]')).toBeNull();
+    expect(onFocusEntityConsumed).not.toHaveBeenCalled();
+    await act(async () => modal.querySelector('.ksm-header button').click());
+    expect(onFocusEntityConsumed).not.toHaveBeenCalled();
+    expect(onEditOnlyClose).toHaveBeenCalledTimes(1);
   });
 
   test('keeps the hosted new tenant form on mobile', async () => {
