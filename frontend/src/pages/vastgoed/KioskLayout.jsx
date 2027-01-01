@@ -884,7 +884,7 @@ function KioskApartmentOpenAmount({ apartment }) {
 }
 
 export function ApartmentSelect({
-  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts, onManageApartments,
+  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts, onManageApartment,
   selectedLocationId, onLocationSelectionChange,
   hasAdminAccess = false, onEnableNfc, webNfcStatus,
 }) {
@@ -1080,6 +1080,7 @@ export function ApartmentSelect({
     </div>
   );
   const linkModal = linkApt && <LinkTenantModal apartment={linkApt} onClose={() => setLinkApt(null)}
+    onManageApartment={onManageApartment}
     onLinked={(d) => {
       setLinkApt(null); reloadSelect();
       if (!d.transferred || d.deposit_status === 'pending') window.dispatchEvent(new CustomEvent('kiosk-deposit-open', { detail: {
@@ -1201,15 +1202,6 @@ export function ApartmentSelect({
         </div>
       )}
       {debtShortcut}
-      {hasAdminAccess && onManageApartments && (
-        <div className="flex justify-end px-1 pt-1">
-          <button type="button" onClick={onManageApartments} data-testid="kiosk-manage-apartments"
-            className="inline-flex min-h-10 items-center gap-2 rounded-full bg-white px-4 text-sm font-bold text-slate-700 shadow-sm hover:bg-orange-50 hover:text-[#FF5C00]">
-            <Building2 className="h-4 w-4" aria-hidden="true" />
-            Appartementen beheren
-          </button>
-        </div>
-      )}
       {isUi && isDesk && (
         <div className="flex items-center gap-2 overflow-x-auto px-1 pt-2 pb-1" role="group"
           aria-label="Filter appartementen" data-testid="kiosk-desktop-filter">
@@ -1356,7 +1348,7 @@ export function ApartmentSelect({
 // Open koppelscherm vangt telefoon-ID-scans op (i.p.v. Nieuwe huurder-modal).
 const linkScanHandler = { current: null };
 
-export function LinkTenantModal({ apartment, onClose, onLinked }) {
+export function LinkTenantModal({ apartment, onClose, onLinked, onManageApartment }) {
   const transferRole = useAdminRole(true);
   const [f, setF] = useState({ name: '', phone: '', email: '', id_number: '', birth_date: '' });
   const [busy, setBusy] = useState(false);
@@ -1417,6 +1409,11 @@ export function LinkTenantModal({ apartment, onClose, onLinked }) {
   return (
     <KioskModalShell title={`Huurder koppelen — ${apartment.number}`} Icon={UserPlus} testId="link-tenant" onClose={onClose} footer={footer}>
       <div className="space-y-2">
+          {onManageApartment && ['admin', 'superadmin'].includes(transferRole) && <button type="button"
+            onClick={() => onManageApartment(apartment.id)} data-testid="link-tenant-manage-apartment"
+            className="w-full min-h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700">
+            Appartement beheren
+          </button>}
           {['admin', 'superadmin'].includes(transferRole) && <button type="button" onClick={() => setTransferring(true)} data-testid="link-tenant-transfer"
             className="w-full min-h-12 rounded-xl border-2 border-orange-300 bg-orange-50 px-3 text-sm font-bold text-orange-800">
             Bestaande huurder overzetten
@@ -1992,6 +1989,13 @@ export function TenantOverview({
                 <button type="button" onClick={() => setShowDossier(true)} data-testid="overview-tenant-dossier"
                   className="min-h-11 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00]">
                   Dossier
+                </button>
+              )}
+              {isAdmin && roleState.status === 'ready' && ['admin', 'superadmin'].includes(role) && onManageApartment && (
+                <button type="button" onClick={() => onManageApartment(apt.id)} data-testid="overview-manage-apartment"
+                  aria-label={`Appartement ${apt.number} beheren`}
+                  className="min-h-11 rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-700 hover:bg-slate-200">
+                  Beheer
                 </button>
               )}
               <FinancialPrintButton tenantId={tenant.id} />
@@ -8244,7 +8248,10 @@ export default function KioskLayout() {
               onEnableNfc={enableWebNfc}
               webNfcStatus={webNfcStatus}
               hasAdminAccess={hasAdminAccess}
-              onManageApartments={() => setStep('admin:appartementen')}
+              onManageApartment={(apartmentId) => {
+                setLinkApt(null);
+                focusAdminRecord('apartment', apartmentId);
+              }}
               onSelect={(a) => { prefetchOverview(a?.tenant_id); setApartment(a); setStep('overview'); }}
               onAdmin={hasAdminAccess ? adminMode : null}
               onAdminAll={adminMode}
