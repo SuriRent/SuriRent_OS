@@ -56,6 +56,7 @@ import './superadmin-console.css';
 const loadContracts = () => import('./admin/Contracts');
 const loadInvoices = () => import('./admin/Invoices');
 const loadPayments = () => import('./admin/Payments');
+const loadBankReconciliation = () => import('./admin/BankReconciliation');
 const loadEmployees = () => import('./admin/Employees');
 const loadDeposits = () => import('./admin/Deposits');
 const loadMaintenance = () => import('./admin/Maintenance');
@@ -66,6 +67,7 @@ const loadCompanies = () => import('./admin/Companies');
 const Contracts = lazy(loadContracts);
 const Invoices = lazy(loadInvoices);
 const Payments = lazy(loadPayments);
+const BankReconciliation = lazy(loadBankReconciliation);
 const Employees = lazy(loadEmployees);
 const Deposits = lazy(loadDeposits);
 const Maintenance = lazy(loadMaintenance);
@@ -77,9 +79,10 @@ const TenantDepositForm = lazy(() => loadDeposits().then((module) => ({ default:
 const TenantInvoiceForm = lazy(() => import('./admin/invoices/InvoiceForm'));
 const PowerAdmin = lazy(loadPower);
 const Companies = lazy(loadCompanies);
+const KioskUtilityOrders = lazy(() => import('../../components/KioskUtilityOrders'));
 
 const ADMIN_TAB_LOADERS = [
-  loadContracts, loadInvoices, loadPayments, loadEmployees, loadDeposits,
+  loadContracts, loadInvoices, loadPayments, loadBankReconciliation, loadEmployees, loadDeposits,
   loadMaintenance, loadKasgeld, loadNotifications, loadPaymentPlans, loadCompanies,
 ];
 
@@ -5481,6 +5484,30 @@ function SaasConsoleDesktopTopbar({
   );
 }
 
+function AdminUtilityModalShell({ title, subtitle, Icon, testId, onClose, children, footer, footerClassName }) {
+  return (
+    <KeyboardSafeModal onClose={onClose} testId={testId} maxWidthClass="sm:max-w-6xl">
+      <KeyboardSafeModal.Header>
+        <div className="flex items-center gap-3">
+          {Icon && <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]">
+            <Icon className="h-5 w-5" />
+          </span>}
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-black text-slate-900">{title}</h2>
+            {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Sluiten"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </KeyboardSafeModal.Header>
+      <KeyboardSafeModal.Body>{children}</KeyboardSafeModal.Body>
+      {footer && <KeyboardSafeModal.Footer className={footerClassName}>{footer}</KeyboardSafeModal.Footer>}
+    </KeyboardSafeModal>
+  );
+}
+
 function PropertyManagementHub() {
   const { user } = useAuth();
   const [view, setView] = useState(() => window.location.pathname.endsWith('/apartments') ? 'apartments' : 'tenants');
@@ -5560,8 +5587,10 @@ function PropertyManagementHub() {
               ['dossiers', 'Dossiers per huurder'],
               ['invoices', 'Facturen'],
               ['payments', 'Betalingen'],
+              ['bank', 'Bankreconciliatie'],
               ['plans', 'Regelingen'],
               ['deposits', 'Borg'],
+              ['utilities', 'Nutsrekeningen'],
               ['cash', 'Kasgeld'],
             ].map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={financeSection === id}
@@ -5599,8 +5628,11 @@ function PropertyManagementHub() {
             </>
           ) : financeSection === 'invoices' ? <Invoices />
             : financeSection === 'payments' ? <Payments />
+              : financeSection === 'bank' ? <BankReconciliation embedded />
               : financeSection === 'plans' ? <PaymentPlans />
                 : financeSection === 'deposits' ? <Deposits />
+                  : financeSection === 'utilities' ? <KioskUtilityOrders Shell={AdminUtilityModalShell}
+                    onClose={() => setFinanceSection('dossiers')} />
                   : <Kasgeld />}
         </section>
       ) : view === 'apartments' && showApartments ? (
