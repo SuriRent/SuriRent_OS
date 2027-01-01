@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, RotateCw } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { useAutoRefresh } from '../../../lib/auto-refresh';
 
@@ -41,8 +41,7 @@ export default function NotificationHistory({ embedded = false, active = true, k
 
   return (
     <section className={kiosk ? '' : `${embedded ? 'mb-3 rounded-3xl border-slate-100 p-4' : 'mb-6 rounded-2xl border-orange-100 p-6'} bg-white border`} data-testid="notification-history">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 font-black text-slate-900"><Bell className="w-5 h-5 text-[#FF5C00]" /> Meldingenoverzicht</h2>
+      <div className="flex items-center justify-end">
         <button type="button" onClick={() => load()} disabled={loading} aria-label="Meldingen vernieuwen" className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-50"><RotateCw className="w-4 h-4" /></button>
       </div>
       <p className="mt-1 text-xs text-slate-500">Nieuwe beheermeldingen voor jouw account worden hier bewaard, ook als ze niet op een toestel aankomen. Oudere meldingen van vóór deze functie zijn niet beschikbaar. Het rode cijfer op het app-icoon wordt bij openen gewist, niet de geschiedenis.</p>

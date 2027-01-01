@@ -70,7 +70,7 @@ export function KioskAdminPopup({ id, Shell, onClose, focusEntity, onFocusEntity
     </button>
   ) : null;
   return (
-    <Shell title={label} subtitle={id === 'bankreconciliatie' ? 'MT940, OFX, CSV of PDF/afbeelding met OCR' : undefined}
+    <Shell title={label} subtitle={id === 'notificaties' ? '' : id === 'bankreconciliatie' ? 'MT940, OFX, CSV of PDF/afbeelding met OCR' : undefined}
       Icon={Icon} testId={`kiosk-popup-${id}`} onClose={onClose} footer={footer} headerAction={headerAction}
       footerClassName={desktopTable || id === 'borg' ? 'md:hidden' : ''}
       surfaceClassName={managementPage ? `kiosk-management-popup kiosk-workspace-compact${id === 'notificaties' ? ' kiosk-management-compact' : ''}` : ''}

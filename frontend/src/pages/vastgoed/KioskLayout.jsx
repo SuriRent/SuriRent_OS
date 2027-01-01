@@ -6712,7 +6712,7 @@ function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testI
             <div className="min-w-0">
               <h3 className={`text-xl font-black leading-tight text-slate-900 ${headerExtra ? 'truncate' : ''}`}
                 data-testid={`${testId}-title`}>{title}</h3>
-              <p className={`mt-1 text-sm leading-tight text-slate-500 ${headerExtra ? 'truncate' : ''}`}>{subtitle}</p>
+              {subtitle && <p className={`mt-1 text-sm leading-tight text-slate-500 ${headerExtra ? 'truncate' : ''}`}>{subtitle}</p>}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">

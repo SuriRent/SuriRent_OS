@@ -25,6 +25,7 @@ test('shows history and loads older messages', async () => {
   get.mockResolvedValueOnce({ data: { items: [{ id: '1', category: 'payments', title: 'Betaling', body: 'Ontvangen', created_at: '2026-01-01T10:00:00Z' }], next_before: '1' } })
     .mockResolvedValueOnce({ data: { items: [{ id: '2', category: 'overdue', title: 'Achterstand', body: 'Herinnering', created_at: '2025-12-01T10:00:00Z' }], next_before: null } });
   await act(async () => root.render(<NotificationHistory />));
+  expect(host.textContent).not.toContain('Meldingenoverzicht');
   expect(host.textContent).toContain('Betalingen');
   expect(host.textContent).toContain('Ontvangen');
   await act(async () => Array.from(host.querySelectorAll('button')).find((b) => b.textContent === 'Meer meldingen').click());
