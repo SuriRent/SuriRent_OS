@@ -823,11 +823,11 @@ function DetailRow({ label, value }) {
 // =====================================================================
 // Payment creation modal
 // =====================================================================
-function PaymentForm({ tenants, onCancel, onSaved, initialInvoice = null, popup = false }) {
+export function PaymentForm({ tenants, onCancel, onSaved, initialInvoice = null, initialTenantId = '', popup = false }) {
   const cashRequestId = useRef(null);
   const [data, setData] = useState(() => {
     const base = {
-      tenant_id: '', amount: 0, currency: 'SRD', method: 'contant', category: 'huur',
+      tenant_id: initialTenantId, amount: 0, currency: 'SRD', method: 'contant', category: 'huur',
       period_month: new Date().getMonth() + 1, period_year: new Date().getFullYear(), note: '',
     };
     if (initialInvoice) {
@@ -1271,9 +1271,11 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
   // de top header, of de "Betaal"-knop op Facturen) kunnen `quick-pay-open`
   // dispatchen om de PaymentForm direct te openen. Werkt vanuit elke route.
   const [prefillInvoice, setPrefillInvoice] = useState(null);
+  const [prefillTenantId, setPrefillTenantId] = useState('');
   useEffect(() => {
     const onOpen = (e) => {
       setPrefillInvoice(e?.detail?.invoice || null);
+      setPrefillTenantId(e?.detail?.tenant_id || '');
       setDetailPayment(null);
       setCreating(true);
     };
@@ -1522,7 +1524,7 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
           pending={pending} onApprove={setApproveFor} search={search} setSearch={setSearch}
           year={selectedYear} month={selectedMonth} stepMonth={stepMonth} isCurrentMonth={isCurrentMonth}
           onOpenPayment={setDetailPayment}
-          onNew={() => { setPrefillInvoice(null); setCreating(true); }} methodLabels={METHOD_LABELS} categoryLabels={CATEGORY_LABELS}
+          onNew={() => { setPrefillInvoice(null); setPrefillTenantId(''); setCreating(true); }} methodLabels={METHOD_LABELS} categoryLabels={CATEGORY_LABELS}
           page={desktopPage} setPage={setDesktopPage} />
       ) : embedded ? (
         <>
@@ -1777,9 +1779,10 @@ export default function Payments({ embedded = false, kioskLayout = false, onBack
       </>)}
 
       {/* MODALS */}
-      {creating && <PaymentForm tenants={tenants} initialInvoice={prefillInvoice} popup={desktopKiosk}
-        onCancel={() => { setCreating(false); setPrefillInvoice(null); }}
-        onSaved={() => { setCreating(false); setPrefillInvoice(null); load(); }} />}
+      {creating && <PaymentForm key={`${prefillInvoice?.id || ''}:${prefillTenantId}`} tenants={tenants}
+        initialInvoice={prefillInvoice} initialTenantId={prefillTenantId} popup={desktopKiosk}
+        onCancel={() => { setCreating(false); setPrefillInvoice(null); setPrefillTenantId(''); }}
+        onSaved={() => { setCreating(false); setPrefillInvoice(null); setPrefillTenantId(''); load(); }} />}
       {approveFor && (
         <ApprovePaymentSheet
           payment={approveFor}

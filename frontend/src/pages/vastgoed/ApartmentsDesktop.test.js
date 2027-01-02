@@ -64,7 +64,9 @@ describe('apartments in the desktop kiosk popup', () => {
     jest.clearAllMocks();
   });
 
-  const renderPage = () => root.render(<KioskFxCtx.Provider value><Apartments embedded desktopPopup /></KioskFxCtx.Provider>);
+  const renderPage = (props = {}) => root.render(
+    <KioskFxCtx.Provider value><Apartments embedded desktopPopup {...props} /></KioskFxCtx.Provider>
+  );
 
   test('paginates, searches and filters apartments', async () => {
     await act(async () => renderPage());
@@ -125,6 +127,55 @@ describe('apartments in the desktop kiosk popup', () => {
     await act(async () => host.querySelector('[data-testid="apt-detail-back"]').click());
     await act(async () => host.querySelector('[data-testid="apt-new-btn"]').click());
     expect(document.querySelector('[data-testid="apt-number"]')).not.toBeNull();
+  });
+
+  test('keeps a focused apartment detail open while apartment data loads', async () => {
+    let loading = true;
+    useApiSWR.mockImplementation((key) => ({
+      data: loading ? undefined : key === '/apartments' ? apartments : [],
+      mutate: jest.fn(), isLoading: loading,
+    }));
+    const focusEntity = { type: 'apartment', id: 'apt-1' };
+    const consumed = jest.fn();
+    await act(async () => renderPage({ focusEntity, onFocusEntityConsumed: consumed }));
+    expect(host.querySelector('[data-testid="apt-detail-skeleton"]')).not.toBeNull();
+    expect(consumed).toHaveBeenCalledTimes(1);
+
+    loading = false;
+    await act(async () => renderPage({ focusEntity, onFocusEntityConsumed: consumed }));
+    expect(host.querySelector('[data-testid="apt-detail-page"]').textContent).toContain('Huis 1');
+  });
+
+  test('opens the compact edit form directly for a focused apartment', async () => {
+    const consumed = jest.fn();
+    const onEditOnlyClose = jest.fn();
+    await act(async () => renderPage({
+      focusEntity: { type: 'apartment-edit', id: 'apt-1', record: apartments[0] },
+      onFocusEntityConsumed: consumed,
+      editOnly: true,
+      onEditOnlyClose,
+    }));
+    const modal = document.querySelector('[data-testid="apartment-modal"]');
+    expect(modal).not.toBeNull();
+    expect(modal.querySelector('[data-testid="apt-number"]').value).toBe('Huis 1');
+    expect(modal.querySelector('[data-testid="apt-number"]').className).toContain('h-10');
+    expect(modal.querySelector('[data-testid="apt-nfc-field"]')).toBeNull();
+    expect(host.querySelector('[data-testid="apt-detail-page"]')).toBeNull();
+    expect(host.querySelector('[data-testid="apartments-page"]')).toBeNull();
+    expect(consumed).toHaveBeenCalledTimes(1);
+    await act(async () => modal.querySelector('[aria-label="Sluiten"]').click());
+    expect(onEditOnlyClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows the dossier apartment edit form without waiting for management lists', async () => {
+    useApiSWR.mockReturnValue({ data: undefined, mutate: jest.fn(), isLoading: true });
+    await act(async () => renderPage({
+      focusEntity: { type: 'apartment-edit', id: 'apt-1', record: apartments[0] },
+      editOnly: true,
+    }));
+    const modal = document.querySelector('[data-testid="apartment-modal"]');
+    expect(modal.querySelector('[data-testid="apt-number"]').value).toBe('Huis 1');
+    expect(host.querySelector('[role="status"]')).toBeNull();
   });
 
   test('opens the new apartment form above the desktop overview', async () => {

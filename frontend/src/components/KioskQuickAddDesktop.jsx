@@ -42,7 +42,7 @@ export function useKioskQuickAddRole(enabled) {
 }
 
 export default function KioskQuickAddDesktop({ tiles, adminTiles, onClose, onPick, showSettings, showExit = true, liveActions, roleStatus = 'ready', roleError, onRetryRole,
-  actionCategory, onActionCategoryChange, returnToStartHint = false }) {
+  actionCategory, onActionCategoryChange, returnToStartHint = false, centralFinanceHub = false }) {
   const [localCategory, setLocalCategory] = useState(null);
   const selectedCategory = actionCategory === undefined ? localCategory : actionCategory;
   const setSelectedCategory = onActionCategoryChange || setLocalCategory;
@@ -80,7 +80,7 @@ export default function KioskQuickAddDesktop({ tiles, adminTiles, onClose, onPic
               <button type="button" onClick={onRetryRole} className="mt-3 min-h-11 rounded-xl bg-white px-4 font-bold text-red-700">Opnieuw proberen</button>
             </div>
           ) : <KioskActionGroups tiles={tiles} adminTiles={adminTiles} onPick={onPick}
-            selectedId={selectedCategory} onSelectCategory={setSelectedCategory} />}
+            selectedId={selectedCategory} onSelectCategory={setSelectedCategory} centralFinanceHub={centralFinanceHub} />}
         </div>
         <footer className="flex shrink-0 items-center gap-3 border-t border-slate-100 px-5 py-3">
           <div className="ml-auto flex items-center gap-2">

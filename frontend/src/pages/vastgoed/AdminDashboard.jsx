@@ -56,28 +56,34 @@ import './superadmin-console.css';
 const loadContracts = () => import('./admin/Contracts');
 const loadInvoices = () => import('./admin/Invoices');
 const loadPayments = () => import('./admin/Payments');
+const loadBankReconciliation = () => import('./admin/BankReconciliation');
 const loadEmployees = () => import('./admin/Employees');
 const loadDeposits = () => import('./admin/Deposits');
 const loadMaintenance = () => import('./admin/Maintenance');
 const loadKasgeld = () => import('./admin/Kasgeld');
-const loadNotifications = () => import('./admin/Notifications');
 const loadPaymentPlans = () => import('./admin/PaymentPlans');
 const loadPower = () => import('./admin/PowerControl');
 const loadCompanies = () => import('./admin/Companies');
+const loadNotifications = () => import('./admin/Notifications');
 const Contracts = lazy(loadContracts);
 const Invoices = lazy(loadInvoices);
 const Payments = lazy(loadPayments);
+const BankReconciliation = lazy(loadBankReconciliation);
 const Employees = lazy(loadEmployees);
 const Deposits = lazy(loadDeposits);
 const Maintenance = lazy(loadMaintenance);
 const Kasgeld = lazy(loadKasgeld);
-const Notifications = lazy(loadNotifications);
 const PaymentPlans = lazy(loadPaymentPlans);
+const TenantPaymentForm = lazy(() => loadPayments().then((module) => ({ default: module.PaymentForm })));
+const TenantPaymentPlanForm = lazy(() => loadPaymentPlans().then((module) => ({ default: module.CreatePlanSheet })));
+const TenantDepositForm = lazy(() => loadDeposits().then((module) => ({ default: module.DepositForm })));
+const TenantInvoiceForm = lazy(() => import('./admin/invoices/InvoiceForm'));
 const PowerAdmin = lazy(loadPower);
 const Companies = lazy(loadCompanies);
+const KioskUtilityOrders = lazy(() => import('../../components/KioskUtilityOrders'));
 
 const ADMIN_TAB_LOADERS = [
-  loadContracts, loadInvoices, loadPayments, loadEmployees, loadDeposits,
+  loadContracts, loadInvoices, loadPayments, loadBankReconciliation, loadEmployees, loadDeposits,
   loadMaintenance, loadKasgeld, loadNotifications, loadPaymentPlans, loadCompanies,
 ];
 
@@ -632,19 +638,19 @@ import { setIosStatusBar } from '../../lib/ios-status-bar';
 const BASE_TABS = [
   { id: 'overview', label: 'Overzicht', icon: LayoutDashboard },
   { id: 'locations', label: 'Locaties', icon: MapPin },
-  { id: 'apartments', label: 'Appartementen', icon: Building2 },
-  { id: 'tenants', label: 'Huurders', icon: Users },
+  { id: 'portfolio', label: 'Huurders & appartementen', icon: UsersRound },
   { id: 'contracts', label: 'Contracten', icon: FileSignature },
+  { id: 'maintenance', label: 'Onderhoud', icon: Wrench },
+  { id: 'power', label: 'Stroom', icon: Power },
+  { id: 'employees', label: 'Werknemers', icon: Users },
+  { id: 'instellingen', label: 'Instellingen', icon: SettingsIcon },
+];
+const FINANCIAL_TABS = [
   { id: 'payments', label: 'Betalingen', icon: Receipt },
   { id: 'invoices', label: 'Facturen', icon: FileText },
   { id: 'payment_plans', label: 'Betalingsregelingen', icon: Calendar },
   { id: 'deposits', label: 'Borg', icon: ShieldCheck },
-  { id: 'maintenance', label: 'Onderhoud', icon: Wrench },
-  { id: 'power', label: 'Stroom', icon: Power },
   { id: 'kasgeld', label: 'Kasgeld', icon: Wallet },
-  { id: 'employees', label: 'Werknemers', icon: Users },
-  { id: 'notifications', label: 'Notificaties', icon: Bell },
-  { id: 'instellingen', label: 'Instellingen', icon: SettingsIcon },
 ];
 const SUPER_TABS = [
   { id: 'saas_overview', label: 'Dashboard', icon: LayoutDashboard },
@@ -664,19 +670,20 @@ const SUPER_TABS = [
   { id: 'saas_kiosk', label: 'Kasregister', icon: Monitor },
 ];
 
-const BOEKHOUDER_TABS = ['overview', 'tenants', 'payments', 'invoices', 'payment_plans', 'deposits', 'kasgeld', 'notifications'];
+const TENANTS_TAB = { id: 'tenants', label: 'Huurders', icon: Users };
 
 function getTabsFor(user) {
   if (user?.role === 'superadmin') return SUPER_TABS;
-  if (user?.role === 'boekhouder') return BASE_TABS.filter((t) => BOEKHOUDER_TABS.includes(t.id));
+  if (user?.role === 'boekhouder') {
+    return [...BASE_TABS.filter((t) => t.id === 'overview'), ...FINANCIAL_TABS, TENANTS_TAB];
+  }
   return BASE_TABS;
 }
 
 // Sidebar sectie-groepering voor moderne layout: groepeert tabs onder
 // duidelijke labels zodat de zijbalk niet als één lange lijst voelt.
 const SIDEBAR_GROUPS = {
-  hoofd: { label: 'Hoofd', ids: ['overview', 'locations', 'apartments', 'tenants', 'contracts'] },
-  geld: { label: 'Financieel', ids: ['payments', 'invoices', 'payment_plans', 'deposits', 'kasgeld'] },
+  hoofd: { label: 'Hoofd', ids: ['overview', 'locations', 'portfolio', 'tenants', 'contracts'] },
   ops: { label: 'Operaties', ids: ['maintenance', 'power', 'employees', 'notifications'] },
   account: { label: 'Account', ids: ['instellingen'] },
 };
@@ -2091,115 +2098,6 @@ export function Overview({ embedded = false }) {
   );
 }
 
-// ============== NFC Card field (Apartments) ==============
-// Manueel UID invullen óf "Pak laatste scan" klikken om een verse tap-scan
-// van de Kiosk over te nemen. Pending-poll werkt alleen wanneer het modal
-// open staat — geen achtergrondverkeer.
-function NfcCardField({ apartmentId, currentValue }) {
-  const [value, setValue] = useState(currentValue || '');
-  const [pending, setPending] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      try {
-        const { data } = await api.get('/admin/nfc/pending');
-        if (!alive) return;
-        setPending(data?.pending || null);
-      } catch (err) {
-        console.error('Failed to fetch pending NFC scan', err);
-      }
-    };
-    tick();
-    const id = setInterval(tick, 2000);
-    return () => { alive = false; clearInterval(id); };
-  }, []);
-
-  const save = async (cardId, usePending = false) => {
-    setBusy(true); setMsg('');
-    try {
-      const { data } = await api.put(`/admin/apartments/${apartmentId}/nfc-card`,
-        usePending ? { use_pending: true } : { card_id: cardId || null });
-      setValue(data?.nfc_card_id || '');
-      setMsg(data?.nfc_card_id ? `Kaart gekoppeld: ${data.nfc_card_id}` : 'Koppeling gewist');
-      setPending(null);
-    } catch (e) {
-      console.error('Failed to assign NFC card', e);
-      setMsg(formatError(e));
-    }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <div data-testid="apt-nfc-field" className="rounded-2xl bg-orange-50/60 border border-orange-200 p-3">
-      <label className="text-xs font-bold uppercase tracking-widest text-orange-700">NFC-kaart (UID)</label>
-      <div className="flex gap-2 mt-1">
-        <input value={value} onChange={(e) => setValue(e.target.value)}
-          placeholder="Bv. 04A1B2C3D4"
-          data-testid="apt-nfc-input"
-          className="flex-1 h-11 px-3 rounded-xl border-2 border-orange-200 focus:border-[#FF5C00] outline-none bg-white text-sm font-mono" />
-        <button type="button" onClick={() => save(value, false)}
-          disabled={busy}
-          data-testid="apt-nfc-save"
-          className="px-3 h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold disabled:opacity-50 text-sm">
-          Opslaan
-        </button>
-      </div>
-      {pending && (
-        <div className="mt-2 flex items-center justify-between gap-2 p-2 rounded-xl bg-emerald-50 border border-emerald-200">
-          <div className="min-w-0">
-            <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Recent gescand</p>
-            <p className="font-mono font-bold text-emerald-900 truncate text-sm">{pending.card_id}</p>
-            <p className="text-[10px] text-emerald-700/80">{pending.scanned_seconds_ago}s geleden</p>
-          </div>
-          <button type="button" onClick={() => save(null, true)}
-            disabled={busy}
-            data-testid="apt-nfc-use-pending"
-            className="px-3 h-9 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black uppercase tracking-widest whitespace-nowrap disabled:opacity-50">
-            Koppel
-          </button>
-        </div>
-      )}
-      {value && (
-        <div className="mt-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
-          <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1">
-            iPhone/Android NFC-tag URL
-          </p>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 text-[11px] font-mono text-slate-700 truncate bg-white px-2 py-1.5 rounded border border-slate-200">
-              {`${window.location.origin}/kiosk?nfc=${value}`}
-            </code>
-            <button type="button"
-              onClick={() => {
-                try {
-                  navigator.clipboard?.writeText(`${window.location.origin}/kiosk?nfc=${value}`);
-                  setMsg('URL gekopieerd');
-                  setTimeout(() => setMsg(''), 2000);
-                } catch (err) { console.error('Clipboard write failed', err); }
-              }}
-              data-testid="apt-nfc-copy-url"
-              className="px-2.5 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black whitespace-nowrap">
-              Kopieer
-            </button>
-          </div>
-          <p className="text-[10px] text-slate-500 mt-1">
-            Schrijf deze URL naar een NFC-tag met een app als "NFC Tools".
-            Huurder tikt zijn telefoon op de tag → wordt automatisch herkend.
-          </p>
-        </div>
-      )}
-      {!pending && !value && (
-        <p className="mt-1.5 text-[11px] text-orange-700/80">
-          Tap een kaart op de Kiosk en klik dan "Koppel".
-        </p>
-      )}
-      {msg && <p className="mt-1.5 text-xs font-bold text-emerald-700">{msg}</p>}
-    </div>
-  );
-}
-
 // ============== Apartments ==============
 function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = false }) {
   const [data, setData] = useState(initial || { number: '', address: '', rent_amount: 0, currency: 'SRD', location_id: '', photo_url: '', show_tenant_photo: false });
@@ -2230,26 +2128,27 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
   };
 
   return (
-    <KeyboardSafeModal onClose={onCancel} testId="apartment-modal" maxWidthClass="sm:max-w-lg" portalToBody={popup}>
-      <KeyboardSafeModal.Header>
+    <KeyboardSafeModal onClose={onCancel} testId="apartment-modal"
+      maxWidthClass={popup ? 'sm:max-w-md' : 'sm:max-w-lg'} portalToBody={popup}>
+      <KeyboardSafeModal.Header compact={popup}>
         {kioskUi ? (
           <div className="flex items-center justify-between gap-3" data-testid="apt-form-header">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="w-14 h-14 shrink-0 rounded-2xl bg-orange-100 flex items-center justify-center">
-                <Home className="w-7 h-7 text-orange-600" strokeWidth={2.5} />
+              <div className={`${popup ? 'w-10 h-10 rounded-xl' : 'w-14 h-14 rounded-2xl'} shrink-0 bg-orange-100 flex items-center justify-center`}>
+                <Home className={`${popup ? 'w-5 h-5' : 'w-7 h-7'} text-orange-600`} strokeWidth={2.5} />
               </div>
               <div className="min-w-0">
-                <h3 className="truncate text-xl font-black leading-tight text-slate-900">
+                <h3 className={`truncate ${popup ? 'text-lg' : 'text-xl'} font-black leading-tight text-slate-900`}>
                   {initial ? 'Appartement bewerken' : 'Nieuw appartement'}
                 </h3>
-                <p className="mt-1 truncate text-sm leading-tight text-slate-500">
+                <p className="truncate text-xs leading-tight text-slate-500">
                   {initial ? 'Beheer de gegevens van dit appartement' : 'Voeg een appartement toe aan uw overzicht'}
                 </p>
               </div>
             </div>
             <button type="button" onClick={onCancel} aria-label="Sluiten"
-              className="w-14 h-14 shrink-0 rounded-2xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
-              <X className="w-6 h-6 text-slate-700" strokeWidth={2.5} />
+              className={`${popup ? 'w-10 h-10 rounded-xl' : 'w-14 h-14 rounded-2xl'} shrink-0 bg-slate-100 hover:bg-slate-200 flex items-center justify-center`}>
+              <X className={`${popup ? 'w-5 h-5' : 'w-6 h-6'} text-slate-700`} strokeWidth={2.5} />
             </button>
           </div>
         ) : (
@@ -2259,33 +2158,33 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
           </div>
         )}
       </KeyboardSafeModal.Header>
-      <KeyboardSafeModal.Body>
+      <KeyboardSafeModal.Body compact={popup}>
         {error && <div className="mb-4 p-2.5 bg-red-50 border border-red-200 text-red-600 rounded-xl text-sm">{error}</div>}
-        <div className="space-y-3">
+        <div className={popup ? 'space-y-2' : 'space-y-3'}>
           <div>
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Nummer / Naam *</label>
             <input value={data.number} onChange={(e) => setData({ ...data, number: e.target.value })}
               data-testid="apt-number" required
-              className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+              className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none`} />
           </div>
           <div>
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Adres</label>
             <input value={data.address} onChange={(e) => setData({ ...data, address: e.target.value })}
               data-testid="apt-address"
-              className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+              className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none`} />
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className={`grid grid-cols-3 ${popup ? 'gap-2' : 'gap-3'}`}>
             <div className="col-span-2">
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Maandhuur *</label>
               <input type="number" step="0.01" value={data.rent_amount} onChange={(e) => setData({ ...data, rent_amount: e.target.value })}
                 data-testid="apt-rent" required
-                className="w-full mt-1 h-12 px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none" />
+                className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-4 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none`} />
             </div>
             <div>
               <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Valuta</label>
               <select value={data.currency} onChange={(e) => setData({ ...data, currency: e.target.value })}
                 data-testid="apt-currency"
-                className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
+                className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white`}>
                 <option value="SRD">SRD</option>
                 <option value="USD">USD</option>
                 <option value="EUR">EUR</option>
@@ -2296,7 +2195,7 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
             <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Locatie</label>
             <select value={data.location_id || ''} onChange={(e) => setData({ ...data, location_id: e.target.value })}
               data-testid="apt-location"
-              className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
+              className={`w-full mt-1 ${popup ? 'h-10' : 'h-12'} px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white`}>
               <option value="">— Geen locatie —</option>
               {locations.map((loc) => (
                 <option key={loc.id} value={loc.id}>{loc.name}{loc.address ? ` · ${loc.address}` : ''}</option>
@@ -2306,10 +2205,6 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
               <p className="text-[11px] text-slate-400 mt-1">Maak eerst locaties aan in de tab "Locaties" om appartementen te groeperen.</p>
             )}
           </div>
-          {initial?.id && (
-            <NfcCardField apartmentId={initial.id}
-              currentValue={initial.nfc_card_id || ''} />
-          )}
           <PhotoUpload
             value={data.photo_url}
             onChange={(url) => setData({ ...data, photo_url: url })}
@@ -2318,11 +2213,11 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
           />
         </div>
       </KeyboardSafeModal.Body>
-      <KeyboardSafeModal.Footer className="flex gap-3">
-        <button onClick={onCancel} className="flex-1 h-12 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Annuleren</button>
+      <KeyboardSafeModal.Footer compact={popup} className="flex gap-3">
+        <button onClick={onCancel} className={`flex-1 ${popup ? 'h-10' : 'h-12'} rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold`}>Annuleren</button>
         <button onClick={save} disabled={loading || !data.number || !data.rent_amount}
           data-testid="apt-save"
-          className="flex-1 h-12 rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+          className={`flex-1 ${popup ? 'h-10' : 'h-12'} rounded-xl bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50`}>
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
           Opslaan
         </button>
@@ -2337,7 +2232,9 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
 // =====================================================================
 
 
-export function Apartments({ embedded = false, desktopPopup = false }) {
+export function Apartments({
+  embedded = false, desktopPopup = false, focusEntity, onFocusEntityConsumed, editOnly = false, onEditOnlyClose,
+}) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   // SWR cache — bij tabwissel data instant uit cache, revalidate in bg.
   const { data: itemsRaw, error: apartmentsError, mutate: refetchApts, isLoading: loadingA } = useApiSWR('/apartments');
@@ -2345,7 +2242,10 @@ export function Apartments({ embedded = false, desktopPopup = false }) {
   const items = itemsRaw || [];
   const tenants = tenantsRaw || [];
   const loaded = !loadingA && !loadingT;
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(() => (
+    focusEntity?.type === 'apartment-edit' && focusEntity.record?.id === focusEntity.id
+      ? focusEntity.record : null
+  ));
   const [creating, setCreating] = useState(false);
   const [assignFor, setAssignFor] = useState(null);
   const [plateFor, setPlateFor] = useState(null);
@@ -2381,6 +2281,28 @@ export function Apartments({ embedded = false, desktopPopup = false }) {
     window.addEventListener('kiosk-apt-new', onNew);
     return () => { window.removeEventListener('focus-entity', handler); window.removeEventListener('kiosk-apt-new', onNew); };
   }, []);
+  useEffect(() => {
+    if (focusEntity?.type !== 'apartment' || !focusEntity.id) return;
+    setDetailId(focusEntity.id);
+    onFocusEntityConsumed?.();
+  }, [focusEntity, onFocusEntityConsumed]);
+  useEffect(() => {
+    if (focusEntity?.type !== 'apartment-edit' || !focusEntity.id || !loaded) return;
+    if (focusEntity.record?.id === focusEntity.id) {
+      setDetailId(null);
+      setEditing(focusEntity.record);
+      onFocusEntityConsumed?.();
+      return;
+    }
+    const apartment = items.find((item) => item.id === focusEntity.id);
+    if (apartment) {
+      setDetailId(null);
+      setEditing(apartment);
+    } else {
+      setDetailId(focusEntity.id);
+    }
+    onFocusEntityConsumed?.();
+  }, [focusEntity, items, loaded, onFocusEntityConsumed]);
 
   const del = async (id) => {
     if (!(await askConfirm('Appartement verwijderen?'))) return;
@@ -2404,8 +2326,15 @@ export function Apartments({ embedded = false, desktopPopup = false }) {
   const sharedModals = (
     <>
       {(creating || editing) && (
-        <ApartmentForm initial={editing} kioskUi={embedded} popup={desktopKiosk && creating && !editing} onCancel={() => { setEditing(null); setCreating(false); }}
-          onSaved={() => { setEditing(null); setCreating(false); load(); }} />
+      <ApartmentForm initial={editing} kioskUi={embedded} popup={desktopKiosk}
+        onCancel={() => {
+          if (editOnly) onEditOnlyClose?.();
+          else { setEditing(null); setCreating(false); }
+        }}
+        onSaved={() => {
+          if (editOnly) onEditOnlyClose?.();
+          else { setEditing(null); setCreating(false); load(); }
+        }} />
       )}
       {assignFor && (
         <div className="fixed inset-0 z-50 bg-white/30 backdrop-blur-md flex items-center justify-center p-4">
@@ -2437,19 +2366,44 @@ export function Apartments({ embedded = false, desktopPopup = false }) {
     </>
   );
 
+  if (editOnly) {
+    if (editing) return sharedModals;
+    if (!loaded) return <div role="status" className="fixed inset-0 z-[120] flex items-center justify-center bg-white">
+      <Loader2 className="mr-2 h-6 w-6 animate-spin text-[#FF5C00]" /> Appartement laden…
+    </div>;
+    return <div role="alert" className="fixed inset-0 z-[120] flex flex-col items-center justify-center gap-4 bg-white p-6 text-center">
+      <p className="font-semibold text-red-700">{apartmentsError
+        ? formatError(apartmentsError, 'Appartementen laden mislukt.')
+        : 'Appartement niet gevonden.'}</p>
+      <button type="button" onClick={onEditOnlyClose}
+        className="min-h-11 rounded-xl bg-slate-100 px-4 font-bold text-slate-700">Sluiten</button>
+    </div>;
+  }
+
   // ==================== DETAIL PAGINA ====================
   // Wanneer een appartement is aangeklikt tonen we een aparte "pagina"
   // met alle info en acties. Terug-knop bovenaan zoals bij Betalingsregelingen.
   if (detailId) {
     const a = items.find((x) => x.id === detailId);
     if (!a) {
-      // Kan gebeuren als het appartement inmiddels verwijderd is.
-      setDetailId(null);
-      return null;
+      if (!loaded) return <ListSkeleton rows={3} testid="apt-detail-skeleton" />;
+      return (
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4" data-testid="apt-detail-not-found">
+          <p role="alert" className="font-semibold text-red-700">
+            {apartmentsError
+              ? formatError(apartmentsError, 'Appartementen laden mislukt.')
+              : 'Appartement niet gevonden.'}
+          </p>
+          <button type="button" onClick={() => setDetailId(null)}
+            className="min-h-11 rounded-xl bg-slate-100 px-4 font-bold text-slate-700">
+            Terug naar appartementen
+          </button>
+        </div>
+      );
     }
     return (
       <>
-        <ApartmentDetail apt={a}
+        <ApartmentDetail apt={a} tenant={tenants.find((item) => String(item.id) === String(a.tenant_id))}
           onBack={() => setDetailId(null)}
           onEdit={() => setEditing(a)}
           onAssign={() => setAssignFor(a)}
@@ -2732,10 +2686,11 @@ function ApartmentRow({ a, onOpen, forceFx = false }) {
 // =====================================================================
 // ApartmentDetail — volledige info + acties. Terug-knop zoals PlanDetail.
 // =====================================================================
-function ApartmentDetail({ apt, onBack, onEdit, onAssign, onRemoveTenant, onPlate, onDelete }) {
+function ApartmentDetail({ apt, tenant, onBack, onEdit, onAssign, onRemoveTenant, onPlate, onDelete }) {
   const a = apt;
   const occupied = a.status === 'occupied';
   const fx = useContext(KioskFxCtx);
+  const [showFinance, setShowFinance] = useState(false);
   if (fx) {
     return (
       <div className="space-y-3 pb-16" data-testid="apt-detail-page">
@@ -2790,6 +2745,15 @@ function ApartmentDetail({ apt, onBack, onEdit, onAssign, onRemoveTenant, onPlat
             <>
               <FxRow title={a.tenant_name} sub={a.tenant_phone || a.tenant_email || 'Geen contact'}
                 tenantId={a.tenant_id} status="Huurder" tone="slate" />
+              {tenant && <button type="button" onClick={() => setShowFinance((open) => !open)} data-testid="apt-detail-open-tenant"
+                className="h-10 w-full rounded-2xl bg-orange-50 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">
+                {showFinance ? 'Financieel dossier sluiten' : 'Financieel dossier openen'}
+              </button>}
+              {showFinance && tenant && (
+                <div className="rounded-2xl border border-orange-100 bg-white p-3" data-testid="apt-detail-finances-panel">
+                  <TenantFinanceOverview tenant={tenant} />
+                </div>
+              )}
               <button onClick={onRemoveTenant} data-testid="apt-detail-remove-tenant"
                 className="h-10 w-full rounded-2xl bg-red-50 text-sm font-bold text-red-600 hover:bg-red-100">
                 Loskoppelen
@@ -2878,19 +2842,30 @@ function ApartmentDetail({ apt, onBack, onEdit, onAssign, onRemoveTenant, onPlat
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
         <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-3">Huurder</p>
         {a.tenant_name ? (
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-orange-50 text-[#FF5C00] flex items-center justify-center shrink-0 font-black">
-              {(a.tenant_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()}
+          <>
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-orange-50 text-[#FF5C00] flex items-center justify-center shrink-0 font-black">
+                {(a.tenant_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-black text-slate-900 truncate">{a.tenant_name}</p>
+                <p className="text-xs text-slate-500 truncate">{a.tenant_phone || a.tenant_email || 'Geen contact'}</p>
+              </div>
+              <button onClick={onRemoveTenant} data-testid="apt-detail-remove-tenant"
+                className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs">
+                Loskoppelen
+              </button>
+              {tenant && <button type="button" onClick={() => setShowFinance((open) => !open)} data-testid="apt-detail-open-tenant"
+                className="h-9 px-3 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-xs">
+                {showFinance ? 'Financiën sluiten' : 'Financiën'}
+              </button>}
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="font-black text-slate-900 truncate">{a.tenant_name}</p>
-              <p className="text-xs text-slate-500 truncate">{a.tenant_phone || a.tenant_email || 'Geen contact'}</p>
-            </div>
-            <button onClick={onRemoveTenant} data-testid={`apt-detail-remove-tenant`}
-              className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs">
-              Loskoppelen
-            </button>
-          </div>
+            {showFinance && tenant && (
+              <div className="mt-4 rounded-2xl border border-orange-100 bg-white p-3" data-testid="apt-detail-finances-panel">
+                <TenantFinanceOverview tenant={tenant} />
+              </div>
+            )}
+          </>
         ) : (
           <button onClick={onAssign} data-testid="apt-detail-assign"
             className="w-full py-3 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-sm">
@@ -3624,7 +3599,10 @@ function TenantDepositCard({ tenant }) {
   );
 }
 
-export function Tenants({ embedded = false, kioskLayout = false, onBack, desktopPopup = false }) {
+export function Tenants({
+  embedded = false, kioskLayout = false, onBack, desktopPopup = false, focusEntity,
+  onFocusEntityConsumed, editOnly = false, onEditOnlyClose,
+}) {
   // SWR cache — bij tabwissel wordt de vorige data direct getoond en
   // achtergrond-revalidate hoeven we niet af te wachten.
   const [q, setQ] = useState('');
@@ -3665,10 +3643,14 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
     await Promise.all([refetchTenants(), refetchApts(), ...(desktopKiosk ? [refetchDesktop()] : [])]);
   }, [refetchTenants, refetchApts, desktopKiosk, refetchDesktop]);
 
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(() => (
+    focusEntity?.type === 'tenant-edit' && focusEntity.record?.id === focusEntity.id
+      ? focusEntity.record : null
+  ));
   const [creating, setCreating] = useState(false);
   const [pinFor, setPinFor] = useState(null);
   const [detailId, setDetailId] = useState(null);  // huurder in detail-view
+  const [detailTenantError, setDetailTenantError] = useState('');
   const [backfilling, setBackfilling] = useState(false);
   // POLLING VERWIJDERD (per user verzoek 2026-02-28): SWR cache + SSE
   // dekken alle huurder-updates. Vroeger stond hier een 45s useAutoRefresh.
@@ -3685,15 +3667,48 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
     window.addEventListener('kiosk-tenant-new', onNew);
     return () => { window.removeEventListener('focus-entity', handler); window.removeEventListener('kiosk-tenant-new', onNew); };
   }, []);
+  useEffect(() => {
+    if (focusEntity?.type === 'tenant-archive') {
+      setFilter('archived');
+      onFocusEntityConsumed?.();
+      return;
+    }
+    if (!['tenant', 'tenant-edit'].includes(focusEntity?.type) || !focusEntity.id) return;
+    if (focusEntity.type === 'tenant-edit' && focusEntity.record?.id === focusEntity.id) return;
+    setDetailId(focusEntity.id);
+    if (focusEntity.type === 'tenant') onFocusEntityConsumed?.();
+  }, [focusEntity, onFocusEntityConsumed]);
   // Huurder niet in de geladen pagina's (bv. via zoekbalk) → los ophalen.
   const [detailTenant, setDetailTenant] = useState(null);
   const detailInList = !!detailId && items.some((x) => x.id === detailId);
   useEffect(() => {
     if (!detailId || detailInList || !loaded) return;
+    setDetailTenantError('');
     api.get('/tenants/paged', { params: { id: detailId } })
-      .then(({ data }) => { if (data.items?.[0]) setDetailTenant(data.items[0]); else setDetailId(null); })
-      .catch(() => setDetailId(null));
+      .then(({ data }) => {
+        if (data.items?.[0]) setDetailTenant(data.items[0]);
+        else {
+          setDetailTenantError('Huurder niet gevonden.');
+          setDetailId(null);
+        }
+      })
+      .catch((error) => {
+        setDetailTenantError(formatError(error, 'Huurder ophalen mislukt.'));
+        setDetailId(null);
+      });
   }, [detailId, detailInList, loaded]);
+  useEffect(() => {
+    if (!editOnly || focusEntity?.type !== 'tenant-edit' || !focusEntity.id) return;
+    if (focusEntity.record?.id === focusEntity.id) {
+      setEditing(focusEntity.record);
+      return;
+    }
+    const tenant = items.find((item) => item.id === focusEntity.id)
+      || (detailTenant?.id === focusEntity.id ? detailTenant : null);
+    if (!tenant) return;
+    setDetailId(null);
+    setEditing(tenant);
+  }, [editOnly, focusEntity, items, detailTenant]);
   const [confirmDel, setConfirmDel] = useState(null);
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -3807,6 +3822,26 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
       <LoadMoreSentinel active={paged.hasMore || paged.loadingMore} onVisible={paged.loadMore} testid="tenants-load-more" />
     </div>
   );
+
+  if (editOnly) {
+    return editing ? (
+      <TenantForm initial={editing} apartments={apts} popup={desktopKiosk}
+        onCancel={onEditOnlyClose} onSaved={onEditOnlyClose} />
+    ) : detailTenantError ? (
+      <div role="alert" className="mx-auto max-w-md rounded-xl bg-red-50 p-4 text-sm text-red-700">
+        <p>{detailTenantError}</p>
+        <button type="button" onClick={() => {
+          setDetailTenantError('');
+          setDetailId(focusEntity.id);
+        }} className="mt-2 min-h-11 font-bold">Opnieuw proberen</button>
+      </div>
+    ) : (
+      <div role="status" className="flex min-h-40 items-center justify-center text-sm font-semibold text-slate-500"
+        data-testid="tenant-edit-loading">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#FF5C00]" /> Huurder laden…
+      </div>
+    );
+  }
 
   if (kioskLayout) {
     if (detailId) {
@@ -3971,7 +4006,8 @@ export function Tenants({ embedded = false, kioskLayout = false, onBack, desktop
           onEdit={() => setEditing(t)}
           onPin={() => setPinFor(t)}
           onDelete={() => del(t.id)}
-          onReload={load} />
+          onReload={load}
+          />
         {sharedModals}
       </>
     );
@@ -4325,10 +4361,173 @@ function AvatarCropModal({ src, tenantId, onClose, onSaved }) {
 // - Persoonsgegevens (geboortedatum, ID-nummer) inzichtelijk
 // - Actie-grid: Bewerk / Portal PIN / Verwijder
 // =====================================================================
-function TenantDetail({ tenant: t, onBack, onEdit, onPin, onDelete, onReload, kioskMode = false }) {
+function TenantFinanceOverview({ tenant }) {
+  const [records, setRecords] = useState({ invoices: [], payments: [], plans: [], deposits: [] });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState('');
+  const [businessSection, setBusinessSection] = useState('');
+  const [showUtilities, setShowUtilities] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [invoiceResult, paymentResult, planResult, depositResult] = await Promise.all([
+        api.get('/invoices/grouped', { params: { tenant_id: tenant.id, tab: 'all', limit: 1 } }),
+        api.get('/payments', { params: { tenant_id: tenant.id, status: 'all', limit: 100 } }),
+        api.get('/payment-plans', { params: { tenant_id: tenant.id, status: 'all' } }),
+        api.get('/deposits', { params: { tenant_id: tenant.id } }),
+      ]);
+      const invoices = invoiceResult.data?.invoices;
+      if (!Array.isArray(invoices) || !Array.isArray(paymentResult.data)
+        || !Array.isArray(planResult.data) || !Array.isArray(depositResult.data)) {
+        throw new Error('Ongeldig antwoord van de server.');
+      }
+      setRecords({
+        invoices: invoices.filter((item) => item.tenant_id === tenant.id),
+        payments: paymentResult.data.filter((item) => item.tenant_id === tenant.id),
+        plans: planResult.data.filter((item) => item.tenant_id === tenant.id),
+        deposits: depositResult.data.filter((item) => item.tenant_id === tenant.id),
+      });
+    } catch (loadError) {
+      setRecords({ invoices: [], payments: [], plans: [], deposits: [] });
+      setError(formatError(loadError, 'Financiële gegevens laden mislukt.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [tenant.id]);
+
+  useEffect(() => { load(); }, [load, attempt]);
+
+  const outstandingByCurrency = records.invoices.reduce((totals, item) => {
+    const currency = item.currency || tenant.currency || 'SRD';
+    const amount = Number(item.remaining_amount ?? Math.max(0, Number(item.amount || 0) - Number(item.paid_amount || 0)));
+    totals[currency] = (totals[currency] || 0) + amount;
+    return totals;
+  }, {});
+  const outstanding = Object.entries(outstandingByCurrency)
+    .map(([currency, amount]) => fmtMoney(amount, currency)).join(' · ') || fmtMoney(0, tenant.currency || 'SRD');
+  const saveAndClose = () => { setForm(''); setAttempt((value) => value + 1); };
+  const statusLabels = {
+    open: 'Openstaand', overdue: 'Achterstallig', paid: 'Betaald', partial: 'Gedeeltelijk',
+    pending_approval: 'Wacht op goedkeuring', approved: 'Goedgekeurd',
+    active: 'Actief', completed: 'Voltooid', cancelled: 'Geannuleerd',
+    held: 'Ontvangen', refunded: 'Terugbetaald',
+  };
+  const sections = [
+    { id: 'invoices', title: 'Facturen', items: records.invoices, amount: (item) => item.remaining_amount ?? item.amount,
+      label: (item) => item.invoice_number || item.description || 'Factuur' },
+    { id: 'payments', title: 'Betalingen', items: records.payments, amount: (item) => item.amount,
+      label: (item) => `${item.category || 'Betaling'}${item.paid_at ? ` · ${item.paid_at.slice(0, 10)}` : ''}` },
+    { id: 'plans', title: 'Betalingsregelingen', items: records.plans, amount: (item) => item.remaining_amount,
+      label: (item) => `${item.installments?.length || 0} termijnen${item.next_due_date ? ` · volgende ${item.next_due_date}` : ''}` },
+    { id: 'deposits', title: 'Borg', items: records.deposits, amount: (item) => item.amount,
+      label: (item) => item.receipt_no ? `Ontvangst ${item.receipt_no}` : 'Borg' },
+  ];
+
+  return (
+    <div className="space-y-4" data-testid="tenant-financial-overview">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setForm('invoice')} data-testid="tenant-finance-new-invoice"
+          className="min-h-11 rounded-xl bg-[#FF5C00] px-4 text-sm font-bold text-white">Factuur maken</button>
+        <button type="button" onClick={() => setForm('payment')} data-testid="tenant-finance-new-payment"
+          className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white">Betaling registreren</button>
+        {(tenant.apartment_id || tenant.apartment_number) && <button type="button" onClick={() => setForm('plan')} data-testid="tenant-finance-new-plan"
+          className="min-h-11 rounded-xl bg-orange-50 px-4 text-sm font-bold text-[#FF5C00]">Regeling maken</button>}
+        <button type="button" onClick={() => setForm('deposit')} data-testid="tenant-finance-new-deposit"
+          className="min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700">Borg registreren</button>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-4">
+        <div className="rounded-xl bg-orange-50 p-3">
+          <p className="text-xs font-bold text-slate-500">Openstaand</p>
+          <p className="mt-1 font-black text-slate-900">{outstanding}</p>
+        </div>
+        {sections.slice(0, 3).map((section) => (
+          <div key={section.id} className="rounded-xl bg-slate-50 p-3">
+            <p className="text-xs font-bold text-slate-500">{section.title}</p>
+            <p className="mt-1 font-black text-slate-900">{section.items.length} records</p>
+          </div>
+        ))}
+      </div>
+      {error && <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+        <p>{error}</p>
+        <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-2 min-h-11 font-bold">Opnieuw proberen</button>
+      </div>}
+      {loading ? <p role="status" className="py-6 text-center text-sm text-slate-500">Financiële gegevens laden…</p> : (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {sections.map((section) => (
+            <section key={section.id} className="rounded-xl border border-slate-200 bg-white p-3" data-testid={`tenant-finance-${section.id}`}>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h3 className="font-black text-slate-900">{section.title}</h3>
+                <span className="text-xs font-bold text-slate-500">{section.items.length}</span>
+              </div>
+              {section.items.length === 0 ? <p className="py-3 text-sm text-slate-500">Geen gegevens gevonden.</p> : (
+                <div className="divide-y divide-slate-100">
+                  {section.items.slice(0, 8).map((item) => (
+                    <div key={item.id} className="flex items-start justify-between gap-3 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-800">{section.label(item)}</p>
+                        <p className="text-xs text-slate-500">{statusLabels[item.status] || item.status || 'Status onbekend'}</p>
+                      </div>
+                      <span className="shrink-0 text-sm font-black text-slate-900">
+                        {fmtMoney(section.amount(item), item.currency || tenant.currency || 'SRD')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {section.items.length > 8 && <p className="pt-2 text-xs text-slate-500">Toont 8 van {section.items.length} records.</p>}
+            </section>
+          ))}
+        </div>
+      )}
+      {form === 'invoice' && <TenantInvoiceForm tenants={[tenant]} initialTenantId={tenant.id} portalToBody
+        onCancel={() => setForm('')} onSaved={saveAndClose} />}
+      {form === 'payment' && <TenantPaymentForm tenants={[tenant]} initialTenantId={tenant.id} popup
+        onCancel={() => setForm('')} onSaved={saveAndClose} />}
+      {form === 'plan' && <TenantPaymentPlanForm initialTenantId={tenant.id} popup
+        onClose={() => setForm('')} onCreated={saveAndClose} />}
+      {form === 'deposit' && <TenantDepositForm tenants={[tenant]} initialTenantId={tenant.id} portalToBody
+        onCancel={() => setForm('')} onSaved={saveAndClose} />}
+      <section className="space-y-3" aria-label="Bedrijfsadministratie">
+        <h3 className="font-black text-slate-900">Overige financiële administratie</h3>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={businessSection === 'invoices'} onClick={() => setBusinessSection('invoices')}
+            data-testid="tenant-finance-all-invoices" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Facturen beheren</button>
+          <button type="button" aria-pressed={businessSection === 'payments'} onClick={() => setBusinessSection('payments')}
+            data-testid="tenant-finance-all-payments" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Betalingen beheren</button>
+          <button type="button" aria-expanded={businessSection === 'bank'} onClick={() => setBusinessSection((value) => value === 'bank' ? '' : 'bank')}
+            data-testid="tenant-finance-bank" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Bankreconciliatie</button>
+          <button type="button" aria-pressed={businessSection === 'plans'} onClick={() => setBusinessSection('plans')}
+            data-testid="tenant-finance-all-plans" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Regelingen beheren</button>
+          <button type="button" aria-pressed={businessSection === 'deposits'} onClick={() => setBusinessSection('deposits')}
+            data-testid="tenant-finance-all-deposits" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Borg beheren</button>
+          <button type="button" onClick={() => setShowUtilities(true)}
+            data-testid="tenant-finance-utilities" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Nutsrekeningen</button>
+          <button type="button" aria-expanded={businessSection === 'cash'} onClick={() => setBusinessSection((value) => value === 'cash' ? '' : 'cash')}
+            data-testid="tenant-finance-cash" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Kasgeld</button>
+        </div>
+        {businessSection === 'invoices' && <Invoices kiosk />}
+        {businessSection === 'payments' && <Payments embedded />}
+        {businessSection === 'bank' && <BankReconciliation embedded />}
+        {businessSection === 'plans' && <PaymentPlans embedded />}
+        {businessSection === 'deposits' && <Deposits embedded />}
+        {businessSection === 'cash' && <Kasgeld />}
+        {showUtilities && <KioskUtilityOrders Shell={AdminUtilityModalShell} onClose={() => setShowUtilities(false)} />}
+      </section>
+    </div>
+  );
+}
+
+function TenantDetail({
+  tenant: t, onBack, onEdit, onPin, onDelete, onReload, kioskMode = false,
+}) {
   const [uploading, setUploading] = useState(false);
   const [avatarGenerating, setAvatarGenerating] = useState(false);
   const [avatarError, setAvatarError] = useState('');
+  const [financeOpen, setFinanceOpen] = useState(false);
   const [preview, setPreview] = useState(false);   // full-screen preview van ID-kaart
   const [sigOpen, setSigOpen] = useState(false);   // Digitale handtekening modal
   const [cropOpen, setCropOpen] = useState(false); // Manuele crop-tool voor pasfoto
@@ -4346,6 +4545,7 @@ function TenantDetail({ tenant: t, onBack, onEdit, onPin, onDelete, onReload, ki
     : '';
   const detailTabs = [
     { id: 'overzicht', label: 'Overzicht' },
+    { id: 'finances', label: 'Financiën' },
     { id: 'documenten', label: 'Documenten & foto' },
     { id: 'toegang', label: 'Borg & toegang' },
   ];
@@ -4438,6 +4638,10 @@ function TenantDetail({ tenant: t, onBack, onEdit, onPin, onDelete, onReload, ki
               className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700 hover:bg-slate-200">
               <Pencil className="h-4 w-4" /> Bewerk
             </button>
+            <button type="button" onClick={() => setDetailTab('finances')} data-testid="tenant-detail-finances"
+              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">
+              <Receipt className="h-4 w-4" /> Financiën
+            </button>
             <button onClick={onPin} data-testid="tenant-detail-pin"
               className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">
               <KeySquare className="h-4 w-4" /> Portal PIN
@@ -4487,6 +4691,11 @@ function TenantDetail({ tenant: t, onBack, onEdit, onPin, onDelete, onReload, ki
               <TenantNfcCard tenant={t} onReload={onReload} />
             </div>
           </div>
+        )}
+        {detailTab === 'finances' && (
+          <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm" data-testid="tenant-detail-finances-panel">
+            <TenantFinanceOverview tenant={t} />
+          </section>
         )}
 
         {detailTab === 'documenten' && (
@@ -4586,6 +4795,16 @@ function TenantDetail({ tenant: t, onBack, onEdit, onPin, onDelete, onReload, ki
               <X className="h-5 w-5" />
             </button>
           </div>
+        )}
+        {financeOpen && (
+          <section className="rounded-2xl border border-orange-100 bg-white p-4 shadow-sm" data-testid="tenant-detail-finances-panel">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-lg font-black text-slate-900">Financiën · {t.name}</h2>
+              <button type="button" onClick={() => setFinanceOpen(false)}
+                className="min-h-10 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Sluiten</button>
+            </div>
+            <TenantFinanceOverview tenant={t} />
+          </section>
         )}
       </div>
     );
@@ -4732,10 +4951,14 @@ function TenantDetail({ tenant: t, onBack, onEdit, onPin, onDelete, onReload, ki
       {/* Acties */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
         <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-3">Acties</p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
           <button onClick={onEdit} data-testid="tenant-detail-edit"
             className="h-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center gap-1.5">
             <Pencil className="w-3.5 h-3.5" /> Bewerk
+          </button>
+          <button type="button" onClick={() => setFinanceOpen((open) => !open)} data-testid="tenant-detail-finances"
+            className="h-11 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-sm flex items-center justify-center gap-1.5">
+            <Receipt className="w-3.5 h-3.5" /> Financiën
           </button>
           <button onClick={onPin} data-testid="tenant-detail-pin"
             className="h-11 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-sm flex items-center justify-center gap-1.5">
@@ -4763,7 +4986,6 @@ function TenantDetail({ tenant: t, onBack, onEdit, onPin, onDelete, onReload, ki
           </button>
         </div>
       )}
-
     </div>
   );
 }
@@ -5285,6 +5507,87 @@ function SaasConsoleDesktopTopbar({
   );
 }
 
+function AdminUtilityModalShell({ title, subtitle, Icon, testId, onClose, children, footer, footerClassName }) {
+  return (
+    <KeyboardSafeModal onClose={onClose} testId={testId} maxWidthClass="sm:max-w-6xl">
+      <KeyboardSafeModal.Header>
+        <div className="flex items-center gap-3">
+          {Icon && <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#FF5C00]">
+            <Icon className="h-5 w-5" />
+          </span>}
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-black text-slate-900">{title}</h2>
+            {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Sluiten"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </KeyboardSafeModal.Header>
+      <KeyboardSafeModal.Body>{children}</KeyboardSafeModal.Body>
+      {footer && <KeyboardSafeModal.Footer className={footerClassName}>{footer}</KeyboardSafeModal.Footer>}
+    </KeyboardSafeModal>
+  );
+}
+
+export function PropertyManagementHub() {
+  const { user } = useAuth();
+  const [view, setView] = useState(() => window.location.pathname.endsWith('/apartments') ? 'apartments' : 'tenants');
+  const [focusEntity, setFocusEntity] = useState(null);
+  const showApartments = user?.role !== 'boekhouder';
+  const onFocusEntityConsumed = useCallback(() => setFocusEntity(null), []);
+
+  useEffect(() => {
+    const handler = (event) => {
+      const entity = event.detail || {};
+      if (!['tenant', 'apartment'].includes(entity.type) || !entity.id) return;
+      setView(entity.type === 'apartment' && showApartments ? 'apartments' : 'tenants');
+      setFocusEntity(entity);
+    };
+    const onNavigate = (event) => {
+      if (event.detail === 'tenants') setView('tenants');
+      if (event.detail === 'apartments' && showApartments) setView('apartments');
+    };
+    window.addEventListener('focus-entity', handler);
+    window.addEventListener('go-tab', onNavigate);
+    return () => {
+      window.removeEventListener('focus-entity', handler);
+      window.removeEventListener('go-tab', onNavigate);
+    };
+  }, [showApartments]);
+
+  return (
+    <section className="space-y-4" data-testid="property-management-hub">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900">Huurders & appartementen</h1>
+          <p className="mt-1 text-sm text-slate-500">Beheer bewoners, woningen en hun financiële dossier vanuit één plek.</p>
+        </div>
+        <div className="flex gap-2" role="tablist" aria-label="Beheer overzicht">
+          <button type="button" role="tab" aria-selected={view === 'tenants'} data-testid="portfolio-tab-tenants"
+            onClick={() => { setView('tenants'); setFocusEntity(null); }}
+            className={`min-h-11 rounded-xl px-4 text-sm font-bold ${view === 'tenants' ? 'bg-[#FF5C00] text-white' : 'bg-white text-slate-700 shadow-sm'}`}>
+            Huurders
+          </button>
+          {showApartments && <button type="button" role="tab" aria-selected={view === 'apartments'} data-testid="portfolio-tab-apartments"
+            onClick={() => { setView('apartments'); setFocusEntity(null); }}
+            className={`min-h-11 rounded-xl px-4 text-sm font-bold ${view === 'apartments' ? 'bg-[#FF5C00] text-white' : 'bg-white text-slate-700 shadow-sm'}`}>
+            Appartementen
+          </button>}
+        </div>
+      </header>
+      {view === 'apartments' && showApartments ? (
+        <Apartments embedded focusEntity={focusEntity} onFocusEntityConsumed={onFocusEntityConsumed}
+          />
+      ) : (
+        <Tenants embedded focusEntity={focusEntity} onFocusEntityConsumed={onFocusEntityConsumed}
+          />
+      )}
+    </section>
+  );
+}
+
 export default function AdminDashboard() {
   useHidePwaSplash();
   const { user, logout, activeCompany, activeCompanyId, setActiveCompany, refresh: refreshAuth } = useAuth();
@@ -5376,6 +5679,7 @@ export default function AdminDashboard() {
     const adminIdx = seg.indexOf('admin');
     const wanted = adminIdx >= 0 && seg[adminIdx + 1] ? seg[adminIdx + 1] : null;
     if (wanted && tabs.find((t) => t.id === wanted)) return wanted;
+    if (['apartments', 'tenants'].includes(wanted) && tabs.some((t) => t.id === 'portfolio')) return 'portfolio';
     if (user?.role === 'superadmin') return 'saas_overview';
     // Fallback: mobile → invoices (facturen als landingpagina op verzoek
     // gebruiker feb 2026), anders overview.
@@ -5629,19 +5933,20 @@ export default function AdminDashboard() {
           <KeepAliveTab active={tab === 'landing_editor'} tabId="landing_editor" currentTab={tab}><LandingEditor /></KeepAliveTab>
           <KeepAliveTab active={tab === 'overview'} tabId="overview" currentTab={tab}><Overview /></KeepAliveTab>
           <KeepAliveTab active={tab === 'locations'} tabId="locations" currentTab={tab}><Locations /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'apartments'} tabId="apartments" currentTab={tab}><Apartments /></KeepAliveTab>
+          <KeepAliveTab active={tab === 'portfolio'} tabId="portfolio" currentTab={tab}><PropertyManagementHub /></KeepAliveTab>
           <KeepAliveTab active={tab === 'tenants'} tabId="tenants" currentTab={tab}><Tenants /></KeepAliveTab>
           <KeepAliveTab active={tab === 'contracts'} tabId="contracts" currentTab={tab}><Contracts /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'payments'} tabId="payments" currentTab={tab}><Payments /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'invoices'} tabId="invoices" currentTab={tab}><Invoices /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'payment_plans'} tabId="payment_plans" currentTab={tab}><PaymentPlans /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'deposits'} tabId="deposits" currentTab={tab}><Deposits /></KeepAliveTab>
+          {user?.role === 'boekhouder' && <>
+            <KeepAliveTab active={tab === 'payments'} tabId="payments" currentTab={tab}><Payments /></KeepAliveTab>
+            <KeepAliveTab active={tab === 'invoices'} tabId="invoices" currentTab={tab}><Invoices /></KeepAliveTab>
+            <KeepAliveTab active={tab === 'payment_plans'} tabId="payment_plans" currentTab={tab}><PaymentPlans /></KeepAliveTab>
+            <KeepAliveTab active={tab === 'deposits'} tabId="deposits" currentTab={tab}><Deposits /></KeepAliveTab>
+            <KeepAliveTab active={tab === 'kasgeld'} tabId="kasgeld" currentTab={tab}><Kasgeld /></KeepAliveTab>
+          </>}
           <KeepAliveTab active={tab === 'maintenance'} tabId="maintenance" currentTab={tab}><Maintenance /></KeepAliveTab>
           {activeCompany?.limits?.allow_power === true
             && <KeepAliveTab active={tab === 'power'} tabId="power" currentTab={tab}><PowerAdmin /></KeepAliveTab>}
-          <KeepAliveTab active={tab === 'kasgeld'} tabId="kasgeld" currentTab={tab}><Kasgeld /></KeepAliveTab>
           <KeepAliveTab active={tab === 'employees'} tabId="employees" currentTab={tab}><Employees /></KeepAliveTab>
-          <KeepAliveTab active={tab === 'notifications'} tabId="notifications" currentTab={tab}><Notifications active={tab === 'notifications'} /></KeepAliveTab>
           <KeepAliveTab active={tab === 'instellingen'} tabId="instellingen" currentTab={tab}><InstellingenHub visible={tab === 'instellingen'} /></KeepAliveTab>
           </Suspense>
           </div>

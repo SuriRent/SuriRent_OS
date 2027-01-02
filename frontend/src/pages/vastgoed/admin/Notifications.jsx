@@ -10,7 +10,6 @@ import { useAutoRefresh } from '../../../lib/auto-refresh';
 import { AndroidAppMeldingen } from '../../../components/AndroidAppMeldingen';
 import { ApprovalSignatureCard } from '../../../components/ApprovalSignatureCard';
 import KioskEmployeePush from '../../../components/KioskEmployeePush';
-import NotificationHistory from './NotificationHistory';
 import SwitchControl from '../../../components/SwitchControl';
 
 function urlBase64ToUint8Array(base64String) {
@@ -118,9 +117,9 @@ function BillReminders({ embedded = false, kiosk = false }) {
   );
 }
 
-export default function Notifications({ embedded = false, active = true, kiosk = false }) {
+export default function Notifications({ embedded = false, kiosk = false }) {
   const isStaff = localStorage.getItem('kiosk_staff') === '1';
-  const content = isStaff ? <KioskEmployeePush embedded kiosk={kiosk} /> : <AdminNotifications embedded={embedded} active={active} kiosk={kiosk} />;
+  const content = isStaff ? <KioskEmployeePush embedded kiosk={kiosk} /> : <AdminNotifications embedded={embedded} kiosk={kiosk} />;
   if (!kiosk) return content;
   return (
     <div className="space-y-4" data-testid="notifications-kiosk-page">
@@ -138,7 +137,7 @@ export default function Notifications({ embedded = false, active = true, kiosk =
   );
 }
 
-function AdminNotifications({ embedded = false, active = true, kiosk = false }) {
+function AdminNotifications({ embedded = false, kiosk = false }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const { clearBadge } = useBadge();
   const desktopPush = window.surirentDesktop?.push;
@@ -424,8 +423,6 @@ function AdminNotifications({ embedded = false, active = true, kiosk = false }) 
         <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Notificaties & Beveiliging</h1>
         <p className="text-sm text-slate-500 mt-1">Push notificaties, geluiden en gekoppelde apparaten</p>
       </div>
-
-      <NotificationHistory embedded={embedded} active={active} kiosk={kiosk} />
 
       <div className={embedded ? 'hidden' : 'grid sm:grid-cols-2 gap-4 mb-6'}>
         <div className="bg-white border border-orange-100 rounded-2xl p-5">

@@ -444,11 +444,11 @@ function PlanRow({ plan, onClick }) {
 // =====================================================================
 // Create plan — bottom sheet: kies huurder, totaal, # termijnen, freq
 // =====================================================================
-function CreatePlanSheet({ onClose, onCreated, popup = false }) {
+export function CreatePlanSheet({ onClose, onCreated, initialTenantId = '', popup = false }) {
   const hosted = !!useContext(ModalHostContext) && !popup;
   useEffect(() => { playSwoosh(); }, []);
   const [tenants, setTenants] = useState([]);
-  const [tenantId, setTenantId] = useState('');
+  const [tenantId, setTenantId] = useState(initialTenantId);
   const [openInvoices, setOpenInvoices] = useState([]);
   const [selectedInvIds, setSelectedInvIds] = useState(new Set());
   const [currency, setCurrency] = useState('SRD');
