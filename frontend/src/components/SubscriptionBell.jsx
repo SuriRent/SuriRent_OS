@@ -237,7 +237,6 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const isLifetimePlan = ['lifetime', 'once'].includes(String(me?.plan?.interval || '').toLowerCase())
     || String(me?.plan_id || '').toLowerCase() === 'lifetime'
     || planName.startsWith('lifetime');
-  if (checkoutInPopup && isLifetimePlan) return null;
   const showCrown = checkoutInPopup && Boolean(me);
   const TriggerIcon = showCrown ? Crown : Bell;
   const closePanel = useCallback(() => {
@@ -299,6 +298,8 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
     navigate(`/saas/bank-checkout/${inv.id}?back=${encodeURIComponent(backPath || subPath)}`);
   };
   const goSub = () => { setOpen(false); if (onOpenSub) onOpenSub(); else navigate(subPath); };
+
+  if (checkoutInPopup && isLifetimePlan) return null;
 
   return (
     <div className="relative" ref={triggerRef} data-testid="subscription-bell-wrapper">
