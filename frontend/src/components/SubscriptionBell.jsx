@@ -234,10 +234,11 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
   const overdueAlert = alerts.find((alert) => alert.id === 'past-due');
   const planName = String(me?.plan?.name || '').trim().toLowerCase();
-  const isLifetimePlan = String(me?.plan?.interval || '').toLowerCase() === 'lifetime'
+  const isLifetimePlan = ['lifetime', 'once'].includes(String(me?.plan?.interval || '').toLowerCase())
     || String(me?.plan_id || '').toLowerCase() === 'lifetime'
     || planName.startsWith('lifetime');
-  const showCrown = checkoutInPopup && Boolean(me) && !isLifetimePlan;
+  if (checkoutInPopup && isLifetimePlan) return null;
+  const showCrown = checkoutInPopup && Boolean(me);
   const TriggerIcon = showCrown ? Crown : Bell;
   const closePanel = useCallback(() => {
     setOpen(false);

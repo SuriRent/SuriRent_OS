@@ -228,8 +228,9 @@ test('kiosk shows the pending target without presenting it as active and totals 
 
 test.each([
   ['interval', { plan_id: 'custom-lifetime', plan: { name: 'Lifetime', interval: 'lifetime' } }],
+  ['eenmalig interval', { plan_id: 'custom-once', plan: { name: 'Eenmalig', interval: 'once' } }],
   ['pakketnaam', { plan_id: 'lifetime', plan: { name: 'Lifetime' } }],
-])('kiosk toont geen kroon voor een Lifetime-pakket op basis van %s', async (_match, currentPlan) => {
+])('kiosk verbergt de volledige abonnementsknop bij Lifetime op basis van %s', async (_match, currentPlan) => {
   const get = api.get.getMockImplementation();
   api.get.mockImplementation((path) => {
     if (path === '/billing/me') return Promise.resolve({ data: {
@@ -240,12 +241,8 @@ test.each([
   });
   const { cleanup } = await setup();
   try {
-    const trigger = find('subscription-bell-btn');
-    expect(trigger.querySelector('.lucide-bell')).not.toBeNull();
-    expect(trigger.querySelector('.lucide-crown')).toBeNull();
-    await click(trigger);
-    expect(find('subscription-current-plan').textContent).toContain('Lifetime');
-    expect(find('subscription-panel').querySelector('.lucide-crown')).toBeNull();
+    expect(find('subscription-bell-wrapper')).toBeNull();
+    expect(find('subscription-bell-btn')).toBeNull();
   } finally { await cleanup(); }
 });
 
