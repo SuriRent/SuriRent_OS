@@ -62,6 +62,8 @@ test('financiën in het dossier tonen alleen de gekozen huurder', async () => {
   expect(host.textContent).not.toContain('Andere betaling');
   expect(host.querySelector(selector('tenant-dossier-finance-item-plans-r1'))).not.toBeNull();
   expect(host.querySelector(selector('tenant-dossier-finance-item-deposits-d1'))).not.toBeNull();
+  expect(host.querySelector(selector('tenant-dossier-finance-summary-outstanding')).textContent).toContain('60,00');
+  expect(host.querySelector(selector('tenant-dossier-panel-finance'))).not.toBeNull();
   expect(host.textContent).not.toContain('d2');
   await act(async () => host.querySelector(selector('tenant-dossier-tab-contracts')).click());
   expect(get).toHaveBeenCalledWith('/contracts', { params: { tenant_id: tenant.id } });
@@ -75,7 +77,7 @@ test('beperkt contracttoegang en toont laadfouten met herstelmogelijkheid', asyn
   expect(host.querySelector(selector('tenant-dossier-tab-contracts'))).toBeNull();
   expect(host.querySelector('[role="alert"]').textContent).toContain('Netwerkfout');
   await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Opnieuw proberen').click());
-  expect(host.textContent).toContain('Geen gegevens gevonden.');
+  expect(host.textContent).toContain('Geen facturen voor deze huurder.');
 });
 
 test('waarschuwt bij mogelijk afgekapt contractoverzicht van oudere backend', async () => {
