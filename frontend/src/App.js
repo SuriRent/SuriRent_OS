@@ -59,6 +59,7 @@ const AdminDashboard = lazyWithRetry(() => import('./pages/vastgoed/AdminDashboa
 const KioskLayout = lazyWithRetry(() => import('./pages/vastgoed/KioskLayout'));
 const CustomerDisplay = lazyWithRetry(() => import('./pages/vastgoed/CustomerDisplay'));
 const LauncherKasgeld = lazyWithRetry(() => import('./pages/vastgoed/LauncherKasgeld'));
+const WebLauncher = lazyWithRetry(() => import('./pages/vastgoed/WebLauncher'));
 const TenantKioskLayout = lazyWithRetry(() => import('./pages/vastgoed/TenantKioskLayout'));
 const ContractSignPage = lazyWithRetry(() => import('./pages/vastgoed/ContractSignPage'));
 const KioskBankDetailsPage = lazyWithRetry(() => import('./pages/vastgoed/KioskBankDetailsPage'));
@@ -154,6 +155,8 @@ function BrandedRouteTree() {
         <Route path="" element={<LoginPage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="admin/*" element={<Protected><AdminRoute /></Protected>} />
+        <Route path="launcher" element={<Protected><WebLauncher /></Protected>} />
+        <Route path="launcher/kasgeld" element={<Protected><LauncherKasgeldRoute /></Protected>} />
         <Route path="saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
         <Route path="saas/checkout/:invoiceId" element={<Protected><SaaSCheckoutRoute /></Protected>} />
         <Route path="saas/uni5pay/:invoiceId" element={<Protected><SaaSUni5PayCheckout /></Protected>} />
@@ -455,6 +458,7 @@ function AppRoutes() {
       <Route path="/landing-preview" element={<TenantPublicLanding />} />
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
+      <Route path="/launcher" element={<Protected><WebLauncher /></Protected>} />
       <Route path="/launcher/kasgeld" element={<Protected><LauncherKasgeldRoute /></Protected>} />
       <Route path="/launcher/*" element={<Navigate to="/login" replace />} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
@@ -520,6 +524,7 @@ function HybridRoutes() {
       <Route path="/landing-preview" element={<TenantPublicLanding />} />
       <Route path="/site/:slug" element={<PublicLandingBySlug />} />
       <Route path="/admin/*" element={<Protected><AdminRoute /></Protected>} />
+      <Route path="/launcher" element={<Protected><WebLauncher /></Protected>} />
       <Route path="/launcher/kasgeld" element={<Protected><LauncherKasgeldRoute /></Protected>} />
       <Route path="/launcher/*" element={<Navigate to="/login" replace />} />
       <Route path="/saas/registration-payment/:invoiceId" element={<Protected><SaaSRegistrationPayment /></Protected>} />
