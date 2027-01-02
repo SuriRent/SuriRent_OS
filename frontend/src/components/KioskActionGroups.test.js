@@ -9,15 +9,20 @@ test('shows the tenant and apartment hub under Beheer and hides the separate fin
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
+    const onPick = jest.fn();
     const Harness = () => {
       const [selectedId, setSelectedId] = useState(null);
       return <KioskActionGroups
         tiles={[{ key: 'admin:facturen', label: 'Facturen', Icon: () => null }]}
         adminTiles={[{ key: 'admin:portfolio', label: 'Huurders & appartementen', Icon: () => null }]}
-        onPick={jest.fn()} selectedId={selectedId} onSelectCategory={setSelectedId} centralFinanceHub />;
+        onPick={onPick} selectedId={selectedId} onSelectCategory={setSelectedId} centralFinanceHub />;
     };
     await act(async () => root.render(<Harness />));
     expect(host.querySelector('[data-testid="kiosk-category-finance"]')).toBeNull();
+    const hubOverview = host.querySelector('[data-testid="kiosk-overview-admin-portfolio"]');
+    expect(hubOverview).not.toBeNull();
+    await act(async () => hubOverview.click());
+    expect(onPick).toHaveBeenCalledWith('admin:portfolio');
     const management = host.querySelector('[data-testid="kiosk-category-management"]');
     expect(management).not.toBeNull();
     await act(async () => management.click());
