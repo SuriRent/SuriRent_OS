@@ -75,6 +75,15 @@ test('a plain SMS reminder can still be selected explicitly', async () => {
   });
 });
 
+test('a dossier reminder cannot include a payment link', async () => {
+  await act(async () => root.render(<ReminderModal group={group} allowPaymentLink={false} onSent={jest.fn()} onClose={jest.fn()} />));
+  expect(host.querySelector('[data-testid="reminder-payment-link"]')).toBeNull();
+  await click('reminder-send');
+  expect(api.post).toHaveBeenCalledWith('/tenants/tenant-a/reminder', {
+    channel: 'sms', message: '', include_payment_link: false,
+  });
+});
+
 test('email keeps its request without the SMS payment flag', async () => {
   await setup('email');
   expect(host.querySelector('input')).toBeNull();

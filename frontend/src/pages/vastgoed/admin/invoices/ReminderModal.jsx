@@ -19,12 +19,12 @@ const TONES = [
 // =====================================================================
 // Reminder modal — SMS / E-mail betalingsherinnering
 // =====================================================================
-export default function ReminderModal({ group, initialChannel = 'sms', onClose, onSent }) {
+export default function ReminderModal({ group, initialChannel = 'sms', onClose, onSent, allowPaymentLink = true }) {
   const [channel, setChannel] = useState(initialChannel === 'email' ? 'email' : 'sms');
   const [tone, setTone] = useState('none');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [includePaymentLink, setIncludePaymentLink] = useState(true);
+  const [includePaymentLink, setIncludePaymentLink] = useState(allowPaymentLink);
   const [paymentCurrency, setPaymentCurrency] = useState('');
   const reminderInvoices = [...(group.overdue || []), ...(group.current || [])];
   const currencies = [...new Set(reminderInvoices.map((invoice) => invoice.currency || 'SRD'))];
@@ -89,7 +89,7 @@ export default function ReminderModal({ group, initialChannel = 'sms', onClose, 
           </div>
         </div>
 
-        {channel === 'sms' && <div className="mb-4 rounded-xl border border-orange-200 bg-orange-50 p-3">
+        {channel === 'sms' && allowPaymentLink && <div className="mb-4 rounded-xl border border-orange-200 bg-orange-50 p-3">
           <label className="flex items-start gap-3 text-sm font-bold text-slate-900">
             <input type="checkbox" checked={includePaymentLink} disabled={loading}
               onChange={(event) => setIncludePaymentLink(event.target.checked)}

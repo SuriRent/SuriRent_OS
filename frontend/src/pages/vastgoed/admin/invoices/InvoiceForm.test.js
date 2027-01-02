@@ -79,4 +79,17 @@ describe('nieuwe factuur in de kiosk', () => {
     await act(async () => toggle.querySelector('[data-testid="invoice-mode-historical"]').click());
     expect(inline.querySelector('[data-testid="hist-month"]')).not.toBeNull();
   });
+
+  test('toont de gekozen huurder zonder appartement en blokkeert een normale factuur', async () => {
+    const unassigned = { id: 'tenant-2', name: 'Nieuwe huurder' };
+    await act(async () => root.render(
+      <InvoiceForm tenants={[unassigned]} initialTenantId={unassigned.id} onCancel={() => {}} onSaved={() => {}} inline />
+    ));
+    const select = host.querySelector('[data-testid="invoice-tenant"]');
+    expect(select.selectedOptions[0].textContent).toContain('Nieuwe huurder');
+    expect(host.querySelector('[data-testid="invoice-save"]').disabled).toBe(true);
+    expect(host.textContent).toContain('geen gekoppeld appartement');
+    await act(async () => host.querySelector('[data-testid="invoice-mode-historical"]').click());
+    expect(select.selectedOptions[0].textContent).toContain('Nieuwe huurder');
+  });
 });

@@ -467,7 +467,7 @@ function PaymentRow({ p, onOpen }) {
 // grote "Terug"-pil, hoofdcard met naam + bedrag, sub-cards voor
 // betaalgegevens en gekoppelde factuur. Sub-card "Acties" onderaan.
 // =====================================================================
-function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, showBackButton = true }) {
+export function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, showBackButton = true, canManage = true, invoices }) {
   const p = payment;
   const pinReceiptUnavailable = isUnconfirmedPin(p);
   const [detailTab, setDetailTab] = useState('overzicht');
@@ -480,6 +480,11 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
 
   useEffect(() => {
     if (!p?.invoice_id) return;
+    if (invoices) {
+      setLinkedInvoice(invoices.find((i) => i.id === p.invoice_id) || null);
+      setTenantInvoices(invoices.filter((i) => i.tenant_id === p.tenant_id));
+      return;
+    }
     let alive = true;
     (async () => {
       try {
@@ -493,7 +498,7 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
       } catch (e) { console.warn('[Payments] linked invoice fetch:', e); }
     })();
     return () => { alive = false; };
-  }, [p?.invoice_id, p?.tenant_id]);
+  }, [p?.invoice_id, p?.tenant_id, invoices]);
 
   const handleReassign = async (newInvoiceId) => {
     if (!newInvoiceId || newInvoiceId === p.invoice_id) {
@@ -677,7 +682,7 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
           <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
             <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Gekoppelde factuur</h2>
             <div className="flex items-center gap-2">
-              <button
+              {canManage && <button
                 type="button"
                 onClick={() => setReassignOpen((v) => !v)}
                 disabled={reassigning}
@@ -685,7 +690,7 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
                 className="text-[10px] font-bold text-[#FF5C00] hover:text-orange-700 uppercase tracking-wider px-2 py-1 rounded hover:bg-orange-50 disabled:opacity-40"
               >
                 Wijzig
-              </button>
+              </button>}
               <span className="text-[10px] font-bold text-slate-400">1 factuur</span>
             </div>
           </div>
@@ -795,16 +800,16 @@ function PaymentDetail({ payment, onBack, onEmail, onDelete, kioskMode = false, 
             className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-slate-200 bg-white px-1 py-2.5 text-[10px] font-bold text-slate-700 hover:border-slate-400 sm:gap-2 sm:px-2 sm:text-sm">
             <ImageIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Bon JPG
           </KioskReceiptImageButton>}
-          {!pinReceiptUnavailable && <button onClick={() => onEmail(p)}
+          {!pinReceiptUnavailable && onEmail && <button onClick={() => onEmail(p)}
             data-testid={`payment-email-${p.id}`}
             className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-blue-300 bg-white px-1 py-2.5 text-[10px] font-bold text-blue-700 hover:bg-blue-50 sm:gap-2 sm:px-2 sm:text-sm">
             <Mail className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Verstuur
           </button>}
-          <button onClick={() => { onDelete(p); onBack(); }}
+          {canManage && onDelete && <button onClick={() => { onDelete(p); onBack(); }}
             data-testid={`payment-delete-${p.id}`}
             className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-red-300 bg-white px-1 py-2.5 text-[10px] font-bold text-red-600 transition hover:bg-red-500 hover:text-white sm:gap-2 sm:px-2 sm:text-sm">
             <Trash2 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" /> Verwijder
-          </button>
+          </button>}
         </div>
       </div>}
     </div>

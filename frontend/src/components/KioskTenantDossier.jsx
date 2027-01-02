@@ -1,16 +1,38 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import {
-  Banknote, Building2, CalendarClock, FilePlus2, FileText, Loader2, Receipt, ShieldCheck, UserRound, Wrench,
+  Building2, CalendarClock, FilePlus2, FileText, Loader2, Receipt, ShieldCheck, UserRound, Wrench,
 } from 'lucide-react';
 import { api, fmtMoney, formatError, MONTHS_NL, openAuthedPdf } from '../lib/api';
+import { groupByTenant } from '../pages/vastgoed/admin/invoices/helpers';
+import { SendDialog } from './EmailDialog';
+import KioskTablePagination, { KIOSK_TABLE_PAGE_SIZE } from './KioskTablePagination';
 
 const TenantInvoiceForm = lazy(() => import('../pages/vastgoed/admin/invoices/InvoiceForm'));
-const TenantPaymentForm = lazy(() => import('../pages/vastgoed/admin/Payments')
-  .then((module) => ({ default: module.PaymentForm })));
 const TenantPaymentPlanForm = lazy(() => import('../pages/vastgoed/admin/PaymentPlans')
   .then((module) => ({ default: module.CreatePlanSheet })));
 const TenantDepositForm = lazy(() => import('../pages/vastgoed/admin/Deposits')
   .then((module) => ({ default: module.DepositForm })));
+const InvoiceDetail = lazy(() => import('../pages/vastgoed/admin/invoices/InvoiceDetailPage'));
+const ReminderModal = lazy(() => import('../pages/vastgoed/admin/invoices/ReminderModal'));
+const PaymentDetail = lazy(() => import('../pages/vastgoed/admin/Payments')
+  .then((module) => ({ default: module.PaymentDetail })));
+const PlanDetail = lazy(() => import('../pages/vastgoed/admin/PaymentPlans')
+  .then((module) => ({ default: module.PlanDetail })));
+const DepositDetail = lazy(() => import('../pages/vastgoed/admin/Deposits'));
+
+async function loadTenantPayments(tenantId) {
+  const payments = [];
+  const limit = 100;
+  for (let offset = 0; ; offset += limit) {
+    const { data } = await api.get('/payments', { params: { tenant_id: tenantId, status: 'all', limit, offset } });
+    if (!Array.isArray(data)) throw new Error('Ongeldig antwoord van de betaaldienst.');
+    if (offset && data.length && data.some((item) => payments.some((previous) => previous.id === item.id))) {
+      throw new Error('De betaaldienst ondersteunt deze paginering niet. Werk de server bij en probeer opnieuw.');
+    }
+    payments.push(...data);
+    if (data.length < limit) return payments;
+  }
+}
 
 const TABS = [
   { id: 'finance', label: 'Financiën', hint: 'Huur en betalingen', Icon: Receipt },
@@ -55,6 +77,12 @@ export default function KioskTenantDossier({
   const [maintenanceError, setMaintenanceError] = useState('');
   const [updatingMaintenance, setUpdatingMaintenance] = useState(null);
   const [form, setForm] = useState('');
+  const [financeTab, setFinanceTab] = useState('invoices');
+  const [financePage, setFinancePage] = useState(1);
+  const [detail, setDetail] = useState(null);
+  const [reminder, setReminder] = useState(null);
+  const [emailing, setEmailing] = useState(null);
+  const [actionError, setActionError] = useState('');
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -91,12 +119,12 @@ export default function KioskTenantDossier({
     setFinanceState({ loading: true, invoices: [], payments: [], plans: [], deposits: [], error: '' });
     Promise.all([
       api.get('/invoices/grouped', { params: { tenant_id: tenant.id, tab: 'all', limit: 1 } }),
-      api.get('/payments', { params: { tenant_id: tenant.id, status: 'all', limit: 100 } }),
-      api.get('/payment-plans', { params: { tenant_id: tenant.id, status: 'all' } }),
+      loadTenantPayments(tenant.id),
+      api.get('/payment-plans', { params: { tenant_id: tenant.id } }),
       api.get('/deposits', { params: { tenant_id: tenant.id } }),
     ]).then(([invoiceResult, paymentResult, planResult, depositResult]) => {
       const invoices = invoiceResult.data?.invoices;
-      if (!Array.isArray(invoices) || !Array.isArray(paymentResult.data)
+      if (!Array.isArray(invoices) || !Array.isArray(paymentResult)
         || !Array.isArray(planResult.data) || !Array.isArray(depositResult.data)) {
         throw new Error('Ongeldig antwoord van de server.');
       }
@@ -105,7 +133,7 @@ export default function KioskTenantDossier({
       setFinanceState({
         loading: false,
         invoices: invoices.filter(belongsToTenant),
-        payments: paymentResult.data.filter(belongsToTenant),
+        payments: paymentResult.filter(belongsToTenant),
         plans: planResult.data.filter(belongsToTenant),
         deposits: depositResult.data.filter(belongsToTenant),
         error: '',
@@ -165,6 +193,19 @@ export default function KioskTenantDossier({
     .join(' · ') || fmtMoney(0, tenant.currency || 'SRD');
   const visibleTabs = TABS.filter((item) => (item.id !== 'contracts' || canViewContracts)
     && (item.id !== 'maintenance' || apartmentId));
+  const dossierTenant = { ...tenant, apartment_id: tenant.apartment_id || apartmentId };
+  const invoiceGroup = groupByTenant(financeState.invoices, MONTHS_NL)[0];
+  const closeDetail = () => { setDetail(null); setAttempt((value) => value + 1); };
+  const removeInvoice = async (invoice) => {
+    if (!canManageRecords || !financeState.invoices.some((item) => item.id === invoice.id)) return;
+    setActionError('');
+    try {
+      await api.delete(`/invoices/${encodeURIComponent(invoice.id)}`);
+      closeDetail();
+    } catch (error) {
+      setActionError(formatError(error, 'Factuur verwijderen mislukt.'));
+    }
+  };
 
   return (
     <Shell title="Huurderdossier"
@@ -172,13 +213,13 @@ export default function KioskTenantDossier({
       Icon={FileText} testId="tenant-dossier"
       onClose={onClose} xwide tall fullscreenMobile>
       <div className={`sticky top-0 z-10 -mx-1 grid gap-2 bg-white/95 px-1 pb-3 pt-1 backdrop-blur-sm ${
-        visibleTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+        visibleTabs.length === 1 ? 'grid-cols-1' : visibleTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
       }`}
         role="tablist" aria-label="Huurderdossier">
         {visibleTabs.map((item) => (
           <button key={item.id} type="button" role="tab" aria-selected={tab === item.id}
             id={`tenant-dossier-tab-${item.id}`} aria-controls={`tenant-dossier-panel-${item.id}`}
-            data-testid={`tenant-dossier-tab-${item.id}`} onClick={() => setTab(item.id)}
+            data-testid={`tenant-dossier-tab-${item.id}`} onClick={() => { setTab(item.id); setDetail(null); }}
             className={`flex min-h-[5rem] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-left ${
               tab === item.id
                 ? 'border-orange-300 bg-orange-50 text-[#C74700] shadow-sm'
@@ -196,13 +237,10 @@ export default function KioskTenantDossier({
           </button>
         ))}
       </div>
-      {canManageRecords && (
-        <section className="rounded-xl border border-slate-200 bg-slate-50 p-3" aria-label="Beheer huurder en appartement">
-          <div className="mb-2">
-            <h2 className="text-xs font-black uppercase tracking-wide text-slate-600">Dossier beheren</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Gegevens van de huurder en woning aanpassen.</p>
-          </div>
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+      {canManageRecords && !detail && (
+        <details className="rounded-xl border border-slate-200 bg-slate-50 p-3" aria-label="Beheer huurder en appartement">
+          <summary className="cursor-pointer text-sm font-black text-slate-700">Huurder en woning beheren</summary>
+          <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
             {onManageTenant && <button type="button" onClick={() => onManageTenant(tenant.id)}
             data-testid="tenant-dossier-manage-tenant"
             className="flex min-h-14 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-orange-200 hover:bg-orange-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:text-sm">
@@ -228,7 +266,7 @@ export default function KioskTenantDossier({
             Onderhoud melden
           </button>}
           </div>
-        </section>
+        </details>
       )}
       <div className="space-y-5 rounded-2xl border border-slate-100 bg-slate-50/70 p-3 sm:p-4"
         role="tabpanel" id={`tenant-dossier-panel-${tab}`} aria-labelledby={`tenant-dossier-tab-${tab}`}
@@ -259,6 +297,7 @@ export default function KioskTenantDossier({
             Mogelijk ontbreken oudere gegevens. Controleer het volledige beheer overzicht.
           </p>}
           {pdfError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{pdfError}</p>}
+          {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
           {tab === 'maintenance' && maintenanceError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{maintenanceError}</p>}
           {tab !== 'finance' && !state.loading && !state.error && (
             <div>
@@ -270,7 +309,28 @@ export default function KioskTenantDossier({
               </p>
             </div>
           )}
-          {tab === 'finance' && !financeState.loading && !financeState.error && (
+          {tab === 'finance' && !financeState.loading && !financeState.error && detail && (
+            <Suspense fallback={<p role="status">Details openen…</p>}>
+              {detail.type === 'invoices' && invoiceGroup && <InvoiceDetail group={invoiceGroup} tenants={[dossierTenant]}
+                canManage={canManageRecords} allowPayment={false} onBack={closeDetail} onDeleteInvoice={removeInvoice}
+                onReminder={(group, channel) => setReminder({ group, channel })} />}
+              {detail.type === 'payments' && <PaymentDetail payment={detail.item} kioskMode
+                invoices={financeState.invoices}
+                canManage={false} onBack={closeDetail}
+                onEmail={canManageRecords ? setEmailing : undefined} />}
+              {detail.type === 'plans' && <PlanDetail planId={detail.item.id} initial={detail.item}
+                kioskLayout embedded desktopPopup tenantInvoices={financeState.invoices}
+                canManage={canManageRecords} allowPayment={false} onBack={closeDetail} />}
+              {detail.type === 'deposits' && <DepositDetail embedded initialDetail={detail.item}
+                canManage={canManageRecords} allowPayment={false} onDetailBack={closeDetail} />}
+              {reminder && <ReminderModal group={reminder.group} initialChannel={reminder.channel} allowPaymentLink={false}
+                onClose={() => setReminder(null)} onSent={() => setReminder(null)} />}
+              {emailing && <SendDialog documentType="payment" documentId={emailing.id} documentLabel="kwitantie"
+                title={`Kwitantie ${emailing.receipt_number || ''} verzenden`} tenantName={tenant.name}
+                tenantEmail={tenant.email || ''} tenantPhone={tenant.phone || ''} onClose={() => setEmailing(null)} />}
+            </Suspense>
+          )}
+          {tab === 'finance' && !financeState.loading && !financeState.error && !detail && (
             <>
               <div>
                 <h2 className="text-lg font-black text-slate-900">Financieel overzicht</h2>
@@ -290,64 +350,46 @@ export default function KioskTenantDossier({
                   </div>
                 ))}
               </div>
-              {canManageRecords && <section className="space-y-3 rounded-xl border border-orange-100 bg-white p-3"
-                aria-label="Financiële acties">
-                <div>
-                  <h3 className="font-black text-slate-900">Direct regelen</h3>
-                  <p className="mt-0.5 text-xs text-slate-500">Nieuwe gegevens worden meteen aan deze huurder gekoppeld.</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-                  <button type="button" onClick={() => setForm('invoice')} data-testid="tenant-dossier-new-invoice"
-                    className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-[#FF5C00] px-2 text-center text-xs font-black text-white transition hover:bg-[#E05200] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
-                    <Receipt className="h-5 w-5 shrink-0" aria-hidden="true" />
-                    Factuur maken
-                  </button>
-                  <button type="button" onClick={() => setForm('payment')} data-testid="tenant-dossier-new-payment"
-                    className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-2 text-center text-xs font-black text-white transition hover:bg-emerald-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
-                    <Banknote className="h-5 w-5 shrink-0" aria-hidden="true" />
-                    Betaling registreren
-                  </button>
-                  {(apartmentId || tenant.apartment_id || tenant.apartment_number) && (
-                    <button type="button" onClick={() => setForm('plan')} data-testid="tenant-dossier-new-plan"
-                      className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-orange-50 px-2 text-center text-xs font-black text-[#C74700] transition hover:bg-orange-100 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
-                      <CalendarClock className="h-5 w-5 shrink-0" aria-hidden="true" />
-                      Regeling aanmaken
-                    </button>
-                  )}
-                  <button type="button" onClick={() => setForm('deposit')} data-testid="tenant-dossier-new-deposit"
-                    className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-2 text-center text-xs font-black text-slate-700 transition hover:bg-slate-200 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
-                    <ShieldCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
-                    Borg registreren
-                  </button>
-                </div>
-              </section>}
-              <div className="mb-3">
-                <h3 className="font-black text-slate-900">Financiële administratie</h3>
-                <p className="mt-0.5 text-xs text-slate-500">Facturen, betalingen, regelingen en borg per onderdeel.</p>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex gap-2 overflow-x-auto" role="tablist" aria-label="Financiële onderdelen">
                 {[
                   { id: 'invoices', title: 'Facturen', items: financeState.invoices },
                   { id: 'payments', title: 'Betalingen', items: financeState.payments },
                   { id: 'plans', title: 'Regelingen', items: financeState.plans },
                   { id: 'deposits', title: 'Borg', items: financeState.deposits },
-                ].map((section) => (
+                ].map((section) => <button key={section.id} type="button" role="tab"
+                  aria-selected={financeTab === section.id} data-testid={`tenant-dossier-finance-tab-${section.id}`}
+                  onClick={() => { setFinanceTab(section.id); setFinancePage(1); }}
+                  className={`min-h-11 shrink-0 rounded-xl px-4 text-sm font-bold ${financeTab === section.id ? 'bg-[#FF5C00] text-white' : 'bg-white text-slate-700'}`}>
+                  {section.title} ({section.items.length})
+                </button>)}
+              </div>
+              {[
+                { id: 'invoices', title: 'Facturen', items: financeState.invoices, form: 'invoice', action: 'Factuur maken', Icon: Receipt },
+                { id: 'payments', title: 'Betalingen', items: financeState.payments },
+                { id: 'plans', title: 'Regelingen', items: financeState.plans, form: 'plan', action: 'Regeling aanmaken', Icon: CalendarClock },
+                { id: 'deposits', title: 'Borg', items: financeState.deposits, form: 'deposit', action: 'Borg registreren', Icon: ShieldCheck },
+              ].filter((section) => section.id === financeTab).map((section) => {
+                const page = Math.min(financePage, Math.max(1, Math.ceil(section.items.length / KIOSK_TABLE_PAGE_SIZE)));
+                return (
                   <section key={section.id} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
                     data-testid={`tenant-dossier-finance-${section.id}`}>
                     <div className="mb-3 flex items-center justify-between gap-2">
                       <h3 className="text-base font-black text-slate-900">{section.title}</h3>
-                      <span className="flex h-8 min-w-8 items-center justify-center rounded-full bg-slate-100 px-2 text-sm font-black text-slate-600">
-                        {section.items.length}
-                      </span>
+                      {canManageRecords && section.form && (section.id !== 'plans' || dossierTenant.apartment_id || tenant.apartment_number) && (
+                        <button type="button" onClick={() => setForm(section.form)} data-testid={`tenant-dossier-new-${section.form}`}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#FF5C00] px-3 text-sm font-bold text-white">
+                          <section.Icon className="h-4 w-4" /> {section.action}
+                        </button>
+                      )}
                     </div>
                     {section.items.length === 0 ? <p className="rounded-xl bg-slate-50 px-3 py-5 text-center text-sm text-slate-500">
                       Geen {section.title.toLowerCase()} voor deze huurder.
                     </p> : (
                       <div className="divide-y divide-slate-100">
-                        {section.items.slice(0, 8).map((item) => {
+                        {section.items.slice((page - 1) * KIOSK_TABLE_PAGE_SIZE, page * KIOSK_TABLE_PAGE_SIZE).map((item) => {
                           const amount = section.id === 'invoices'
                             ? item.remaining_amount ?? Math.max(0, Number(item.amount || 0) - Number(item.paid_amount || 0))
-                            : section.id === 'plans' ? item.remaining_amount ?? item.amount : item.amount;
+                            : section.id === 'plans' ? item.remaining_amount ?? item.total_amount ?? item.amount : item.amount;
                           const title = section.id === 'invoices' ? itemTitle(item, 'invoices')
                             : section.id === 'deposits' ? (item.receipt_no ? `Borg · ${item.receipt_no}` : 'Borg')
                               : section.id === 'plans' ? `${item.installments?.length || 0} termijnen`
@@ -375,6 +417,11 @@ export default function KioskTenantDossier({
                                     Bekijk PDF
                                   </button>
                                 )}
+                                <button type="button" onClick={() => setDetail({ type: section.id, item })}
+                                  data-testid={`tenant-dossier-detail-${section.id}-${item.id}`}
+                                  className="ml-2 mt-2 min-h-9 rounded-lg bg-slate-100 px-3 text-xs font-bold text-slate-700">
+                                  Bekijk details
+                                </button>
                               </div>
                               <span className="shrink-0 text-right text-base font-black text-slate-900">
                                 {fmtMoney(amount, item.currency || tenant.currency || 'SRD')}
@@ -384,16 +431,13 @@ export default function KioskTenantDossier({
                         })}
                       </div>
                     )}
-                    {section.items.length > 8 && <p className="pt-2 text-xs text-slate-500">
-                      Toont 8 van {section.items.length} records.
-                    </p>}
+                    <KioskTablePagination count={section.items.length} page={page} setPage={setFinancePage}
+                      unit={section.title.toLowerCase()} label={`Pagina's ${section.title.toLowerCase()}`} />
                   </section>
-                ))}
-              </div>
+                );
+              })}
               {form && <Suspense fallback={<p role="status" className="py-4 text-sm text-slate-500">Formulier openen…</p>}>
-                {form === 'invoice' && <TenantInvoiceForm tenants={[tenant]} initialTenantId={tenant.id} portalToBody
-                  onCancel={() => setForm('')} onSaved={() => { setForm(''); setAttempt((value) => value + 1); }} />}
-                {form === 'payment' && <TenantPaymentForm tenants={[tenant]} initialTenantId={tenant.id} popup
+                {form === 'invoice' && <TenantInvoiceForm tenants={[dossierTenant]} initialTenantId={tenant.id} portalToBody
                   onCancel={() => setForm('')} onSaved={() => { setForm(''); setAttempt((value) => value + 1); }} />}
                 {form === 'plan' && <TenantPaymentPlanForm initialTenantId={tenant.id} popup
                   onClose={() => setForm('')} onCreated={() => { setForm(''); setAttempt((value) => value + 1); }} />}

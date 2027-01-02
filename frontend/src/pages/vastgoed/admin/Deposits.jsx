@@ -216,20 +216,20 @@ function ReprintRefund({ deposit, onClose }) {
   );
 }
 
-export default function Deposits({ embedded = false }) {
+export default function Deposits({ embedded = false, initialDetail = null, onDetailBack, canManage = true, allowPayment = true }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const { user } = useAuth();
   // SWR — instant cache-hit bij tabwissel; SSE-broadcast invalideert
   // deze keys automatisch zodra een borg wordt gewijzigd op een ander
   // apparaat. Geen polling.
-  const { data: itemsRaw, error: depositsError, mutate: refetchDeposits } = useApiSWR('/deposits');
-  const { data: tenantsRaw, mutate: refetchTenants } = useApiSWR('/tenants');
+  const { data: itemsRaw, error: depositsError, mutate: refetchDeposits } = useApiSWR(initialDetail ? null : '/deposits');
+  const { data: tenantsRaw, mutate: refetchTenants } = useApiSWR(initialDetail ? null : '/tenants');
   const items = itemsRaw || [];
   const tenants = tenantsRaw || [];
   const [creating, setCreating] = useState(false);
   const [refunding, setRefunding] = useState(null);
   const [reprint, setReprint] = useState(null);
-  const [detail, setDetail] = useState(null);
+  const [detail, setDetail] = useState(initialDetail);
   const [cashStatusBusy, setCashStatusBusy] = useState(false);
   const [cashStatusError, setCashStatusError] = useState('');
   const [fxTab, setFxTab] = useState('all');
@@ -248,7 +248,8 @@ export default function Deposits({ embedded = false }) {
   }, [refetchDeposits, refetchTenants]);
   const del = async (id) => {
     if (!(await askConfirm('Borg verwijderen? Dit kan het kassaldo wijzigen en de borgregistratie gaat verloren.'))) return false;
-    await api.delete(`/deposits/${id}`); load();
+    await api.delete(`/deposits/${id}`);
+    if (!initialDetail) load();
     return true;
   };
   const updateCashStatus = async () => {
@@ -272,10 +273,10 @@ export default function Deposits({ embedded = false }) {
   };
   const apiBase = `${process.env.REACT_APP_BACKEND_URL}/api`;
   useEffect(() => {
-    const onNew = () => { setDetail(null); setCreating(true); };
+    const onNew = () => { if (!initialDetail) { setDetail(null); setCreating(true); } };
     window.addEventListener('kiosk-dep-new', onNew);
     return () => window.removeEventListener('kiosk-dep-new', onNew);
-  }, []);
+  }, [initialDetail]);
 
   // Detail-pagina met terug-knop, analoog aan PlanDetail in Betalingsregelingen.
   if (detail) {
@@ -285,7 +286,7 @@ export default function Deposits({ embedded = false }) {
         {confirmNode}
         {/* TERUG-PIL */}
         <div className="flex items-center gap-2">
-          <button onClick={() => { setDetail(null); setCashStatusError(''); load(); }} data-testid="deposit-detail-back"
+          <button onClick={() => { setDetail(null); setCashStatusError(''); if (onDetailBack) onDetailBack(); else load(); }} data-testid="deposit-detail-back"
             className="flex items-center gap-1.5 text-slate-700 font-bold bg-white hover:bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm">
             <ArrowLeft className="w-4 h-4" /> Terug
           </button>
@@ -340,7 +341,7 @@ export default function Deposits({ embedded = false }) {
               <span className="text-slate-900 font-semibold">{detail.cash_excluded ? 'Niet in saldo' : 'Telt mee in saldo'}</span>
             </div>
             {cashStatusError && <p role="alert" className="text-red-600">{cashStatusError}</p>}
-            {Number(detail.amount) > 0 && ['admin', 'superadmin'].includes(user?.role) && !user?.staff && localStorage.getItem('kiosk_staff') !== '1' && (
+            {canManage && Number(detail.amount) > 0 && ['admin', 'superadmin'].includes(user?.role) && !user?.staff && localStorage.getItem('kiosk_staff') !== '1' && (
               <button type="button" onClick={updateCashStatus} disabled={cashStatusBusy} data-testid="deposit-cash-status-toggle"
                 className="mt-2 min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-bold text-slate-700 disabled:opacity-50">
                 {cashStatusBusy ? 'Bezig…' : detail.cash_excluded ? 'Weer meetellen in kassaldo' : 'Niet meetellen in kassaldo'}
@@ -356,7 +357,7 @@ export default function Deposits({ embedded = false }) {
         </div>
 
         {['creditcard', 'ideal', 'mope', 'uni5pay_qr', 'uni5pay_link'].includes(detail.method)
-          && detail.tenant_id && canReviewOnlineDeposits && (
+          && detail.tenant_id && canManage && canReviewOnlineDeposits && (
           <OnlineDepositReview key={detail.id} deposit={detail} />
         )}
 
@@ -366,11 +367,11 @@ export default function Deposits({ embedded = false }) {
             <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Acties</h2>
           </div>
           <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {isHeld ? (
+            {isHeld ? (canManage && allowPayment && (
               <button onClick={() => setRefunding(detail)} data-testid={`dep-refund-${detail.id}`}
                 className="inline-flex items-center justify-center gap-2 px-3 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl text-xs sm:text-sm">
                 <Check className="w-4 h-4" /> Restitueer
-              </button>
+              </button>)
             ) : (
               <a href={`${apiBase}/deposits/${detail.id}/refund-pdf`} target="_blank" rel="noreferrer"
                 data-testid={`dep-pdf-${detail.id}`}
@@ -384,11 +385,15 @@ export default function Deposits({ embedded = false }) {
                 <FileText className="w-4 h-4" /> Print afrekeningsbon
               </button>
             )}
-            <button onClick={async () => { if (await del(detail.id)) setDetail(null); }}
+            {canManage && <button onClick={async () => {
+              try {
+                if (await del(detail.id)) { if (onDetailBack) onDetailBack(); else setDetail(null); }
+              } catch (error) { setCashStatusError(formatError(error, 'Borg verwijderen mislukt.')); }
+            }}
               data-testid={`dep-delete-${detail.id}`}
               className="inline-flex items-center justify-center gap-2 px-3 py-2.5 bg-white border-2 border-red-300 hover:bg-red-500 hover:text-white text-red-600 font-bold rounded-xl text-xs sm:text-sm transition">
               <Trash2 className="w-4 h-4" /> Verwijder
-            </button>
+            </button>}
           </div>
         </div>
 

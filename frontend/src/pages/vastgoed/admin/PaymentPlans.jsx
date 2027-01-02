@@ -751,7 +751,7 @@ export function CreatePlanSheet({ onClose, onCreated, initialTenantId = '', popu
 // =====================================================================
 // Plan detail — installments + pay-button per termijn + cancel
 // =====================================================================
-function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = false, desktopPopup = false, showBackButton = true }) {
+export function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = false, desktopPopup = false, showBackButton = true, canManage = true, allowPayment = true, tenantInvoices }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   const cashRequestIds = useRef(new Map());
   const [plan, setPlan] = useState(initial || null);
@@ -766,21 +766,26 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
   const load = useCallback(async () => {
     try {
       const { data } = await api.get(`/payment-plans/${planId}`);
+      if (initial && String(data.tenant_id) !== String(initial.tenant_id)) {
+        throw new Error('Deze regeling hoort niet bij de geselecteerde huurder.');
+      }
+      setErr('');
       setPlan(data);
       // Haal de gelinkte facturen op (live paid_amount + remaining_amount)
       if (data.invoice_ids?.length > 0) {
         try {
-          const { data: allInvs } = await api.get('/invoices');
-          const linked = allInvs.filter((i) => data.invoice_ids.includes(i.id));
+          const allInvs = tenantInvoices || (await api.get('/invoices')).data;
+          if (!Array.isArray(allInvs)) throw new Error('Ongeldig antwoord van de factuurdienst.');
+          const linked = allInvs.filter((i) => i.tenant_id === data.tenant_id && data.invoice_ids.includes(i.id));
           // Sorteer oudst-eerst (zelfde FIFO als allocator)
           linked.sort((a, b) => (a.period_year - b.period_year) || (a.period_month - b.period_month));
           setLinkedInvoices(linked);
-        } catch (e) { console.warn('[PaymentPlans] linked invoices fetch:', e); }
+        } catch (e) { setLinkedInvoices([]); setErr(formatError(e, 'Gekoppelde facturen laden mislukt.')); }
       } else {
         setLinkedInvoices([]);
       }
     } catch (e) { setErr(formatError(e)); }
-  }, [planId]);
+  }, [planId, initial, tenantInvoices]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -877,7 +882,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                 className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
                 <ArrowLeft className="h-4 w-4" /> Terug
               </button>}
-              {plan.status === 'active' && (
+              {canManage && plan.status === 'active' && (
                 <button onClick={cancelPlan} disabled={busy} data-testid="plan-cancel-btn"
                   className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-red-50 px-3 text-sm font-bold text-red-600 hover:bg-red-100 disabled:opacity-50">
                   <X className="h-4 w-4" /> Annuleren
@@ -1013,7 +1018,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
           <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Termijnen</h2>
-          {!kioskDetail && plan.status === 'active' && (
+          {!kioskDetail && canManage && plan.status === 'active' && (
             <button onClick={cancelPlan} disabled={busy} data-testid="plan-cancel-btn"
               className="text-xs font-bold text-red-600 hover:text-red-700">Annuleren</button>
           )}
@@ -1052,7 +1057,7 @@ function PlanDetail({ planId, initial, onBack, embedded = false, kioskLayout = f
                   </p>
                   <p className="text-xs text-slate-500">{installmentStatus}</p>
                 </div>
-                {i.status === 'pending' && plan.status === 'active' && (
+                {allowPayment && i.status === 'pending' && plan.status === 'active' && (
                   <button onClick={() => payTermijn(i.sequence, effAmount)} disabled={busy}
                     data-testid={`plan-pay-${i.sequence}`}
                     className="px-3 py-2 bg-[#FF5C00] hover:bg-[#E05200] text-white text-xs font-bold rounded-lg disabled:opacity-50">

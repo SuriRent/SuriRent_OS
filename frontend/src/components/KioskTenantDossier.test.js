@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { api } from '../lib/api';
 import KioskTenantDossier from './KioskTenantDossier';
 
+jest.mock('../lib/auth', () => ({ useAuth: () => ({ user: { role: 'admin' } }) }));
+jest.mock('../lib/deep-link', () => ({ useDeepLink: () => {} }));
+jest.mock('../lib/use-visual-viewport-position', () => () => {});
+
 const Shell = ({ children, title, subtitle, onClose }) => (
   <div><h1>{title} · {subtitle}</h1><button onClick={onClose}>Sluiten</button>{children}</div>
 );
@@ -58,9 +62,12 @@ test('financiën in het dossier tonen alleen de gekozen huurder', async () => {
   expect(get).toHaveBeenCalledWith('/invoices/grouped', { params: { tenant_id: tenant.id, tab: 'all', limit: 1 } });
   expect(host.querySelector(selector('tenant-dossier-finance-item-invoices-i1'))).not.toBeNull();
   expect(host.textContent).not.toContain('Andere factuur');
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-payments')).click());
   expect(host.querySelector(selector('tenant-dossier-finance-item-payments-p1'))).not.toBeNull();
   expect(host.textContent).not.toContain('Andere betaling');
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-plans')).click());
   expect(host.querySelector(selector('tenant-dossier-finance-item-plans-r1'))).not.toBeNull();
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-deposits')).click());
   expect(host.querySelector(selector('tenant-dossier-finance-item-deposits-d1'))).not.toBeNull();
   expect(host.querySelector(selector('tenant-dossier-finance-summary-outstanding')).textContent).toContain('60,00');
   expect(host.querySelector(selector('tenant-dossier-panel-finance'))).not.toBeNull();
@@ -113,8 +120,10 @@ test('beheeracties vanuit het huurderdossier geven de geselecteerde records door
     onManageTenant={onManageTenant} onManageApartment={onManageApartment}
     onNewContract={onNewContract} onNewMaintenance={onNewMaintenance} onClose={jest.fn()} />));
   expect(host.querySelector(selector('tenant-dossier-new-invoice'))).not.toBeNull();
-  expect(host.querySelector(selector('tenant-dossier-new-payment'))).not.toBeNull();
+  expect(host.querySelector(selector('tenant-dossier-new-payment'))).toBeNull();
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-plans')).click());
   expect(host.querySelector(selector('tenant-dossier-new-plan'))).not.toBeNull();
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-deposits')).click());
   expect(host.querySelector(selector('tenant-dossier-new-deposit'))).not.toBeNull();
   await act(async () => host.querySelector(selector('tenant-dossier-manage-tenant')).click());
   await act(async () => host.querySelector(selector('tenant-dossier-manage-apartment')).click());
@@ -124,6 +133,101 @@ test('beheeracties vanuit het huurderdossier geven de geselecteerde records door
   expect(onManageApartment).toHaveBeenCalledWith('apt-1');
   expect(onNewContract).toHaveBeenCalledTimes(1);
   expect(onNewMaintenance).toHaveBeenCalledTimes(1);
+});
+
+test('factuurformulier toont de huurder uit het appartementsoverzicht', async () => {
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant}
+    apartmentId="apt-1" canManageRecords onClose={jest.fn()} />));
+  await act(async () => host.querySelector(selector('tenant-dossier-new-invoice')).click());
+  const select = document.querySelector(selector('invoice-tenant'));
+  expect(select.value).toBe(tenant.id);
+  expect(select.selectedOptions[0].textContent).toContain(tenant.name);
+  expect(document.querySelector(selector('invoice-save')).disabled).toBe(false);
+});
+
+test('alle financiële onderdelen openen details zonder betaalacties en keren terug', async () => {
+  const invoice = { id: 'i1', tenant_id: tenant.id, tenant_name: tenant.name, invoice_number: 'F1',
+    status: 'open', bucket: 'current', amount: 100, currency: 'SRD', period_month: 1, period_year: 2026 };
+  const payment = { id: 'p1', tenant_id: tenant.id, tenant_name: tenant.name, invoice_id: 'i1',
+    amount: 10, currency: 'SRD', paid_at: '2026-01-01', status: 'approved' };
+  const plan = { id: 'r1', tenant_id: tenant.id, tenant_name: tenant.name, status: 'active',
+    total_amount: 100, remaining_amount: 100, currency: 'SRD',
+    installments: [{ sequence: 1, status: 'pending', amount: 100, due_date: '2026-01-01' }] };
+  const deposit = { id: 'd1', tenant_id: tenant.id, tenant_name: tenant.name, status: 'held', amount: 50, currency: 'SRD' };
+  get.mockImplementation(async (url) => {
+    if (url === '/invoices/grouped') return { data: { invoices: [invoice] } };
+    if (url === '/payments') return { data: [payment] };
+    if (url === '/payment-plans') return { data: [plan] };
+    if (url === '/payment-plans/r1') return { data: plan };
+    if (url === '/deposits') return { data: [deposit] };
+    return { data: [] };
+  });
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant}
+    apartmentId="apt-1" canManageRecords onClose={jest.fn()} />));
+  expect(get).toHaveBeenCalledWith('/payment-plans', { params: { tenant_id: tenant.id } });
+  await act(async () => host.querySelector(selector('tenant-dossier-detail-invoices-i1')).click());
+  expect(host.querySelector(selector('invoice-detail-page-tenant-1'))).not.toBeNull();
+  expect(host.querySelector(selector('quickpay-top-btn'))).toBeNull();
+  expect(host.querySelector(selector('inv-card-i1')).disabled).toBe(true);
+  await act(async () => host.querySelector(selector('invoice-detail-back')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-payments')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-detail-payments-p1')).click());
+  expect(host.querySelector(selector('payment-detail-page-p1'))).not.toBeNull();
+  await act(async () => host.querySelector(selector('payment-detail-tab-factuur')).click());
+  expect(host.querySelector(selector('payment-reassign-invoice-btn'))).toBeNull();
+  await act(async () => host.querySelector(selector('payment-detail-back')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-plans')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-detail-plans-r1')).click());
+  expect(host.querySelector(selector('plan-detail-page'))).not.toBeNull();
+  await act(async () => host.querySelector(selector('plan-detail-tab-termijnen')).click());
+  expect(host.querySelector(selector('plan-inst-row-1'))).not.toBeNull();
+  expect(host.querySelector(selector('plan-pay-1'))).toBeNull();
+  await act(async () => host.querySelector(selector('plan-detail-back')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-deposits')).click());
+  await act(async () => host.querySelector(selector('tenant-dossier-detail-deposits-d1')).click());
+  expect(host.querySelector(selector('deposit-detail-page-d1'))).not.toBeNull();
+  expect(host.querySelector(selector('dep-refund-d1'))).toBeNull();
+  await act(async () => host.querySelector(selector('deposit-detail-back')).click());
+  expect(host.querySelector(selector('tenant-dossier-finance-deposits'))).not.toBeNull();
+});
+
+test('haalt oudere betalingen op en biedt paginering voorbij acht records', async () => {
+  const payments = Array.from({ length: 101 }, (_, index) => ({
+    id: `p${index}`, tenant_id: tenant.id, amount: 10, category: 'huur', status: 'approved',
+  }));
+  get.mockImplementation(async (url, config) => {
+    if (url === '/invoices/grouped') return { data: { invoices: [] } };
+    if (url === '/payments') return { data: payments.slice(config.params.offset, config.params.offset + config.params.limit) };
+    return { data: [] };
+  });
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant} onClose={jest.fn()} />));
+  expect(get).toHaveBeenCalledWith('/payments', { params: { tenant_id: tenant.id, status: 'all', limit: 100, offset: 100 } });
+  await act(async () => host.querySelector(selector('tenant-dossier-finance-tab-payments')).click());
+  expect(host.textContent).toContain('van 101 betalingen');
+  await act(async () => host.querySelector('[aria-label="Volgende pagina"]').click());
+  expect(host.querySelector(selector('tenant-dossier-finance-item-payments-p8'))).not.toBeNull();
+});
+
+test('meldt wanneer de betaaldienst paginering negeert', async () => {
+  const payments = Array.from({ length: 100 }, (_, index) => ({ id: `p${index}`, tenant_id: tenant.id }));
+  get.mockImplementation(async (url) => url === '/invoices/grouped' ? { data: { invoices: [] } }
+    : url === '/payments' ? { data: payments } : { data: [] });
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant} onClose={jest.fn()} />));
+  expect(host.querySelector('[role="alert"]').textContent).toContain('paginering');
+  expect(get.mock.calls.filter(([url]) => url === '/payments')).toHaveLength(2);
+});
+
+test('zonder beheerrechten blijven factuurdetails zichtbaar maar zijn acties verborgen', async () => {
+  get.mockImplementation(async (url) => url === '/invoices/grouped' ? { data: { invoices: [{
+    id: 'i1', tenant_id: tenant.id, invoice_number: 'F1', status: 'open', bucket: 'current',
+    amount: 10, currency: 'SRD', period_month: 1, period_year: 2026,
+  }] } } : { data: [] });
+  await act(async () => root.render(<KioskTenantDossier Shell={Shell} tenant={tenant} onClose={jest.fn()} />));
+  await act(async () => host.querySelector(selector('tenant-dossier-detail-invoices-i1')).click());
+  expect(host.querySelector(selector('inv-card-i1'))).not.toBeNull();
+  expect(host.querySelector(selector('inv-delete-i1'))).toBeNull();
+  expect(host.querySelector(selector('inv-email-i1'))).toBeNull();
+  expect(host.querySelector(selector('quickpay-top-btn'))).toBeNull();
 });
 
 test('beheerkoppelingen zijn verborgen zonder beheerrechten', async () => {
