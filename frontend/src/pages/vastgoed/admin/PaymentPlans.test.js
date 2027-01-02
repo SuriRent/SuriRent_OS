@@ -149,7 +149,7 @@ describe('betalingsregelingen in de desktopkiosk', () => {
     api.get.mockImplementation((path) => {
       if (path === '/payment-plans/plan-1') return Promise.resolve({ data: plan });
       if (path === '/invoices') return Promise.resolve({ data: [{
-        id: 'invoice-1', invoice_number: 'F-1', amount: 200, paid_amount: 100,
+        id: 'invoice-1', tenant_id: 'tenant-1', invoice_number: 'F-1', amount: 200, paid_amount: 100,
         remaining_amount: 100, currency: 'SRD', status: 'unpaid',
       }] });
       return Promise.reject(new Error('Niet gevonden'));

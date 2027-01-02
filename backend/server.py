@@ -13484,6 +13484,7 @@ async def list_payments(
     tenant_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None, description="approved | pending_approval | all"),
     limit: int = Query(200),
+    offset: int = Query(0, ge=0),
 ):
     q = dict(scope(user))
     if tenant_id:
@@ -13496,7 +13497,7 @@ async def list_payments(
     else:
         # Default sluit pending uit zodat totalen kloppen.
         q["status"] = {"$ne": "pending_approval"}
-    docs = await db.payments.find(q, {"_id": 0}).sort("paid_at", -1).to_list(limit)
+    docs = await db.payments.find(q, {"_id": 0}).sort([("paid_at", -1), ("id", -1)]).skip(offset).to_list(limit)
     return await _enrich_payments_bulk(docs)
 
 

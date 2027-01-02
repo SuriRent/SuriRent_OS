@@ -68,7 +68,8 @@ export default function InvoiceForm({ tenants, onCancel, onSaved, inline = false
   };
 
   const isHist = mode === 'historical';
-  const canSave = data.tenant_id
+  const selectedTenant = tenants.find((tenant) => String(tenant.id) === String(data.tenant_id));
+  const canSave = data.tenant_id && (isHist || selectedTenant?.apartment_id)
     && (!isHist || (Number(String(hist.amount).replace(',', '.')) > 0 && hist.description.trim() && hist.period_month && hist.period_year));
   const popupMode = portalToBody && !inline;
 
@@ -108,7 +109,7 @@ export default function InvoiceForm({ tenants, onCancel, onSaved, inline = false
               className="w-full mt-1 h-12 px-3 rounded-xl border-2 border-slate-200 focus:border-[#FF5C00] outline-none bg-white">
               <option value="">— Kies huurder —</option>
               {tenants
-                .filter((t) => isHist ? true : t.apartment_id)
+                .filter((t) => isHist || t.apartment_id || String(t.id) === String(data.tenant_id))
                 .sort((a, b) => (a.apartment_number || '').localeCompare(b.apartment_number || '', 'nl', { numeric: true, sensitivity: 'base' }))
                 .map((t) => (
                   <option key={t.id} value={t.id}>
@@ -116,6 +117,9 @@ export default function InvoiceForm({ tenants, onCancel, onSaved, inline = false
                   </option>
                 ))}
             </select>
+            {!isHist && selectedTenant && !selectedTenant.apartment_id && (
+              <p className="mt-1 text-xs text-amber-700">Deze huurder heeft geen gekoppeld appartement. Kies een historische factuur of koppel eerst een appartement.</p>
+            )}
           </div>
 
           {!isHist && (
