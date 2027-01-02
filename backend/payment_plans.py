@@ -343,7 +343,7 @@ def make_router(db, helpers):
             q["status"] = status
         if tenant_id:
             q["tenant_id"] = tenant_id
-        plans = await db.payment_plans.find(q, {"_id": 0}).sort("created_at", -1).to_list(2000)
+        plans = await db.payment_plans.find(q, {"_id": 0}).sort("created_at", -1).to_list(None if tenant_id else 2000)
         pre = await _prefetch_plans(plans)
         return [await _enrich_plan(p, pre) for p in plans]
 

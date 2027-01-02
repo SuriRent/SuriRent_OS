@@ -20,7 +20,7 @@ import RentCheckoutSmsDialog from '../../../../components/RentCheckoutSmsDialog'
 //   • Sub-card "Betalingsgeschiedenis"
 //   • Sub-card "Acties" (E-mail herinnering + WhatsApp deeplink + Registreer)
 // =====================================================================
-export default function InvoiceDetailPage({ group, credits, tenants = [], onBack, onReminder, onPaid, onCreditClick: _onCreditClick }) {
+export default function InvoiceDetailPage({ group, credits, tenants = [], onBack, onReminder, onPaid, onCreditClick: _onCreditClick, canManage = true, allowPayment = true, onDeleteInvoice }) {
   const g = group;
   const overdue = (g.overdue || []).filter((i) => (i.status || '') !== 'paid');
   const current = (g.current || []).filter((i) => (i.status || '') !== 'paid');
@@ -47,7 +47,7 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
   const primaryOpen = overdue[0] || current[0] || future[0] || null;
   const currency = g.currency || primaryOpen?.currency || 'SRD';
   const availableCredit = Number((credits && credits[currency]) || 0);
-  const canApplyCredit = availableCredit > 0 && (overdue.length + current.length) > 0;
+  const canApplyCredit = canManage && allowPayment && availableCredit > 0 && (overdue.length + current.length) > 0;
   const openCount = overdue.length + current.length;
   const totalOpen = [...overdue, ...current].reduce((s, inv) => {
     const remaining = Number(
@@ -232,7 +232,7 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
               HOOFDCARD naar hier, naast de "Nieuwe" betaling. Bewust zonder
               tekst zodat de header niet vol staat; title-attribuut + aria
               label geven context voor screen readers en tooltips. */}
-          <button
+          {canManage && allowPayment && <button
             type="button"
             onClick={rebalanceCredits}
             disabled={rebalancing}
@@ -244,8 +244,8 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
             {rebalancing
               ? <Loader2 className="w-4 h-4 animate-spin" />
               : <RefreshCw className="w-4 h-4" />}
-          </button>
-          {primaryOpen && (
+          </button>}
+          {canManage && allowPayment && primaryOpen && (
             <button type="button" onClick={() => { setQuickPayAll(true); setQuickPayInv(primaryOpen); }}
               data-testid="quickpay-top-btn"
               className="inline-flex items-center justify-center gap-2 px-4 py-3 bg-[#FF5C00] hover:bg-[#E05200] text-white font-bold rounded-2xl text-sm shadow-[0_10px_25px_-5px_rgba(255,92,0,0.5)] active:scale-[0.98] transition-transform">
@@ -336,7 +336,7 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
                   ? { chip: 'bg-orange-50 text-[#FF5C00]', iconBg: 'bg-orange-50 text-[#FF5C00]', label: 'Deze maand', Icon: Calendar }
                   : { chip: 'bg-slate-100 text-slate-600', iconBg: 'bg-slate-100 text-slate-500', label: 'Toekomst', Icon: Clock };
               const monthName = MONTHS_NL[(inv.period_month || 1) - 1];
-              const canPay = bucket !== 'future';
+              const canPay = canManage && allowPayment && bucket !== 'future';
               const remaining = Number(
                 inv.remaining_amount != null
                   ? inv.remaining_amount
@@ -363,7 +363,7 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
                     </div>
                     <div className="text-right shrink-0">
                       <p className="font-black text-slate-900 text-sm whitespace-nowrap">{fmtMoney(remaining, inv.currency)}</p>
-                      <p className="text-[10px] text-slate-400">{canPay ? 'nog open' : 'toekomst'}</p>
+                      <p className="text-[10px] text-slate-400">{bucket === 'future' ? 'toekomst' : 'nog open'}</p>
                     </div>
                   </button>
                   {/* Regel 2: badges links + acties rechts — eigen regel zodat
@@ -381,42 +381,43 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {/* Deel-knop: opent SendDialog voor deze specifieke factuur */}
-                      <button type="button"
+                      {canManage && <button type="button"
                         onClick={(e) => { e.stopPropagation(); setSendInv(inv); }}
                         data-testid={`inv-share-${inv.id}`}
                         title="Deel deze factuur via WhatsApp of E-mail"
                         className="w-8 h-8 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 inline-flex items-center justify-center transition active:scale-95">
                         <Share2 className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                       {/* E-mail herinnering — stuurt bulk-reminder met ALLE
                           openstaande maanden naar huurder via backend. Toont
                           bij elke openstaande rij zodat admin niet naar een
                           apart actie-blok hoeft te scrollen. */}
-                      <button type="button"
+                      {canManage && <button type="button"
                         onClick={(e) => { e.stopPropagation(); onReminder && onReminder(g, 'email'); }}
                         data-testid={`inv-email-${inv.id}`}
                         title="Stuur e-mail herinnering met alle openstaande maanden"
                         className="w-8 h-8 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 inline-flex items-center justify-center transition active:scale-95">
                         <Mail className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                       {/* WhatsApp — Web Share met JPG-bijlage, fallback wa.me
                           deeplink. Disabled wanneer huurder geen telefoon heeft. */}
-                      <button type="button"
+                      {canManage && <button type="button"
                         disabled={!hasPhone}
                         onClick={(e) => { e.stopPropagation(); openWa(); }}
                         data-testid={`inv-wa-${inv.id}`}
                         title={hasPhone ? `Deel herinnering-foto via WhatsApp met ${tenant.name}` : 'Huurder heeft geen telefoonnummer'}
                         className="w-8 h-8 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 inline-flex items-center justify-center transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
                         <MessageCircle className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                       {/* Verwijder-knop: alleen onbetaalde facturen zonder plan */}
-                      {!partial && !(inv.plans && inv.plans.length > 0) && (
+                      {canManage && !partial && !(inv.plans && inv.plans.length > 0) && (
                         <button type="button"
                           onClick={async (e) => {
                             e.stopPropagation();
                             const periodLabel = `${monthName} ${inv.period_year}`;
                             if (!(await hostConfirm(`Factuur ${inv.invoice_number} (${periodLabel}) definitief verwijderen?\n\nDit kan niet ongedaan worden gemaakt.`))) return;
-                            window.dispatchEvent(new CustomEvent('invoice-delete', { detail: { invoice: inv } }));
+                            if (onDeleteInvoice) onDeleteInvoice(inv);
+                            else window.dispatchEvent(new CustomEvent('invoice-delete', { detail: { invoice: inv } }));
                           }}
                           data-testid={`inv-delete-${inv.id}`}
                           title="Factuur verwijderen"
@@ -455,7 +456,7 @@ export default function InvoiceDetailPage({ group, credits, tenants = [], onBack
           <h2 className="text-sm font-black text-slate-900 uppercase tracking-widest">Acties</h2>
         </div>
         <div className="p-4">
-          {openCount > 0 && <button type="button" onClick={() => setSendCheckout(true)} disabled={!hasPhone}
+          {canManage && allowPayment && openCount > 0 && <button type="button" onClick={() => setSendCheckout(true)} disabled={!hasPhone}
             className="mb-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-orange-200 px-4 py-3 text-sm font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-40"
             title={hasPhone ? 'Stuur een persoonlijke link om huur online te betalen' : 'Huurder heeft geen telefoonnummer'}>
             <MessageCircle className="h-4 w-4" /> SMS-betaallink versturen
