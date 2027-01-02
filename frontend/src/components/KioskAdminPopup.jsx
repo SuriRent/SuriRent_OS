@@ -32,7 +32,7 @@ export function KioskAdminPopup({ id, Shell, onClose, focusEntity, onFocusEntity
     : KIOSK_ADMIN_PAGES[id];
   const nw = NEW[id];
   const desktopTable = ['locaties', 'appartementen', 'huurders', 'contracten', 'regelingen'].includes(id);
-  const managementPage = ['portfolio', 'locaties', 'appartementen', 'huurders', 'contracten', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'stroom',
+  const managementPage = ['locaties', 'appartementen', 'huurders', 'contracten', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'stroom',
     'facturen', 'betalingen', 'bankreconciliatie', 'regelingen', 'borg'].includes(id);
   const bodyCls = inst ? 'kiosk-admin-active' : 'kiosk-popup-active';
   const closeEditOnly = () => {

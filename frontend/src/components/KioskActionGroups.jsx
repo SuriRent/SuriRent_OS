@@ -14,7 +14,7 @@ const GROUPS = [
     title: 'Beheer',
     description: 'Huurders, appartementen en beheer',
     Icon: LayoutGrid,
-    keys: ['admin:portfolio', 'admin:werknemers', 'admin:sms', 'admin:stroom'],
+    keys: ['admin:huurders', 'admin:appartementen', 'admin:huurders-archief', 'admin:werknemers', 'admin:sms', 'admin:stroom'],
   },
   {
     id: 'finance',
@@ -46,7 +46,7 @@ export default function KioskActionGroups({ tiles, adminTiles, onPick, selectedI
     ...group,
     tiles: group.tiles.filter((tile) => `${tile.label} ${LABELS[tile.key] || ''}`.toLocaleLowerCase('nl').includes(term)),
   })).filter((group) => group.tiles.length) : selected ? [selected] : [];
-  const overviewTileIds = centralFinanceHub ? ['admin:portfolio'] : ['admin:huurders', 'admin:facturen'];
+  const overviewTileIds = centralFinanceHub ? [] : ['admin:huurders', 'admin:facturen'];
   const overviewTiles = overviewTileIds
     .map((key) => adminTiles.find((tile) => tile.key === key)).filter(Boolean);
 

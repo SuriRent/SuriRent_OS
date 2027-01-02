@@ -7184,7 +7184,8 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
   const adminTiles = hasAdminAccess && role ? [
     ...Object.keys(KIOSK_ADMIN_PAGES)
       .filter((id) => id !== 'instellingen' && id !== 'overzicht')
-      .filter((id) => !['appartementen', 'huurders', 'contracten', 'onderhoud'].includes(id))
+      .filter((id) => !['contracten', 'onderhoud'].includes(id))
+      .filter((id) => !isDesktop || !desktopBarVisible || !['appartementen', 'huurders'].includes(id))
       .filter((id) => !centralFinanceHub || !CENTRAL_FINANCE_PAGES.includes(id))
       .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
       .filter((id) => id !== 'stroom' || hasPowerAccess)

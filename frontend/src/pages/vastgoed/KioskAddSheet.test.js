@@ -43,7 +43,7 @@ test.each([
   }
 });
 
-test.each([true, false])('quick add omits the manual and tour (desktop: %s)', async (isDesktop) => {
+test.each([true, false])('quick add omits the manual and tour, and routes finance through Beheer (desktop: %s)', async (isDesktop) => {
   const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const get = jest.spyOn(api, 'get').mockResolvedValue({ data: { role: 'admin' } });
@@ -60,9 +60,10 @@ test.each([true, false])('quick add omits the manual and tour (desktop: %s)', as
     expect(sheet.textContent).not.toContain('Rondleiding');
     expect(sheet.querySelector('[data-testid="kiosk-category-quick"]')).not.toBeNull();
     expect(sheet.querySelector('[data-testid="kiosk-toggle-action-layout"]')).toBeNull();
-    await act(async () => sheet.querySelector('[data-testid="kiosk-category-finance"]').click());
-    await act(async () => sheet.querySelector('[data-testid="kiosk-new-tile-kasgeld"]').click());
-    expect(onPick).toHaveBeenCalledWith('kasgeld');
+    expect(sheet.querySelector('[data-testid="kiosk-category-finance"]')).toBeNull();
+    await act(async () => sheet.querySelector('[data-testid="kiosk-category-management"]').click());
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-appartementen"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -90,13 +91,17 @@ test.each([
     await act(async () => render('management'));
     const sheet = document.querySelector('[data-testid="kiosk-add-sheet-overlay"]');
     expect(sheet.textContent.includes('ga je eerst terug naar het beginscherm')).toBe(isDesktop && desktopBarVisible && tenantSelected);
-    for (const key of ['location', 'apartment', 'tenant', 'contract', 'admin-appartementen',
-      'admin-huurders', 'admin-contracten', 'admin-onderhoud']) {
+    for (const key of ['location', 'apartment', 'tenant', 'contract', 'admin-contracten', 'admin-onderhoud']) {
       expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).toBeNull();
     }
-    for (const key of ['admin-locaties', 'admin-huurders-archief']) {
+    const inlineTenantPagesVisible = !isDesktop || !desktopBarVisible;
+    for (const key of ['admin-appartementen', 'admin-huurders']) {
+      expect(Boolean(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`))).toBe(inlineTenantPagesVisible);
+    }
+    for (const key of ['admin-locaties']) {
       expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).toBeNull();
     }
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders-archief"]')).not.toBeNull();
     expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-notificaties"]')).toBeNull();
     for (const key of ['admin-werknemers', 'admin-sms', 'admin-stroom']) {
       expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).not.toBeNull();
@@ -107,17 +112,16 @@ test.each([
     }
     expect(sheet.querySelector('[data-testid="kiosk-new-tile-nfc"]')).not.toBeNull();
     await act(async () => render('finance'));
-    for (const key of ['invoice', 'kasgeld']) {
-      expect(Boolean(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`))).toBe(expectDuplicates);
+    for (const key of ['invoice', 'kasgeld', 'admin-facturen']) {
+      expect(sheet.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).toBeNull();
     }
-    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-facturen"]')).not.toBeNull();
     expect(Boolean(sheet.querySelector('[data-testid="kiosk-tile-exit"]'))).toBe(expectDuplicates);
     const search = sheet.querySelector('input[type="search"]');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'kasgeld');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(Boolean(sheet.querySelector('[data-testid="kiosk-new-tile-kasgeld"]'))).toBe(expectDuplicates);
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-kasgeld"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -147,8 +151,11 @@ test.each([true, false])('categorieën behouden bestaande acties en zoeken (desk
     expect(groups.querySelector('[aria-label="Beheer"]').textContent).toContain('Stroombeheer');
     expect(groups.querySelector('[aria-label="Beheer"]').textContent).toContain('Huurdersarchief');
     expect(groups.querySelector('[aria-label="Beheer"]').textContent).not.toContain('Onderhoud beheren');
-    for (const key of ['admin-appartementen', 'admin-huurders', 'admin-contracten', 'admin-onderhoud']) {
+    for (const key of ['admin-contracten', 'admin-onderhoud']) {
       expect(groups.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).toBeNull();
+    }
+    for (const key of ['admin-appartementen', 'admin-huurders']) {
+      expect(groups.querySelector(`[data-testid="kiosk-new-tile-${key}"]`)).not.toBeNull();
     }
     await act(async () => groups.querySelector('[data-testid="kiosk-new-tile-admin-stroom"]').click());
     expect(onPick).toHaveBeenCalledWith('admin:stroom');
@@ -158,18 +165,15 @@ test.each([true, false])('categorieën behouden bestaande acties en zoeken (desk
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(groups.querySelector('[aria-label="Beheer"]')).toBeNull();
-    expect(groups.querySelector('[data-testid="kiosk-new-tile-kasgeld"]')).not.toBeNull();
+    expect(groups.querySelector('[data-testid="kiosk-new-tile-kasgeld"]')).toBeNull();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, '');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(groups.querySelector('[aria-label="Beheer"]')).not.toBeNull();
     await act(async () => groups.querySelector('[data-testid="kiosk-categories-back"]').click());
-    await act(async () => groups.querySelector('[data-testid="kiosk-category-finance"]').click());
-    expect(groups.querySelector('[aria-label="Financieel"]').textContent).toContain('Bankreconciliatie');
+    expect(groups.querySelector('[data-testid="kiosk-category-finance"]')).toBeNull();
     expect(sheet.querySelector('[data-testid="kiosk-toggle-action-layout"]')).toBeNull();
-    await act(async () => groups.querySelector('[data-testid="kiosk-categories-back"]').click());
-    await act(async () => groups.querySelector('[data-testid="kiosk-category-management"]').click());
     expect(groups.querySelector('[data-testid="kiosk-new-tile-admin-contracten"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -252,12 +256,12 @@ test.each([true, false])('keert terug naar de gekozen categorie na het sluiten v
   try {
     await act(async () => root.render(<Harness />));
     let sheet = document.querySelector('[data-testid="kiosk-add-sheet-overlay"]');
-    await act(async () => sheet.querySelector('[data-testid="kiosk-category-finance"]').click());
-    await act(async () => sheet.querySelector('[data-testid="kiosk-new-tile-admin-facturen"]').click());
+    await act(async () => sheet.querySelector('[data-testid="kiosk-category-management"]').click());
+    await act(async () => sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders"]').click());
     await act(async () => host.querySelector('[data-testid="reopen"]').click());
     sheet = document.querySelector('[data-testid="kiosk-add-sheet-overlay"]');
-    expect(sheet.querySelector('[aria-label="Financieel"]')).not.toBeNull();
-    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-facturen"]')).not.toBeNull();
+    expect(sheet.querySelector('[aria-label="Beheer"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders"]')).not.toBeNull();
     expect(sheet.querySelector('[data-testid="kiosk-toggle-action-layout"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -291,7 +295,7 @@ test('mobiel wacht op toegangsrechten en biedt herstel na een fout', async () =>
     expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-werknemers"]')).toBeNull();
     await act(async () => [...sheet.querySelectorAll('button')].find((button) => button.textContent === 'Opnieuw proberen').click());
     expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-werknemers"]')).toBeNull();
-    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders"]')).toBeNull();
+    expect(sheet.querySelector('[data-testid="kiosk-new-tile-admin-huurders"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

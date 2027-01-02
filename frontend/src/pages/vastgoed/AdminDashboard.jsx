@@ -64,6 +64,7 @@ const loadKasgeld = () => import('./admin/Kasgeld');
 const loadPaymentPlans = () => import('./admin/PaymentPlans');
 const loadPower = () => import('./admin/PowerControl');
 const loadCompanies = () => import('./admin/Companies');
+const loadNotifications = () => import('./admin/Notifications');
 const Contracts = lazy(loadContracts);
 const Invoices = lazy(loadInvoices);
 const Payments = lazy(loadPayments);
@@ -2233,7 +2234,6 @@ function ApartmentForm({ initial, onCancel, onSaved, kioskUi = false, popup = fa
 
 export function Apartments({
   embedded = false, desktopPopup = false, focusEntity, onFocusEntityConsumed, editOnly = false, onEditOnlyClose,
-  onOpenTenant,
 }) {
   const [askConfirm, confirmNode] = useEmbedConfirm(embedded);
   // SWR cache — bij tabwissel data instant uit cache, revalidate in bg.
@@ -2403,12 +2403,11 @@ export function Apartments({
     }
     return (
       <>
-        <ApartmentDetail apt={a}
+        <ApartmentDetail apt={a} tenant={tenants.find((item) => String(item.id) === String(a.tenant_id))}
           onBack={() => setDetailId(null)}
           onEdit={() => setEditing(a)}
           onAssign={() => setAssignFor(a)}
           onRemoveTenant={() => removeT(a.id)}
-          onOpenTenant={onOpenTenant ? () => onOpenTenant(a.tenant_id) : undefined}
           onPlate={() => setPlateFor(a)}
           onDelete={() => del(a.id)} />
         {sharedModals}
@@ -2687,10 +2686,11 @@ function ApartmentRow({ a, onOpen, forceFx = false }) {
 // =====================================================================
 // ApartmentDetail — volledige info + acties. Terug-knop zoals PlanDetail.
 // =====================================================================
-function ApartmentDetail({ apt, onBack, onEdit, onAssign, onRemoveTenant, onOpenTenant, onPlate, onDelete }) {
+function ApartmentDetail({ apt, tenant, onBack, onEdit, onAssign, onRemoveTenant, onPlate, onDelete }) {
   const a = apt;
   const occupied = a.status === 'occupied';
   const fx = useContext(KioskFxCtx);
+  const [showFinance, setShowFinance] = useState(false);
   if (fx) {
     return (
       <div className="space-y-3 pb-16" data-testid="apt-detail-page">
@@ -2745,10 +2745,15 @@ function ApartmentDetail({ apt, onBack, onEdit, onAssign, onRemoveTenant, onOpen
             <>
               <FxRow title={a.tenant_name} sub={a.tenant_phone || a.tenant_email || 'Geen contact'}
                 tenantId={a.tenant_id} status="Huurder" tone="slate" />
-              {onOpenTenant && <button type="button" onClick={onOpenTenant} data-testid="apt-detail-open-tenant"
+              {tenant && <button type="button" onClick={() => setShowFinance((open) => !open)} data-testid="apt-detail-open-tenant"
                 className="h-10 w-full rounded-2xl bg-orange-50 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">
-                Financieel dossier openen
+                {showFinance ? 'Financieel dossier sluiten' : 'Financieel dossier openen'}
               </button>}
+              {showFinance && tenant && (
+                <div className="rounded-2xl border border-orange-100 bg-white p-3" data-testid="apt-detail-finances-panel">
+                  <TenantFinanceOverview tenant={tenant} />
+                </div>
+              )}
               <button onClick={onRemoveTenant} data-testid="apt-detail-remove-tenant"
                 className="h-10 w-full rounded-2xl bg-red-50 text-sm font-bold text-red-600 hover:bg-red-100">
                 Loskoppelen
@@ -2837,23 +2842,30 @@ function ApartmentDetail({ apt, onBack, onEdit, onAssign, onRemoveTenant, onOpen
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
         <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-3">Huurder</p>
         {a.tenant_name ? (
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-orange-50 text-[#FF5C00] flex items-center justify-center shrink-0 font-black">
-              {(a.tenant_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()}
+          <>
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-orange-50 text-[#FF5C00] flex items-center justify-center shrink-0 font-black">
+                {(a.tenant_name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-black text-slate-900 truncate">{a.tenant_name}</p>
+                <p className="text-xs text-slate-500 truncate">{a.tenant_phone || a.tenant_email || 'Geen contact'}</p>
+              </div>
+              <button onClick={onRemoveTenant} data-testid="apt-detail-remove-tenant"
+                className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs">
+                Loskoppelen
+              </button>
+              {tenant && <button type="button" onClick={() => setShowFinance((open) => !open)} data-testid="apt-detail-open-tenant"
+                className="h-9 px-3 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-xs">
+                {showFinance ? 'Financiën sluiten' : 'Financiën'}
+              </button>}
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="font-black text-slate-900 truncate">{a.tenant_name}</p>
-              <p className="text-xs text-slate-500 truncate">{a.tenant_phone || a.tenant_email || 'Geen contact'}</p>
-            </div>
-            <button onClick={onRemoveTenant} data-testid={`apt-detail-remove-tenant`}
-              className="h-9 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs">
-              Loskoppelen
-            </button>
-            {onOpenTenant && <button type="button" onClick={onOpenTenant} data-testid="apt-detail-open-tenant"
-              className="h-9 px-3 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-xs">
-              Financieel dossier
-            </button>}
-          </div>
+            {showFinance && tenant && (
+              <div className="mt-4 rounded-2xl border border-orange-100 bg-white p-3" data-testid="apt-detail-finances-panel">
+                <TenantFinanceOverview tenant={tenant} />
+              </div>
+            )}
+          </>
         ) : (
           <button onClick={onAssign} data-testid="apt-detail-assign"
             className="w-full py-3 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-sm">
@@ -3589,7 +3601,7 @@ function TenantDepositCard({ tenant }) {
 
 export function Tenants({
   embedded = false, kioskLayout = false, onBack, desktopPopup = false, focusEntity,
-  onFocusEntityConsumed, editOnly = false, onEditOnlyClose, onOpenFinance,
+  onFocusEntityConsumed, editOnly = false, onEditOnlyClose,
 }) {
   // SWR cache — bij tabwissel wordt de vorige data direct getoond en
   // achtergrond-revalidate hoeven we niet af te wachten.
@@ -3848,7 +3860,6 @@ export function Tenants({
                 onPin={() => setPinFor(tenant)}
                 onDelete={() => del(tenant.id)}
                 onReload={load}
-                onOpenFinance={onOpenFinance ? () => onOpenFinance(tenant.id) : undefined}
                 kioskMode />
             </div>
           )}
@@ -3996,7 +4007,7 @@ export function Tenants({
           onPin={() => setPinFor(t)}
           onDelete={() => del(t.id)}
           onReload={load}
-          onOpenFinance={onOpenFinance ? () => onOpenFinance(t.id) : undefined} />
+          />
         {sharedModals}
       </>
     );
@@ -4355,6 +4366,8 @@ function TenantFinanceOverview({ tenant }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [form, setForm] = useState('');
+  const [businessSection, setBusinessSection] = useState('');
+  const [showUtilities, setShowUtilities] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   const load = useCallback(async () => {
@@ -4478,13 +4491,38 @@ function TenantFinanceOverview({ tenant }) {
         onClose={() => setForm('')} onCreated={saveAndClose} />}
       {form === 'deposit' && <TenantDepositForm tenants={[tenant]} initialTenantId={tenant.id} portalToBody
         onCancel={() => setForm('')} onSaved={saveAndClose} />}
+      <section className="space-y-3" aria-label="Bedrijfsadministratie">
+        <h3 className="font-black text-slate-900">Overige financiële administratie</h3>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={businessSection === 'invoices'} onClick={() => setBusinessSection('invoices')}
+            data-testid="tenant-finance-all-invoices" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Facturen beheren</button>
+          <button type="button" aria-pressed={businessSection === 'payments'} onClick={() => setBusinessSection('payments')}
+            data-testid="tenant-finance-all-payments" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Betalingen beheren</button>
+          <button type="button" aria-expanded={businessSection === 'bank'} onClick={() => setBusinessSection((value) => value === 'bank' ? '' : 'bank')}
+            data-testid="tenant-finance-bank" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Bankreconciliatie</button>
+          <button type="button" aria-pressed={businessSection === 'plans'} onClick={() => setBusinessSection('plans')}
+            data-testid="tenant-finance-all-plans" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Regelingen beheren</button>
+          <button type="button" aria-pressed={businessSection === 'deposits'} onClick={() => setBusinessSection('deposits')}
+            data-testid="tenant-finance-all-deposits" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Borg beheren</button>
+          <button type="button" onClick={() => setShowUtilities(true)}
+            data-testid="tenant-finance-utilities" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Nutsrekeningen</button>
+          <button type="button" aria-expanded={businessSection === 'cash'} onClick={() => setBusinessSection((value) => value === 'cash' ? '' : 'cash')}
+            data-testid="tenant-finance-cash" className="min-h-11 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Kasgeld</button>
+        </div>
+        {businessSection === 'invoices' && <Invoices kiosk />}
+        {businessSection === 'payments' && <Payments embedded />}
+        {businessSection === 'bank' && <BankReconciliation embedded />}
+        {businessSection === 'plans' && <PaymentPlans embedded />}
+        {businessSection === 'deposits' && <Deposits embedded />}
+        {businessSection === 'cash' && <Kasgeld />}
+        {showUtilities && <KioskUtilityOrders Shell={AdminUtilityModalShell} onClose={() => setShowUtilities(false)} />}
+      </section>
     </div>
   );
 }
 
 function TenantDetail({
   tenant: t, onBack, onEdit, onPin, onDelete, onReload, kioskMode = false,
-  onOpenFinance,
 }) {
   const [uploading, setUploading] = useState(false);
   const [avatarGenerating, setAvatarGenerating] = useState(false);
@@ -4507,6 +4545,7 @@ function TenantDetail({
     : '';
   const detailTabs = [
     { id: 'overzicht', label: 'Overzicht' },
+    { id: 'finances', label: 'Financiën' },
     { id: 'documenten', label: 'Documenten & foto' },
     { id: 'toegang', label: 'Borg & toegang' },
   ];
@@ -4599,7 +4638,7 @@ function TenantDetail({
               className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700 hover:bg-slate-200">
               <Pencil className="h-4 w-4" /> Bewerk
             </button>
-            <button type="button" onClick={() => onOpenFinance ? onOpenFinance() : setFinanceOpen(true)} data-testid="tenant-detail-finances"
+            <button type="button" onClick={() => setDetailTab('finances')} data-testid="tenant-detail-finances"
               className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] hover:bg-orange-100">
               <Receipt className="h-4 w-4" /> Financiën
             </button>
@@ -4652,6 +4691,11 @@ function TenantDetail({
               <TenantNfcCard tenant={t} onReload={onReload} />
             </div>
           </div>
+        )}
+        {detailTab === 'finances' && (
+          <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm" data-testid="tenant-detail-finances-panel">
+            <TenantFinanceOverview tenant={t} />
+          </section>
         )}
 
         {detailTab === 'documenten' && (
@@ -4753,19 +4797,14 @@ function TenantDetail({
           </div>
         )}
         {financeOpen && (
-          <KeyboardSafeModal onClose={() => setFinanceOpen(false)} testId="tenant-finance-modal" maxWidthClass="sm:max-w-5xl">
-            <KeyboardSafeModal.Header>
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-black text-slate-900">Financiën</h2>
-                  <p className="text-sm text-slate-500">{t.name} · {t.apartment_number || 'Geen appartement'}</p>
-                </div>
-                <button type="button" onClick={() => setFinanceOpen(false)} aria-label="Financiën sluiten"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100"><X className="h-4 w-4" /></button>
-              </div>
-            </KeyboardSafeModal.Header>
-            <KeyboardSafeModal.Body><TenantFinanceOverview tenant={t} /></KeyboardSafeModal.Body>
-          </KeyboardSafeModal>
+          <section className="rounded-2xl border border-orange-100 bg-white p-4 shadow-sm" data-testid="tenant-detail-finances-panel">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-lg font-black text-slate-900">Financiën · {t.name}</h2>
+              <button type="button" onClick={() => setFinanceOpen(false)}
+                className="min-h-10 rounded-xl bg-slate-100 px-3 text-sm font-bold text-slate-700">Sluiten</button>
+            </div>
+            <TenantFinanceOverview tenant={t} />
+          </section>
         )}
       </div>
     );
@@ -4917,7 +4956,7 @@ function TenantDetail({
             className="h-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm flex items-center justify-center gap-1.5">
             <Pencil className="w-3.5 h-3.5" /> Bewerk
           </button>
-          <button type="button" onClick={() => onOpenFinance ? onOpenFinance() : setFinanceOpen(true)} data-testid="tenant-detail-finances"
+          <button type="button" onClick={() => setFinanceOpen((open) => !open)} data-testid="tenant-detail-finances"
             className="h-11 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#FF5C00] font-bold text-sm flex items-center justify-center gap-1.5">
             <Receipt className="w-3.5 h-3.5" /> Financiën
           </button>
@@ -4947,22 +4986,6 @@ function TenantDetail({
           </button>
         </div>
       )}
-      {financeOpen && (
-        <KeyboardSafeModal onClose={() => setFinanceOpen(false)} testId="tenant-finance-modal" maxWidthClass="sm:max-w-5xl">
-          <KeyboardSafeModal.Header>
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-black text-slate-900">Financiën</h2>
-                <p className="text-sm text-slate-500">{t.name} · {t.apartment_number || 'Geen appartement'}</p>
-              </div>
-              <button type="button" onClick={() => setFinanceOpen(false)} aria-label="Financiën sluiten"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100"><X className="h-4 w-4" /></button>
-            </div>
-          </KeyboardSafeModal.Header>
-          <KeyboardSafeModal.Body><TenantFinanceOverview tenant={t} /></KeyboardSafeModal.Body>
-        </KeyboardSafeModal>
-      )}
-
     </div>
   );
 }
@@ -5511,13 +5534,7 @@ function AdminUtilityModalShell({ title, subtitle, Icon, testId, onClose, childr
 export function PropertyManagementHub() {
   const { user } = useAuth();
   const [view, setView] = useState(() => window.location.pathname.endsWith('/apartments') ? 'apartments' : 'tenants');
-  const [financeSection, setFinanceSection] = useState('dossiers');
   const [focusEntity, setFocusEntity] = useState(null);
-  const [financeTenantId, setFinanceTenantId] = useState('');
-  const { data: financeTenantsData, error: financeTenantsError, isLoading: financeTenantsLoading } =
-    useApiSWR(view === 'finance' ? '/tenants' : null);
-  const financeTenants = Array.isArray(financeTenantsData) ? financeTenantsData : [];
-  const financeTenant = financeTenants.find((tenant) => String(tenant.id) === String(financeTenantId));
   const showApartments = user?.role !== 'boekhouder';
   const onFocusEntityConsumed = useCallback(() => setFocusEntity(null), []);
 
@@ -5540,14 +5557,6 @@ export function PropertyManagementHub() {
     };
   }, [showApartments]);
 
-  const openTenant = useCallback((tenantId) => {
-    if (!tenantId) return;
-    setFinanceSection('dossiers');
-    setFinanceTenantId(String(tenantId));
-    setFocusEntity(null);
-    setView('finance');
-  }, []);
-
   return (
     <section className="space-y-4" data-testid="property-management-hub">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -5566,81 +5575,14 @@ export function PropertyManagementHub() {
             className={`min-h-11 rounded-xl px-4 text-sm font-bold ${view === 'apartments' ? 'bg-[#FF5C00] text-white' : 'bg-white text-slate-700 shadow-sm'}`}>
             Appartementen
           </button>}
-          <button type="button" role="tab" aria-selected={view === 'finance'} data-testid="portfolio-tab-finance"
-            onClick={() => { setView('finance'); setFocusEntity(null); }}
-            className={`min-h-11 rounded-xl px-4 text-sm font-bold ${view === 'finance' ? 'bg-[#FF5C00] text-white' : 'bg-white text-slate-700 shadow-sm'}`}>
-            Financiële dossiers
-          </button>
         </div>
       </header>
-      {view === 'finance' ? (
-        <section className="space-y-4" data-testid="portfolio-finance">
-          <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-            <div>
-              <h2 className="text-lg font-black text-slate-900">Financiële dossiers</h2>
-              <p className="mt-1 text-sm text-slate-500">Financiële administratie vanuit het huurders- en appartementenbeheer.</p>
-            </div>
-          </div>
-          <div className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2"
-            role="tablist" aria-label="Financiële onderdelen">
-            {[
-              ['dossiers', 'Dossiers per huurder'],
-              ['invoices', 'Facturen'],
-              ['payments', 'Betalingen'],
-              ['bank', 'Bankreconciliatie'],
-              ['plans', 'Regelingen'],
-              ['deposits', 'Borg'],
-              ['utilities', 'Nutsrekeningen'],
-              ['cash', 'Kasgeld'],
-            ].map(([id, label]) => (
-              <button key={id} type="button" role="tab" aria-selected={financeSection === id}
-                data-testid={`portfolio-finance-tab-${id}`} onClick={() => setFinanceSection(id)}
-                className={`min-h-10 shrink-0 rounded-xl px-3 text-sm font-bold ${
-                  financeSection === id ? 'bg-[#FF5C00] text-white' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-                }`}>
-                {label}
-              </button>
-            ))}
-          </div>
-          {financeSection === 'dossiers' ? (
-            <>
-              <label className="block max-w-md">
-                <span className="mb-1 block text-xs font-bold text-slate-600">Selecteer huurder</span>
-                <select value={financeTenantId} onChange={(event) => setFinanceTenantId(event.target.value)}
-                  data-testid="portfolio-finance-tenant"
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800">
-                  <option value="">Kies een huurder…</option>
-                  {financeTenants.map((tenant) => (
-                    <option key={tenant.id} value={tenant.id}>
-                      {tenant.name}{tenant.apartment_number ? ` · ${tenant.apartment_number}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {financeTenantsLoading && <p role="status" className="rounded-xl bg-white p-4 text-sm text-slate-500">Huurders laden…</p>}
-              {financeTenantsError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
-                {formatError(financeTenantsError, 'Huurders laden mislukt.')}
-              </p>}
-              {!financeTenantsLoading && !financeTenantsError && financeTenants.length === 0 && (
-                <p className="rounded-xl bg-white p-4 text-sm text-slate-500">Er zijn nog geen huurders beschikbaar.</p>
-              )}
-              {financeTenant && <TenantFinanceOverview tenant={financeTenant} />}
-            </>
-          ) : financeSection === 'invoices' ? <Invoices />
-            : financeSection === 'payments' ? <Payments />
-              : financeSection === 'bank' ? <BankReconciliation embedded />
-              : financeSection === 'plans' ? <PaymentPlans />
-                : financeSection === 'deposits' ? <Deposits />
-                  : financeSection === 'utilities' ? <KioskUtilityOrders Shell={AdminUtilityModalShell}
-                    onClose={() => setFinanceSection('dossiers')} />
-                  : <Kasgeld />}
-        </section>
-      ) : view === 'apartments' && showApartments ? (
+      {view === 'apartments' && showApartments ? (
         <Apartments embedded focusEntity={focusEntity} onFocusEntityConsumed={onFocusEntityConsumed}
-          onOpenTenant={openTenant} />
+          />
       ) : (
         <Tenants embedded focusEntity={focusEntity} onFocusEntityConsumed={onFocusEntityConsumed}
-          onOpenFinance={openTenant} />
+          />
       )}
     </section>
   );
