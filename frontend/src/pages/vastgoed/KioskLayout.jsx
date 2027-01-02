@@ -394,9 +394,8 @@ function DesktopKioskHeader({
   let company = null;
   try { company = JSON.parse(localStorage.getItem('kiosk_company') || 'null'); } catch { /* ignore */ }
   const logoUrl = compactBranding ? resolveLogoUrl(company?.branding?.logo_url || company?.logo_url) : '';
-  const { isUi, isAdmin } = useContext(KioskThemeCtx);
+  const { isUi } = useContext(KioskThemeCtx);
   const { activeCompany } = useAuth();
-  const navigate = useBrandedNavigate();
   const [mobileViewport, setMobileViewport] = useState(() => window.innerWidth < 768);
   useEffect(() => {
     const update = () => setMobileViewport(window.innerWidth < 768);
@@ -475,11 +474,6 @@ function DesktopKioskHeader({
           </button>
         )}
         <HeaderLive />
-        {isAdmin && window.self === window.top && <button type="button" onClick={() => navigate('/launcher')} data-testid="kiosk-header-launcher"
-          aria-label="Launcher openen" title="Launcher openen"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15">
-          <LayoutGrid className="h-5 w-5" />
-        </button>}
         <span className="hidden md:block w-px h-8 bg-white/40" />
         <KioskBell />
         <KioskEmployeePush />

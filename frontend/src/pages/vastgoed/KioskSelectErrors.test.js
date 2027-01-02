@@ -27,43 +27,6 @@ jest.mock('../../lib/kiosk-cache', () => ({
 jest.mock('../../lib/swr', () => ({ useApiSWR: jest.fn() }));
 const mockNavigate = jest.fn();
 
-test('beheerders kunnen de launcher vanuit de kiosk openen', async () => {
-  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
-  const previousMatchMedia = window.matchMedia;
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  window.matchMedia = () => ({ matches: false, addEventListener: jest.fn(), removeEventListener: jest.fn() });
-  readKioskSelectCache.mockReturnValue({ apartments: [], locations: [] });
-  fetchKioskSelect.mockResolvedValue({ apartments: [], locations: [] });
-  useApiSWR.mockReturnValue({ mutate: jest.fn() });
-  const get = jest.spyOn(api, 'get').mockImplementation(async (url) => ({
-    data: url === '/billing/me/invoices' ? [] : { role: 'admin' },
-  }));
-  const host = document.createElement('div');
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  const render = (isAdmin) => root.render(
-    <KioskThemeCtx.Provider value={{ isUi: true, isAdmin }}>
-      <ApartmentSelect selectedLocationId="__any__" onLocationSelectionChange={() => {}} onSelect={() => {}} />
-    </KioskThemeCtx.Provider>
-  );
-  try {
-    mockNavigate.mockClear();
-    await act(async () => render(true));
-    const button = host.querySelector('[data-testid="kiosk-header-launcher"]');
-    expect(button).not.toBeNull();
-    await act(async () => button.click());
-    expect(mockNavigate).toHaveBeenCalledWith('/launcher');
-    await act(async () => render(false));
-    expect(host.querySelector('[data-testid="kiosk-header-launcher"]')).toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    get.mockRestore();
-    window.matchMedia = previousMatchMedia;
-    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
-  }
-});
-
 test('toont een verbindingsfout en ververst het overzicht na opnieuw proberen', async () => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   const previousMatchMedia = window.matchMedia;
