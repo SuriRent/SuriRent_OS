@@ -243,6 +243,8 @@ test.each([
   try {
     expect(find('subscription-bell-wrapper')).toBeNull();
     expect(find('subscription-bell-btn')).toBeNull();
+    expect(find('kiosk-subscription-bell')).not.toBeNull();
+    expect(find('location')).not.toBeNull();
   } finally { await cleanup(); }
 });
 
