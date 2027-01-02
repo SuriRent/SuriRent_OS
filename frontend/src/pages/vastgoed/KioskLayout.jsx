@@ -475,7 +475,7 @@ function DesktopKioskHeader({
           </button>
         )}
         <HeaderLive />
-        {isAdmin && <button type="button" onClick={() => navigate('/launcher')} data-testid="kiosk-header-launcher"
+        {isAdmin && window.self === window.top && <button type="button" onClick={() => navigate('/launcher')} data-testid="kiosk-header-launcher"
           aria-label="Launcher openen" title="Launcher openen"
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15">
           <LayoutGrid className="h-5 w-5" />

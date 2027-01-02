@@ -1,96 +1,140 @@
-import { ArrowRight, Building2, Grid2X2, Monitor, UsersRound, Wallet } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { Wifi, X } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
-import { useBrandedNavigate } from '../../lib/branded-nav';
+import { brandedSlugFromPath, buildBrandedPath } from '../../lib/branded-nav';
+import PosConnector from './admin/PosConnector';
+import surirentLogo from './launcher-surirent.png';
+import posLogo from './launcher-pos.png';
+import './WebLauncher.css';
 
-const MANAGEMENT_ROLES = ['admin', 'boekhouder', 'superadmin'];
+const WEB_APPS = {
+  boekhouding: { name: 'Boekhouding', path: '/admin' },
+  huurder: { name: 'Huurder', path: '/kiosk/huurder' },
+  klantenscherm: { name: 'Klantenscherm', path: '/kiosk/klant' },
+};
 
-const destinations = [
-  {
-    id: 'beheer',
-    name: 'Beheer',
-    description: 'Beheer appartementen, huurders, contracten en administratie.',
-    path: '/admin',
-    icon: Building2,
-    management: true,
-  },
-  {
-    id: 'kiosk',
-    name: 'Kiosk',
-    description: 'Open de kiosk voor betalingen en dagelijkse acties.',
-    path: '/kiosk',
-    icon: Grid2X2,
-  },
-  {
-    id: 'huurders',
-    name: 'Huurdersomgeving',
-    description: 'Open de omgeving voor huurders.',
-    path: '/kiosk/huurder',
-    icon: UsersRound,
-  },
-  {
-    id: 'klantenscherm',
-    name: 'Klantenscherm',
-    description: 'Open het scherm dat klanten tijdens een betaling zien.',
-    path: '/kiosk/klant',
-    icon: Monitor,
-  },
-  {
-    id: 'kasgeld',
-    name: 'Kasgeld',
-    description: 'Open het boekhoudkundige kasgeldoverzicht.',
-    path: '/launcher/kasgeld',
-    icon: Wallet,
-    management: true,
-  },
-];
+function formatClock(date) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}  ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 export default function WebLauncher() {
-  const navigate = useBrandedNavigate();
   const { user } = useAuth();
-  const canManage = MANAGEMENT_ROLES.includes(user?.role);
-  const companyName = user?.active_company?.name || user?.company?.name;
+  const { pathname } = useLocation();
+  const slug = brandedSlugFromPath(pathname);
+  const canManagePos = !user?.staff && ['admin', 'owner', 'superadmin'].includes(user?.role);
+  const [active, setActive] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [online, setOnline] = useState(navigator.onLine);
+  const [clock, setClock] = useState(() => new Date());
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const updateNetwork = () => setOnline(navigator.onLine);
+    const timer = window.setInterval(() => setClock(new Date()), 15000);
+    window.addEventListener('online', updateNetwork);
+    window.addEventListener('offline', updateNetwork);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', updateNetwork);
+      window.removeEventListener('offline', updateNetwork);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!settingsOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [settingsOpen]);
+
+  const openApp = (id) => {
+    setSettingsOpen(false);
+    setActive(id);
+  };
+  const selected = WEB_APPS[active];
+
+  if (active) {
+    return (
+      <main className="web-launcher-app">
+        <header className="web-launcher-appbar">
+          <button type="button" onClick={() => setActive('')}>← Home</button>
+          <span>{active === 'posbridge' ? 'POS Bridge' : selected.name}</span>
+          <button type="button" onClick={() => setReloadKey((value) => value + 1)}>Vernieuwen</button>
+        </header>
+        {active === 'posbridge' ? (
+          <div className="web-launcher-pos">
+            <p>PIN-terminalbeheer in de webapp. De lokale POS Bridge blijft nodig om de terminal te verbinden.</p>
+            <PosConnector key={reloadKey} />
+          </div>
+        ) : (
+          <iframe
+            key={reloadKey}
+            title={selected.name}
+            className="web-launcher-frame"
+            src={buildBrandedPath(selected.path, slug)}
+          />
+        )}
+      </main>
+    );
+  }
 
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-8 text-slate-900 sm:px-8 sm:py-12">
-      <div className="mx-auto max-w-6xl">
-        <header className="mb-8 flex flex-wrap items-center justify-between gap-4 sm:mb-10">
-          <div className="flex items-center gap-3">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-100 text-[#FF5C00]">
-              <Grid2X2 className="h-6 w-6" aria-hidden="true" />
-            </span>
-            <div>
-              <p className="text-sm font-bold uppercase tracking-[0.16em] text-[#FF5C00]">SuriRent</p>
-              <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Launcher</h1>
+    <main className="web-launcher">
+      <header className="web-launcher-top">
+        <div className="web-launcher-brand">
+          <img src={surirentLogo} alt="" />
+          <div><h1>Suri<span>Rent</span></h1><p>Digitaal Vastgoedbeheer in Suriname</p></div>
+        </div>
+        <div className="web-launcher-status" aria-live="polite">
+          <Wifi aria-hidden="true" size={22} />
+          <span className={`web-launcher-dot ${online ? 'online' : 'offline'}`} />
+          <div><b>{online ? 'Browser online' : 'Offline'}</b><small>{formatClock(clock)}</small></div>
+        </div>
+      </header>
+
+      <section className="web-launcher-tiles" aria-label="SuriRent apps">
+        <button type="button" className="web-launcher-tile" data-testid="launcher-app-boekhouding" onClick={() => openApp('boekhouding')}>
+          <img src={surirentLogo} alt="" />
+          <span className="web-launcher-name">Boekhouding</span>
+          <span className="web-launcher-sub">Direct openen</span>
+        </button>
+        <button type="button" className="web-launcher-tile" data-testid="launcher-app-posbridge"
+          onClick={() => openApp('posbridge')} disabled={!canManagePos}>
+          <img src={posLogo} alt="" />
+          <span className="web-launcher-name">POS Bridge</span>
+          <span className="web-launcher-sub">{canManagePos ? 'Webbeheer openen' : 'Alleen voor beheerders'}</span>
+        </button>
+      </section>
+
+      <footer className="web-launcher-actions">
+        <div><b>SuriRent Launcher</b><small>Webversie</small></div>
+        <button type="button" className="web-launcher-button" onClick={() => setSettingsOpen(true)}>Instellingen</button>
+      </footer>
+
+      {settingsOpen && (
+        <div className="web-launcher-overlay" onClick={() => setSettingsOpen(false)}>
+          <section className="web-launcher-dialog" role="dialog" aria-modal="true" aria-labelledby="launcher-settings-title"
+            onClick={(event) => event.stopPropagation()}>
+            <div className="web-launcher-dialog-heading">
+              <h2 id="launcher-settings-title">Instellingen</h2>
+              <button type="button" aria-label="Instellingen sluiten" onClick={() => setSettingsOpen(false)}><X size={20} /></button>
             </div>
-          </div>
-          {companyName && <p className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-600">{companyName}</p>}
-        </header>
-
-        <p className="mb-6 max-w-2xl text-sm leading-6 text-slate-600 sm:mb-8 sm:text-base">
-          Kies welk onderdeel van SuriRent je wilt openen.
-        </p>
-
-        <section aria-label="SuriRent onderdelen" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {destinations.filter((item) => !item.management || canManage).map(({ id, name, description, path, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              data-testid={`launcher-app-${id}`}
-              onClick={() => navigate(path)}
-              className="group flex min-h-44 flex-col items-start rounded-3xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-200 hover:shadow-lg focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:p-6"
-            >
-              <span className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-700 transition group-hover:bg-orange-100 group-hover:text-[#FF5C00]">
-                <Icon className="h-6 w-6" aria-hidden="true" />
-              </span>
-              <span className="flex w-full items-center justify-between gap-3">
-                <span className="text-lg font-black">{name}</span>
-                <ArrowRight className="h-5 w-5 shrink-0 text-slate-400 transition group-hover:translate-x-1 group-hover:text-[#FF5C00]" aria-hidden="true" />
-              </span>
-              <span className="mt-2 text-sm leading-5 text-slate-500">{description}</span>
-            </button>
-          ))}
-        </section>
-      </div>
+            <b>Apps openen</b>
+            <div className="web-launcher-options">
+              <button type="button" onClick={() => openApp('huurder')}>Huurder</button>
+              <button type="button" onClick={() => openApp('klantenscherm')}>Klantenscherm</button>
+            </div>
+            <p>Wifi, automatisch starten en een tweede scherm instellen kan alleen in de geïnstalleerde launcher.</p>
+            <div className="web-launcher-dialog-actions">
+              <button type="button" onClick={() => setSettingsOpen(false)}>Sluiten</button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
