@@ -226,6 +226,26 @@ test('kiosk shows the pending target without presenting it as active and totals 
   } finally { await cleanup(); }
 });
 
+test.each([
+  ['interval', { plan_id: 'custom-lifetime', plan: { name: 'Lifetime', interval: 'lifetime' } }],
+  ['eenmalig interval', { plan_id: 'custom-once', plan: { name: 'Eenmalig', interval: 'once' } }],
+  ['pakketnaam', { plan_id: 'lifetime', plan: { name: 'Lifetime' } }],
+])('kiosk verbergt de volledige abonnementsknop bij Lifetime op basis van %s', async (_match, currentPlan) => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((path) => {
+    if (path === '/billing/me') return Promise.resolve({ data: {
+      ...currentPlan, currency: 'SRD', monthly_amount: 0,
+    } });
+    if (path === '/billing/me/invoices') return Promise.resolve({ data: [] });
+    return get(path);
+  });
+  const { cleanup } = await setup();
+  try {
+    expect(find('subscription-bell-wrapper')).toBeNull();
+    expect(find('subscription-bell-btn')).toBeNull();
+  } finally { await cleanup(); }
+});
+
 test('kiosk keeps Pay below the scroll area and the package action inside the current plan', async () => {
   const originalGet = api.get.getMockImplementation();
   api.get.mockImplementation((path) => path === '/saas-stripe/public-config'

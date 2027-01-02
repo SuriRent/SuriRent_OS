@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('launcherApi', {
   saveSettings: (pin, settings) => ipcRenderer.invoke('launcher:save-settings', { pin, settings }),
   quit: (pin) => ipcRenderer.invoke('launcher:quit', pin),
   wifiList: () => ipcRenderer.invoke('wifi:list'),
-  wifiConnect: (ssid, password) => ipcRenderer.invoke('wifi:connect', { ssid, password }),
+  wifiConnect: (ssid, password, auth) => ipcRenderer.invoke('wifi:connect', { ssid, password, auth }),
   onProgress: (callback) => ipcRenderer.on('launcher:progress', (_event, data) => callback(data)),
   home: () => ipcRenderer.invoke('launcher:home'),
   reload: () => ipcRenderer.invoke('launcher:reload'),

@@ -142,7 +142,7 @@ export const RENDER = {
   'bon-printer': () => <BonPrinter />,
   'kiosk-apparaten': () => <KioskDevices />,
   website: () => <WebsiteSettings />,
-  notificaties: (visible, options) => <Notifications embedded active={visible} kiosk={options?.kiosk} />,
+  notificaties: (_visible, options) => <Notifications embedded kiosk={options?.kiosk} />,
   backup: () => <BackupRestore />,
   domein: (_visible, options) => <SettingsPage initialSection="domain" hideSubNav kiosk={options?.kiosk} />,
 };

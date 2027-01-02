@@ -70,7 +70,7 @@ function SmsDesktop({ items, loading, error, load, hasMore, loadOlder, filter, s
           className="min-w-0 flex-1 !border-0 !bg-transparent !px-3 text-sm outline-none !shadow-none" />
         {query && <button type="button" onClick={() => { setQuery(''); setPage(1); }} aria-label="Zoekopdracht wissen" className="flex h-11 w-11 items-center justify-center"><X className="h-4 w-4" /></button>}
       </label>
-      <button type="button" onClick={() => load()} disabled={loading} data-testid="sms-refresh" aria-label="SMS-status vernieuwen"
+      <button type="button" onClick={() => load()} disabled={loading} data-testid="sms-refresh" aria-label="SMS vernieuwen"
         className="inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#FF5C00] px-4 text-sm font-black text-white disabled:opacity-50">
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Vernieuwen
       </button>
@@ -262,11 +262,11 @@ export default function SmsHistory({ embedded = false }) {
           data-testid="sms-list-panel">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <h2 className="font-black tracking-tight text-slate-900">SMS-status</h2>
+              <h2 className="font-black tracking-tight text-slate-900">SMS</h2>
               <p className="text-sm text-slate-500">SMS-berichten van dit bedrijf</p>
             </div>
             <button type="button" onClick={() => load()} disabled={loading} data-testid="sms-refresh"
-              aria-label="SMS-status vernieuwen" title="Vernieuwen"
+              aria-label="SMS vernieuwen" title="Vernieuwen"
               className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-bold text-[#FF5C00] disabled:opacity-50">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               <span className="hidden sm:inline">Vernieuwen</span>
@@ -314,7 +314,7 @@ export default function SmsHistory({ embedded = false }) {
     <div className="space-y-4" data-testid="sms-history">
       <SmsCredit />
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-xl font-black text-slate-900">SMS-status</h2>
+        <h2 className="text-xl font-black text-slate-900">SMS</h2>
         <button type="button" onClick={() => load()} disabled={loading} className="rounded-xl bg-orange-50 px-4 py-2 font-bold text-[#FF5C00] disabled:opacity-50">Vernieuwen</button>
       </div>
       <HistoryNotice items={items} />

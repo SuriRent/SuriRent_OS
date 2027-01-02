@@ -18,8 +18,13 @@ const NEW = {
 };
 
 // Beheer-pagina's als popup met gedeelde kiosk-styling.
-export function KioskAdminPopup({ id, Shell, onClose }) {
+export function KioskAdminPopup({ id, Shell, onClose, focusEntity, onFocusEntityConsumed }) {
   const [detailBack, setDetailBack] = useState(null);
+  const [editOnlyFocus] = useState(() => (
+    (id === 'appartementen' && focusEntity?.type === 'apartment-edit')
+      || (id === 'huurders' && focusEntity?.type === 'tenant-edit')
+      ? focusEntity : null
+  ));
   const onDetailNavigationChange = useCallback((back) => setDetailBack(() => back), []);
   const inst = id.startsWith('inst-') ? INSTELLINGEN_SECTIONS.find((x) => x.id === id.slice(5)) : null;
   const { Page, label, Icon } = inst
@@ -30,10 +35,27 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
   const managementPage = ['locaties', 'appartementen', 'huurders', 'contracten', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'stroom',
     'facturen', 'betalingen', 'bankreconciliatie', 'regelingen', 'borg'].includes(id);
   const bodyCls = inst ? 'kiosk-admin-active' : 'kiosk-popup-active';
+  const closeEditOnly = () => {
+    if (editOnlyFocus.type === 'tenant-edit') onFocusEntityConsumed?.();
+    onClose();
+  };
   useEffect(() => {
     document.body.classList.add(bodyCls);
     return () => document.body.classList.remove(bodyCls);
   }, [bodyCls]);
+  if (editOnlyFocus) {
+    return (
+      <Suspense fallback={<div role="status" className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/20 backdrop-blur-sm">
+        <div className="flex items-center gap-2 rounded-2xl bg-white px-5 py-4 text-sm font-bold text-slate-700 shadow-xl">
+          <Loader2 className="h-6 w-6 animate-spin text-[#FF5C00]" />
+          {editOnlyFocus.type === 'tenant-edit' ? 'Huurder openen…' : 'Appartement openen…'}
+        </div>
+      </div>}>
+        <Page embedded desktopPopup focusEntity={editOnlyFocus} editOnly
+          onFocusEntityConsumed={onFocusEntityConsumed} onEditOnlyClose={closeEditOnly} />
+      </Suspense>
+    );
+  }
   const footer = nw ? (
     <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(nw.event))} data-testid={`kiosk-popup-${id}-new`}
       className="w-full h-12 rounded-xl bg-[#FF5C00] text-white font-black text-sm inline-flex items-center justify-center gap-2">
@@ -48,14 +70,21 @@ export function KioskAdminPopup({ id, Shell, onClose }) {
     </button>
   ) : null;
   return (
-    <Shell title={label} subtitle={id === 'bankreconciliatie' ? 'MT940, OFX, CSV of PDF/afbeelding met OCR' : undefined}
+    <Shell title={label} subtitle={id === 'notificaties' ? '' : id === 'bankreconciliatie' ? 'MT940, OFX, CSV of PDF/afbeelding met OCR' : undefined}
       Icon={Icon} testId={`kiosk-popup-${id}`} onClose={onClose} footer={footer} headerAction={headerAction}
       footerClassName={desktopTable || id === 'borg' ? 'md:hidden' : ''}
       surfaceClassName={managementPage ? `kiosk-management-popup kiosk-workspace-compact${id === 'notificaties' ? ' kiosk-management-compact' : ''}` : ''}
       wide xwide tall fullscreenMobile>
       <Suspense fallback={<Loader2 className="w-7 h-7 text-[#FF5C00] animate-spin mx-auto my-16" />}>
         {inst ? <Page embedded section={inst.id} kioskContext /> : (
-          <KioskFxCtx.Provider value><div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}><Page embedded {...(desktopTable || id === 'bankreconciliatie' ? { desktopPopup: true } : {})} {...(hasDetailNavigation ? { onDetailNavigationChange } : {})} /></div></KioskFxCtx.Provider>
+          <KioskFxCtx.Provider value>
+            <div className="kiosk-fx space-y-4" data-testid={`kiosk-popup-${id}-content`}>
+              <Page embedded
+                {...(desktopTable || id === 'bankreconciliatie' ? { desktopPopup: true } : {})}
+                {...(hasDetailNavigation ? { onDetailNavigationChange } : {})}
+                {...(['huurders', 'appartementen'].includes(id) ? { focusEntity, onFocusEntityConsumed } : {})} />
+            </div>
+          </KioskFxCtx.Provider>
         )}
       </Suspense>
     </Shell>

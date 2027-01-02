@@ -4,9 +4,9 @@ const ORIGIN = 'https://app.surirent.sr';
 
 const APPS = [
   { id: 'desktop', embed: true, url: ORIGIN + '/login?source=pwa', name: 'Boekhouding', productName: 'SuriRent', exe: 'SuriRent.exe', channel: 'desktop', icon: 'surirent.ico' },
-  { id: 'huurder', embed: true, url: ORIGIN + '/kiosk/huurder', name: 'Huurder', productName: 'SuriRent Huurder', exe: 'SuriRentHuurder.exe', channel: 'huurder', icon: 'tenant.ico' },
-  { id: 'klantenscherm', embed: true, url: ORIGIN + '/klantenscherm', name: 'Klantenscherm', productName: 'SuriRent Klantenscherm', exe: 'SuriRentKlantenscherm.exe', channel: 'klantenscherm', icon: 'customer-display.ico' },
   { id: 'posbridge', embed: true, local: 'pos-bridge.html', name: 'POS Bridge', productName: 'SuriRent POS Bridge', exe: 'SuriRentPosBridge.exe', channel: 'posbridge', icon: 'pos-bridge.ico' },
+  { id: 'huurder', embed: true, location: 'settings', url: ORIGIN + '/kiosk/huurder', name: 'Huurder', productName: 'SuriRent Huurder', exe: 'SuriRentHuurder.exe', channel: 'huurder', icon: 'tenant.ico' },
+  { id: 'klantenscherm', embed: true, location: 'settings', url: ORIGIN + '/klantenscherm', name: 'Klantenscherm', productName: 'SuriRent Klantenscherm', exe: 'SuriRentKlantenscherm.exe', channel: 'klantenscherm', icon: 'customer-display.ico' },
 ];
 
 // Leest de velden "version" en "path" uit een latest.yml van electron-builder.

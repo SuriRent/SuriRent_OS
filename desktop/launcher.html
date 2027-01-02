@@ -6,51 +6,88 @@
 <title>SuriRent Launcher</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; font-family: 'Segoe UI', Selawik, 'Noto Sans', Arial, sans-serif; color: #1c2434; user-select: none; overflow: hidden; }
-  body { background: radial-gradient(circle at 20% 10%, #fff 0%, #fff4e8 45%, #ffd2a8 100%); display: flex; flex-direction: column; }
-  .top { display: flex; justify-content: space-between; align-items: flex-start; padding: 3vh 4vw 0; }
-  .brand { display: flex; align-items: center; gap: 1.5vw; }
-  .brand img { width: 7vw; min-width: 64px; border-radius: 18px; }
-  .brand h1 { margin: 0; font-size: clamp(32px, 5vw, 72px); color: #1f2b46; line-height: 1; }
-  .brand h1 span { color: #ff6a00; }
-  .brand p { margin: 0.6vh 0 0; font-size: clamp(14px, 1.6vw, 24px); font-style: italic; color: #333; }
-  .status { background: #fff; border-radius: 18px; padding: 1.2vh 1.6vw; box-shadow: 0 6px 20px rgba(0,0,0,.12); text-align: right; font-size: clamp(14px, 1.5vw, 22px); }
-  .status b { display: block; font-size: clamp(18px, 2vw, 30px); }
-  .online { color: #1a9b3c; } .offline { color: #c62828; }
-  .tiles { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2vw; padding: 4vh 4vw 2vh; align-items: center; }
-  .tile { position: relative; background: #fff; border: 3px solid #ff8a2a; border-radius: 28px; aspect-ratio: 1 / 0.9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5vh; cursor: pointer; box-shadow: 0 8px 22px rgba(255,106,0,.2); transition: transform .12s; font: inherit; color: inherit; padding: 1vh; }
-  .tile:active { transform: scale(.97); }
-  .tile img { width: 38%; max-height: 50%; object-fit: contain; border-radius: 20px; }
-  .tile .name { font-size: clamp(16px, 2vw, 30px); font-weight: 700; text-align: center; }
-  .tile .sub { font-size: clamp(12px, 1.2vw, 18px); color: #666; }
-  .badge { position: absolute; top: 12px; right: 12px; padding: 4px 12px; border-radius: 999px; font-size: clamp(12px, 1.1vw, 16px); font-weight: 700; color: #fff; }
-  .badge.update { background: #ff6a00; } .badge.missing { background: #5a6478; }
-  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: #ffd2a8; display: none; }
-  .tile.busy .bar { display: block; } .bar i { display: block; height: 100%; background: #ff6a00; width: 0; }
-  .actions { display: flex; gap: 1.2vw; padding: 0 4vw 2vh; align-items: stretch; }
-  .info { flex: 1; background: #2a3347; color: #fff; border-radius: 999px; padding: 1.4vh 2vw; display: flex; flex-direction: column; justify-content: center; font-size: clamp(14px, 1.4vw, 20px); }
-  .info small { color: #b8c0d4; }
-  .btn { border: 0; border-radius: 999px; padding: 0 2.4vw; font: inherit; font-weight: 700; font-size: clamp(14px, 1.5vw, 22px); color: #fff; cursor: pointer; background: #2a3347; min-height: 56px; }
-  .btn.red { background: #d3202a; }
-  .btn:disabled { opacity: .55; cursor: default; }
-  .foot { background: #ff6a00; color: #fff; display: flex; justify-content: space-between; padding: 1.6vh 3vw; font-size: clamp(14px, 1.6vw, 24px); }
-  .foot i { font-weight: 600; }
-  .msg { position: fixed; left: 50%; bottom: 14vh; transform: translateX(-50%); background: #2a3347; color: #fff; padding: 12px 24px; border-radius: 12px; display: none; font-size: 18px; }
-  .overlay { position: fixed; inset: 0; background: rgba(20,26,40,.6); display: none; align-items: center; justify-content: center; }
+  :root { --ink: #17243b; --muted: #748096; --orange: #f47721; --line: #e6eaf1; }
+  html, body { margin: 0; height: 100%; font-family: 'Segoe UI', Selawik, 'Noto Sans', Arial, sans-serif; color: var(--ink); user-select: none; overflow: hidden; }
+  body { background: radial-gradient(ellipse at 15% 0%, #fff 0%, transparent 42%), radial-gradient(ellipse at 100% 100%, #ffe8d4 0%, transparent 38%), #f2f5f9; display: flex; flex-direction: column; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 28px; padding: clamp(24px, 4vh, 44px) clamp(28px, 5vw, 76px) 0; }
+  .brand { display: flex; align-items: center; gap: 18px; min-width: 0; }
+  .brand img { width: clamp(58px, 6vw, 82px); height: clamp(58px, 6vw, 82px); object-fit: contain; border-radius: 20px; box-shadow: 0 10px 24px rgba(23,36,59,.12); }
+  .brand h1 { margin: 0; font-size: clamp(34px, 4vw, 60px); color: var(--ink); line-height: 1; letter-spacing: -2px; }
+  .brand h1 span { color: var(--orange); }
+  .brand p { margin: 9px 0 0; font-size: clamp(13px, 1.15vw, 17px); color: var(--muted); letter-spacing: .01em; }
+  .header-tools { display: flex; align-items: center; gap: 12px; }
+  .network-button, .status { min-height: 62px; display: flex; align-items: center; gap: 12px; border: 1px solid rgba(220,226,236,.9); border-radius: 18px; padding: 10px 16px; background: rgba(255,255,255,.82); box-shadow: 0 8px 24px rgba(23,36,59,.06); backdrop-filter: blur(12px); }
+  .network-button { color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, transform .15s, box-shadow .15s; max-width: min(34vw, 350px); }
+  .network-button:hover { border-color: #f4b184; box-shadow: 0 10px 28px rgba(23,36,59,.1); transform: translateY(-1px); }
+  .network-button:disabled { cursor: default; opacity: .7; }
+  .network-icon { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 12px; color: var(--orange); background: #fff1e7; }
+  .network-icon svg { width: 22px; height: 22px; }
+  .network-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .network-copy small { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .network-copy b { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(13px, 1.05vw, 16px); }
+  .network-chevron { margin-left: 4px; color: #9ba5b5; font-size: 18px; }
+  .status { gap: 10px; min-width: 122px; }
+  .status-dot { width: 10px; height: 10px; flex: 0 0 10px; border-radius: 50%; background: #c1c8d3; }
+  .status-dot.online { background: #28a267; box-shadow: 0 0 0 4px rgba(40,162,103,.12); }
+  .status-dot.offline { background: #d65757; box-shadow: 0 0 0 4px rgba(214,87,87,.11); }
+  .status-copy { display: flex; flex-direction: column; gap: 3px; white-space: nowrap; }
+  .status b { font-size: 14px; }
+  .status span:last-child { color: var(--muted); font-size: 12px; }
+  .tiles { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(18px, 2vw, 30px); padding: 3vh 5vw 3vh; align-items: center; max-width: 1120px; width: 100%; margin: 0 auto; }
+  .tile { position: relative; overflow: hidden; background: rgba(255,255,255,.92); border: 1px solid var(--line); border-radius: 26px; aspect-ratio: 1 / .78; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5vh; cursor: pointer; box-shadow: 0 18px 44px rgba(23,36,59,.08); transition: transform .18s, border-color .18s, box-shadow .18s; font: inherit; color: inherit; padding: 2vh 2vw; }
+  .tile:hover { transform: translateY(-4px); border-color: #f2bc99; box-shadow: 0 24px 48px rgba(23,36,59,.13); }
+  .tile:active { transform: scale(.99); }
+  .tile:focus-visible, .btn:focus-visible, .network-button:focus-visible { outline: 3px solid rgba(244,119,33,.42); outline-offset: 3px; }
+  .tile img { width: 34%; max-height: 48%; object-fit: contain; border-radius: 18px; }
+  .tile .name { font-size: clamp(17px, 1.8vw, 26px); font-weight: 700; text-align: center; }
+  .tile .sub { font-size: clamp(12px, 1.05vw, 15px); color: var(--muted); }
+  .badge { position: absolute; top: 16px; right: 16px; padding: 6px 11px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #fff; letter-spacing: .02em; }
+  .badge.update { background: var(--orange); } .badge.missing { background: #67748b; }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #ffe3d1; display: none; }
+  .tile.busy .bar { display: block; } .bar i { display: block; height: 100%; background: var(--orange); width: 0; transition: width .2s; }
+  .actions { display: flex; gap: 10px; padding: 0 clamp(28px, 5vw, 76px) clamp(22px, 3vh, 34px); align-items: center; max-width: 1280px; width: 100%; margin: 0 auto; }
+  .info { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding-left: 4px; font-size: 14px; }
+  .info b { font-size: 15px; }
+  .info small { color: var(--muted); font-size: 12px; }
+  .btn { border: 1px solid #dfe4ec; border-radius: 14px; padding: 0 20px; font: inherit; font-weight: 650; font-size: 14px; color: #334159; cursor: pointer; background: rgba(255,255,255,.86); min-height: 48px; transition: background .15s, border-color .15s, transform .15s; }
+  .btn:hover { background: #fff; border-color: #cbd3df; transform: translateY(-1px); }
+  .btn.red { color: #a53d3d; background: #fff; border-color: #efdada; }
+  .btn.red:hover { background: #fff6f5; border-color: #e9baba; }
+  .btn:disabled { opacity: .55; cursor: default; transform: none; }
+  .msg { position: fixed; left: 50%; bottom: 5vh; transform: translateX(-50%); background: #1c2b43; color: #fff; padding: 13px 22px; border-radius: 14px; display: none; font-size: 15px; box-shadow: 0 12px 32px rgba(23,36,59,.2); z-index: 20; }
+  .overlay { position: fixed; inset: 0; background: rgba(20,26,40,.46); backdrop-filter: blur(5px); display: none; align-items: center; justify-content: center; z-index: 10; }
   .overlay.show { display: flex; }
-  .dialog { background: #fff; border-radius: 24px; padding: 28px 32px; width: min(420px, 92vw); }
-  .dialog h2 { margin: 0 0 14px; }
-  .dialog input[type=password], .dialog input[type=text], .dialog select { width: 100%; font: inherit; font-size: 22px; padding: 10px 14px; border: 2px solid #ccc; border-radius: 12px; margin-bottom: 12px; }
-  .dialog label { display: block; margin: 6px 0; font-size: 17px; }
-  .dialog .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
-  .dialog .err { color: #c62828; min-height: 22px; }
-  .dialog button { font: inherit; font-size: 18px; padding: 10px 22px; border-radius: 12px; border: 0; cursor: pointer; background: #e6e9f0; }
-  .dialog button.primary { background: #ff6a00; color: #fff; font-weight: 700; }
-  .appbar { display: none; height: 56px; background: #ff6a00; color: #fff; align-items: center; gap: 12px; padding: 0 14px; font-weight: 700; font-size: 20px; }
-  .appbar button { font: inherit; font-size: 18px; border: 0; border-radius: 999px; padding: 8px 22px; cursor: pointer; background: #fff; color: #1f2b46; }
+  .dialog { background: #fff; border: 1px solid rgba(255,255,255,.75); border-radius: 22px; padding: 26px; width: min(460px, 92vw); max-height: 90vh; overflow-y: auto; box-shadow: 0 28px 80px rgba(13,25,45,.24); }
+  .dialog h2 { margin: 0 0 18px; font-size: 23px; letter-spacing: -.3px; }
+  .dialog input[type=password], .dialog input[type=text], .dialog select { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; border: 1px solid #d9e0e9; border-radius: 12px; margin-bottom: 12px; outline: none; }
+  .dialog input:focus, .dialog select:focus { border-color: #f2a574; box-shadow: 0 0 0 3px rgba(244,119,33,.12); }
+  .dialog label { display: block; margin: 8px 0; font-size: 14px; }
+  .dialog .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+  .dialog .err { color: #b13d3d; min-height: 22px; font-size: 14px; }
+  .dialog button { font: inherit; font-size: 14px; font-weight: 650; padding: 10px 16px; border-radius: 11px; border: 1px solid #dfe4ec; cursor: pointer; background: #f7f8fb; color: #334159; }
+  .dialog .app-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 16px; }
+  .dialog .app-option { min-height: 44px; padding: 8px; border-radius: 12px; font-size: 14px; background: #f6f7fa; color: #334159; }
+  .dialog button.primary { background: var(--orange); color: #fff; border-color: var(--orange); font-weight: 700; }
+  .network-summary { margin: -4px 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 13px; color: #59667b; background: #f8f9fb; font-size: 13px; line-height: 1.7; }
+  .network-list { max-height: 48vh; overflow: auto; }
+  .network-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin: 7px 0; padding: 12px 14px !important; text-align: left; background: #fff !important; }
+  .network-item:hover { background: #fff8f2 !important; border-color: #f1c19f !important; }
+  .network-item:disabled { opacity: .75; cursor: default; }
+  .network-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .network-detail { flex: 0 0 auto; color: var(--muted); font-size: 12px; }
+  .appbar { display: none; height: 58px; background: #17243b; color: #fff; align-items: center; gap: 12px; padding: 0 16px; font-weight: 700; font-size: 16px; }
+  .appbar button { font: inherit; font-size: 14px; border: 0; border-radius: 11px; padding: 9px 16px; cursor: pointer; background: #fff; color: #1f2b46; }
   .appbar span { flex: 1; }
   body.app > :not(.appbar):not(.msg):not(.overlay) { display: none; }
   body.app .appbar { display: flex; }
+  @media (max-width: 760px) {
+    .top { align-items: flex-start; flex-direction: column; padding-top: 22px; }
+    .header-tools { width: 100%; justify-content: space-between; }
+    .network-button { flex: 1; max-width: none; }
+    .tiles { padding-top: 2vh; }
+    .actions { flex-wrap: wrap; }
+    .info { flex-basis: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -60,17 +97,24 @@
       <img id="brand" src="assets/surirent.ico" alt="">
       <div><h1>Suri<span>Rent</span></h1><p>Digitaal Vastgoedbeheer in Suriname</p></div>
     </div>
-    <div class="status"><b id="net" class="offline">Offline</b><span id="clock"></span></div>
+    <div class="header-tools">
+      <button class="network-button" id="wifi" type="button" aria-label="Netwerkverbindingen openen">
+        <span class="network-icon" id="network-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 9.5a11 11 0 0 1 14 0"/><path d="M8 13a6.5 6.5 0 0 1 8 0"/><path d="M11 16.5a2 2 0 0 1 2 0"/><circle cx="12" cy="19" r="1" fill="currentColor" stroke="none"/></svg>
+        </span>
+        <span class="network-copy"><small>Netwerk</small><b id="net">Controleren...</b></span>
+        <span class="network-chevron" aria-hidden="true">›</span>
+      </button>
+      <div class="status"><span class="status-dot" id="connection-dot"></span><span class="status-copy"><b id="connection-status">Controleren...</b><span id="clock"></span></span></div>
+    </div>
   </div>
   <div class="tiles" id="tiles"></div>
   <div class="actions">
     <div class="info"><b>SuriRent Launcher</b><small id="version"></small></div>
-    <button class="btn" id="wifi" style="display:none">Wifi</button>
     <button class="btn" id="settings">Instellingen</button>
     <button class="btn" id="update">Update</button>
     <button class="btn red" id="quit">Afsluiten</button>
   </div>
-  <div class="foot"><span>SuriRent N.V. &nbsp;|&nbsp; https://surirent.sr</span><i>Uw vastgoed, onze zorg...</i></div>
   <div class="msg" id="msg"></div>
   <div class="overlay" id="overlay"><div class="dialog" id="dialog"></div></div>
   <script src="launcher.js"></script>

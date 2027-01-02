@@ -24,8 +24,8 @@ function PageHeader({ title, subtitle, action }) {
   );
 }
 
-function DepositForm({ tenants, onCancel, onSaved, portalToBody = false }) {
-  const [data, setData] = useState({ tenant_id: '', amount: 0, currency: 'SRD', note: '' });
+export function DepositForm({ tenants, onCancel, onSaved, initialTenantId = '', portalToBody = false }) {
+  const [data, setData] = useState({ tenant_id: initialTenantId, amount: 0, currency: 'SRD', note: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const amount = Number(data.amount);

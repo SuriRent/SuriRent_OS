@@ -80,7 +80,7 @@ import { KioskTenantSearch } from '../../components/KioskTenantSearch';
 import KioskTenantSms from '../../components/KioskTenantSms';
 import KioskQuickAddDesktop, { useKioskQuickAddRole } from '../../components/KioskQuickAddDesktop';
 import KioskUtilityOrders, { requestId as utilityRequestId } from '../../components/KioskUtilityOrders';
-import { KIOSK_ADMIN_PAGES } from '../../components/KioskAdminInvoices';
+import { KIOSK_ADMIN_PAGES, preloadKioskAdminEditor } from '../../components/KioskAdminInvoices';
 import KioskActionGroups from '../../components/KioskActionGroups';
 import KioskTenantDossier from '../../components/KioskTenantDossier';
 import TenantTransferModal from '../../components/TenantTransferModal';
@@ -206,6 +206,8 @@ export const KioskThemeCtx = createContext({
 });
 
 const BOEKHOUDER_KIOSK_PAGES = ['overzicht', 'huurders', 'betalingen', 'facturen', 'regelingen', 'borg', 'notificaties'];
+const CENTRAL_FINANCE_PAGES = ['facturen', 'betalingen', 'bankreconciliatie', 'regelingen', 'borg'];
+const CENTRAL_FINANCE_QUICK_ACTIONS = ['invoice', 'payments', 'kasgeld', 'utility-orders'];
 
 function requestedAdminStep() {
   const page = new URLSearchParams(window.location.search).get('admin');
@@ -884,7 +886,7 @@ function KioskApartmentOpenAmount({ apartment }) {
 }
 
 export function ApartmentSelect({
-  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts,
+  onSelect, onAdmin, onAdminAll, onExit, onKasgeld, onSearch, onOutstandingDebts, onManageApartment,
   selectedLocationId, onLocationSelectionChange,
   hasAdminAccess = false, onEnableNfc, webNfcStatus,
 }) {
@@ -1080,6 +1082,7 @@ export function ApartmentSelect({
     </div>
   );
   const linkModal = linkApt && <LinkTenantModal apartment={linkApt} onClose={() => setLinkApt(null)}
+    onManageApartment={onManageApartment}
     onLinked={(d) => {
       setLinkApt(null); reloadSelect();
       if (!d.transferred || d.deposit_status === 'pending') window.dispatchEvent(new CustomEvent('kiosk-deposit-open', { detail: {
@@ -1236,59 +1239,63 @@ export function ApartmentSelect({
               : photo;
             if (!a.tenant_id) {
               return (
-                <button key={a.id} onClick={() => setLinkApt(a)} data-testid={`apt-${a.number}-vacant`}
-                  className="kiosk-ui-apartment-card group bg-white/90 flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 hover:bg-white transition border-2 border-dashed border-slate-300 hover:border-orange-500">
-                  <div className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300">
-                    <Home className="w-7 h-7 max-h-[70%] max-w-[70%] md:w-9 md:h-9 text-orange-500" />
-                  </div>
-                  <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-500 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
-                  <span className="text-xs sm:text-sm md:text-base text-slate-600 font-bold mb-2 md:mb-3">Vrij</span>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-700 group-hover:bg-[#FF5C00] text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1 transition-colors" data-testid={`apt-${a.number}-link`}>
-                    <UserPlus className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Koppelen
-                  </span>
-                </button>
+                <div key={a.id} className="relative h-full min-h-0">
+                  <button onClick={() => setLinkApt(a)} data-testid={`apt-${a.number}-vacant`}
+                    className="kiosk-ui-apartment-card group h-full w-full bg-white/90 flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 hover:bg-white transition border-2 border-dashed border-slate-300 hover:border-orange-500">
+                    <div className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300">
+                      <Home className="w-7 h-7 max-h-[70%] max-w-[70%] md:w-9 md:h-9 text-orange-500" />
+                    </div>
+                    <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-500 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
+                    <span className="text-xs sm:text-sm md:text-base text-slate-600 font-bold mb-2 md:mb-3">Vrij</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-700 group-hover:bg-[#FF5C00] text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1 transition-colors" data-testid={`apt-${a.number}-link`}>
+                      <UserPlus className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Koppelen
+                    </span>
+                  </button>
+                </div>
               );
             }
             return (
-            <button key={a.id} onClick={() => onSelect(a)} data-testid={`apt-${a.number}`}
-              className="kiosk-ui-apartment-card group bg-white flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 transition border-2 border-transparent hover:border-orange-500 shadow-[0_6px_18px_-6px_rgba(120,40,0,0.35)]"
-              style={{ boxShadow: '0 4px 20px rgba(0,0,0,0.06)' }}>
-              <KioskApartmentAvatar
-                src={photoSrc}
-                name={a.tenant_name}
-                number={a.number}
-                className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center overflow-hidden w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300"
-              />
-              <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-900 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
-              <div className="flex items-center gap-1 md:gap-1.5 text-slate-700 mb-2 md:mb-3 max-w-full">
-                <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4 shrink-0" />
-                <span className="text-xs sm:text-sm md:text-base truncate text-slate-700 font-medium max-w-[100px] sm:max-w-[120px] md:max-w-[170px]">{a.tenant_name}</span>
-              </div>
-              {/* Betaal-status badge — dynamisch per huurder-status:
+              <div key={a.id} className="relative h-full min-h-0">
+                <button onClick={() => onSelect(a)} data-testid={`apt-${a.number}`}
+                  className="kiosk-ui-apartment-card group h-full w-full bg-white flex flex-col items-center justify-center text-center rounded-2xl p-3 sm:p-4 md:py-5 hover:-translate-y-1 transition border-2 border-transparent hover:border-orange-500 shadow-[0_6px_18px_-6px_rgba(120,40,0,0.35)]"
+                  style={{ boxShadow: '0 4px 20px rgba(0,0,0,0.06)' }}>
+                  <KioskApartmentAvatar
+                    src={photoSrc}
+                    name={a.tenant_name}
+                    number={a.number}
+                    className="kiosk-apartment-avatar rounded-full flex shrink-0 items-center justify-center overflow-hidden w-14 h-14 md:w-20 md:h-20 mb-2 md:mb-3 bg-orange-50 group-hover:bg-orange-100 ring-4 ring-slate-100 group-hover:ring-orange-300"
+                  />
+                  <span className="text-lg sm:text-xl md:text-2xl font-black text-slate-900 mb-0.5 md:mb-1 uppercase tracking-tight">{a.number}</span>
+                  <div className="flex items-center gap-1 md:gap-1.5 text-slate-700 mb-2 md:mb-3 max-w-full">
+                    <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4 shrink-0" />
+                    <span className="text-xs sm:text-sm md:text-base truncate text-slate-700 font-medium max-w-[100px] sm:max-w-[120px] md:max-w-[170px]">{a.tenant_name}</span>
+                  </div>
+                  {/* Betaal-status badge — dynamisch per huurder-status:
                    • paid    → Betaald    (groen)
                    • partial → Deels bet. (geel/oranje)
                    • unpaid  → Niet bet.  (rood)
                   Wanneer er geen facturen zijn, valt de backend terug op
                   "paid" (geen achterstand). */}
-              {a.tenant_deposit_pending ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-sky-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-deposit-pending`}>
-                  <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Wacht op borg
-                </span>
-              ) : a.pay_status === 'paid' ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-emerald-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-paid`}>
-                  <Check className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Betaald
-                </span>
-              ) : a.pay_status === 'partial' ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-partial`}>
-                  <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Gedeeltelijk
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-unpaid`}>
-                  <X className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Niet betaald
-                </span>
-              )}
-              <KioskApartmentOpenAmount apartment={a} />
-            </button>
+                  {a.tenant_deposit_pending ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-sky-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-deposit-pending`}>
+                      <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Wacht op borg
+                    </span>
+                  ) : a.pay_status === 'paid' ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-emerald-600 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-paid`}>
+                      <Check className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Betaald
+                    </span>
+                  ) : a.pay_status === 'partial' ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-partial`}>
+                      <ClockIcon className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Gedeeltelijk
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-500 text-white md:text-sm md:px-5 md:py-1 rounded-full px-3 py-1" data-testid={`apt-${a.number}-unpaid`}>
+                      <X className="w-3.5 h-3.5 md:w-4 md:h-4" strokeWidth={3} /> Niet betaald
+                    </span>
+                  )}
+                  <KioskApartmentOpenAmount apartment={a} />
+                </button>
+              </div>
             );
           })}
           {shown.length === 0 && (
@@ -1343,7 +1350,7 @@ export function ApartmentSelect({
 // Open koppelscherm vangt telefoon-ID-scans op (i.p.v. Nieuwe huurder-modal).
 const linkScanHandler = { current: null };
 
-export function LinkTenantModal({ apartment, onClose, onLinked }) {
+export function LinkTenantModal({ apartment, onClose, onLinked, onManageApartment }) {
   const transferRole = useAdminRole(true);
   const [f, setF] = useState({ name: '', phone: '', email: '', id_number: '', birth_date: '' });
   const [busy, setBusy] = useState(false);
@@ -1404,6 +1411,11 @@ export function LinkTenantModal({ apartment, onClose, onLinked }) {
   return (
     <KioskModalShell title={`Huurder koppelen — ${apartment.number}`} Icon={UserPlus} testId="link-tenant" onClose={onClose} footer={footer}>
       <div className="space-y-2">
+          {onManageApartment && ['admin', 'superadmin'].includes(transferRole) && <button type="button"
+            onClick={() => onManageApartment(apartment.id)} data-testid="link-tenant-manage-apartment"
+            className="w-full min-h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700">
+            Appartement beheren
+          </button>}
           {['admin', 'superadmin'].includes(transferRole) && <button type="button" onClick={() => setTransferring(true)} data-testid="link-tenant-transfer"
             className="w-full min-h-12 rounded-xl border-2 border-orange-300 bg-orange-50 px-3 text-sm font-bold text-orange-800">
             Bestaande huurder overzetten
@@ -1755,7 +1767,10 @@ function OverviewTenantPhoto({ src, name, testid = 'overview-tenant-photo', vari
   );
 }
 
-export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayOverview, openHistory, onHistoryOpened }) {
+export function TenantOverview({
+  apartment, onBack, onPay, onMoveOut, onDisplayOverview, openHistory, onHistoryOpened,
+  onManageTenant, onManageApartment, onNewContract, onNewMaintenance,
+}) {
   const { isAdmin } = useContext(KioskThemeCtx);
   const roleState = useKioskQuickAddRole(isAdmin);
   const role = roleState.role;
@@ -1767,6 +1782,11 @@ export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayO
   const [showDossier, setShowDossier] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
   const [dueReminder, setDueReminder] = useState(null);
+  useEffect(() => {
+    preloadKioskAdminEditor().catch((error) => {
+      console.error('Huurder- en appartementeditor vooraf laden mislukt:', error);
+    });
+  }, []);
   useEffect(() => { onDisplayOverview?.(data ? buildPaymentOverview(data) : null); }, [data, onDisplayOverview]);
   useEffect(() => {
     if (!openHistory) return;
@@ -1978,6 +1998,13 @@ export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayO
                   Dossier
                 </button>
               )}
+              {isAdmin && roleState.status === 'ready' && ['admin', 'superadmin'].includes(role) && onManageApartment && (
+                <button type="button" onClick={() => onManageApartment(apt.id, apt)} data-testid="overview-manage-apartment"
+                  aria-label={`Appartement ${apt.number} beheren`}
+                  className="min-h-11 rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-700 hover:bg-slate-200">
+                  Beheer
+                </button>
+              )}
               <FinancialPrintButton tenantId={tenant.id} />
               <NotesButton tenantId={tenant.id} tenantName={tenant.name} />
             </div>
@@ -2146,8 +2173,14 @@ export function TenantOverview({ apartment, onBack, onPay, onMoveOut, onDisplayO
           setShowTransfer(false); invalidateKioskSelect(); reload(true);
         }} />}
       {showDossier && isAdmin && roleState.status === 'ready' && role && (
-        <KioskTenantDossier Shell={KioskModalShell} tenant={tenant}
-          canViewContracts={role !== 'boekhouder'} onClose={() => setShowDossier(false)} />
+        <KioskTenantDossier Shell={KioskModalShell} tenant={tenant} apartmentId={apartment?.id}
+          canViewContracts={role !== 'boekhouder'}
+          canManageRecords={['admin', 'superadmin'].includes(role)}
+          onManageTenant={(tenantId) => onManageTenant?.(tenantId, tenant)}
+          onManageApartment={(apartmentId) => onManageApartment?.(apartmentId, apt)}
+          onNewContract={() => { setShowDossier(false); onNewContract?.(tenant, apt); }}
+          onNewMaintenance={() => { setShowDossier(false); onNewMaintenance?.(tenant, apt); }}
+          onClose={() => setShowDossier(false)} />
       )}
       {dueReminder && (
         <ReminderPopup
@@ -6622,9 +6655,10 @@ function KioskUiPageShell({ children, testId, fixedAction = false }) {
   ), document.body);
 }
 
-function KioskUiAdminStep({ id, onBack, children }) {
+function KioskUiAdminStep({ id, onBack, children, focusEntity, onFocusEntityConsumed }) {
   const meta = KIOSK_ADMIN_PAGES[id] || {};
   const Page = meta.Page;
+  const tenantEditOnly = id === 'huurders' && focusEntity?.type === 'tenant-edit';
   const newItemFixed = ['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'borg'].includes(id);
   const pageLabel = id === 'regelingen' ? 'Regelingen' : meta.label || id;
   const pageSubtitle = id === 'regelingen' ? 'Beheer betalingsregelingen'
@@ -6635,11 +6669,19 @@ function KioskUiAdminStep({ id, onBack, children }) {
           : id === 'sms' ? 'Bezorgstatus van verzonden berichten'
             : id === 'borg' ? 'Ontvangen en afgehandelde borgen beheren'
               : id === 'stroom' ? 'Beheer de stroom per appartement' : undefined;
+  if (tenantEditOnly && Page) {
+    return <Page embedded focusEntity={focusEntity} editOnly
+              onEditOnlyClose={() => {
+                onFocusEntityConsumed?.();
+                onBack();
+              }} />;
+  }
   return (
     <KioskUiPageShell testId={`kiosk-popup-${id}`} fixedAction={newItemFixed}>
       <KioskUiAdminPage title={meta.label || id} label={pageLabel} subtitle={pageSubtitle} Icon={meta.Icon} newItem={UI_NEW[id]} newItemFixed={newItemFixed} onBack={onBack}
       onClose={['appartementen', 'locaties', 'huurders', 'contracten', 'betalingen', 'regelingen', 'facturen', 'onderhoud', 'werknemers', 'notificaties', 'sms', 'borg', 'stroom'].includes(id) ? onBack : undefined} testId={`kiosk-ui-${id}`}>
-        {children || (Page ? (id === 'facturen' ? <Page embedded ui onBack={onBack} /> : <Page embedded />) : null)}
+        {children || (Page ? (id === 'facturen' ? <Page embedded ui onBack={onBack} />
+          : <Page embedded {...(['huurders', 'appartementen'].includes(id) ? { focusEntity, onFocusEntityConsumed } : {})} />) : null)}
       </KioskUiAdminPage>
     </KioskUiPageShell>
   );
@@ -6672,7 +6714,7 @@ function KioskModalShell({ title, subtitle = 'Beheer deze gegevens', Icon, testI
             <div className="min-w-0">
               <h3 className={`text-xl font-black leading-tight text-slate-900 ${headerExtra ? 'truncate' : ''}`}
                 data-testid={`${testId}-title`}>{title}</h3>
-              <p className={`mt-1 text-sm leading-tight text-slate-500 ${headerExtra ? 'truncate' : ''}`}>{subtitle}</p>
+              {subtitle && <p className={`mt-1 text-sm leading-tight text-slate-500 ${headerExtra ? 'truncate' : ''}`}>{subtitle}</p>}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -6793,11 +6835,11 @@ function AddLocationModal({ onClose, onSaved }) {
 // =====================================================================
 // Nieuw contract modal
 // =====================================================================
-export function AddContractModal({ onClose, onSaved }) {
+export function AddContractModal({ onClose, onSaved, initialTenantId = '', initialApartmentId = '' }) {
   const [tenants, setTenants] = useState([]);
   const [apartments, setApartments] = useState([]);
-  const [tenantId, setTenantId] = useState('');
-  const [aptId, setAptId] = useState('');
+  const [tenantId, setTenantId] = useState(String(initialTenantId || ''));
+  const [aptId, setAptId] = useState(String(initialApartmentId || ''));
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState('');
   const [payDay, setPayDay] = useState(null);
@@ -7122,6 +7164,7 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
   const setSelectedCategory = onActionCategoryChange || setLocalCategory;
   const mobileRole = useKioskQuickAddRole(hasAdminAccess && !isDesktop);
   const role = isDesktop ? desktopRole.role : mobileRole.role;
+  const centralFinanceHub = Boolean(hasAdminAccess && role && role !== 'boekhouder' && role !== 'staff');
   const tiles = [
     { key: 'customer-display', label: 'Klantenscherm', Icon: Monitor },
     { key: 'tenant',      label: 'Nieuwe huurder',    Icon: UserPlus },
@@ -7135,16 +7178,23 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
     { key: 'kasgeld',     label: 'Kasgeld',           Icon: Wallet },
     ...(hasAdminAccess ? [{ key: 'utility-orders', label: 'Nutsrekeningen', Icon: Receipt }] : []),
     ...(hasPowerAccess ? [{ key: 'stroom', label: 'Stroom', Icon: Zap }] : []),
-  ].filter((tile) => !isDesktop || !desktopBarVisible
-    || !['tenant', 'apartment', 'location', 'invoice', 'maintenance', 'kasgeld', 'stroom'].includes(tile.key));
+  ].filter((tile) => !centralFinanceHub || !CENTRAL_FINANCE_QUICK_ACTIONS.includes(tile.key))
+    .filter((tile) => !isDesktop || !desktopBarVisible
+      || !['tenant', 'apartment', 'location', 'invoice', 'maintenance', 'kasgeld', 'stroom'].includes(tile.key));
   const adminTiles = hasAdminAccess && role ? [
     ...Object.keys(KIOSK_ADMIN_PAGES)
       .filter((id) => id !== 'instellingen' && id !== 'overzicht')
+      .filter((id) => !['contracten', 'onderhoud'].includes(id))
+      .filter((id) => !isDesktop || !desktopBarVisible || !['appartementen', 'huurders'].includes(id))
+      .filter((id) => !centralFinanceHub || !CENTRAL_FINANCE_PAGES.includes(id))
       .filter((id) => role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes(id))
       .filter((id) => id !== 'stroom' || hasPowerAccess)
       .map((id) => ({
         key: `admin:${id}`, label: KIOSK_ADMIN_PAGES[id].label, Icon: KIOSK_ADMIN_PAGES[id].Icon,
       })),
+    ...(role !== 'boekhouder' || BOEKHOUDER_KIOSK_PAGES.includes('huurders')
+      ? [{ key: 'admin:huurders-archief', label: 'Huurdersarchief', Icon: Users }]
+      : []),
   ] : [];
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -7156,6 +7206,7 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
       <KioskQuickAddDesktop tiles={tiles} adminTiles={adminTiles} onClose={onClose} onPick={onPick}
         actionCategory={selectedCategory} onActionCategoryChange={setSelectedCategory}
         roleStatus={desktopRole.status} roleError={desktopRole.error} onRetryRole={desktopRole.retry}
+        centralFinanceHub={centralFinanceHub}
         showSettings={hasAdminAccess && !isStaffSession()}
         showExit={!desktopBarVisible}
         returnToStartHint={tenantSelected && desktopBarVisible}
@@ -7194,7 +7245,7 @@ export function KioskAddSheet({ onClose, onPick, hasAdminAccess = false, hasPowe
             <button type="button" onClick={mobileRole.retry} className="mt-3 min-h-11 rounded-xl bg-white px-4 font-bold text-red-700">Opnieuw proberen</button>
           </div>
         ) : <KioskActionGroups tiles={tiles} adminTiles={adminTiles} onPick={onPick}
-          selectedId={selectedCategory} onSelectCategory={setSelectedCategory} />}
+          selectedId={selectedCategory} onSelectCategory={setSelectedCategory} centralFinanceHub={centralFinanceHub} />}
       </div>
 
       <div className="kiosk-add-sheet-footer flex-none px-4 pt-2"
@@ -7388,6 +7439,7 @@ export default function KioskLayout() {
   const [showAddLocation, setShowAddLocation] = useState(false);
   const [showCompanyOverview, setShowCompanyOverview] = useState(false);
   const [showAddContract, setShowAddContract] = useState(false);
+  const [contractPrefill, setContractPrefill] = useState(null);
   const [showAddInvoice, setShowAddInvoice] = useState(false);
   const [showPaymentsViewer, setShowPaymentsViewer] = useState(false);
   const [showAddMaintenance, setShowAddMaintenance] = useState(false);
@@ -7430,12 +7482,26 @@ export default function KioskLayout() {
   const [showInvoicesModal, setShowInvoicesModal] = useState(false);
   const closeInvoices = useCallback(() => { setShowInvoicesModal(false); returnToMenu(); }, []);
   const [adminPopup, setAdminPopup] = useState(null);
+  const [dossierEditPopup, setDossierEditPopup] = useState(null);
   const [depositFor, setDepositFor] = useState(null);
   const [contractFor, setContractFor] = useState(null);
+  const [pendingAdminFocus, setPendingAdminFocus] = useState(null);
+  const clearPendingAdminFocus = useCallback(() => setPendingAdminFocus(null), []);
   useEffect(() => {
     const h = (e) => setDepositFor(e.detail);
     window.addEventListener('kiosk-deposit-open', h);
     return () => window.removeEventListener('kiosk-deposit-open', h);
+  }, []);
+  const focusAdminRecord = useCallback((type, id) => {
+    if (!id) return;
+    const page = type === 'tenant' || type === 'tenant-edit' ? 'huurders' : 'appartementen';
+    setPendingAdminFocus({ type, id });
+    setStep(`admin:${page}`);
+  }, []);
+  const openDossierEditPopup = useCallback((type, id, record) => {
+    if (!id) return;
+    setPendingAdminFocus({ type, id, record });
+    setDossierEditPopup(type === 'tenant-edit' ? 'huurders' : 'appartementen');
   }, []);
   // Links in embedded beheerpagina's openen het bijbehorende kiosk-scherm.
   useEffect(() => {
@@ -7481,6 +7547,11 @@ export default function KioskLayout() {
     setShowAddSheet(false);
     quickActionOrigin.current = ['tenant', 'apartment', 'location', 'contract', 'invoice', 'payments', 'maintenance', 'utility-orders', 'customer-display'].includes(key)
       || (key === 'nfc' && !isMobileViewport) ? key : null;
+    if (key === 'admin:huurders-archief') {
+      setPendingAdminFocus({ type: 'tenant-archive' });
+      navAdmin('huurders', 'admin', { step, location: selectedLocationId, apartment });
+      return;
+    }
     if (key.startsWith('admin:')) {
       navAdmin(key.slice(6), 'admin', { step, location: selectedLocationId, apartment });
       return;
@@ -8193,6 +8264,10 @@ export default function KioskLayout() {
               onEnableNfc={enableWebNfc}
               webNfcStatus={webNfcStatus}
               hasAdminAccess={hasAdminAccess}
+              onManageApartment={(apartmentId) => {
+                setLinkApt(null);
+                focusAdminRecord('apartment-edit', apartmentId);
+              }}
               onSelect={(a) => { prefetchOverview(a?.tenant_id); setApartment(a); setStep('overview'); }}
               onAdmin={hasAdminAccess ? adminMode : null}
               onAdminAll={adminMode}
@@ -8203,13 +8278,21 @@ export default function KioskLayout() {
           )}
           {step === 'admin:appartementen' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiAdminStep id="appartementen" onBack={goBack} /> : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack} />)
-              : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack} />
+              ? (isUi ? <KioskUiAdminStep id="appartementen" onBack={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
+                : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack}
+                  focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />)
+              : <KioskAdminPopup id="appartementen" Shell={KioskModalShell} onClose={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
           )}
           {step === 'admin:huurders' && hasAdminAccess && (
             isMobileViewport
-              ? (isUi ? <KioskUiAdminStep id="huurders" onBack={goBack} /> : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack} />)
-              : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack} />
+              ? (isUi ? <KioskUiAdminStep id="huurders" onBack={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
+                : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack}
+                  focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />)
+              : <KioskAdminPopup id="huurders" Shell={KioskModalShell} onClose={goBack}
+                focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
           )}
           {step === 'admin:locaties' && hasAdminAccess && (
             isMobileViewport
@@ -8299,6 +8382,13 @@ export default function KioskLayout() {
               onDisplayOverview={setDisplayOverview}
               openHistory={historyRequested} onHistoryOpened={() => setHistoryRequested(false)}
               onMoveOut={setMoveOutTenant}
+              onManageTenant={(tenantId, tenantRecord) => openDossierEditPopup('tenant-edit', tenantId, tenantRecord)}
+              onManageApartment={(apartmentId, apartmentRecord) => openDossierEditPopup('apartment-edit', apartmentId, apartmentRecord)}
+              onNewContract={(tenant, apt) => {
+                setContractPrefill({ tenantId: tenant.id, apartmentId: apt.id });
+                setShowAddContract(true);
+              }}
+              onNewMaintenance={() => setShowAddMaintenance(true)}
               onPay={(d, arrange = false) => { paymentDraftRef.current = null; setOverview(d); setPlanRequest(arrange); setStep('pay'); }} />
           )}
           <PaymentFlowGuard step={step} overview={overview} payload={paymentPayload} onRecover={() => {
@@ -8399,8 +8489,10 @@ export default function KioskLayout() {
       )}
       {showAddContract && (
         <AddContractModal
-          onClose={() => closeQuickAction('contract', setShowAddContract)}
-          onSaved={() => { quickActionOrigin.current = null; setShowAddContract(false); }} />
+          initialTenantId={contractPrefill?.tenantId || apartment?.tenant_id || ''}
+          initialApartmentId={contractPrefill?.apartmentId || apartment?.id || ''}
+          onClose={() => { setContractPrefill(null); closeQuickAction('contract', setShowAddContract); }}
+          onSaved={() => { quickActionOrigin.current = null; setShowAddContract(false); setContractPrefill(null); }} />
       )}
       {showAddInvoice && (
         <KioskInvoiceFormModal
@@ -8425,6 +8517,14 @@ export default function KioskLayout() {
       {showUtilityOrders && hasAdminAccess && <KioskUtilityOrders Shell={KioskModalShell} onClose={() => { closeQuickAction('utility-orders', setShowUtilityOrders); returnToMenu(); }} />}
       {adminPopup && hasAdminAccess && !(isStaffSession() && (adminPopup === 'instellingen' || adminPopup.startsWith('inst-'))) && (
         <KioskAdminPopup id={adminPopup} Shell={KioskModalShell} onClose={() => { setAdminPopup(null); returnToMenu(); }} />
+      )}
+      {dossierEditPopup && hasAdminAccess && (
+        <KioskAdminPopup id={dossierEditPopup} Shell={KioskModalShell}
+          onClose={() => {
+            setDossierEditPopup(null);
+            clearPendingAdminFocus();
+          }}
+          focusEntity={pendingAdminFocus} onFocusEntityConsumed={clearPendingAdminFocus} />
       )}
       {showPaymentsViewer && (
         <PaymentsViewerModal

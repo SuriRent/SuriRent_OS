@@ -233,7 +233,13 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
   const paidInvoices = invoices.filter((invoice) => invoice.status === 'paid');
   const nextInvoiceAt = billingNextInvoiceDate(me, invoices);
   const overdueAlert = alerts.find((alert) => alert.id === 'past-due');
-  const TriggerIcon = checkoutInPopup ? Crown : Bell;
+  const planName = String(me?.plan?.name || '').trim().toLowerCase();
+  const isLifetimePlan = ['lifetime', 'once'].includes(String(me?.plan?.interval || '').toLowerCase())
+    || String(me?.plan_id || '').toLowerCase() === 'lifetime'
+    || planName.startsWith('lifetime');
+  if (checkoutInPopup && isLifetimePlan) return null;
+  const showCrown = checkoutInPopup && Boolean(me);
+  const TriggerIcon = showCrown ? Crown : Bell;
   const closePanel = useCallback(() => {
     setOpen(false);
     const params = new URLSearchParams(location.search);
@@ -317,7 +323,7 @@ export default function SubscriptionBell({ onOpenSub, backPath, compact = false,
         <SubscriptionPanel kiosk={checkoutInPopup} panelRef={panelRef} id={panelId} onClose={closePanel}>
             <div className={`${checkoutInPopup ? 'kiosk-theme-header ' : ''}shrink-0 border-b flex items-center justify-between gap-3 ${checkoutInPopup ? 'border-slate-100 bg-white px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top,0px))]' : 'border-orange-100 bg-gradient-to-br from-[#FFF4EC] to-[#FFE6D3] px-4 py-3'}`}>
               <div className="flex min-w-0 items-center gap-3">
-                {checkoutInPopup && <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-100"><Crown className="h-7 w-7 text-orange-600" strokeWidth={2.5} /></span>}
+                {showCrown && <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-orange-100"><Crown className="h-7 w-7 text-orange-600" strokeWidth={2.5} /></span>}
                 <div className="min-w-0">
                   <h2 id="subscription-panel-title" className={`${checkoutInPopup ? 'text-xl font-black leading-tight' : 'text-sm font-black'} text-slate-900 truncate`}>Abonnement {!checkoutInPopup && count > 0 && <span className={urgent ? 'text-red-500' : 'text-[#FF5C00]'}>({count})</span>}</h2>
                   {checkoutInPopup && <p className="mt-1 text-sm leading-tight text-slate-500">Uw pakket en facturen</p>}

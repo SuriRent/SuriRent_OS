@@ -1908,7 +1908,7 @@ def _slugify(name: str) -> str:
 # `frontend/src/lib/branding.js` (`RESERVED_SLUGS`).
 RESERVED_SLUGS = {
     # Frontend app-routes
-    "login", "admin", "kiosk", "huurder", "onderteken", "c", "vastgoed",
+    "login", "admin", "kiosk", "huurder", "onderteken", "c", "vastgoed", "launcher",
     # Backend / infra paths
     "api", "health", "static", "manifest", "sw", "favicon", "assets",
     # Marketing & meta

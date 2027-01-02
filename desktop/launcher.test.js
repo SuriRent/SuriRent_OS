@@ -1,6 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
+const { APPS, parseUpdateYml, compareVersions, matchInstalled, appStatus } = require('./launcher-core');
+
+test('only Boekhouding and POS are on the Launcher home; Huurder and Klantenscherm open from settings', () => {
+  const homeApps = APPS.filter((item) => item.location !== 'settings').map((item) => item.id);
+  const settingsApps = APPS.filter((item) => item.location === 'settings').map((item) => item.id);
+  assert.deepEqual(homeApps, ['desktop', 'posbridge']);
+  assert.deepEqual(settingsApps, ['huurder', 'klantenscherm']);
+  assert.equal(APPS.some((item) => item.id === 'kasgeld'), false);
+});
 
 test('parseUpdateYml leest versie en bestandsnaam', () => {
   const yml = "version: 1.2.3\nfiles:\n  - url: a.exe\npath: SuriRent-Setup-1.2.3-x64.exe\nsha512: x\n";

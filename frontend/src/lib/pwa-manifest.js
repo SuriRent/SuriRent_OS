@@ -32,7 +32,7 @@ const ROLE_CONFIG = {
 // Gereserveerde root-segmenten die geen bedrijfs-slug zijn.
 const RESERVED_SLUGS = new Set([
   'admin', 'kiosk', 'login', 'demo', 'huurder', 'klant',
-  'onderteken', 'qr-link', 'c', 'api', 'assets', 'static',
+  'onderteken', 'qr-link', 'c', 'launcher', 'api', 'assets', 'static',
   'vastgoed', 'app',
 ]);
 

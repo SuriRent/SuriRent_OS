@@ -42,7 +42,7 @@ test('uses the kiosk icon for iOS and restores the beheer icon when switching ro
   }
 });
 
-test('does not treat the download page as a company slug', async () => {
+test.each(['/app/download', '/launcher/kasgeld'])('does not treat %s as a company slug', async (pathname) => {
   const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const manifest = document.createElement('link');
@@ -51,7 +51,7 @@ test('does not treat the download page as a company slug', async () => {
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
-    mockLocation = { pathname: '/app/download', search: '' };
+    mockLocation = { pathname, search: '' };
     await act(async () => root.render(<Harness />));
     expect(manifest.getAttribute('href')).not.toContain('slug=');
   } finally {

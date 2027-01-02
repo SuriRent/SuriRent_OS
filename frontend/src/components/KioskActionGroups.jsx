@@ -12,11 +12,9 @@ const GROUPS = [
   {
     id: 'management',
     title: 'Beheer',
-    description: 'Vastgoed, mensen en communicatie',
+    description: 'Huurders, appartementen en beheer',
     Icon: LayoutGrid,
-    keys: ['admin:locaties', 'admin:appartementen', 'admin:huurders', 'admin:contracten',
-      'admin:onderhoud', 'admin:werknemers', 'admin:notificaties', 'admin:sms', 'admin:stroom',
-      'location', 'apartment', 'tenant', 'contract'],
+    keys: ['admin:huurders', 'admin:appartementen', 'admin:huurders-archief', 'admin:werknemers', 'admin:sms', 'admin:stroom'],
   },
   {
     id: 'finance',
@@ -34,11 +32,11 @@ const LABELS = {
   'admin:onderhoud': 'Onderhoud beheren',
 };
 
-export default function KioskActionGroups({ tiles, adminTiles, onPick, selectedId, onSelectCategory }) {
+export default function KioskActionGroups({ tiles, adminTiles, onPick, selectedId, onSelectCategory, centralFinanceHub = false }) {
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase('nl');
   const available = [...tiles, ...adminTiles];
-  const groups = GROUPS.map((group) => ({
+  const groups = GROUPS.filter((group) => !(centralFinanceHub && group.id === 'finance')).map((group) => ({
     ...group,
     tiles: group.keys.map((key) => available.find((tile) => tile.key === key))
       .filter(Boolean),
@@ -48,7 +46,8 @@ export default function KioskActionGroups({ tiles, adminTiles, onPick, selectedI
     ...group,
     tiles: group.tiles.filter((tile) => `${tile.label} ${LABELS[tile.key] || ''}`.toLocaleLowerCase('nl').includes(term)),
   })).filter((group) => group.tiles.length) : selected ? [selected] : [];
-  const overviewTiles = ['admin:huurders', 'admin:facturen']
+  const overviewTileIds = centralFinanceHub ? [] : ['admin:huurders', 'admin:facturen'];
+  const overviewTiles = overviewTileIds
     .map((key) => adminTiles.find((tile) => tile.key === key)).filter(Boolean);
 
   return (
