@@ -1,5 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { FileText, Loader2, Receipt, Wrench } from 'lucide-react';
+import {
+  Banknote, Building2, CalendarClock, FilePlus2, FileText, Loader2, Receipt, ShieldCheck, UserRound, Wrench,
+} from 'lucide-react';
 import { api, fmtMoney, formatError, MONTHS_NL, openAuthedPdf } from '../lib/api';
 
 const TenantInvoiceForm = lazy(() => import('../pages/vastgoed/admin/invoices/InvoiceForm'));
@@ -169,22 +171,28 @@ export default function KioskTenantDossier({
       subtitle={tenant.apartment_number ? `${tenant.name} · ${tenant.apartment_number}` : tenant.name}
       Icon={FileText} testId="tenant-dossier"
       onClose={onClose} xwide tall fullscreenMobile>
-      <div className={`grid gap-2 ${visibleTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}
+      <div className={`sticky top-0 z-10 -mx-1 grid gap-2 bg-white/95 px-1 pb-3 pt-1 backdrop-blur-sm ${
+        visibleTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+      }`}
         role="tablist" aria-label="Huurderdossier">
         {visibleTabs.map((item) => (
           <button key={item.id} type="button" role="tab" aria-selected={tab === item.id}
             id={`tenant-dossier-tab-${item.id}`} aria-controls={`tenant-dossier-panel-${item.id}`}
             data-testid={`tenant-dossier-tab-${item.id}`} onClick={() => setTab(item.id)}
-            className={`flex min-h-[4.25rem] min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-center transition-colors ${
+            className={`flex min-h-[5rem] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-left ${
               tab === item.id
-                ? 'border-orange-200 bg-orange-50 text-[#C74700] shadow-sm'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                ? 'border-orange-300 bg-orange-50 text-[#C74700] shadow-sm'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-orange-200 hover:bg-orange-50/50'
             }`}>
-            <span className="flex items-center gap-1.5 text-xs font-black sm:text-sm">
-              <item.Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{item.label}</span>
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+              tab === item.id ? 'bg-orange-100' : 'bg-slate-100'
+            }`}>
+              <item.Icon className="h-5 w-5" aria-hidden="true" />
             </span>
-            <span className="hidden text-[10px] font-medium leading-tight text-slate-500 sm:block">{item.hint}</span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-black sm:text-sm">{item.label}</span>
+              <span className="hidden text-[11px] font-medium leading-tight text-slate-500 sm:block">{item.hint}</span>
+            </span>
           </button>
         ))}
       </div>
@@ -197,22 +205,26 @@ export default function KioskTenantDossier({
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {onManageTenant && <button type="button" onClick={() => onManageTenant(tenant.id)}
             data-testid="tenant-dossier-manage-tenant"
-            className="min-h-11 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 sm:text-sm">
+            className="flex min-h-14 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-orange-200 hover:bg-orange-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:text-sm">
+            <UserRound className="h-5 w-5 shrink-0 text-[#C74700]" aria-hidden="true" />
             Huurder bewerken
           </button>}
           {onManageApartment && apartmentId && <button type="button" onClick={() => onManageApartment(apartmentId)}
             data-testid="tenant-dossier-manage-apartment"
-            className="min-h-11 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 sm:text-sm">
+            className="flex min-h-14 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-orange-200 hover:bg-orange-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:text-sm">
+            <Building2 className="h-5 w-5 shrink-0 text-[#C74700]" aria-hidden="true" />
             Appartement beheren
           </button>}
           {onNewContract && <button type="button" onClick={onNewContract}
             data-testid="tenant-dossier-new-contract"
-            className="min-h-11 rounded-lg bg-orange-100 px-3 text-xs font-bold text-[#C74700] sm:text-sm">
+            className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-orange-100 px-3 text-xs font-bold text-[#C74700] transition hover:bg-orange-200 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:text-sm">
+            <FilePlus2 className="h-5 w-5 shrink-0" aria-hidden="true" />
             Nieuw contract
           </button>}
           {onNewMaintenance && apartmentId && <button type="button" onClick={onNewMaintenance}
             data-testid="tenant-dossier-new-maintenance"
-            className="min-h-11 rounded-lg bg-orange-100 px-3 text-xs font-bold text-[#C74700] sm:text-sm">
+            className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-orange-100 px-3 text-xs font-bold text-[#C74700] transition hover:bg-orange-200 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:text-sm">
+            <Wrench className="h-5 w-5 shrink-0" aria-hidden="true" />
             Onderhoud melden
           </button>}
           </div>
@@ -264,17 +276,17 @@ export default function KioskTenantDossier({
                 <h2 className="text-lg font-black text-slate-900">Financieel overzicht</h2>
                 <p className="mt-1 text-sm text-slate-600">Alle gegevens hieronder horen bij {tenant.name}.</p>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4" data-testid="tenant-dossier-finance-summary">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" data-testid="tenant-dossier-finance-summary">
                 {[
                   { id: 'outstanding', label: 'Openstaand', value: outstandingText, tone: 'border-orange-200 bg-orange-50 text-[#C74700]' },
                   { id: 'payments', label: 'Betalingen', value: `${financeState.payments.length} geregistreerd`, tone: 'border-emerald-100 bg-emerald-50 text-emerald-800' },
                   { id: 'plans', label: 'Actieve regelingen', value: String(activePlanCount), tone: 'border-sky-100 bg-sky-50 text-sky-800' },
                   { id: 'deposits', label: 'Ontvangen borg', value: depositsText, tone: 'border-violet-100 bg-violet-50 text-violet-800' },
                 ].map((summary) => (
-                  <div key={summary.id} className={`min-w-0 rounded-xl border p-3 ${summary.tone}`}
+                  <div key={summary.id} className={`min-h-20 min-w-0 rounded-2xl border p-3.5 ${summary.tone}`}
                     data-testid={`tenant-dossier-finance-summary-${summary.id}`}>
-                    <p className="text-[11px] font-bold uppercase tracking-wide opacity-75">{summary.label}</p>
-                    <p className="mt-1 break-words text-sm font-black sm:text-base">{summary.value}</p>
+                    <p className="text-xs font-bold uppercase tracking-wide opacity-75">{summary.label}</p>
+                    <p className="mt-1 break-words text-base font-black leading-tight sm:text-lg">{summary.value}</p>
                   </div>
                 ))}
               </div>
@@ -284,23 +296,27 @@ export default function KioskTenantDossier({
                   <h3 className="font-black text-slate-900">Direct regelen</h3>
                   <p className="mt-0.5 text-xs text-slate-500">Nieuwe gegevens worden meteen aan deze huurder gekoppeld.</p>
                 </div>
-                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
                   <button type="button" onClick={() => setForm('invoice')} data-testid="tenant-dossier-new-invoice"
-                    className="min-h-12 rounded-xl bg-[#FF5C00] px-3 text-xs font-black text-white hover:bg-[#E05200] sm:text-sm">
+                    className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-[#FF5C00] px-2 text-center text-xs font-black text-white transition hover:bg-[#E05200] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
+                    <Receipt className="h-5 w-5 shrink-0" aria-hidden="true" />
                     Factuur maken
                   </button>
                   <button type="button" onClick={() => setForm('payment')} data-testid="tenant-dossier-new-payment"
-                    className="min-h-12 rounded-xl bg-emerald-600 px-3 text-xs font-black text-white hover:bg-emerald-700 sm:text-sm">
+                    className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-2 text-center text-xs font-black text-white transition hover:bg-emerald-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
+                    <Banknote className="h-5 w-5 shrink-0" aria-hidden="true" />
                     Betaling registreren
                   </button>
                   {(apartmentId || tenant.apartment_id || tenant.apartment_number) && (
                     <button type="button" onClick={() => setForm('plan')} data-testid="tenant-dossier-new-plan"
-                      className="min-h-12 rounded-xl bg-orange-50 px-3 text-xs font-black text-[#C74700] hover:bg-orange-100 sm:text-sm">
+                      className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-orange-50 px-2 text-center text-xs font-black text-[#C74700] transition hover:bg-orange-100 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
+                      <CalendarClock className="h-5 w-5 shrink-0" aria-hidden="true" />
                       Regeling aanmaken
                     </button>
                   )}
                   <button type="button" onClick={() => setForm('deposit')} data-testid="tenant-dossier-new-deposit"
-                    className="min-h-12 rounded-xl bg-slate-100 px-3 text-xs font-black text-slate-700 hover:bg-slate-200 sm:text-sm">
+                    className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-2 text-center text-xs font-black text-slate-700 transition hover:bg-slate-200 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-200 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm">
+                    <ShieldCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
                     Borg registreren
                   </button>
                 </div>
@@ -316,15 +332,15 @@ export default function KioskTenantDossier({
                   { id: 'plans', title: 'Regelingen', items: financeState.plans },
                   { id: 'deposits', title: 'Borg', items: financeState.deposits },
                 ].map((section) => (
-                  <section key={section.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+                  <section key={section.id} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
                     data-testid={`tenant-dossier-finance-${section.id}`}>
                     <div className="mb-3 flex items-center justify-between gap-2">
-                      <h3 className="font-black text-slate-900">{section.title}</h3>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600">
+                      <h3 className="text-base font-black text-slate-900">{section.title}</h3>
+                      <span className="flex h-8 min-w-8 items-center justify-center rounded-full bg-slate-100 px-2 text-sm font-black text-slate-600">
                         {section.items.length}
                       </span>
                     </div>
-                    {section.items.length === 0 ? <p className="rounded-lg bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+                    {section.items.length === 0 ? <p className="rounded-xl bg-slate-50 px-3 py-5 text-center text-sm text-slate-500">
                       Geen {section.title.toLowerCase()} voor deze huurder.
                     </p> : (
                       <div className="divide-y divide-slate-100">
@@ -337,11 +353,11 @@ export default function KioskTenantDossier({
                               : section.id === 'plans' ? `${item.installments?.length || 0} termijnen`
                                 : `${item.category || 'Betaling'}${item.paid_at ? ` · ${item.paid_at.slice(0, 10)}` : ''}`;
                           return (
-                            <article key={item.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                            <article key={item.id} className="flex items-start justify-between gap-3 py-4 first:pt-0 last:pb-0"
                               data-testid={`tenant-dossier-finance-item-${section.id}-${item.id}`}>
                               <div className="min-w-0 flex-1">
-                                <h4 className="truncate text-sm font-bold text-slate-900">{title}</h4>
-                                <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${statusClass(item.status)}`}>
+                                <h4 className="truncate text-base font-bold text-slate-900">{title}</h4>
+                                <span className={`mt-1 inline-flex min-h-6 items-center rounded-full px-2.5 py-1 text-xs font-bold ${statusClass(item.status)}`}>
                                   {STATUS[item.status] || item.status || 'Status onbekend'}
                                 </span>
                                 {section.id === 'invoices' && item.period_month >= 1 && item.period_month <= 12 && (
@@ -360,7 +376,7 @@ export default function KioskTenantDossier({
                                   </button>
                                 )}
                               </div>
-                              <span className="shrink-0 text-right text-sm font-black text-slate-900">
+                              <span className="shrink-0 text-right text-base font-black text-slate-900">
                                 {fmtMoney(amount, item.currency || tenant.currency || 'SRD')}
                               </span>
                             </article>
